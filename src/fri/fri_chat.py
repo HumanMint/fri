@@ -798,7 +798,9 @@ def claude_request(payload, context, model, effort, flat=False):
                                                           'cache_control': {'type': 'ephemeral'}}]}
     request = {'model': model, 'max_tokens': 16000, 'messages': messages,
                'system': [{'type': 'text', 'text': INSTRUCTIONS, 'cache_control': {'type': 'ephemeral'}},
-                          {'type': 'text', 'text': payload['instructions'][len(INSTRUCTIONS):]}],
+                          {'type': 'text', 'text': payload['instructions'][len(INSTRUCTIONS):] +
+                           '\nWhen the chat already contains a clear, supported answer, confirm it in a few words '
+                           'and credit who answered. Skip the recap and jab.'}],
                'output_config': {'effort': effort, 'format': {'type': 'json_schema', 'schema': claude_schema(
                    payload['text']['format']['schema'], context.get('actions', {}), flat)}}}
     if 'haiku' not in model:  # A refusal is retried on the model the API picks for it; Haiku has no such fallback.

@@ -139,7 +139,11 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
     # Breakpoint 1: INSTRUCTIONS alone, byte for byte; the turn's variable rules after it, uncached.
     first, second = request['system']
     assert first == {'type': 'text', 'text': fri_chat.INSTRUCTIONS, 'cache_control': {'type': 'ephemeral'}}
-    assert 'cache_control' not in second and first['text'] + second['text'] == sent['instructions']
+    assert 'cache_control' not in second
+    assert first['text'] + second['text'] == (
+        sent['instructions'] + '\nWhen the chat already contains a clear, supported answer, confirm it in a few words '
+        'and credit who answered. Skip the recap and jab.'
+    )
     assert 'cache_control' not in request  # No automatic breakpoint after the changing last message.
     assert request['model'] == OPUS and request['output_config']['effort'] == 'medium'
     assert request['fallbacks'] == 'default' and request['betas'] == ['server-side-fallback-2026-07-01']
@@ -174,7 +178,7 @@ def test_an_image_by_url_refuses_without_any_claude_request(claude):
 def test_link_card_rule_reaches_claude_in_its_reordered_place(claude):
     calls = []
     asyncio.run(chat(calls=calls).respond('this?', context(message_link_cards=[{'title': 'x'}])))
-    assert ''.join(block['text'] for block in FakeClaude.requests[0]['system']) == calls[0]['instructions']
+    assert ''.join(block['text'] for block in FakeClaude.requests[0]['system']).startswith(calls[0]['instructions'])
     assert calls[0]['instructions'].startswith(fri_chat.INSTRUCTIONS + fri_chat.CARDS_RULE)
 
 
