@@ -460,10 +460,21 @@ async def show_chat_models(cog, interaction, refresh=False, page=0):
         models = await cog.chat.models()
         await cog.api('POST', '/chat/models/update', {**actor(interaction), 'models': models})
     state = await cog.api('POST', '/chat/models', actor(interaction))
-    text = f"Selected: **{state['selected']}** · **{state['effort']}**\nUses your ChatGPT subscription."
-    text += '\nRefresh to discover available models. ' + (
-        f'Replies fall back to Claude ({CLAUDE_MODEL}) when the plan is rate limited.' if claude_key()
-        else 'There is no automatic model fallback.')
+    text = f"ChatGPT plan model: **{state['selected']}** · **{state['effort']}**"
+    if state.get('provider') in ('claude', 'chatgpt'):
+        settings = await cog.api('GET', '/agent/state')
+        state['settings_version'] = settings['version']
+        state.update({key: settings[key] for key in ('provider', 'model_provider', 'claude_chat_model',
+                                                     'claude_spend_guard') if key in settings})
+        names = {'claude': 'Claude API', 'chatgpt': 'ChatGPT plan'}
+        text += f"\nPrimary provider: **{names[state['provider']]}**."
+        text += f"\nClaude reply model: **{state['claude_chat_model'] or 'Automatic'}**."
+        if state.get('claude_spend_guard') is True:
+            text += '\nClaude is paused by the monthly spend guard.'
+    else:
+        text += '\nRefresh to discover available models. ' + (
+            f'Replies fall back to Claude ({CLAUDE_MODEL}) when the plan is rate limited.' if claude_key()
+            else 'There is no automatic model fallback.')
     await reply(cog, interaction, embed=card('Fri’s chat model', text),
                 view=ChatModelsView(cog, interaction.user.id, state, page))
 
@@ -494,6 +505,24 @@ class ChatModelsView(ScopedView):
             await show_chat_models(cog, event, page=page)
         effort.callback = choose_effort
         self.add_item(effort)
+        if 'settings_version' in state:
+            selected = 'chatgpt' if state['model_provider'] == 'chatgpt' else state['claude_chat_model'] or 'automatic'
+            choices = [('ChatGPT plan', 'chatgpt'), ('Claude API, automatic', 'automatic'),
+                       ('Claude Opus 5.5', 'claude-opus-5-5'), ('Claude Sonnet 5.5', 'claude-sonnet-5-5')]
+            provider = discord.ui.Select(placeholder='Reply provider and Claude model', row=4, options=[
+                discord.SelectOption(label=label, value=value, default=value == selected) for label, value in choices])
+
+            async def choose_provider(event):
+                await defer_panel(event)
+                chosen = provider.values[0]
+                changes = {'model_provider': 'chatgpt'} if chosen == 'chatgpt' else {
+                    'model_provider': 'claude', 'claude_chat_model': '' if chosen == 'automatic' else chosen}
+                await cog.api('POST', '/agent/settings', {**actor(event), 'version': state['settings_version'],
+                                                          'changes': changes})
+                await show_chat_models(cog, event, page=page)
+
+            provider.callback = choose_provider
+            self.add_item(provider)
         for label, target in [('Previous', page - 1), ('Next', page + 1)]:
             if 0 <= target * 25 < len(state['models']):
                 button = discord.ui.Button(label=label, row=3)

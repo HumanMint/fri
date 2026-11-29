@@ -121,3 +121,11 @@ def add(group, **counts):
     for key, value in counts.items():
         if value is not None:
             group[key] = (group[key] or 0) + value
+
+
+def claude_month_to_date(rows):
+    claude = [row for row in rows if row.get('provider') == 'claude']
+    cost = sum(row.get('cost_micros') or 0 for row in claude)
+    unknown = sum(row.get('unknown_cost_attempts') or 0 for row in claude)
+    note = f' · {unknown:,} calls without a recorded cost' if unknown else ''
+    return f'claude spend this UTC month: **${cost/1_000_000:,.2f}**{note}'

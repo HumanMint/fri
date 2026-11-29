@@ -1,6 +1,7 @@
 """Fri's separate Discord identity; trusted UI, bounded chat, one controller authority."""
 
 import asyncio
+import datetime as dt
 import json
 import logging
 import os
@@ -57,7 +58,7 @@ from .fri_reports import ReportButton
 from .fri_responses import quick_closure
 from .fri_reviews import ReviewButton, notify_owner
 from .fri_turn_withdrawal import exchange, held, unreadable
-from .fri_usage import describe_usage, usage_query, usage_requested, window_applied
+from .fri_usage import claude_month_to_date, describe_usage, usage_query, usage_requested, window_applied
 from .panels import defer_panel
 from .privacy import clean
 from .subscription import Subscription, private_json
@@ -831,6 +832,14 @@ class Fri(discord.Client):
                         label, windowless = None, True  # The controller didn't apply it, so these are all-time.
                     report = describe_usage(usage, by_model='by model' in ' '.join(text.casefold().split()),
                                             window=label, windowless=windowless)
+                    if MODEL_PROVIDER in self.capabilities:
+                        month = dt.datetime.now(dt.timezone.utc).replace(
+                            day=1, hour=0, minute=0, second=0, microsecond=0)
+                        monthly = {'since': month.timestamp()}
+                        rows = await self.api('POST', '/agent/usage',
+                                              {'guild_id': str(guild_id), 'user_id': str(user_id), **monthly})
+                        if window_applied(rows, monthly):
+                            report += '\n' + claude_month_to_date(rows)
                     result = self.stage_turn(scope, source, text, context, ChatResult(reply=report, status='completed'),
                                              model='local-usage-report', derived=False)
                     await self.api('POST', '/chat/turn/check', result.turn)  # An erasure mid-turn stops it.
