@@ -112,6 +112,28 @@ def test_background_failover_rechecks_before_sending_and_grader_never_uses_claud
     assert (value, status) == ({'answer': 'ok'}, 'completed') and not sent
 
 
+def test_background_requests_encode_only_what_each_providers_gate_keeps(monkeypatch):
+    claude = mock_claude(monkeypatch, fri_agent_model,
+                         response(SimpleNamespace(type='text', text='{"answer":"ok"}')))
+    plan = []
+    records = ['removed before plan', 'removed before Claude', 'current']
+
+    def overloaded(request):
+        plan.append(json.loads(request.content)['input'][0]['content'])
+        return httpx.Response(503)
+
+    async def ready(provider):
+        records.pop(0)  # Learning and archive fences drop withdrawn rows in place.
+        return True
+
+    value, _, status = asyncio.run(analyze(
+        chat_for(overloaded), 'Check.', {'messages': records}, 'gpt-6-luna', 'low', obj({'answer': STRING}),
+        provider_config={'provider': 'chatgpt'}, ready=ready))
+    assert (value, status) == ({'answer': 'ok'}, 'completed')
+    assert [json.loads(payload) for payload in plan] == [{'messages': ['removed before Claude', 'current']}]
+    assert [json.loads(request['messages'][0]['content']) for request in claude] == [{'messages': ['current']}]
+
+
 def test_web_continues_public_only_tool_calls_with_same_budget_and_fresh_gate(monkeypatch):
     search = SimpleNamespace(type='web_search_tool_result', content=['verified'])
     text = SimpleNamespace(type='text', text='Public answer.',

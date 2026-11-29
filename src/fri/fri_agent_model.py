@@ -103,16 +103,21 @@ def analysis_order(chat, model, effort, config, provider):
 async def analyze(chat, instruction, data, model, effort, schema, *, images=(), headers=None, encode=None,
                   provider_config=None, provider=None, ready=None, record=None):
     """Keep the validated internal-task contract while allowing a freshly cleared second provider attempt."""
-    content = (encode or model_json)(data)
-    if images:
-        content = [{'type': 'input_text', 'text': content}] + [
-            {'type': 'input_image', 'image_url': image, 'detail': 'auto'} for image in images]
+    def prepare_content():
+        # A gate can remove withdrawn rows from data. Serialize separately after each provider's check.
+        content = (encode or model_json)(data)
+        if images:
+            return [{'type': 'input_text', 'text': content}] + [
+                {'type': 'input_image', 'image_url': image, 'detail': 'auto'} for image in images]
+        return content
 
     async def attempt(backend, attempted_model, attempted_effort, _gate=None):
         check = (lambda: ready(backend)) if ready is not None else None
         if backend == 'claude':
-            return await claude_analysis(chat, instruction, content, attempted_model, attempted_effort, schema, check)
-        return await plan_analysis(chat, instruction, content, attempted_model, attempted_effort, schema, headers, check)
+            return await claude_analysis(chat, instruction, prepare_content, attempted_model, attempted_effort,
+                                         schema, check)
+        return await plan_analysis(chat, instruction, prepare_content, attempted_model, attempted_effort,
+                                   schema, headers, check)
 
     progress()
     try:
@@ -126,7 +131,7 @@ async def analyze(chat, instruction, data, model, effort, schema, *, images=(), 
     return (result.value, result.counters, result.status) if result is not None else ({}, {}, 'failed')
 
 
-async def plan_analysis(chat, instruction, content, model, effort, schema, headers, ready):
+async def plan_analysis(chat, instruction, prepare_content, model, effort, schema, headers, ready):
     counters, parts, status = {}, {}, 'interrupted'
     opened = False
     try:
@@ -137,7 +142,7 @@ async def plan_analysis(chat, instruction, content, model, effort, schema, heade
         return Analysis({}, {}, 'erased')
     payload = {'model': model, 'reasoning': {'effort': effort}, 'store': False, 'stream': True,
                'instructions': BOUNDARY+'\n'+instruction,
-               'input': [{'role': 'user', 'content': content}],
+               'input': [{'role': 'user', 'content': prepare_content()}],
                'text': {'format': {'type': 'json_schema', 'name': 'fri_internal', 'strict': True, 'schema': schema}}}
     try:
         async with asyncio.timeout(DEADLINE), httpx.AsyncClient(timeout=httpx.Timeout(120, connect=20),
@@ -219,14 +224,14 @@ async def final_claude_message(stream):
     return await stream.get_final_message(), finished
 
 
-async def claude_analysis(chat, instruction, content, model, effort, schema, ready):
-    try:
-        content = claude_content(content)
-    except ValueError:
-        return Analysis({}, {}, 'invalid_output')
+async def claude_analysis(chat, instruction, prepare_content, model, effort, schema, ready):
     sdk, key = await claude_sdk(chat)
     if ready is not None and not await ready():
         return Analysis({}, {}, 'erased')
+    try:
+        content = claude_content(prepare_content())
+    except ValueError:
+        return Analysis({}, {}, 'invalid_output')
     opened = False
     try:
         async with asyncio.timeout(DEADLINE), sdk.AsyncAnthropic(api_key=key, max_retries=0,
