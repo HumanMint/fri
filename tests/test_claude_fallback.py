@@ -142,7 +142,10 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
     assert 'cache_control' not in second
     assert first['text'] + second['text'] == (
         sent['instructions'] + '\nWhen the chat already contains a clear, supported answer, confirm it in a few words '
-        'and credit who answered. Skip the recap and jab.'
+        'and credit who answered. Skip the recap and jab.\n'
+        'When explaining a quoted post or its reactions, stick to the post and the actual reaction '
+        'counts. Leave out guesses and generalizations. When the speaker corrects a remembered fact, '
+        'acknowledge the correction briefly. Offer memory settings only if asked.'
     )
     assert 'cache_control' not in request  # No automatic breakpoint after the changing last message.
     assert request['model'] == OPUS and request['output_config']['effort'] == 'medium'
