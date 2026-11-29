@@ -450,7 +450,13 @@ class Fri(discord.Client):
         LOG.warning('Usage receipt set aside in usage/rejected: %s', cause)
 
     async def chat_once(self, text, context):
+        attempt_messages = set()
+        prepared = False
+
         async def ready(depth=0):  # Signed in by now, so nothing waits between these checks and the request they clear.
+            nonlocal prepared
+            prepared = False
+            attempt_messages.clear()
             fence = context.get('fence')
 
             async def refreshed():
@@ -572,7 +578,7 @@ class Fri(discord.Client):
                                          fence.get('settlements', self.agent.saved_turns.settlements) != self.agent.saved_turns.settlements):
                 return await refreshed()  # Accepted during the checks above (see refreshed).
             if self.agent:  # And what saved replies, and the member's summary, drew on (fri #332).
-                seen.update(int(i) for i in self.agent.saved_turns.withhold(
+                attempt_messages.update(int(i) for i in self.agent.saved_turns.withhold(
                     context, member=((fence or {}).get('turn') or {}).get('user_id')))
             # One this turn quotes or replies to refuses it instead: the answer would be about words taken back,
             # which saved turns may still hold. So does one the turn itself answers, its own message or one of
@@ -610,16 +616,6 @@ class Fri(discord.Client):
             if context.get('member_summary'):
                 context['member_summary'] = self.member_summary(context['member_summary'], guild_id, here.startswith(
                     'private:') or (self.readable(here, guild_id) is not None and not (fence or {}).get('restricted')))
-            if fence:  # Checked again before delivery, with where each profile note shown in public was said.
-                fence['shown'].update(row['conversation_id'] for row in context['elsewhere'])
-                fence['shown'].update(origin for origin in (context.get('profile_origins') or {}).values()
-                                      if str(origin).startswith('public:') and str(origin)[7:].isdigit())
-                if context.get('member_summary'):  # Where it came from and, in public, where it shows.
-                    origins = context['member_summary'].get('origins', [])
-                    fence['shown'].update([*origins, *([here] if here.startswith('public:') else [])])
-                    fence.setdefault('summarized', set()).update(origins)  # What the reply drew on (see stage_turn).
-                    if GENERATIONS in self.capabilities:  # The one this request carries (see summary_generation).
-                        fence.setdefault('summary_generation', context['member_summary'].get('generation'))
             if self.agent:  # Taken back by now: the turn's own message stops it, anyone else's leaves its view.
                 source = context.get('source') or {}
                 asked = [*([source['id']] if source.get('kind') == 'discord_message' else []),
@@ -634,11 +630,11 @@ class Fri(discord.Client):
                     raise commands.UserFeedbackCheckFailure(WITHDRAWN)
                 # And a delete before delivery withholds what the model made of any of it: what it carries, that is,
                 # so a live-view row dropped just below (deleted before this request) doesn't count.
-                seen.update([*looked, *quoted, *read])
+                attempt_messages.update([*looked, *quoted, *read])
                 if 'recent' in context:
                     context['recent'] = [row for row in context['recent']
                                          if row.get('gene_error') or int(row['id']) not in self.agent.unsent]
-                    seen.update(int(row['id']) for row in context['recent'] if not row.get('gene_error'))
+                    attempt_messages.update(int(row['id']) for row in context['recent'] if not row.get('gene_error'))
             # The DM switch again, with nothing to wait on between it and the request: the checks above
             # wait on Discord and Gene, and the owner can turn DMs off meanwhile.
             if fence and fence.get('dms') and not fence['dms']():
@@ -650,8 +646,8 @@ class Fri(discord.Client):
             # by now is answered with it instead, and one after this is answered on its own (see Continuation).
             if fence and fence.get('commit') and not fence['commit']():
                 raise Continued()
-            self.depend(context)  # What the request carries now drew on those summaries (fri #193).
-        # Every model call of a turn adds to one set, so a delete before delivery withholds it (see reply_once).
+            prepared = True
+        # Successful model calls in a turn share these sets across tool steps.
         seen = context['fence'].setdefault('messages', set()) if context.get('fence') else set()
         # And what the saved context it carried drew on, kept apart: never in a request, nor in the save's own drew_on
         # (fri #332). See SavedTurns.dependencies and taken_since. Each model call of a turn adds to it.
@@ -677,6 +673,24 @@ class Fri(discord.Client):
                 record(result.provider or 'chatgpt', context['model'], context['effort'], result, None)
         finally:  # Off the reply's path: delivery waits for nothing, and the outbox retries what's left (owner_reviews).
             self.deliver_usage()
+        if result.error or result.status != 'completed':
+            raise commands.UserFeedbackCheckFailure(result.error or 'that one fizzled on my end. try again in a sec.')
+        if prepared:
+            # The last cleared request produced this reply. Keep its sources along with earlier
+            # successful tool steps, so a failed provider or schema retry cannot veto fresh output.
+            seen.update(attempt_messages)
+            if fence := context.get('fence'):
+                fence['shown'].update(row['conversation_id'] for row in context['elsewhere'])
+                fence['shown'].update(origin for origin in (context.get('profile_origins') or {}).values()
+                                      if str(origin).startswith('public:') and str(origin)[7:].isdigit())
+                if summary := context.get('member_summary'):
+                    here = (fence.get('turn') or {}).get('conversation_id', '')
+                    origins = summary.get('origins', [])
+                    fence['shown'].update([*origins, *([here] if here.startswith('public:') else [])])
+                    fence.setdefault('summarized', set()).update(origins)
+                    if GENERATIONS in self.capabilities:
+                        fence.setdefault('summary_generation', summary.get('generation'))
+            self.depend(context)
         if getattr(self, 'agent', None):  # As the request carried it: `ready` withholds what it may not, right before it.
             found, unknown = self.agent.saved_turns.dependencies(context)
             depends['messages'] |= found
@@ -691,8 +705,6 @@ class Fri(discord.Client):
                 depends['summary'] = UNDATED
         result.shown, result.dependencies = seen, depends
         result.channels = (context.get('fence') or {}).get('channels')  # As its last read was (see ready).
-        if result.error or result.status != 'completed':
-            raise commands.UserFeedbackCheckFailure(result.error or 'that one fizzled on my end. try again in a sec.')
         if agent := getattr(self, 'agent', None):  # What stops it from here was withheld after composing.
             agent.ledger.composed(context)
         return result
@@ -1266,12 +1278,12 @@ class Fri(discord.Client):
         return {**context, 'recent': rows, 'turns': [turn for turn in context.get('turns', []) if not exchange(turn) & gone]}
 
     def depend(self, context):
-        """Last thing before a request, once nothing more leaves its context: the turn depends on the summaries what it
+        """After a request succeeds: the turn depends on the summaries what it
         carries drew on, from here to its save, so Gene refuses it once one goes, and retires its saved reply then, and
         its echo is rechecked like theirs (fri #193). One that dropped out before the request (deleted meanwhile, say)
         doesn't count. Kept with the fence, which tool steps share: an earlier request's still count."""
         if 'saved-answer-ids' in self.capabilities and context.get('fence'):
-            # Called after withholding, immediately before every request; tool follow-ups share the fence.
+            # Tool follow-ups share the fence.
             answers = context['fence'].setdefault('carried_answers', set())
             for turn in context.get('turns', []):
                 answer = turn.get('answer_id')

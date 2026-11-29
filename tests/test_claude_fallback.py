@@ -612,6 +612,24 @@ def test_a_claude_stream_without_its_last_events_is_not_an_answer(monkeypatch, t
         assert (result.status, result.error, result.action, result.provider) == ('failed', CUT_OFF, None, 'claude')
 
 
+@pytest.mark.parametrize('stop_reason', ['model_context_window_exceeded', 'pause_turn', 'compaction',
+                                         'tool_use', 'stop_sequence', 'max_tokens'])
+def test_a_reply_requires_claude_to_finish_its_turn(claude, stop_reason):
+    output = json.dumps({**REPLY, 'reply': '', 'action': {'kind': 'read_recent', 'channel_id': '5', 'window': 'pins'}})
+    FakeClaude.outcome = message(output, stop_reason=stop_reason)
+    result = asyncio.run(chat().respond('whats pinned', context(provider='claude', actions={'read_recent': {}})))
+    assert (result.status, result.action, result.provider) == ('failed', None, 'claude')
+    assert result.cost_micros
+
+
+def test_direct_claude_call_respects_the_spend_guard(claude):
+    async def cleared():
+        pytest.fail('a guarded call must stop before preparing its request')
+    with pytest.raises(Failover, match='spend_guard'):
+        asyncio.run(chat().claude(context(claude_spend_guard=True), OPUS, 'medium', cleared))
+    assert not FakeClaude.requests
+
+
 def test_a_rejected_action_names_a_fixed_reason_never_the_output(claude, caplog):
     """fri #424 round 1, B2: a play URL whose port the URL parser quotes in its own error stays out of detail and logs."""
     caplog.set_level(logging.INFO, 'fri.fri_chat')

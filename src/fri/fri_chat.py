@@ -1036,6 +1036,8 @@ class Chat:
     async def claude(self, context, model, effort, cleared):
         """The same request on Claude's API. Failover on a limit, an outage, a lost connection before any output, or a
         key that's missing or refused; billing and auth (a missing key too) also skip Claude for CLAUDE_LATCH seconds."""
+        if self.claude_spend_guard or context.get('claude_spend_guard') is True:
+            raise Failover('spend_guard')
         if latch := self.latched():
             raise Failover(latch['reason'])
         key = claude_key()
@@ -1096,7 +1098,7 @@ class Chat:
         if message.stop_reason == 'refusal':  # A content decision, even after the server's fallback: never retried.
             result.error, result.failover = REFUSED, 'refusal'
             return result
-        if message.stop_reason == 'max_tokens':
+        if message.stop_reason != 'end_turn':
             return result
         result.status, result.error = 'completed', ''
         output = ''.join(block.text for block in message.content if block.type == 'text')

@@ -134,6 +134,50 @@ def test_what_changes_while_the_first_provider_fails_never_reaches_the_second(mo
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize('primary', ['chatgpt', 'claude'])
+def test_a_clean_failover_reply_is_delivered_after_an_earlier_context_message_is_deleted(monkeypatch, tmp_path, primary):
+    async def scenario():
+        fri, agent, _, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
+        fri.data = tmp_path / 'data'
+        fri.capabilities = fri.capabilities | {'model-provider'}
+        controller.update({'model_provider': primary}, 1, '10')
+        key = tmp_path / 'anthropic-key'
+        key.write_text('fictional-key\n')
+        monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
+        nearby = message(NEARBY, user=30, age=20)
+        event = message('fri what do you think?')
+        event.reply.return_value = SimpleNamespace(id=event.id + 1, content=REPLY['reply'])
+        live_fetch(channel, rows)
+        sent = []
+
+        async def withdraw():
+            rows.pop(nearby.id)
+            agent.unsend(channel.id, [nearby.id])
+
+        async def plan(request):
+            sent.append(('chatgpt', request.content.decode()))
+            if primary == 'chatgpt':
+                await withdraw()
+                return httpx.Response(503)
+            return httpx.Response(200, text=completed())
+
+        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
+        del fri.chat_once
+        monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, withdraw if primary == 'claude' else None))
+        try:
+            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
+                await agent.handle(nearby)
+                await agent.handle(event)
+            await asyncio.gather(*fri.usage_deliveries)
+            first, second = sent
+            assert first[0] == primary and NEARBY in first[1]
+            assert second[0] != primary and NEARBY not in second[1]
+            assert event.reply.await_args.args[0] == REPLY['reply']
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('channel_id,text', [(1, 'fri what do you think?'), (1, '<@99> what do you think?'),
                                            (8, '<@99> what do you think?')])
 def test_the_real_controllers_spend_guard_blocks_claude_when_the_plan_fails(monkeypatch, tmp_path, channel_id, text):
