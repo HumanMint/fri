@@ -202,6 +202,14 @@ def claude_usage(message, model):
         message.model or model, data.input_tokens, data.output_tokens, cached, created)
 
 
+async def final_claude_message(stream):
+    finished = False
+    async for event in stream:
+        if event.type == 'message_stop':
+            finished = True
+    return await stream.get_final_message(), finished
+
+
 async def claude_analysis(chat, instruction, content, model, effort, schema, ready):
     try:
         content = claude_content(content)
@@ -219,14 +227,14 @@ async def claude_analysis(chat, instruction, content, model, effort, schema, rea
                     output_config={'effort': effort, 'format': {'type': 'json_schema',
                                                                'schema': claude_clean(schema)}}) as stream:
                 opened = True
-                message = await stream.get_final_message()
+                message, finished = await final_claude_message(stream)
     except (sdk.APIError, httpx.HTTPError, TimeoutError, ValueError) as exc:
         failed = Analysis({}, {}, 'failed')
         if reason := claude_failed(chat, sdk, exc, opened):
             raise Failover(reason, failed) from None
         return failed
     counters, cost = claude_usage(message, model)
-    if message.stop_reason != 'end_turn':
+    if not finished or message.stop_reason != 'end_turn':
         return Analysis({}, counters, 'incomplete', cost)
     try:
         text = ''.join(block.text for block in message.content if block.type == 'text')

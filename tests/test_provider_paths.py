@@ -8,6 +8,7 @@ import httpx
 from fri import fri_agent_model, fri_web
 from fri.fri_agent_model import STRING, analyze, obj
 from fri.fri_chat import Chat
+from fri.fri_provider import Failover
 
 
 def plan_output(value):
@@ -42,6 +43,10 @@ def mock_claude(monkeypatch, module, *responses):
         async def get_final_message(self):
             return responses[len(sent) - 1]
 
+        async def __aiter__(self):
+            if not getattr(responses[len(sent)-1], 'truncated', False):
+                yield SimpleNamespace(type='message_stop')
+
     class Client:
         def __init__(self, **options):
             self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self.stream))
@@ -73,6 +78,16 @@ def test_background_claude_uses_the_role_tier_and_validates_output(monkeypatch):
     assert request['model'] == 'claude-haiku-5-5'
     assert request['output_config'] == {'effort': 'low', 'format': {'type': 'json_schema', 'schema': schema}}
     assert 'tools' not in request
+
+
+def test_truncated_structured_stream_never_returns_its_valid_json(monkeypatch):
+    partial = response(SimpleNamespace(type='text', text='{"answer":"ok"}'))
+    partial.truncated = True
+    mock_claude(monkeypatch, fri_agent_model, partial)
+    chat = chat_for(lambda request: httpx.Response(500))
+    result, counters, status = asyncio.run(analyze(chat, 'Check.', {}, 'gpt-6-luna', 'low', obj({'answer': STRING}),
+                                                   provider_config={'provider': 'claude'}))
+    assert (result, status, counters['output_tokens']) == ({}, 'incomplete', 10)
 
 
 def test_background_failover_rechecks_before_sending_and_grader_never_uses_claude(monkeypatch):
@@ -111,3 +126,18 @@ def test_web_continues_public_only_tool_calls_with_same_budget_and_fresh_gate(mo
     assert set(json.loads(first['messages'][0]['content'])) == {'utc_date', 'question'}
     assert second['messages'][1] == {'role': 'assistant', 'content': (search,)}
     assert ready.await_count == 2
+
+
+def test_web_provider_guard_after_pause_keeps_cost_and_never_switches(monkeypatch):
+    search = SimpleNamespace(type='web_search_tool_result', content=['verified'])
+    sent = mock_claude(monkeypatch, fri_web, response(search, stop='pause_turn'))
+    plan = []
+    chat = chat_for(lambda request: plan.append(request) or httpx.Response(500))
+    ready = AsyncMock(side_effect=[True, Failover('billing')])
+    recorded = []
+    _, counters, status = asyncio.run(fri_web.lookup(
+        chat, 'What happened?', 'gpt-6-luna', 'low', ready=ready, provider_config={'provider': 'claude'},
+        record=lambda provider, model, effort, attempt, failover: recorded.append(attempt.cost_micros)))
+    assert status == 'incomplete' and counters['output_tokens'] == 10
+    assert len(sent) == 1 and not plan
+    assert recorded == [10015]
