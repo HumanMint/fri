@@ -178,6 +178,43 @@ def test_a_clean_failover_reply_is_delivered_after_an_earlier_context_message_is
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize('failover', [False, True])
+def test_new_install_uses_claude_first_and_chatgpt_as_fallback(monkeypatch, tmp_path, failover):
+    async def scenario():
+        fri, agent, _, controller, channel, message, _, rows = environment(
+            monkeypatch, tmp_path, channel_id=1, provider=None)
+        fri.data = tmp_path / 'data'
+        fri.capabilities = fri.capabilities | {'model-provider'}
+        assert controller.state()['provider'] == 'claude'
+        key = tmp_path / 'anthropic-key'
+        key.write_text('fictional-key\n')
+        monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
+        event = message('fri what do you think?')
+        event.reply.return_value = SimpleNamespace(id=event.id + 1, content=REPLY['reply'])
+        live_fetch(channel, rows)
+        sent = []
+
+        async def plan(request):
+            sent.append(('chatgpt', request.content.decode()))
+            return httpx.Response(200, text=completed())
+
+        async def unavailable():
+            pass  # The stand-in emits an overload response after this callback.
+
+        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
+        del fri.chat_once
+        monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, unavailable if failover else None))
+        try:
+            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
+                await agent.handle(event)
+            await asyncio.gather(*fri.usage_deliveries)
+            assert [provider for provider, _ in sent] == (['claude', 'chatgpt'] if failover else ['claude'])
+            assert event.reply.await_args.args[0] == REPLY['reply']
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('channel_id,text', [(1, 'fri what do you think?'), (1, '<@99> what do you think?'),
                                            (8, '<@99> what do you think?')])
 def test_the_real_controllers_spend_guard_blocks_claude_when_the_plan_fails(monkeypatch, tmp_path, channel_id, text):

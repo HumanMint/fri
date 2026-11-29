@@ -31,7 +31,7 @@ from fri.fri_mentions import CONTEXT_CHANGED, NOTICES, Invitation
 from fri.fri_notices import ReplyInProgress
 
 
-def environment(monkeypatch, tmp_path, *, channel_id=8):
+def environment(monkeypatch, tmp_path, *, channel_id=8, provider='chatgpt'):
     settings = Settings(tmp_path/'mentions.db', '123', '10', 'runtime-'+'x'*32,
         'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,
         workshop_channel_id='456', agent_channels='1', web_search_enabled=True,
@@ -39,7 +39,10 @@ def environment(monkeypatch, tmp_path, *, channel_id=8):
     client = TestClient(create_app(settings))
     store = client.app.state.store
     controller = AgentStore(store, settings)
-    controller.update({'enabled': True}, 0, '10')
+    changes = {'enabled': True}
+    if provider is not None and 'model_provider' in controller.state():
+        changes['model_provider'] = provider
+    controller.update(changes, 0, '10')
     fri = configured(monkeypatch)
     fri._connection.user = SimpleNamespace(id=99)
     agent = fri.agent = Agent(fri)
