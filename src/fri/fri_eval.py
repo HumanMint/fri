@@ -341,7 +341,8 @@ async def grade(chat, model, effort, case, result):
     verdict, counters, status = await analyze(chat, GRADER, {
         'situation': {**situation, 'available_actions': case.get('actions', {}), 'message': case['text']},
         'expectation': case['expect'], 'fri_reply': result.reply, 'fri_action': result.action,
-        'fri_reaction': result.reaction, 'fri_request_draft': result.draft}, model, effort, GRADE, encode=model_json)
+        'fri_reaction': result.reaction, 'fri_request_draft': result.draft}, model, effort, GRADE,
+        encode=model_json, provider='chatgpt')
     return ({'name': case['name']+':grade', 'expect': case['expect'], 'model': model, 'effort': effort,
              'passed': status == 'completed' and verdict.get('verdict') == 'pass', 'evidence': verdict.get('reason')},
             ChatResult(status=status, counters=counters))
@@ -685,7 +686,7 @@ def ascii_baseline():
         module.model_json = json.dumps
 
 
-async def main(suite='voice', baseline=False, provider=None):
+async def main(suite='voice', baseline=False, provider=None, claude_model=None):
     """Only controller status/settings reads and anonymous usage writes are permitted here."""
     if baseline:
         ascii_baseline()
@@ -699,7 +700,7 @@ async def main(suite='voice', baseline=False, provider=None):
         # Replies only, on the provider asked for or the controller's (an older one names none: the plan, as before).
         # Graders still use the ChatGPT plan.
         chat.force_provider = provider or status.get('provider')
-        chat.claude_chat_model = status.get('claude_chat_model') or ''
+        chat.claude_chat_model = claude_model or status.get('claude_chat_model') or ''
         chat.claude_spend_guard = status.get('claude_spend_guard') is True
         if chat.force_provider == 'claude':
             if chat.claude_spend_guard:
@@ -745,9 +746,14 @@ def arguments(argv=None):
     parser.add_argument('--provider', choices=('claude', 'chatgpt'),
                         help="Answer replies on this provider alone (default: the controller's model_provider)")
     parser.add_argument('--claude', dest='provider', action='store_const', const='claude', help='Same as --provider claude')
-    return parser.parse_args(argv)
+    parser.add_argument('--claude-model', choices=('claude-opus-5-5', 'claude-sonnet-5-5'),
+                        help='Use this Claude reply model without changing the controller')
+    args = parser.parse_args(argv)
+    if args.claude_model and args.provider != 'claude':
+        parser.error('--claude-model requires --provider claude')
+    return args
 
 
 if __name__ == '__main__':
     args = arguments()
-    asyncio.run(main(args.suite, args.baseline, args.provider))
+    asyncio.run(main(args.suite, args.baseline, args.provider, args.claude_model))

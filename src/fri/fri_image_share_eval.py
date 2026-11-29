@@ -32,10 +32,18 @@ async def evaluate(chat, model, effort, voice_notes, background, *, detailed=Fal
     role_effort = background.get('meme_effort', effort)
     calls = []
     async def inspect(instruction, data, schema, **kwargs):
-        value, counters, status = await analyze(chat, instruction, data, role_model, role_effort, schema, **kwargs)
+        result = ChatResult()
+
+        def record(provider, model, effort, attempt, failover):
+            result.provider, result.model, result.effort = provider, model, effort
+            result.cost_micros, result.failover = attempt.cost_micros, failover
+
+        value, counters, status = await analyze(chat, instruction, data, role_model, role_effort, schema,
+                                                record=record, **kwargs)
+        result.status, result.counters = status, counters
         calls.append(({'name': 'image_vision' if kwargs.get('images') else 'image_subject',
             'expect': 'Complete the isolated image selection check.', 'model': role_model, 'effort': role_effort,
-            'passed': status == 'completed', 'evidence': value}, ChatResult(status=status, counters=counters)))
+            'passed': status == 'completed', 'evidence': value}, result))
         return value, counters, status
     share = ImageShare(SimpleNamespace())
     share.inspect = inspect

@@ -434,13 +434,13 @@ no exclamation marks, no hype, never cheerful or salesy, no em dashes, few emoji
 Return the whole post as Discord text in `notes`.'''
 
 
-async def draft(version, facts, *, chat, model, effort, voice_notes=''):
+async def draft(version, facts, *, chat, model, effort, voice_notes='', **routing):
     """Fri's own wording of the maintainer's facts, as the post it would make; nothing is sent."""
     from .fri_agent_model import analyze
     from .fri_chat import VOICE
     instruction = VOICE + ('\nOwner voice notes:\n' + voice_notes if voice_notes else '') + PATCH_NOTES
     result, counters, status = await analyze(chat, instruction, {'version': version, 'facts': facts},
-                                             model, effort, DRAFT)
+                                             model, effort, DRAFT, **routing)
     return (result.get('notes') or '').strip(), counters, status
 
 
@@ -460,6 +460,7 @@ async def draft_from_controller(version, facts):
     import httpx
 
     from .fri_chat import Chat
+    from .fri_provider import SPOOL, metadata_stored, save_receipt
     from .subscription import Subscription
     url = os.getenv('GENE_CONTROLLER_URL', 'http://controller:8787').rstrip('/')
     headers = {'Authorization': 'Bearer '+os.environ['GENE_FRI_TOKEN']}
@@ -469,15 +470,29 @@ async def draft_from_controller(version, facts):
         status.raise_for_status()
         settings.raise_for_status()
         status, config = status.json(), settings.json()['config']
+        usage = Path(os.getenv('FRI_DATA', '/data'))/'usage'
+        receipts = []
+
+        def record(provider, model, effort, attempt, failover):
+            report = {'attempt_id': uuid.uuid4().hex, 'model': model, 'effort': effort,
+                      'status': attempt.status, 'counters': attempt.counters, 'role': 'evaluation'}
+            payload = save_receipt(usage, report, provider, attempt.cost_micros, failover)
+            receipts.append((report, payload))
+
+        routing = {'provider_config': status, 'record': record} if 'provider' in status else {}
         text, counters, done = await draft(version, facts, chat=chat, model=status['chat_model'],
-                                           effort=status['chat_effort'], voice_notes=config.get('voice_notes') or '')
-        report = {'attempt_id': uuid.uuid4().hex, 'model': status['chat_model'], 'effort': status['chat_effort'],
-                  'status': done, 'counters': counters, 'role': 'evaluation'}
-        path = Path(os.getenv('FRI_DATA', '/data'))/'usage'/(report['attempt_id']+'.json')
-        private_json(path, report)  # Kept until the controller has it; the live outbox delivers it otherwise.
-        posted = await client.post(url+'/chat/usage/report', json=report)
-        posted.raise_for_status()
-        path.unlink(missing_ok=True)
+                                           effort=status['chat_effort'], voice_notes=config.get('voice_notes') or '',
+                                           **routing)
+        if not receipts:
+            from .fri_agent_model import Analysis
+            record('chatgpt', status['chat_model'], status['chat_effort'], Analysis({}, counters, done), None)
+        for report, payload in receipts:
+            posted = await client.post(url+'/chat/usage/report', json=payload)
+            posted.raise_for_status()
+            name = report['attempt_id']+'.json'
+            (usage/name).unlink(missing_ok=True)
+            if payload is not report and metadata_stored(posted.json()):
+                (usage/SPOOL/name).unlink(missing_ok=True)
     return drafted(text, done)
 
 

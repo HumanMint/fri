@@ -39,6 +39,8 @@ from .fri_ledger import COOLDOWN, Ledger, addressed, notice_reason
 from .fri_memory import before_erasure, before_removal, erased_cutoff, memory_intent, valid_time
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_panel import DraftView
+from .fri_provider import CAPABILITY as MODEL_PROVIDER
+from .fri_provider import Failover, save_receipt
 from .fri_reports import report_message
 from .fri_responses import REACTIONS
 from .fri_turn_withdrawal import SavedTurns
@@ -351,11 +353,15 @@ class Agent:
     def close(self):
         self.heartbeat.cancel()
 
-    async def record(self, role, model, effort, counters, status, purpose=None, deliver=True):
+    def queue_usage(self, role, model, effort, counters, status, purpose=None, *, provider='chatgpt',
+                    cost_micros=None, failover=None):
         attempt = uuid.uuid4().hex
-        private_json(self.fri.data/'usage'/(attempt+'.json'), {'attempt_id': attempt,
+        save_receipt(self.fri.data/'usage', {'attempt_id': attempt,
             'role': role, 'model': model, 'effort': effort, 'status': status, 'counters': counters,
-            **({'purpose': purpose} if purpose else {})})
+            **({'purpose': purpose} if purpose else {})}, provider, cost_micros, failover)
+
+    async def record(self, role, model, effort, counters, status, purpose=None, deliver=True):
+        self.queue_usage(role, model, effort, counters, status, purpose)
         if not deliver:
             return  # The owner review loop delivers it.
         try:
@@ -363,23 +369,73 @@ class Agent:
         except Exception as exc:  # The receipt is on disk; the owner review loop retries delivery.
             LOG.warning('Agent usage queued for delivery: %s', type(exc).__name__)
 
+    def can_route_models(self):
+        return MODEL_PROVIDER in getattr(self.fri, 'capabilities', ())
+
+    async def analysis_options(self, role, *, ready=None, purpose=None):
+        try:
+            state = await self.fri.api('GET', '/agent/state')
+        except (ControllerUnavailable, ControllerRejected):
+            state = {}
+        keys = ('provider', 'claude_spend_guard')
+        if role == 'web_search':  # Research follows the reply model; other roles use their respective tiers.
+            keys += ('claude_chat_model',)
+        routing = {key: state[key] for key in keys if key in state}
+
+        async def cleared(backend):
+            if backend == 'claude':
+                try:
+                    current = await self.fri.api('GET', '/agent/state')
+                except (ControllerUnavailable, ControllerRejected):
+                    raise Failover('connection') from None
+                if current.get('claude_spend_guard') is True:
+                    raise Failover('billing')
+                if 'provider' not in current:
+                    raise Failover('connection')
+            return ready is None or await ready()
+
+        def record(provider, model, effort, attempt, failover):
+            if attempt.status != ERASED or attempt.counters:
+                status = 'interrupted' if attempt.status == ERASED else attempt.status
+                self.queue_usage(role, model, effort, attempt.counters, status, purpose, provider=provider,
+                                 cost_micros=attempt.cost_micros, failover=failover)
+
+        return {'provider_config': routing, 'ready': cleared, 'record': record}
+
     async def run(self, role, instruction, data, schema, model=None, effort=None, *, images=(), erased=None,
                   deliver=True):
         model = model or self.config[role+'_model']
         effort = effort or self.config[role+'_effort']
         options = {'images': images} if images else {}
+        routed = self.can_route_models()
         async with self.slots:
-            if erased:  # Erased while waiting for the slot: don't send it to the model.
+            if routed:
+                async def current():
+                    return not await erased()
+
+                options.update(await self.analysis_options(role, ready=current if erased else None))
+                result, counters, status = await analyze(self.fri.chat, instruction, data, model, effort, schema,
+                                                         **options)
+            elif erased:  # Erased while waiting for the slot: don't send it to the model.
                 result, counters, status = await self.fenced(erased, instruction, data, model, effort, schema, **options)
                 if status == ERASED:
                     return result, counters, status
             else:
                 result, counters, status = await analyze(self.fri.chat, instruction, data, model, effort, schema, **options)
-        await self.record(role, model, effort, counters, status, deliver=deliver)
+        if not routed:
+            await self.record(role, model, effort, counters, status, deliver=deliver)
+        elif deliver:
+            self.fri.deliver_usage()
         return result, counters, status
 
     async def fenced(self, erased, instruction, data, model, effort, schema, **options):
         """Sign in before the last privacy check, so erased words can't wait out a slow sign-in and still be sent."""
+        if self.can_route_models():
+            async def current():
+                return not await erased()
+
+            routing = await self.analysis_options('attention', ready=current)
+            return await analyze(self.fri.chat, instruction, data, model, effort, schema, **options, **routing)
         try:
             headers = await self.fri.chat.headers()
         except SubscriptionError:

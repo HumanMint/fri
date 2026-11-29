@@ -69,7 +69,7 @@ def cases():
 
 async def evaluate(chat, model, effort, voice_notes, *, judge=None):
     async def grade(data):
-        return await analyze(chat, JUDGE, data, model, effort, VERDICT, encode=model_json)  # Same in --baseline.
+        return await analyze(chat, JUDGE, data, model, effort, VERDICT, encode=model_json, provider='chatgpt')
     judge = judge or grade
     for case in cases():
         context = {'model': model, 'effort': effort, 'voice_notes': voice_notes, 'facts': [], 'turns': [],

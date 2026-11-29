@@ -156,7 +156,7 @@ def test_a_memory_run_prints_what_gene_grades_and_fails_only_judged_cases(monkey
         return ChatResult(reply=CAREFUL.get(next(case['name'] for case in cases() if case['text'] == text), 'ok.'),
                           status='completed')
 
-    async def analyze(chat, instruction, data, model, effort, schema, encode=None):
+    async def analyze(chat, instruction, data, model, effort, schema, encode=None, provider=None):
         return {'verdict': 'fail' if 'kev' in data['reply'] else 'pass', 'reason': ''}, {}, 'completed'
 
     def handle(request):
