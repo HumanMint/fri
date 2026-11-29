@@ -51,6 +51,8 @@ from .fri_memory import (
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_panel import DraftView, HomeView, authorized, card, reply, sessions
 from .fri_protocol import PROTOCOL, compatible
+from .fri_provider import CAPABILITY as MODEL_PROVIDER
+from .fri_provider import SPOOL, metadata_stored, save_receipt
 from .fri_reports import ReportButton
 from .fri_responses import quick_closure
 from .fri_reviews import ReviewButton, notify_owner
@@ -64,6 +66,8 @@ LOG = logging.getLogger('fri')
 NO_MENTIONS = discord.AllowedMentions.none()
 SIGN_IN_NOTICE = ('heads up: my chatgpt sign-in stopped working, so every reply fails until you reconnect me. '
                   'steps are in fri’s docs/operations.md under “New installations”.')
+CLAUDE_NOTICE = ('heads up: claude’s api refused me ({}), so replies skip it for 15 minutes at a time and stay on the '
+                 'chatgpt plan. check the api key and the console’s spending limit.')
 FIRST_MEMORY = ('\n\n-# i kept a small note from this, something you like or are working on. ask “what do you '
                 'remember about me?” or say “forget me” any time.')
 FIRST_PROFILE = ('\n\n-# i kept a small note from this, and it follows you around the server. what you’re working '
@@ -273,6 +277,7 @@ class Fri(discord.Client):
         self.busy = Busy()
         self.waiting_notices = WaitingNotices(self.busy)
         self.usage_lock = asyncio.Lock()
+        self.usage_deliveries = set()
         self.chat_slots = asyncio.Semaphore(2)
         self.noticed_refusal = None
         self.sign_in_notice = None
@@ -389,24 +394,47 @@ class Fri(discord.Client):
         except (aiohttp.ClientError, TimeoutError):
             raise ControllerUnavailable(UNREACHABLE) from None
 
+    def deliver_usage(self):
+        """Send the receipts on disk in the background, held until it finishes so it isn't collected."""
+        async def deliver():
+            try:
+                await self.flush_usage()
+            except Exception as exc:  # The receipt is on disk; a delivery problem must not discard a finished reply.
+                LOG.warning('Usage is saved locally; controller delivery will retry: %s', type(exc).__name__)
+        task = asyncio.create_task(deliver())
+        self.usage_deliveries.add(task)
+        task.add_done_callback(self.usage_deliveries.discard)
+
     async def flush_usage(self):
-        async with self.usage_lock:
-            for path in sorted((self.data / 'usage').glob('*.json')):
-                try:
-                    report = json.loads(path.read_text())
-                except FileNotFoundError:
-                    continue  # An isolated evaluation process may have delivered this receipt.
-                except (ValueError, RecursionError):  # Deeply nested JSON raises RecursionError.
-                    self.set_aside(path, 'unreadable')
-                    continue
-                try:
-                    await self.api('POST', '/chat/usage/report', report)
-                except ControllerRejected as exc:
-                    if exc.status not in (400, 422):
-                        raise  # Credentials or contract: every receipt would fail alike, so all stay queued.
+        async def post(path, *, enriched=False):
+            """Post one receipt and return True once the controller has acknowledged its contents."""
+            try:
+                report = json.loads(path.read_text())
+            except FileNotFoundError:
+                return False  # An isolated evaluation process may have delivered this receipt.
+            except (ValueError, RecursionError):  # Deeply nested JSON raises RecursionError.
+                self.set_aside(path, 'unreadable')
+                return False
+            try:
+                response = await self.api('POST', '/chat/usage/report', report)
+            except ControllerRejected as exc:
+                if exc.status not in (400, 422):
+                    raise  # Credentials or contract: every receipt would fail alike, so all stay queued.
+                if not enriched:
                     self.set_aside(path, f'HTTP {exc.status}')
-                    continue
-                path.unlink(missing_ok=True)
+                return False
+            if enriched and not metadata_stored(response):
+                return False
+            path.unlink(missing_ok=True)
+            return True
+
+        async with self.usage_lock:
+            usage = self.data / 'usage'
+            for path in sorted((usage / SPOOL).glob('*.json')):
+                if await post(path, enriched=True):
+                    (usage / path.name).unlink(missing_ok=True)
+            for path in sorted(usage.glob('*.json')):
+                await post(path)
 
     def set_aside(self, path, cause):
         """A receipt the controller refuses can never succeed; keep it for inspection without blocking later ones."""
@@ -422,7 +450,13 @@ class Fri(discord.Client):
         LOG.warning('Usage receipt set aside in usage/rejected: %s', cause)
 
     async def chat_once(self, text, context):
+        attempt_messages = set()
+        prepared = False
+
         async def ready(depth=0):  # Signed in by now, so nothing waits between these checks and the request they clear.
+            nonlocal prepared
+            prepared = False
+            attempt_messages.clear()
             fence = context.get('fence')
 
             async def refreshed():
@@ -544,7 +578,7 @@ class Fri(discord.Client):
                                          fence.get('settlements', self.agent.saved_turns.settlements) != self.agent.saved_turns.settlements):
                 return await refreshed()  # Accepted during the checks above (see refreshed).
             if self.agent:  # And what saved replies, and the member's summary, drew on (fri #332).
-                seen.update(int(i) for i in self.agent.saved_turns.withhold(
+                attempt_messages.update(int(i) for i in self.agent.saved_turns.withhold(
                     context, member=((fence or {}).get('turn') or {}).get('user_id')))
             # One this turn quotes or replies to refuses it instead: the answer would be about words taken back,
             # which saved turns may still hold. So does one the turn itself answers, its own message or one of
@@ -582,16 +616,6 @@ class Fri(discord.Client):
             if context.get('member_summary'):
                 context['member_summary'] = self.member_summary(context['member_summary'], guild_id, here.startswith(
                     'private:') or (self.readable(here, guild_id) is not None and not (fence or {}).get('restricted')))
-            if fence:  # Checked again before delivery, with where each profile note shown in public was said.
-                fence['shown'].update(row['conversation_id'] for row in context['elsewhere'])
-                fence['shown'].update(origin for origin in (context.get('profile_origins') or {}).values()
-                                      if str(origin).startswith('public:') and str(origin)[7:].isdigit())
-                if context.get('member_summary'):  # Where it came from and, in public, where it shows.
-                    origins = context['member_summary'].get('origins', [])
-                    fence['shown'].update([*origins, *([here] if here.startswith('public:') else [])])
-                    fence.setdefault('summarized', set()).update(origins)  # What the reply drew on (see stage_turn).
-                    if GENERATIONS in self.capabilities:  # The one this request carries (see summary_generation).
-                        fence.setdefault('summary_generation', context['member_summary'].get('generation'))
             if self.agent:  # Taken back by now: the turn's own message stops it, anyone else's leaves its view.
                 source = context.get('source') or {}
                 asked = [*([source['id']] if source.get('kind') == 'discord_message' else []),
@@ -606,11 +630,11 @@ class Fri(discord.Client):
                     raise commands.UserFeedbackCheckFailure(WITHDRAWN)
                 # And a delete before delivery withholds what the model made of any of it: what it carries, that is,
                 # so a live-view row dropped just below (deleted before this request) doesn't count.
-                seen.update([*looked, *quoted, *read])
+                attempt_messages.update([*looked, *quoted, *read])
                 if 'recent' in context:
                     context['recent'] = [row for row in context['recent']
                                          if row.get('gene_error') or int(row['id']) not in self.agent.unsent]
-                    seen.update(int(row['id']) for row in context['recent'] if not row.get('gene_error'))
+                    attempt_messages.update(int(row['id']) for row in context['recent'] if not row.get('gene_error'))
             # The DM switch again, with nothing to wait on between it and the request: the checks above
             # wait on Discord and Gene, and the owner can turn DMs off meanwhile.
             if fence and fence.get('dms') and not fence['dms']():
@@ -622,14 +646,51 @@ class Fri(discord.Client):
             # by now is answered with it instead, and one after this is answered on its own (see Continuation).
             if fence and fence.get('commit') and not fence['commit']():
                 raise Continued()
-            self.depend(context)  # What the request carries now drew on those summaries (fri #193).
-        # Every model call of a turn adds to one set, so a delete before delivery withholds it (see reply_once).
+            prepared = True
+        # Successful model calls in a turn share these sets across tool steps.
         seen = context['fence'].setdefault('messages', set()) if context.get('fence') else set()
         # And what the saved context it carried drew on, kept apart: never in a request, nor in the save's own drew_on
         # (fri #332). See SavedTurns.dependencies and taken_since. Each model call of a turn adds to it.
         depends = (context['fence'].setdefault('dependencies', {'messages': set(), 'unknown': False, 'summary': None})
                    if context.get('fence') else {'messages': set(), 'unknown': False, 'summary': None})
-        result = await self.chat.respond(text, context, ready=ready)
+        if MODEL_PROVIDER not in self.capabilities:  # An older controller: the plan first, as before.
+            context.pop('provider', None)
+
+        recorded = []
+
+        def record(provider, model, effort, attempt, failover):
+            """One usage receipt per attempt, written as it ends; a stop before the next one still keeps it."""
+            recorded.append(attempt)
+            report = {'attempt_id': uuid.uuid4().hex, 'model': attempt.model or model, 'effort': attempt.effort or effort,
+                      'status': attempt.status, 'counters': attempt.counters}
+            save_receipt(self.data / 'usage', report, provider, attempt.cost_micros, failover or attempt.failover)
+
+        try:
+            if context.get('fence') is not None:  # Chat.respond's hooks for each attempt (see fri_provider.call).
+                context['fence'].update(record=record)
+            result = await self.chat.respond(text, context, ready=ready)
+            if not recorded:  # No attempt told of (none sent, or no fence): one receipt for the result, as before.
+                record(result.provider or 'chatgpt', context['model'], context['effort'], result, None)
+        finally:  # Off the reply's path: delivery waits for nothing, and the outbox retries what's left (owner_reviews).
+            self.deliver_usage()
+        if result.error or result.status != 'completed':
+            raise commands.UserFeedbackCheckFailure(result.error or 'that one fizzled on my end. try again in a sec.')
+        if prepared:
+            # The last cleared request produced this reply. Keep its sources along with earlier
+            # successful tool steps, so a failed provider or schema retry cannot veto fresh output.
+            seen.update(attempt_messages)
+            if fence := context.get('fence'):
+                fence['shown'].update(row['conversation_id'] for row in context['elsewhere'])
+                fence['shown'].update(origin for origin in (context.get('profile_origins') or {}).values()
+                                      if str(origin).startswith('public:') and str(origin)[7:].isdigit())
+                if summary := context.get('member_summary'):
+                    here = (fence.get('turn') or {}).get('conversation_id', '')
+                    origins = summary.get('origins', [])
+                    fence['shown'].update([*origins, *([here] if here.startswith('public:') else [])])
+                    fence.setdefault('summarized', set()).update(origins)
+                    if GENERATIONS in self.capabilities:
+                        fence.setdefault('summary_generation', summary.get('generation'))
+            self.depend(context)
         if getattr(self, 'agent', None):  # As the request carried it: `ready` withholds what it may not, right before it.
             found, unknown = self.agent.saved_turns.dependencies(context)
             depends['messages'] |= found
@@ -644,16 +705,6 @@ class Fri(discord.Client):
                 depends['summary'] = UNDATED
         result.shown, result.dependencies = seen, depends
         result.channels = (context.get('fence') or {}).get('channels')  # As its last read was (see ready).
-        attempt = uuid.uuid4().hex
-        private_json(self.data / 'usage' / (attempt + '.json'), {
-            'attempt_id': attempt, 'model': result.model or context['model'], 'effort': result.effort or context['effort'],
-            'status': result.status, 'counters': result.counters})
-        try:
-            await self.flush_usage()
-        except Exception as exc:  # The receipt is on disk; a delivery problem must not discard a finished reply.
-            LOG.warning('Usage is saved locally; controller delivery will retry: %s', type(exc).__name__)
-        if result.error or result.status != 'completed':
-            raise commands.UserFeedbackCheckFailure(result.error or 'that one fizzled on my end. try again in a sec.')
         if agent := getattr(self, 'agent', None):  # What stops it from here was withheld after composing.
             agent.ledger.composed(context)
         return result
@@ -743,6 +794,8 @@ class Fri(discord.Client):
                     fresh = self.shaped(place_notes(self.get_channel, attributed(await self.api(
                         'POST', '/chat/context', profiled(self, scope, True))), scope['conversation_id']),
                         guild_id, summarized)
+                    if fresh.get('claude_spend_guard') is True:
+                        context['claude_spend_guard'] = into['claude_spend_guard'] = True
                     fresh = {key: fresh.get(key) for key in REREAD}
                     # The turn's own context too, which a tool's follow-up request copies: a later one then reads what
                     # this did, under the generation it records (Sol round 4 of #372, S2).
@@ -1225,12 +1278,12 @@ class Fri(discord.Client):
         return {**context, 'recent': rows, 'turns': [turn for turn in context.get('turns', []) if not exchange(turn) & gone]}
 
     def depend(self, context):
-        """Last thing before a request, once nothing more leaves its context: the turn depends on the summaries what it
+        """After a request succeeds: the turn depends on the summaries what it
         carries drew on, from here to its save, so Gene refuses it once one goes, and retires its saved reply then, and
         its echo is rechecked like theirs (fri #193). One that dropped out before the request (deleted meanwhile, say)
         doesn't count. Kept with the fence, which tool steps share: an earlier request's still count."""
         if 'saved-answer-ids' in self.capabilities and context.get('fence'):
-            # Called after withholding, immediately before every request; tool follow-ups share the fence.
+            # Tool follow-ups share the fence.
             answers = context['fence'].setdefault('carried_answers', set())
             for turn in context.get('turns', []):
                 answer = turn.get('answer_id')
@@ -1628,6 +1681,17 @@ class Fri(discord.Client):
                 channel = await owner.create_dm()  # Opened here, so a failure to open it retries next tick.
                 self.noticed_refusal = refused  # At most once: a send whose response was lost isn't repeated.
                 await channel.send(SIGN_IN_NOTICE, allowed_mentions=NO_MENTIONS)
+            day = time.strftime('%Y-%m-%d', time.gmtime())
+            notice = self.data / 'claude-notice.json'  # The UTC day the owner last heard Claude is skipped.
+            try:
+                noticed = json.loads(notice.read_text()).get('day')
+            except (OSError, ValueError, AttributeError):
+                noticed = None
+            if (latch := self.chat.latched()) and noticed != day:  # Once a day while Claude is skipped, restarts too.
+                owner = self.get_user(self.owner_id) or await self.fetch_user(self.owner_id)
+                channel = await owner.create_dm()
+                private_json(notice, {'day': day})
+                await channel.send(CLAUDE_NOTICE.format(latch['reason']), allowed_mentions=NO_MENTIONS)
         except Exception as exc:  # A failed lookup retries next tick; a failed send waits for the next refusal.
             LOG.warning('Owner sign-in notice not sent: %s', type(exc).__name__)
 
@@ -1700,6 +1764,7 @@ class Fri(discord.Client):
             'withdrawals': self.agent.saved_turns.status() if self.agent else None,
             'channel_withdrawals': self.agent.channel_withdrawals.status() if self.agent else None,
             'rejected_usage': len(list((self.data / 'usage' / 'rejected').glob('*.json'))),
+            'claude_skipped': self.chat.latched(),  # After a billing or auth failover: why and until when.
             'guild_connected': bool(self.is_ready() and guild and not guild.unavailable),
             'jpcall_budget': budget,
             'sha': os.getenv('FRI_RELEASE_SHA', 'development'), 'guild_id': self.guild_id,
