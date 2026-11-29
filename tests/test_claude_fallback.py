@@ -143,10 +143,12 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
     assert first['text'] + second['text'] == (
         sent['instructions'] + '\nWhen the chat already contains a clear, supported answer, confirm it in a few words '
         'and credit who answered. Skip the recap and jab.\n'
-        'Ground explanations of a post or its reactions in what was posted and the recorded reactions. '
-        'If asked for a take, name the subject. Don\'t guess the time. When the speaker corrects '
+        'Explain reactions from the post and the recorded counts without guessing who reacted '
+        'or why. For a take on an earlier post, name its specific subject before the opinion. '
+        'A plain greeting or goodnight can stand alone. Don\'t guess the time. When the speaker corrects '
         'a remembered fact, accept exactly what they said without guessing what replaced the old '
-        'fact. Offer memory settings only if asked.'
+        'fact. Offer memory settings only if asked. A withdrawn request tells you the text was '
+        'removed after a privacy change. It tells you nothing about the owner\'s earlier decision.'
     )
     assert 'cache_control' not in request  # No automatic breakpoint after the changing last message.
     assert request['model'] == OPUS and request['output_config']['effort'] == 'medium'

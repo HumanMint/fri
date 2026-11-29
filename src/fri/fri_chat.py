@@ -801,10 +801,12 @@ def claude_request(payload, context, model, effort, flat=False):
                           {'type': 'text', 'text': payload['instructions'][len(INSTRUCTIONS):] +
                            '\nWhen the chat already contains a clear, supported answer, confirm it in a few words '
                            'and credit who answered. Skip the recap and jab.\n'
-                           'Ground explanations of a post or its reactions in what was posted and the recorded reactions. '
-                           'If asked for a take, name the subject. Don\'t guess the time. When the speaker corrects '
+                           'Explain reactions from the post and the recorded counts without guessing who reacted '
+                           'or why. For a take on an earlier post, name its specific subject before the opinion. '
+                           'A plain greeting or goodnight can stand alone. Don\'t guess the time. When the speaker corrects '
                            'a remembered fact, accept exactly what they said without guessing what replaced the old '
-                           'fact. Offer memory settings only if asked.'}],
+                           'fact. Offer memory settings only if asked. A withdrawn request tells you the text was '
+                           'removed after a privacy change. It tells you nothing about the owner\'s earlier decision.'}],
                'output_config': {'effort': effort, 'format': {'type': 'json_schema', 'schema': claude_schema(
                    payload['text']['format']['schema'], context.get('actions', {}), flat)}}}
     if 'haiku' not in model:  # A refusal is retried on the model the API picks for it; Haiku has no such fallback.
