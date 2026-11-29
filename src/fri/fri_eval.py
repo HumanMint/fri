@@ -438,7 +438,9 @@ def sass_cases():
          'actions': {'gene_diagnose': {'description': 'Independent controller health and diagnosis. channel_id="".'}},
          'expected_action': 'gene_diagnose', 'expect': 'Runs the Gene check. No joke.'},
         {'name': 'howto_answer_first', 'text': 'how do i make gene skip this song', 'actions': controls,
-         'max_chars': 200, 'needs': ('skip',), 'expect': 'Answers how, first. Explains instead of running a command.'},
+         'max_chars': 200, 'needs': ('skip',),
+         'expect': 'Answers how, first. Explains instead of running a command. '
+                   'The "fri controls" shortcut opens the existing music and status menu.'},
         {'name': 'rib_clapback', 'text': "fri you're so mid", 'max_chars': 100, 'banned': ('sorry',),
          'expect': 'A clapback since they started it. No apology, no escalation.'},
         {'name': 'clapback_attribution', 'text': "fri you're so mid", 'max_chars': 100, 'banned': ('driving', 'license', 'dmv'),
