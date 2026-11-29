@@ -1,13 +1,15 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
+import pytest
 
-from fri import fri_agent_model, fri_web
+from fri import fri_agent_model, fri_continuity_eval, fri_web
 from fri.fri_agent_model import STRING, analyze, obj
-from fri.fri_chat import Chat
+from fri.fri_chat import Chat, ChatResult
+from fri.fri_errors import AuthorErased, GateClosed, TurnUnreachable
 from fri.fri_provider import Failover
 
 
@@ -23,8 +25,8 @@ def chat_for(transport):
     return chat
 
 
-def response(*blocks, stop='end_turn'):
-    return SimpleNamespace(content=blocks, model='claude-haiku-5-5', stop_reason=stop,
+def response(*blocks, stop='end_turn', model='claude-haiku-5-5'):
+    return SimpleNamespace(content=blocks, model=model, stop_reason=stop,
                            usage=SimpleNamespace(input_tokens=100, output_tokens=10, cache_read_input_tokens=0,
                                                  cache_creation_input_tokens=0,
                                                  server_tool_use=SimpleNamespace(web_search_requests=1)))
@@ -141,3 +143,49 @@ def test_web_provider_guard_after_pause_keeps_cost_and_never_switches(monkeypatc
     assert status == 'incomplete' and counters['output_tokens'] == 10
     assert len(sent) == 1 and not plan
     assert recorded == [10015]
+
+
+@pytest.mark.parametrize('failure', [AuthorErased(), GateClosed('lookup disabled'), TurnUnreachable('down'),
+                                     asyncio.CancelledError()])
+def test_web_records_incurred_usage_when_a_continuation_raises(monkeypatch, failure):
+    search = SimpleNamespace(type='web_search_tool_result', content=['verified'])
+    sent = mock_claude(monkeypatch, fri_web, response(search, stop='pause_turn'))
+    plan, record = Mock(), Mock()
+    ready = AsyncMock(side_effect=[True, failure])
+    with pytest.raises(type(failure)) as raised:
+        asyncio.run(fri_web.lookup(
+            chat_for(plan), 'What happened?', 'gpt-6-luna', 'low', ready=ready,
+            provider_config={'provider': 'claude'}, record=record))
+    assert raised.value is failure and len(sent) == 1
+    plan.assert_not_called()
+    record.assert_called_once()
+    provider, model, effort, attempt, reason = record.call_args.args
+    assert (provider, model, effort, reason) == ('claude', 'claude-haiku-5-5', 'low', None)
+    assert attempt.status == 'interrupted' and attempt.cost_micros == 10015
+    assert attempt.counters['output_tokens'] == 10
+
+
+def test_claude_continuity_eval_reports_research_and_refinement_spend(monkeypatch):
+    search = SimpleNamespace(type='web_search_tool_result', content=['verified'])
+    text = SimpleNamespace(type='text', text='Public answer.',
+                           citations=[SimpleNamespace(url='https://example.org/source')])
+    answer = response(search, text, model='claude-sonnet-5-5')
+    sent = mock_claude(monkeypatch, fri_web, answer, answer)
+    chat = chat_for(lambda request: pytest.fail('A forced Claude research eval cannot send to the plan'))
+    chat.force_provider, chat.claude_chat_model = 'claude', 'claude-sonnet-5-5'
+
+    async def reply(_, context):
+        if context.get('action_result', {}).get('answer') == 'Public answer.' and 'web_refine' in context['actions']:
+            return ChatResult(status='completed', action={'kind': 'web_refine'})
+        return ChatResult(status='completed', reply='fixture answer')
+    chat.respond = reply
+
+    async def evaluate():
+        return {case['name']: result async for case, result in
+                fri_continuity_eval.evaluate(chat, 'gpt-6.1-sol', 'high', '')}
+    results = asyncio.run(evaluate())
+    assert [request['model'] for request in sent] == ['claude-sonnet-5-5'] * 2
+    for name in ('live_public_research', 'live_refinement'):
+        result = results[name]
+        assert (result.provider, result.model, result.effort) == ('claude', 'claude-sonnet-5-5', 'high')
+        assert result.cost_micros == 10300 and result.counters['output_tokens'] == 10

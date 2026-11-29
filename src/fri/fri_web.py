@@ -54,7 +54,7 @@ async def lookup(chat, query, model, effort, *, previous=None, ready=None, provi
 
         if backend == 'claude':
             return await claude_web(chat, messages, instruction, attempted_model, attempted_effort, limit, cleared,
-                                    deadline)
+                                    deadline, record=record)
         return await plan_web(chat, messages, instruction, attempted_model, attempted_effort, limit, cleared, deadline)
 
     routing = provider_config
@@ -140,7 +140,7 @@ async def plan_web(chat, messages, instruction, model, effort, limit, ready, dea
     return Analysis({'error': UNVERIFIED}, counters, status)
 
 
-async def claude_web(chat, messages, instruction, model, effort, limit, ready, deadline):
+async def claude_web(chat, messages, instruction, model, effort, limit, ready, deadline, *, record=None):
     sdk, key = await claude_sdk(chat)
     # Split the hard allowance between server tools. The API carries each tool's limit across pause_turn.
     searches = (limit+1)//2
@@ -186,6 +186,11 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
         return failed
     except TimeoutError:
         return Analysis({'error': UNVERIFIED}, counters, 'interrupted', cost or None)
+    except (Exception, asyncio.CancelledError):
+        # A gate or cancellation can abort the turn after a paid segment. No result returns to call().
+        if record is not None and counters:
+            record('claude', model, effort, Analysis({}, counters, 'interrupted', cost), None)
+        raise
     text = [block for block in blocks if block.type == 'text']
     answer = ''.join(block.text for block in text).strip()
     cited = [getattr(citation, 'url', None) for block in text for citation in block.citations or ()]
