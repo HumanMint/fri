@@ -23,6 +23,7 @@ from compat_tests.test_split_contract import Session
 from fri import feedback as commands
 from fri.fri import Fri
 from fri.fri_agent import Agent
+from fri.fri_agent_model import MODEL_CLAIM_READY, Analysis
 from fri.fri_errors import ControllerRejected
 from fri.fri_protocol import CAPABILITIES, compatible, contract
 from fri.fri_reply_checks import CATEGORIES, FIXES, SCHEMA, TOPICS, check, describe
@@ -102,6 +103,51 @@ def test_a_flagged_follow_up_becomes_a_labelled_finding(controller, monkeypatch)
         'category': 'misunderstood', 'topic': 'games', 'fix': 'answer_the_actual_question', 'count': 1}
     assert asyncio.run(check(agent)) is None  # Nothing new, no model call.
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize('withdrawn', [False, True])
+def test_claude_revalidates_the_reply_check_claim_before_sending(controller, monkeypatch, withdrawn):
+    store, client = controller
+    capabilities = frozenset(client.get('/fri/contract', headers=headers('fri')).json()['capabilities'])
+    if MODEL_CLAIM_READY not in capabilities:
+        pytest.skip('needs the controller claim readiness contract')
+    save(store, 'check a public schedule', 'which schedule?', ago=90)
+    save(store, 'the tournament schedule', 'here are the dates')
+    initial = client.get('/agent/state', headers=headers('fri')).json()
+    enabled = client.post('/agent/settings', headers=headers('fri'), json={
+        'guild_id': '123', 'user_id': '10', 'version': initial['version'],
+        'changes': {'model_provider': 'claude'},
+    })
+    assert enabled.is_success
+    calls = []
+
+    async def model(chat, instruction, data, name, effort, schema, *, headers, provider_config, ready, record):
+        assert headers is None and provider_config['provider'] == 'claude'
+        if withdrawn:
+            store.clear_chats('20')
+        assert await ready('claude') is not withdrawn
+        if withdrawn:
+            return {}, {}, 'erased'
+        attempt = Analysis({'findings': [{**FINDING, 'pair_id': data['pairs'][0]['id']}]},
+                           {'input_tokens': 9}, 'completed', 1)
+        record('claude', 'claude-haiku-5-5', effort, attempt, None)
+        return attempt.value, attempt.counters, attempt.status
+
+    agent = runtime(client, calls, monkeypatch, model)
+    agent.fri.capabilities = capabilities
+    agent.state = enabled.json()
+    agent.queue_usage = Mock()
+    result = asyncio.run(check(agent))
+    assert calls[0] == '/agent/reply-checks/claim' and any(path.endswith('/ready') for path in calls)
+    assert 'sign-in' not in calls
+    agent.record.assert_not_awaited()
+    if withdrawn:
+        agent.queue_usage.assert_not_called()
+    else:
+        assert result == {'kept': 1, 'pairs': 1}
+        agent.queue_usage.assert_called_once_with('attention', 'claude-haiku-5-5', 'low',
+                                                  {'input_tokens': 9}, 'completed', 'reply_check',
+                                                  provider='claude', cost_micros=1, failover=None)
 
 
 def test_labels_match_the_controller():

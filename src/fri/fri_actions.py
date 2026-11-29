@@ -9,7 +9,7 @@ import time
 import discord
 
 from . import feedback as commands
-from .fri_agent_model import ATTENTION, DIAGNOSIS
+from .fri_agent_model import ATTENTION, DIAGNOSIS, routing_enabled
 from .fri_context import discord_source
 from .fri_conversation import PERSISTENT_MODEL_WRITES
 from .fri_errors import (
@@ -857,8 +857,7 @@ class Actions:
         return None
 
     async def lookup_public(self, query, previous=None):
-        from .fri_provider import CAPABILITY
-        if CAPABILITY not in getattr(self.fri, 'capabilities', ()):
+        if not routing_enabled(self.agent):
             options = {'previous': previous} if previous else {}
             result, counters, status = await lookup(self.fri.chat, query, self.model, self.effort,
                                                    ready=self.fenced, **options)

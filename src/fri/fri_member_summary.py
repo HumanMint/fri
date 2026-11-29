@@ -14,7 +14,7 @@ import aiohttp
 import discord
 
 from . import feedback as commands
-from .fri_agent_model import MODEL_CLAIM_READY, STRING, analyze, obj
+from .fri_agent_model import MODEL_CLAIM_READY, STRING, analyze, obj, routing_enabled
 from .fri_errors import ControllerRejected, message_gone
 from .fri_memory import SUMMARIES, server_wide
 from .subscription import SubscriptionError
@@ -96,10 +96,10 @@ async def build(agent):
     if agent.summaries_wait_for_gene:
         LOG.info('Member summaries wait for a controller that names their sources, rechecks them and holds them back')
         return None
-    routed = MODEL_CLAIM_READY in capabilities
     # Claimed once the model is free and Fri is signed in, so nothing waits between reading the words
     # and sending them: anything erased before the claim is never sent.
     async with agent.slots:
+        routed = MODEL_CLAIM_READY in capabilities and routing_enabled(agent)
         headers = None
         if not routed:
             try:

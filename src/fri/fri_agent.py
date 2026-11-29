@@ -21,7 +21,15 @@ from discord.ext import tasks
 
 from . import feedback as commands
 from .fri_addressing import addressed_text, explicit_mention, visible_content
-from .fri_agent_model import ATTENTION, DIAGNOSIS, SETTINGS, SETTINGS_GATE, SUMMARY, analyze
+from .fri_agent_model import (
+    ATTENTION,
+    DIAGNOSIS,
+    SETTINGS,
+    SETTINGS_GATE,
+    SUMMARY,
+    analyze,
+    routing_enabled,
+)
 from .fri_agent_settings import DEFAULTS, RANGES
 from .fri_context import addressed_content
 from .fri_conversation import CONTINUATION_TEXT, Bursts, Continuations, links
@@ -39,7 +47,6 @@ from .fri_ledger import COOLDOWN, Ledger, addressed, notice_reason
 from .fri_memory import before_erasure, before_removal, erased_cutoff, memory_intent, valid_time
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_panel import DraftView
-from .fri_provider import CAPABILITY as MODEL_PROVIDER
 from .fri_provider import Failover, save_receipt
 from .fri_reports import report_message
 from .fri_responses import REACTIONS
@@ -369,9 +376,6 @@ class Agent:
         except Exception as exc:  # The receipt is on disk; the owner review loop retries delivery.
             LOG.warning('Agent usage queued for delivery: %s', type(exc).__name__)
 
-    def can_route_models(self):
-        return MODEL_PROVIDER in getattr(self.fri, 'capabilities', ())
-
     async def analysis_options(self, role, *, ready=None, purpose=None):
         try:
             state = await self.fri.api('GET', '/agent/state')
@@ -381,6 +385,8 @@ class Agent:
         if role == 'web_search':  # Research follows the reply model; other roles use their respective tiers.
             keys += ('claude_chat_model',)
         routing = {key: state[key] for key in keys if key in state}
+        if state.get('model_provider', state.get('provider')) != 'claude':
+            routing = {}
 
         async def cleared(backend):
             if backend == 'claude':
@@ -390,7 +396,7 @@ class Agent:
                     raise Failover('connection') from None
                 if current.get('claude_spend_guard') is True:
                     raise Failover('billing')
-                if 'provider' not in current:
+                if current.get('provider') != 'claude':
                     raise Failover('connection')
             return ready is None or await ready()
 
@@ -407,8 +413,8 @@ class Agent:
         model = model or self.config[role+'_model']
         effort = effort or self.config[role+'_effort']
         options = {'images': images} if images else {}
-        routed = self.can_route_models()
         async with self.slots:
+            routed = routing_enabled(self)
             if routed:
                 async def current():
                     return not await erased()
@@ -428,13 +434,13 @@ class Agent:
             self.fri.deliver_usage()
         return result, counters, status
 
-    async def fenced(self, erased, instruction, data, model, effort, schema, **options):
+    async def fenced(self, erased, instruction, data, model, effort, schema, *, routed_role=None, **options):
         """Sign in before the last privacy check, so erased words can't wait out a slow sign-in and still be sent."""
-        if self.can_route_models():
+        if routed_role:
             async def current():
                 return not await erased()
 
-            routing = await self.analysis_options('attention', ready=current)
+            routing = await self.analysis_options(routed_role, ready=current)
             return await analyze(self.fri.chat, instruction, data, model, effort, schema, **options, **routing)
         try:
             headers = await self.fri.chat.headers()
@@ -802,6 +808,8 @@ class Agent:
         """A cheap yes/no on the attention model before the Sol settings call, since most owner lines
         that match the settings words are just chat. A failed or slow check falls back to the Sol call."""
         model, effort = self.config['attention_model'], self.config['attention_effort']
+        routed = routing_enabled(self)
+        options = {'routed_role': 'owner_settings'} if routed else {}
         # Outside self.slots: the owner's reply shouldn't queue behind a background investigation.
         check = self.fenced(erased,
             'The verified owner sent this message to Fri, a Discord bot. Answer settings_change if they ask to change '
@@ -815,7 +823,7 @@ class Agent:
             'more about bob\'s music recs", "can you stop reacting to memes", "enable reply checks", "use sol for '
             'summaries". Examples of other: "you\'d be a terrible model lol", "make a meme about bob", "use python for '
             'this", "how do i set up my project".',
-            {'message': text[:4000]}, model, effort, SETTINGS_GATE)
+            {'message': text[:4000]}, model, effort, SETTINGS_GATE, **options)
         try:
             result, counters, status = await asyncio.wait_for(check, CHECK_SECONDS)
         except TimeoutError:
@@ -823,7 +831,8 @@ class Agent:
         if status == ERASED:
             return ERASED
         # Saved for the usage loop, like the Sol call's: a slow usage report mustn't hold up the reply.
-        await self.record('owner_settings', model, effort, counters, status, deliver=False)
+        if not routed:
+            await self.record('owner_settings', model, effort, counters, status, deliver=False)
         return status != 'completed' or result.get('answer') == 'settings_change'
 
     async def owner_control(self, message, text, erasures=None):
