@@ -14,7 +14,6 @@ from .privacy import model_json
 from .subscription import RESOURCE, SubscriptionError
 from .web_policy import public_url
 
-
 UNVERIFIED = 'The web lookup did not return a completed answer with verified source links. Do not guess or claim a successful search.'
 
 

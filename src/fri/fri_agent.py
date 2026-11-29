@@ -48,7 +48,7 @@ from .fri_turns import Arrivals, Turns
 from .fri_usage import usage_requested
 from .previews import PagedPreview, turn_fence
 from .privacy import clean
-from .subscription import SubscriptionError, private_json
+from .subscription import SubscriptionError
 
 LOG = logging.getLogger('fri.agent')
 NO_MENTIONS = discord.AllowedMentions.none()

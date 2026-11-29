@@ -10,7 +10,15 @@ from dataclasses import dataclass
 
 import httpx
 
-from .fri_chat import CLAUDE_LATCH, claude_clean, claude_content, claude_failover, claude_key, events, usage
+from .fri_chat import (
+    CLAUDE_LATCH,
+    claude_clean,
+    claude_content,
+    claude_failover,
+    claude_key,
+    events,
+    usage,
+)
 from .fri_provider import Failover, call, cost_micros, route
 from .privacy import model_json
 from .subscription import RESOURCE, SubscriptionError

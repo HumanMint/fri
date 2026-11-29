@@ -58,7 +58,13 @@ from .fri_reports import ReportButton
 from .fri_responses import quick_closure
 from .fri_reviews import ReviewButton, notify_owner
 from .fri_turn_withdrawal import exchange, held, unreadable
-from .fri_usage import claude_month_to_date, describe_usage, usage_query, usage_requested, window_applied
+from .fri_usage import (
+    claude_month_to_date,
+    describe_usage,
+    usage_query,
+    usage_requested,
+    window_applied,
+)
 from .panels import defer_panel
 from .privacy import clean
 from .subscription import Subscription, private_json
