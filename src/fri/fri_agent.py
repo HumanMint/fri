@@ -21,7 +21,15 @@ from discord.ext import tasks
 
 from . import feedback as commands
 from .fri_addressing import addressed_text, explicit_mention, visible_content
-from .fri_agent_model import ATTENTION, DIAGNOSIS, SETTINGS, SETTINGS_GATE, SUMMARY, analyze
+from .fri_agent_model import (
+    ATTENTION,
+    DIAGNOSIS,
+    SETTINGS,
+    SETTINGS_GATE,
+    SUMMARY,
+    analyze,
+    routing_enabled,
+)
 from .fri_agent_settings import DEFAULTS, RANGES
 from .fri_context import addressed_content
 from .fri_conversation import CONTINUATION_TEXT, Bursts, Continuations, links
@@ -39,6 +47,7 @@ from .fri_ledger import COOLDOWN, Ledger, addressed, notice_reason
 from .fri_memory import before_erasure, before_removal, erased_cutoff, memory_intent, valid_time
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_panel import DraftView
+from .fri_provider import Failover, save_receipt
 from .fri_reports import report_message
 from .fri_responses import REACTIONS
 from .fri_turn_withdrawal import SavedTurns
@@ -46,7 +55,7 @@ from .fri_turns import Arrivals, Turns
 from .fri_usage import usage_requested
 from .previews import PagedPreview, turn_fence
 from .privacy import clean
-from .subscription import SubscriptionError, private_json
+from .subscription import SubscriptionError
 
 LOG = logging.getLogger('fri.agent')
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -351,11 +360,15 @@ class Agent:
     def close(self):
         self.heartbeat.cancel()
 
-    async def record(self, role, model, effort, counters, status, purpose=None, deliver=True):
+    def queue_usage(self, role, model, effort, counters, status, purpose=None, *, provider='chatgpt',
+                    cost_micros=None, failover=None):
         attempt = uuid.uuid4().hex
-        private_json(self.fri.data/'usage'/(attempt+'.json'), {'attempt_id': attempt,
+        save_receipt(self.fri.data/'usage', {'attempt_id': attempt,
             'role': role, 'model': model, 'effort': effort, 'status': status, 'counters': counters,
-            **({'purpose': purpose} if purpose else {})})
+            **({'purpose': purpose} if purpose else {})}, provider, cost_micros, failover)
+
+    async def record(self, role, model, effort, counters, status, purpose=None, deliver=True):
+        self.queue_usage(role, model, effort, counters, status, purpose)
         if not deliver:
             return  # The owner review loop delivers it.
         try:
@@ -363,23 +376,72 @@ class Agent:
         except Exception as exc:  # The receipt is on disk; the owner review loop retries delivery.
             LOG.warning('Agent usage queued for delivery: %s', type(exc).__name__)
 
+    async def analysis_options(self, role, *, ready=None, purpose=None):
+        try:
+            state = await self.fri.api('GET', '/agent/state')
+        except (ControllerUnavailable, ControllerRejected):
+            state = {}
+        keys = ('provider', 'claude_spend_guard')
+        if role == 'web_search':  # Research follows the reply model; other roles use their respective tiers.
+            keys += ('claude_chat_model',)
+        routing = {key: state[key] for key in keys if key in state}
+        if state.get('model_provider', state.get('provider')) != 'claude':
+            routing = {}
+
+        async def cleared(backend):
+            if backend == 'claude':
+                try:
+                    current = await self.fri.api('GET', '/agent/state')
+                except (ControllerUnavailable, ControllerRejected):
+                    raise Failover('connection') from None
+                if current.get('claude_spend_guard') is True:
+                    raise Failover('billing')
+                if current.get('provider') != 'claude':
+                    raise Failover('connection')
+            return ready is None or await ready()
+
+        def record(provider, model, effort, attempt, failover):
+            if attempt.status != ERASED or attempt.counters:
+                status = 'interrupted' if attempt.status == ERASED else attempt.status
+                self.queue_usage(role, model, effort, attempt.counters, status, purpose, provider=provider,
+                                 cost_micros=attempt.cost_micros, failover=failover)
+
+        return {'provider_config': routing, 'ready': cleared, 'record': record}
+
     async def run(self, role, instruction, data, schema, model=None, effort=None, *, images=(), erased=None,
                   deliver=True):
         model = model or self.config[role+'_model']
         effort = effort or self.config[role+'_effort']
         options = {'images': images} if images else {}
         async with self.slots:
-            if erased:  # Erased while waiting for the slot: don't send it to the model.
+            routed = routing_enabled(self)
+            if routed:
+                async def current():
+                    return not await erased()
+
+                options.update(await self.analysis_options(role, ready=current if erased else None))
+                result, counters, status = await analyze(self.fri.chat, instruction, data, model, effort, schema,
+                                                         **options)
+            elif erased:  # Erased while waiting for the slot: don't send it to the model.
                 result, counters, status = await self.fenced(erased, instruction, data, model, effort, schema, **options)
                 if status == ERASED:
                     return result, counters, status
             else:
                 result, counters, status = await analyze(self.fri.chat, instruction, data, model, effort, schema, **options)
-        await self.record(role, model, effort, counters, status, deliver=deliver)
+        if not routed:
+            await self.record(role, model, effort, counters, status, deliver=deliver)
+        elif deliver:
+            self.fri.deliver_usage()
         return result, counters, status
 
-    async def fenced(self, erased, instruction, data, model, effort, schema, **options):
+    async def fenced(self, erased, instruction, data, model, effort, schema, *, routed_role=None, **options):
         """Sign in before the last privacy check, so erased words can't wait out a slow sign-in and still be sent."""
+        if routed_role:
+            async def current():
+                return not await erased()
+
+            routing = await self.analysis_options(routed_role, ready=current)
+            return await analyze(self.fri.chat, instruction, data, model, effort, schema, **options, **routing)
         try:
             headers = await self.fri.chat.headers()
         except SubscriptionError:
@@ -746,6 +808,8 @@ class Agent:
         """A cheap yes/no on the attention model before the Sol settings call, since most owner lines
         that match the settings words are just chat. A failed or slow check falls back to the Sol call."""
         model, effort = self.config['attention_model'], self.config['attention_effort']
+        routed = routing_enabled(self)
+        options = {'routed_role': 'owner_settings'} if routed else {}
         # Outside self.slots: the owner's reply shouldn't queue behind a background investigation.
         check = self.fenced(erased,
             'The verified owner sent this message to Fri, a Discord bot. Answer settings_change if they ask to change '
@@ -759,7 +823,7 @@ class Agent:
             'more about bob\'s music recs", "can you stop reacting to memes", "enable reply checks", "use sol for '
             'summaries". Examples of other: "you\'d be a terrible model lol", "make a meme about bob", "use python for '
             'this", "how do i set up my project".',
-            {'message': text[:4000]}, model, effort, SETTINGS_GATE)
+            {'message': text[:4000]}, model, effort, SETTINGS_GATE, **options)
         try:
             result, counters, status = await asyncio.wait_for(check, CHECK_SECONDS)
         except TimeoutError:
@@ -767,7 +831,8 @@ class Agent:
         if status == ERASED:
             return ERASED
         # Saved for the usage loop, like the Sol call's: a slow usage report mustn't hold up the reply.
-        await self.record('owner_settings', model, effort, counters, status, deliver=False)
+        if not routed:
+            await self.record('owner_settings', model, effort, counters, status, deliver=False)
         return status != 'completed' or result.get('answer') == 'settings_change'
 
     async def owner_control(self, message, text, erasures=None):

@@ -7,7 +7,7 @@ fixed lists, fenced by privacy revisions. Nothing here posts to Discord or store
 import logging
 
 from . import feedback as commands
-from .fri_agent_model import STRING, analyze, obj
+from .fri_agent_model import MODEL_CLAIM_READY, STRING, analyze, obj, routing_enabled
 from .fri_errors import ControllerRejected
 from .subscription import SubscriptionError
 
@@ -44,11 +44,14 @@ async def check(agent):
     # Claim only once the model is free and Fri is signed in, so nothing waits between fetching the
     # chat and sending it: anything erased before the claim is never sent.
     async with agent.slots:
-        try:
-            headers = await agent.fri.chat.headers()
-        except SubscriptionError:
-            LOG.warning('Reply checks wait for the subscription sign-in')
-            return None
+        routed = MODEL_CLAIM_READY in getattr(agent.fri, 'capabilities', ()) and routing_enabled(agent)
+        headers = None
+        if not routed:
+            try:
+                headers = await agent.fri.chat.headers()
+            except SubscriptionError:
+                LOG.warning('Reply checks wait for the subscription sign-in')
+                return None
         try:
             claim = await agent.fri.api('POST', '/agent/reply-checks/claim')
         except ControllerRejected:
@@ -58,11 +61,24 @@ async def check(agent):
             return None
         if not claim:
             return None
+        routing = {}
+        if routed:
+            async def ready():
+                try:
+                    checked = await agent.fri.api('POST', f"/agent/reply-checks/{claim['id']}/ready")
+                except commands.UserFeedbackCheckFailure:
+                    return False
+                return checked.get('ready') is True
+
+            routing = await agent.analysis_options('attention', ready=ready, purpose='reply_check')
         result, counters, status = await analyze(agent.fri.chat, INSTRUCTION, {'pairs': claim['pairs']},
-                                                 claim['model'], claim['effort'], SCHEMA, headers=headers)
+                                                 claim['model'], claim['effort'], SCHEMA, headers=headers, **routing)
+        if status == 'erased':
+            status = 'failed'
     # An existing role, so a receipt still queued when Fri and the controller roll back is accepted.
     # Saved, not delivered here: a slow usage backlog mustn't outlast the claim and waste the call.
-    await agent.record('attention', claim['model'], claim['effort'], counters, status, 'reply_check', deliver=False)
+    if not routed:
+        await agent.record('attention', claim['model'], claim['effort'], counters, status, 'reply_check', deliver=False)
     findings = result.get('findings', [])[:20] if status == 'completed' else []
     try:
         return await agent.fri.api('POST', f"/agent/reply-checks/{claim['id']}/finish",

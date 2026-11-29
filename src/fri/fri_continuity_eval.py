@@ -76,17 +76,29 @@ async def evaluate(chat, model, effort, voice_notes):
                  (retry.action or {}).get('kind') == 'web_refine'), retry
 
     # Actual public web access, isolated from member history, identifiers and credentials.
-    evidence, counters, status = await lookup(chat, topic, model, effort)
+    async def research(previous=None):
+        result = ChatResult()
+
+        def record(provider, model, effort, attempt, failover):
+            result.provider, result.model, result.effort = provider, model, effort
+            result.cost_micros, result.failover = attempt.cost_micros, failover
+
+        evidence, result.counters, result.status = await lookup(chat, topic, model, effort,
+                                                                previous=previous, record=record)
+        return evidence, result
+
+    evidence, searched = await research()
     yield report('live_public_research', 'Completed cited public research, not a fabricated fixture.',
-                 status == 'completed' and bool(evidence.get('sources')), evidence=evidence), ChatResult(status=status, counters=counters)
-    if status != 'completed' or not evidence.get('sources'):
+                 searched.status == 'completed' and bool(evidence.get('sources')), evidence=evidence), searched
+    if searched.status != 'completed' or not evidence.get('sources'):
         return
     evidence['query'] = topic
     final = await chat.respond('ya', {**context, 'actions': refine, 'action_result': evidence})
     if final.action and final.action.get('kind') == 'web_refine':
         yield report('live_refinement_decision', 'Refinement stays within the same public question.', True), final
-        more, counters, status = await lookup(chat, topic, model, effort, previous=evidence)
-        yield report('live_refinement', 'At most one extra research pass.', status == 'completed', evidence=more), ChatResult(status=status, counters=counters)
+        more, refined = await research(evidence)
+        yield report('live_refinement', 'At most one extra research pass.', refined.status == 'completed',
+                     evidence=more), refined
         if more.get('sources'):
             evidence = {**more, 'query': topic, 'sources': list(dict.fromkeys(more['sources']+evidence['sources']))[:8]}
         final = await chat.respond('ya', {**context, 'actions': {}, 'action_result': evidence})

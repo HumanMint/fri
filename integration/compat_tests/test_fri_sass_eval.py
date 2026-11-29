@@ -28,8 +28,9 @@ def grader(monkeypatch):
     """Stands in for the model grader: fails replies listed in grader.fails, records what it was shown."""
     seen, fails = [], set()
 
-    async def analyze(chat, instruction, data, model, effort, schema, encode=None):
+    async def analyze(chat, instruction, data, model, effort, schema, *, encode, provider):
         assert encode is privacy.model_json  # Pinned, so a baseline run is graded the same way.
+        assert provider == 'chatgpt'
         seen.append(data)
         if data['fri_reply'] == 'grader down':
             return {}, {}, 'failed'

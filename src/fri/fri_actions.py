@@ -9,7 +9,7 @@ import time
 import discord
 
 from . import feedback as commands
-from .fri_agent_model import ATTENTION, DIAGNOSIS
+from .fri_agent_model import ATTENTION, DIAGNOSIS, routing_enabled
 from .fri_context import discord_source
 from .fri_conversation import PERSISTENT_MODEL_WRITES
 from .fri_errors import (
@@ -448,9 +448,7 @@ class Actions:
                     self.search_count != 1 or action.get('query') not in ('', self.research['query'])):
                 return {'blocked': 'There is no current public lookup to refine.'}
             self.search_count += 1
-            result, counters, status = await lookup(self.fri.chat, self.research['query'], self.model, self.effort,
-                                                   previous=self.research, ready=self.fenced)
-            await self.agent.record('web_search', self.model, self.effort, counters, status)
+            result, status = await self.lookup_public(self.research['query'], self.research)
             if status == 'completed' and result.get('answer') and result.get('sources'):
                 result['query'] = self.research['query']
             return result
@@ -467,8 +465,7 @@ class Actions:
                     'revision': self.revision, 'source': discord_source(self.event).model_dump(),
                     'input': self.message, 'query': query})
             self.search_count += 1
-            result, counters, status = await lookup(self.fri.chat, query, self.model, self.effort, ready=self.fenced)
-            await self.agent.record('web_search', self.model, self.effort, counters, status)
+            result, status = await self.lookup_public(query)
             if status == 'completed' and result.get('answer') and result.get('sources'):
                 result['query'] = query
                 self.research = {k: result[k] for k in ('query', 'answer', 'sources', 'checked_at')}
@@ -859,6 +856,26 @@ class Actions:
             return 'channel not configured'
         return None
 
+    async def lookup_public(self, query, previous=None):
+        if not routing_enabled(self.agent):
+            options = {'previous': previous} if previous else {}
+            result, counters, status = await lookup(self.fri.chat, query, self.model, self.effort,
+                                                   ready=self.fenced, **options)
+            await self.agent.record('web_search', self.model, self.effort, counters, status)
+            return result, status
+
+        async def ready():
+            await self.fenced()
+            return True
+
+        options = await self.agent.analysis_options('web_search', ready=ready)
+        try:
+            result, _, status = await lookup(self.fri.chat, query, self.model, self.effort, previous=previous,
+                                             **options)
+        finally:
+            self.fri.deliver_usage()
+        return result, status
+
     async def invited_web(self, action):
         """Only public excerpts of this event can leave an outside invitation."""
         kind = action.get('kind')
@@ -874,17 +891,15 @@ class Actions:
             await self.fri.api('POST', '/chat/research/start', {**self.scope, 'revision': self.revision,
                 'input': self.message, 'query': query})
             self.search_count = 1
-            result, counters, status = await lookup(self.fri.chat, query, self.model, self.effort, ready=self.fenced)
+            result, status = await self.lookup_public(query)
         elif kind == 'web_refine':
             if not self.research or self.search_count != 1 or action.get('query') not in ('', self.research['query']):
                 return {'blocked': 'There is no current public lookup to refine.'}
             self.search_count = 2
             query = self.research['query']
-            result, counters, status = await lookup(self.fri.chat, query, self.model, self.effort, previous=self.research,
-                                                   ready=self.fenced)
+            result, status = await self.lookup_public(query, self.research)
         else:
             return {'blocked': 'That action is unavailable in a one-message invitation.'}
-        await self.agent.record('web_search', self.model, self.effort, counters, status)
         await self.invitation.require_current()
         if status == 'completed' and result.get('answer') and result.get('sources'):
             result['query'] = query

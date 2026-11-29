@@ -14,7 +14,7 @@ import aiohttp
 import discord
 
 from . import feedback as commands
-from .fri_agent_model import STRING, analyze, obj
+from .fri_agent_model import MODEL_CLAIM_READY, STRING, analyze, obj, routing_enabled
 from .fri_errors import ControllerRejected, message_gone
 from .fri_memory import SUMMARIES, server_wide
 from .subscription import SubscriptionError
@@ -99,11 +99,14 @@ async def build(agent):
     # Claimed once the model is free and Fri is signed in, so nothing waits between reading the words
     # and sending them: anything erased before the claim is never sent.
     async with agent.slots:
-        try:
-            headers = await agent.fri.chat.headers()
-        except SubscriptionError:
-            LOG.warning('Member summaries wait for the subscription sign-in')
-            return None
+        routed = MODEL_CLAIM_READY in capabilities and routing_enabled(agent)
+        headers = None
+        if not routed:
+            try:
+                headers = await agent.fri.chat.headers()
+            except SubscriptionError:
+                LOG.warning('Member summaries wait for the subscription sign-in')
+                return None
         # A member's exchange taken back may still be among what the controller offers. While Fri's withdrawal queue
         # holds anything back (a record it can't read, a withdrawal the controller hasn't taken, a message taken back
         # within the hour), nothing is claimed, so the work, and the member's call for the day, wait for a later
@@ -154,15 +157,38 @@ async def build(agent):
         # would send held back by then (or every saved context), else nothing is sent, and the claim is let go as
         # skipped, so the controller keeps nothing.
         if exchanges and not agent.saved_turns.withheld(ids):
+            routing = {}
+            if routed:
+                async def ready():
+                    sources = [(i, row['conversation_id'], row['saved_at']) for row in exchanges
+                               for i in row['messages']]
+                    sources += [(item['id'], item['conversation_id'], item['saved_at'])
+                                for item in (previous or {}).get('messages', [])]
+                    try:
+                        if await changed(agent, sources):
+                            return False
+                        checked = await agent.fri.api('POST', f"/agent/member-summary/{claim['id']}/ready", {
+                            'conversations': sorted({row['conversation_id'] for row in exchanges}),
+                            'previous': previous is not None})
+                    except (commands.UserFeedbackCheckFailure, discord.DiscordException, aiohttp.ClientError,
+                            asyncio.TimeoutError, OSError, KeyError, TypeError):
+                        return False
+                    return (checked.get('ready') is True and not agent.saved_turns.withheld(ids) and
+                            all(readable(agent, conversation) for _, conversation, _ in sources) and
+                            (previous is None or all(readable(agent, origin) for origin in previous['origins'])))
+
+                routing = await agent.analysis_options('summary', ready=ready)
             result, counters, status = await analyze(
                 agent.fri.chat, INSTRUCTION, {'previous_summary': previous['text'] if previous else '',
                                               'messages': [row['message'] for row in exchanges]},
-                claim['model'], claim['effort'], SCHEMA, headers=headers)
+                claim['model'], claim['effort'], SCHEMA, headers=headers, **routing)
+            if status == 'erased':
+                status = 'skipped'
     # Once the model answered, and again after the receipt's wait, right before the finish: one of the messages it was
     # sent taken back meanwhile, or every saved context held back, and what it wrote isn't kept, though what it cost
     # is (fri #333).
     taken = status != 'skipped' and bool(agent.saved_turns.withheld(ids))
-    if status != 'skipped':
+    if status != 'skipped' and not routed:
         # An existing role, so a receipt still queued when Fri and the controller roll back is accepted.
         await agent.record('summary', claim['model'], claim['effort'], counters, status, deliver=False)
     if status != 'skipped' and (taken or agent.saved_turns.withheld(ids)):
