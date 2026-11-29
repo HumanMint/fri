@@ -91,9 +91,12 @@ class FakeClaude:
             async def __aexit__(self, *exc):
                 return False
 
-            async def get_final_message(self):
+            async def __aiter__(self):
                 if isinstance(outcome, MidStream):
                     raise anthropic.APIConnectionError(request=httpx.Request('POST', 'https://api.example'))
+                yield SimpleNamespace(type='message_stop')
+
+            async def get_final_message(self):
                 return outcome
         return Stream()
 
@@ -208,14 +211,11 @@ def test_a_refused_sign_in_fails_over_after_the_full_checks(claude):
 
     async def ready():
         order.append('ready')
-
-    async def recheck():
-        order.append('recheck')
     seen = []
     result = asyncio.run(chat(token=refused).respond('hi', context(fence={
-        'recheck': recheck, 'record': lambda *a: seen.append(a)}), ready=ready))
+        'record': lambda *a: seen.append(a)}), ready=ready))
     assert result.status == 'completed' and len(FakeClaude.requests) == 1
-    assert order == ['ready']  # The full checks once, right before the only request; nothing to recheck.
+    assert order == ['ready']  # The full checks once, right before the only request.
     assert [(a[0], a[3].error, a[4]) for a in seen] == [('chatgpt', 'reconnect me', 'auth'), ('claude', '', None)]
 
 
@@ -307,20 +307,97 @@ def test_a_refusal_declines_in_voice_and_is_recorded_as_one(claude):
     assert REFUSED != RATE_LIMITED and calls == [] and len(seen) == 1
 
 
-@pytest.mark.parametrize('primary', ['chatgpt', 'claude'])
-def test_a_refused_recheck_sends_nothing_to_the_second_provider(claude, primary):
-    """fri #418: what was taken back while the first provider failed never reaches the other."""
-    FakeClaude.outcome = status_error(anthropic.RateLimitError, 429)
-    calls, seen = [], []
+def claude_text(request):
+    return json.dumps(request['messages'])
 
-    async def recheck():
-        raise PermissionError('taken back')
+
+@pytest.mark.parametrize('primary', ['chatgpt', 'claude'])
+def test_the_full_checks_run_again_before_the_second_provider_and_its_request_is_rebuilt(claude, primary):
+    """fri #424 round 1, B1: the second provider's request goes out only after the turn's full checks run again, and is
+    built from the context they leave: a turn they drop never reaches it."""
+    FakeClaude.outcome = status_error(anthropic.InternalServerError, 503) if primary == 'claude' else message()
+    calls, seen, runs = [], [], []
+    turns = [{'input': 'synthetic withdrawn words', 'reply': 'sup', 'source': {'kind': 'legacy_unverified'}}]
+    subject = chat(503 if primary == 'chatgpt' else (200, completed()), calls=calls)
+
+    async def ready():
+        runs.append(True)
+        if len(runs) == 2:  # Taken back while the first provider failed.
+            turns.clear()
+    result = asyncio.run(subject.respond('hi', context(provider=primary, turns=turns, fence={
+        'record': lambda *a: seen.append(a)}), ready=ready))
+    assert result.status == 'completed' and len(runs) == 2
+    first, second = (calls[0], FakeClaude.requests[0]) if primary == 'chatgpt' else (FakeClaude.requests[0], calls[0])
+    assert 'synthetic withdrawn words' in json.dumps(first)
+    assert 'synthetic withdrawn words' not in json.dumps(second)
+    assert [a[4] for a in seen] == ['overloaded', None]
+
+
+@pytest.mark.parametrize('primary', ['chatgpt', 'claude'])
+def test_a_refusal_in_the_checks_before_the_second_provider_sends_nothing(claude, primary):
+    FakeClaude.outcome = status_error(anthropic.RateLimitError, 429)
+    calls, seen, runs = [], [], []
+
+    async def ready():
+        runs.append(True)
+        if len(runs) == 2:
+            raise PermissionError('taken back')
     subject = chat(429, calls=calls)
     with pytest.raises(PermissionError):
         asyncio.run(subject.respond('hi', context(provider=primary, fence={
-            'recheck': recheck, 'record': lambda *a: seen.append(a)})))
+            'record': lambda *a: seen.append(a)}), ready=ready))
     assert (len(calls), len(FakeClaude.requests)) == ((1, 0) if primary == 'chatgpt' else (0, 1))
     assert [a[0] for a in seen] == [primary]  # The first attempt's usage is still kept.
+
+
+def test_the_flat_retry_runs_the_full_checks_again_and_a_refusal_sends_nothing(claude):
+    """fri #424 round 1, B4: support DMs turned off while Claude rejected the grammar stop the flat retry."""
+    FakeClaude.outcome = [bad_request('Schema is too complex.'), message()]
+    runs = []
+
+    async def ready():
+        runs.append(True)
+        if len(runs) == 2:
+            raise PermissionError('dms off')
+    with pytest.raises(PermissionError):
+        asyncio.run(chat().respond('hi', context(provider='claude', actions={'read_recent': {}}), ready=ready))
+    assert len(FakeClaude.requests) == 1 and len(runs) == 2
+    # Passing, the retry is built from what they leave.
+    FakeClaude.requests, FakeClaude.outcome, runs = [], [bad_request('Schema is too complex.'), message()], []
+    turns = [{'input': 'synthetic withdrawn words', 'reply': 'sup', 'source': {'kind': 'legacy_unverified'}}]
+
+    async def drops():
+        runs.append(True)
+        if len(runs) == 2:
+            turns.clear()
+    result = asyncio.run(chat().respond('hi', context(provider='claude', turns=turns, actions={'read_recent': {}}),
+                                        ready=drops))
+    assert result.status == 'completed' and len(runs) == 2
+    assert ['synthetic withdrawn words' in claude_text(r) for r in FakeClaude.requests] == [True, False]
+
+
+@pytest.mark.parametrize('primary', ['chatgpt', 'claude'])
+def test_spend_guard_reported_during_preparation_blocks_claude_fallback_or_flat_retry(claude, primary):
+    FakeClaude.outcome = [bad_request('Schema is too complex.'), message()]
+    calls, checks = [], []
+    turn = context(provider=primary)
+
+    async def ready():
+        checks.append(True)
+        if len(checks) == 2:
+            turn['claude_spend_guard'] = True
+
+    result = asyncio.run(chat(429, calls=calls).respond('hi', turn, ready=ready))
+    assert result.error == RATE_LIMITED and len(calls) == 1
+    assert len(FakeClaude.requests) == (1 if primary == 'claude' else 0)
+
+
+def test_an_eval_provider_override_obeys_the_spend_guard(claude):
+    calls = []
+    subject = chat(429, calls=calls)
+    subject.force_provider, subject.claude_spend_guard = 'claude', True
+    assert asyncio.run(subject.respond('hi', context())).error == RATE_LIMITED
+    assert calls == [] and FakeClaude.keys == []
 
 
 def test_the_billing_latch_skips_claude_for_fifteen_minutes(claude, monkeypatch):
@@ -378,16 +455,16 @@ def test_route_follows_the_controller_and_the_tier_map():
 def test_call_tries_the_second_provider_once_and_only_after_a_failover():
     tried = []
 
-    async def attempt(provider, model, effort, gate):
-        tried.append((provider, gate))
+    async def attempt(provider, model, effort):
+        tried.append(provider)
         if provider == 'a':
             raise Failover('overloaded', 'first')
         raise Failover('rate_limited', 'second')
-    result, attempts = asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e'), ('c', 'm', 'e')], attempt, 'gate'))
-    assert tried == [('a', None), ('b', 'gate')] and result == 'second'
+    result, attempts = asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e'), ('c', 'm', 'e')], attempt))
+    assert tried == ['a', 'b'] and result == 'second'
     assert [(a[0], a[4]) for a in attempts] == [('a', 'overloaded'), ('b', 'rate_limited')]
 
-    async def answers(provider, model, effort, gate):
+    async def answers(provider, model, effort):
         return provider
     assert asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e')], answers))[0] == 'a'
 
@@ -495,3 +572,58 @@ def test_one_info_line_per_claude_attempt_without_content(claude, caplog):
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith('Claude attempt')]
     assert lines == [f'Claude attempt: model={OPUS} stop_reason=end_turn cache_read=100 failover=None']
     assert 'private words' not in caplog.text
+
+
+def claude_sse(text, last_event):
+    """Synthetic Messages stream up to the given final event."""
+    events = [('message_start', {'type': 'message_start', 'message': {
+                  'id': 'msg_synthetic', 'type': 'message', 'role': 'assistant', 'model': OPUS, 'content': [],
+                  'stop_reason': None, 'stop_sequence': None, 'usage': {'input_tokens': 3, 'output_tokens': 1}}}),
+              ('content_block_start', {'type': 'content_block_start', 'index': 0,
+                                       'content_block': {'type': 'text', 'text': ''}}),
+              ('content_block_delta', {'type': 'content_block_delta', 'index': 0,
+                                       'delta': {'type': 'text_delta', 'text': text}}),
+              ('content_block_stop', {'type': 'content_block_stop', 'index': 0})]
+    if last_event in ('message_delta', 'message_stop'):
+        events += [('message_delta', {'type': 'message_delta', 'delta': {'stop_reason': 'end_turn', 'stop_sequence': None},
+                                      'usage': {'output_tokens': 9}})]
+    if last_event == 'message_stop':
+        events.append(('message_stop', {'type': 'message_stop'}))
+    return ''.join(f'event: {name}\ndata: {json.dumps(data)}\n\n' for name, data in events)
+
+
+@pytest.mark.parametrize('last_event', ['content_block_stop', 'message_delta', 'message_stop'])
+def test_a_claude_stream_without_its_last_events_is_not_an_answer(monkeypatch, tmp_path, last_event):
+    """fri #424 round 1: valid action JSON in a stream cut before message_delta/message_stop is a failed reply, with no
+    action. The real SDK parses synthetic SSE from a mock transport; nothing leaves the process."""
+    key = tmp_path / 'anthropic-key'
+    key.write_text('fictional-key\n')
+    monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
+    output = json.dumps({**REPLY, 'reply': '', 'action': {'kind': 'read_recent', 'channel_id': '5', 'window': 'pins'}})
+    httpx2 = pytest.importorskip('httpx2')  # The SDK's own HTTP client.
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(
+        200, headers={'content-type': 'text/event-stream'}, text=claude_sse(output, last_event)))
+    client = anthropic.DefaultAsyncHttpxClient
+    monkeypatch.setattr(anthropic, 'DefaultAsyncHttpxClient', lambda **options: client(transport=transport, **options))
+    result = asyncio.run(chat().respond('whats pinned', context(provider='claude', actions={'read_recent': {}})))
+    if last_event == 'message_stop':
+        assert result.status == 'completed' and result.action['kind'] == 'read_recent'
+    else:
+        assert (result.status, result.error, result.action, result.provider) == ('failed', CUT_OFF, None, 'claude')
+
+
+def test_a_rejected_action_names_a_fixed_reason_never_the_output(claude, caplog):
+    """fri #424 round 1, B2: a play URL whose port the URL parser quotes in its own error stays out of detail and logs."""
+    caplog.set_level(logging.INFO, 'fri.fri_chat')
+    echoed = {**REPLY, 'reply': '', 'action': {'kind': 'gene_command', 'action': 'play',
+                                               'argument': 'https://youtube.com:synthetic-private-port-text'}}
+    result = asyncio.run(chat((200, completed(echoed))).respond('play it', context(actions={'gene_command': {}})))
+    assert (result.status, result.detail) == ('invalid_output', 'ValueError')
+    assert 'synthetic-private-port-text' not in caplog.text
+
+
+def test_a_missing_key_skips_claude_like_a_refused_one(claude):
+    claude.unlink()
+    subject = chat((200, completed()))
+    result = asyncio.run(subject.respond('hi', context(provider='claude')))
+    assert result.provider == 'chatgpt' and subject.latched()['reason'] == 'auth' and FakeClaude.requests == []

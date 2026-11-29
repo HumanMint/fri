@@ -52,6 +52,7 @@ from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_panel import DraftView, HomeView, authorized, card, reply, sessions
 from .fri_protocol import PROTOCOL, compatible
 from .fri_provider import CAPABILITY as MODEL_PROVIDER
+from .fri_provider import SPOOL, metadata_stored, save_receipt
 from .fri_reports import ReportButton
 from .fri_responses import quick_closure
 from .fri_reviews import ReviewButton, notify_owner
@@ -279,7 +280,6 @@ class Fri(discord.Client):
         self.usage_deliveries = set()
         self.chat_slots = asyncio.Semaphore(2)
         self.noticed_refusal = None
-        self.noticed_latch = None  # The UTC day the owner last heard Claude is skipped.
         self.sign_in_notice = None
         self.session = None
         self.agent = None
@@ -406,23 +406,35 @@ class Fri(discord.Client):
         task.add_done_callback(self.usage_deliveries.discard)
 
     async def flush_usage(self):
-        async with self.usage_lock:
-            for path in sorted((self.data / 'usage').glob('*.json')):
-                try:
-                    report = json.loads(path.read_text())
-                except FileNotFoundError:
-                    continue  # An isolated evaluation process may have delivered this receipt.
-                except (ValueError, RecursionError):  # Deeply nested JSON raises RecursionError.
-                    self.set_aside(path, 'unreadable')
-                    continue
-                try:
-                    await self.api('POST', '/chat/usage/report', report)
-                except ControllerRejected as exc:
-                    if exc.status not in (400, 422):
-                        raise  # Credentials or contract: every receipt would fail alike, so all stay queued.
+        async def post(path, *, enriched=False):
+            """Post one receipt and return True once the controller has acknowledged its contents."""
+            try:
+                report = json.loads(path.read_text())
+            except FileNotFoundError:
+                return False  # An isolated evaluation process may have delivered this receipt.
+            except (ValueError, RecursionError):  # Deeply nested JSON raises RecursionError.
+                self.set_aside(path, 'unreadable')
+                return False
+            try:
+                response = await self.api('POST', '/chat/usage/report', report)
+            except ControllerRejected as exc:
+                if exc.status not in (400, 422):
+                    raise  # Credentials or contract: every receipt would fail alike, so all stay queued.
+                if not enriched:
                     self.set_aside(path, f'HTTP {exc.status}')
-                    continue
-                path.unlink(missing_ok=True)
+                return False
+            if enriched and not metadata_stored(response):
+                return False
+            path.unlink(missing_ok=True)
+            return True
+
+        async with self.usage_lock:
+            usage = self.data / 'usage'
+            for path in sorted((usage / SPOOL).glob('*.json')):
+                if await post(path, enriched=True):
+                    (usage / path.name).unlink(missing_ok=True)
+            for path in sorted(usage.glob('*.json')):
+                await post(path)
 
     def set_aside(self, path, cause):
         """A receipt the controller refuses can never succeed; keep it for inspection without blocking later ones."""
@@ -438,44 +450,6 @@ class Fri(discord.Client):
         LOG.warning('Usage receipt set aside in usage/rejected: %s', cause)
 
     async def chat_once(self, text, context):
-        def held(context):
-            """The turn's own messages, the posts it looked at, and the ones it quotes or replies to."""
-            source = context.get('source') or {}
-            asked = [*([source['id']] if source.get('kind') == 'discord_message' else []),
-                     *(row['source']['id'] for row in context.get('message_burst', []))]
-            looked = [read['event'].id for read in context.get('image_reads', [])]
-            if context.get('image_event') is not None:
-                looked.append(context['image_event'].id)
-            quoted = [int(row['source']['id']) for row in context.get('reply_target', []) + context.get('invited_context', [])
-                      if str(row.get('source', {}).get('id', '')).isdigit()]
-            return asked, looked, quoted
-
-        async def recheck():
-            """ready's last checks, the ones that wait on nothing; run again right before a second provider's request
-            (fri #418), so what was taken back during the first one never reaches the other."""
-            fence = context.get('fence')
-            if self.agent:  # Taken back by now: the turn's own message stops it, anyone else's leaves its view.
-                asked, looked, quoted = held(context)
-                if any(int(mid) in self.agent.unsent for mid in asked):
-                    raise GateClosed('message deleted')
-                # A post Fri looked at, deleted during the last waits (the gate, Gene's check): its image stays out.
-                if any(mid in self.agent.unsent for mid in looked):
-                    raise commands.UserFeedbackCheckFailure(IMAGES_CHANGED)
-                # So does one it quotes or replies to: the answer would be about words taken back.
-                if any(mid in self.agent.unsent for mid in quoted):
-                    raise commands.UserFeedbackCheckFailure(WITHDRAWN)
-            # The DM switch again, with nothing to wait on between it and the request: the checks before it
-            # wait on Discord and Gene, and the owner can turn DMs off meanwhile.
-            if fence and fence.get('dms') and not fence['dms']():
-                raise GateClosed('dms off')
-            # Their own erasures here, after every wait before it, Gene's turn check included (fri #265). It reads nothing.
-            if fence and fence.get('erased') and await fence['erased']():
-                raise AuthorErased()
-            # Last, with nothing to wait on before the request: a short line from the member that joined the turn
-            # by now is answered with it instead, and one after this is answered on its own (see Continuation).
-            if fence and fence.get('commit') and not fence['commit']():
-                raise Continued()
-
         async def ready(depth=0):  # Signed in by now, so nothing waits between these checks and the request they clear.
             fence = context.get('fence')
 
@@ -493,10 +467,14 @@ class Fri(discord.Client):
                     fence['settlement_reread'] = True
                 await fence['reread'](context)
                 return await ready(depth + 1)
-            _, looked, quoted = held(context)
+            looked = [read['event'].id for read in context.get('image_reads', [])]
+            if context.get('image_event') is not None:
+                looked.append(context['image_event'].id)
             # Every message this request carries: the live view's rows, what it quotes or replies to, the turn's
             # own burst, the posts it looked at and the posts a read showed. One place, so a delete of any of
             # them is marked even once it leaves the live view (see unsend), and delivery refuses after it.
+            quoted = [int(row['source']['id']) for row in context.get('reply_target', []) + context.get('invited_context', [])
+                      if str(row.get('source', {}).get('id', '')).isdigit()]
             read = [mid for entry in getattr((fence or {}).get('actions'), 'reads', ()) for mid in entry['shown']]
             carried = [*looked, *quoted, *read, *(int(row['id']) for row in context.get('recent', [])
                                                   if not row.get('gene_error') and str(row.get('id', '')).isdigit())]
@@ -642,16 +620,36 @@ class Fri(discord.Client):
                     fence.setdefault('summarized', set()).update(origins)  # What the reply drew on (see stage_turn).
                     if GENERATIONS in self.capabilities:  # The one this request carries (see summary_generation).
                         fence.setdefault('summary_generation', context['member_summary'].get('generation'))
-            if self.agent:
-                # A delete before delivery withholds what the model made of what it carries, that is, so a live-view
-                # row dropped just below (deleted before this request) doesn't count.
+            if self.agent:  # Taken back by now: the turn's own message stops it, anyone else's leaves its view.
+                source = context.get('source') or {}
+                asked = [*([source['id']] if source.get('kind') == 'discord_message' else []),
+                         *(row['source']['id'] for row in context.get('message_burst', []))]
+                if any(int(mid) in self.agent.unsent for mid in asked):
+                    raise GateClosed('message deleted')
+                # A post Fri looked at, deleted during the last waits (the gate, Gene's check): its image stays out.
+                if any(mid in self.agent.unsent for mid in looked):
+                    raise commands.UserFeedbackCheckFailure(IMAGES_CHANGED)
+                # So does one it quotes or replies to: the answer would be about words taken back.
+                if any(mid in self.agent.unsent for mid in quoted):
+                    raise commands.UserFeedbackCheckFailure(WITHDRAWN)
+                # And a delete before delivery withholds what the model made of any of it: what it carries, that is,
+                # so a live-view row dropped just below (deleted before this request) doesn't count.
                 seen.update([*looked, *quoted, *read])
                 if 'recent' in context:
                     context['recent'] = [row for row in context['recent']
                                          if row.get('gene_error') or int(row['id']) not in self.agent.unsent]
                     seen.update(int(row['id']) for row in context['recent'] if not row.get('gene_error'))
-            # Then what's taken back by now, the DM switch, their erasures and a continuation, waiting on nothing.
-            await recheck()
+            # The DM switch again, with nothing to wait on between it and the request: the checks above
+            # wait on Discord and Gene, and the owner can turn DMs off meanwhile.
+            if fence and fence.get('dms') and not fence['dms']():
+                raise GateClosed('dms off')
+            # Their own erasures here, after every wait above, Gene's turn check included (fri #265). It reads nothing.
+            if fence and fence.get('erased') and await fence['erased']():
+                raise AuthorErased()
+            # Last, with nothing to wait on before the request: a short line from the member that joined the turn
+            # by now is answered with it instead, and one after this is answered on its own (see Continuation).
+            if fence and fence.get('commit') and not fence['commit']():
+                raise Continued()
             self.depend(context)  # What the request carries now drew on those summaries (fri #193).
         # Every model call of a turn adds to one set, so a delete before delivery withholds it (see reply_once).
         seen = context['fence'].setdefault('messages', set()) if context.get('fence') else set()
@@ -669,14 +667,11 @@ class Fri(discord.Client):
             recorded.append(attempt)
             report = {'attempt_id': uuid.uuid4().hex, 'model': attempt.model or model, 'effort': attempt.effort or effort,
                       'status': attempt.status, 'counters': attempt.counters}
-            if MODEL_PROVIDER in self.capabilities:
-                report.update(provider=provider, cost_micros=attempt.cost_micros,
-                              **({'failover': failover or attempt.failover} if failover or attempt.failover else {}))
-            private_json(self.data / 'usage' / (report['attempt_id'] + '.json'), report)
+            save_receipt(self.data / 'usage', report, provider, attempt.cost_micros, failover or attempt.failover)
 
         try:
             if context.get('fence') is not None:  # Chat.respond's hooks for each attempt (see fri_provider.call).
-                context['fence'].update(recheck=recheck, record=record)
+                context['fence'].update(record=record)
             result = await self.chat.respond(text, context, ready=ready)
             if not recorded:  # No attempt told of (none sent, or no fence): one receipt for the result, as before.
                 record(result.provider or 'chatgpt', context['model'], context['effort'], result, None)
@@ -787,6 +782,8 @@ class Fri(discord.Client):
                     fresh = self.shaped(place_notes(self.get_channel, attributed(await self.api(
                         'POST', '/chat/context', profiled(self, scope, True))), scope['conversation_id']),
                         guild_id, summarized)
+                    if fresh.get('claude_spend_guard') is True:
+                        context['claude_spend_guard'] = into['claude_spend_guard'] = True
                     fresh = {key: fresh.get(key) for key in REREAD}
                     # The turn's own context too, which a tool's follow-up request copies: a later one then reads what
                     # this did, under the generation it records (Sol round 4 of #372, S2).
@@ -1673,10 +1670,15 @@ class Fri(discord.Client):
                 self.noticed_refusal = refused  # At most once: a send whose response was lost isn't repeated.
                 await channel.send(SIGN_IN_NOTICE, allowed_mentions=NO_MENTIONS)
             day = time.strftime('%Y-%m-%d', time.gmtime())
-            if (latch := self.chat.latched()) and self.noticed_latch != day:  # Once a day while Claude is skipped.
+            notice = self.data / 'claude-notice.json'  # The UTC day the owner last heard Claude is skipped.
+            try:
+                noticed = json.loads(notice.read_text()).get('day')
+            except (OSError, ValueError, AttributeError):
+                noticed = None
+            if (latch := self.chat.latched()) and noticed != day:  # Once a day while Claude is skipped, restarts too.
                 owner = self.get_user(self.owner_id) or await self.fetch_user(self.owner_id)
                 channel = await owner.create_dm()
-                self.noticed_latch = day
+                private_json(notice, {'day': day})
                 await channel.send(CLAUDE_NOTICE.format(latch['reason']), allowed_mentions=NO_MENTIONS)
         except Exception as exc:  # A failed lookup retries next tick; a failed send waits for the next refusal.
             LOG.warning('Owner sign-in notice not sent: %s', type(exc).__name__)

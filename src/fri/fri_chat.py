@@ -607,6 +607,10 @@ async def events(lines):
         yield json.loads('\n'.join(data))
 
 
+class Refused(ValueError):
+    """parse_reply's own refusal, its message a fixed reason that never quotes the output (ChatResult.detail)."""
+
+
 def parse_reply(result, output, context):
     """Check and render a completed model's JSON reply into result, whichever model wrote it."""
     try:
@@ -631,7 +635,7 @@ def parse_reply(result, output, context):
                 Clarification.model_validate({k: v for k, v in action.items() if k != 'kind'})
                 expected = {'kind', 'goal', 'question', 'topic'}
                 if action['goal'] not in context.get('actions', {}).get('clarify', {}).get('goals', []):
-                    raise ValueError('Unavailable clarification')
+                    raise Refused('Unavailable clarification')
             if control:
                 from .gene_controls import arguments
                 arguments(action.get('action'), action.get('argument'))
@@ -640,26 +644,26 @@ def parse_reply(result, output, context):
                     (work and not valid_work_action(action)) or
                     (recent and action['window'] not in WINDOWS) or
                     (not clarify and not control and not work and (not isinstance(action[parameter], str) or len(action[parameter]) > (1500 if voice else MAX_REQUEST if image else 240 if web else 25)))):
-                raise ValueError('Invalid or unavailable action')
+                raise Refused('Invalid or unavailable action')
             if reply or draft is not None or parsed.get('notes', []):
-                raise ValueError('An action with a reply, draft or notes')
+                raise Refused('An action with a reply, draft or notes')
         if (not isinstance(reply, str) or len(reply) > 1800 or
                 (draft is not None and (not isinstance(draft, str) or not 5 <= len(draft) <= 4000))):
-            raise ValueError('Invalid reply shape')
+            raise Refused('Invalid reply shape')
         notes = parsed.get('notes', [])
         if not isinstance(notes, list) or len(notes) > 3:
-            raise ValueError('Invalid notes')
+            raise Refused('Invalid notes')
         validate_response(response_kind, reply, reaction, draft=draft, notes=notes, action=action)
         allow_closing = parsed.get('allow_closing', False)
         if type(allow_closing) is not bool or (allow_closing and (response_kind != 'reply' or action or draft)):
-            raise ValueError('Only a completed text exchange can allow a shortcut')
+            raise Refused('Only a completed text exchange can allow a shortcut')
         if context.get('force_text_reply') and response_kind != 'reply':
             from .fri_mentions import force_text
             fallback = force_text(ChatResult(status='completed', response_kind=response_kind, reaction=reaction))
             response_kind, reply, reaction = fallback.response_kind, fallback.reply, None
             allow_closing = False
         if response_kind != 'reply' and not acknowledgment_allowed(context):
-            raise ValueError('This turn needs a text response or action')
+            raise Refused('This turn needs a text response or action')
         # Every path's words pass here before delivery and saving: the reply, and what an
         # action or draft would post or save later (a clarifying question, a draft's body).
         if response_kind == 'reply':
@@ -674,7 +678,7 @@ def parse_reply(result, output, context):
             # unreadable.
             draft = link_posts(draft, context, empty='')
             if not submittable(draft):
-                raise ValueError('Invalid draft once its links are checked')
+                raise Refused('Invalid draft once its links are checked')
         elif isinstance(action, dict) and action.get('kind') == 'clarify':
             # Its question goes out and is saved as a reply would; the topic stays an exact excerpt.
             question = link_posts(action['question'], context, empty='')
@@ -691,8 +695,8 @@ def parse_reply(result, output, context):
     except (ValueError, KeyError, TypeError) as exc:
         result.status = 'invalid_output'
         result.error = UNREADABLE
-        # Only parse_reply's own fixed reasons; other errors (JSON, pydantic, a missing key) may quote the output.
-        result.detail = str(exc) if type(exc) is ValueError else type(exc).__name__
+        # Only parse_reply's own fixed reasons; any other error (JSON, pydantic, a URL's port) may quote the output.
+        result.detail = str(exc) if type(exc) is Refused else type(exc).__name__
         LOG.info('Model output refused: %s', result.detail)
     return result
 
@@ -827,6 +831,7 @@ class Chat:
         self.claude_off = None  # (monotonic until, reason, since): Claude skipped after a billing or auth failover.
         self.force_provider = None  # Evals only (fri_eval --provider): that provider alone answers, no failover.
         self.claude_chat_model = ''  # Evals only: the controller's Claude reply model, which contexts there lack.
+        self.claude_spend_guard = False  # Evals get this from status instead of /chat/context.
 
     def latched(self):
         """Why Claude is skipped right now, and until when (wall clock), or None."""
@@ -847,34 +852,38 @@ class Chat:
             return sorted({m['slug'] for m in response.json()['models'] if m.get('visibility') == 'list'})
 
     async def respond(self, text, context, *, ready=None):
-        """ready: the caller's last checks, run once signed in so nothing waits between them and the request.
-        The turn's fence may add `recheck`, the non-waiting ones, run again right before a second provider's request
-        (either refusing sends nothing), and `record(provider, model, effort, result, failover)`, told of each attempt
-        that sent something as it ends.
+        """ready: the caller's last checks, run once signed in so nothing waits between them and the request. They run
+        again, in full, before a second provider's request and before Claude's flat retry (fri #424 round 1): what was
+        taken back meanwhile never reaches it, and a refusal there sends nothing. The turn's fence may add
+        `record(provider, model, effort, result, failover)`, told of each attempt that sent something as it ends.
 
-        The request is built after them, from the context they leave.
+        Each request is built after them, from the context they leave.
         """
         began = time.monotonic()
-        pending = [ready] if ready else []
 
-        async def cleared(gate):
-            if pending:  # The caller's full checks go before whichever request is sent first.
-                await pending.pop()()
-            elif gate:
-                await gate()
-            return self.payload(text, context)
+        def spend_guarded():
+            return self.claude_spend_guard or context.get('claude_spend_guard') is True
 
-        async def attempt(provider, model, effort, gate):
+        async def attempt(provider, model, effort):
+            async def cleared():
+                if ready:
+                    await ready()
+                if provider == 'claude' and spend_guarded():
+                    raise Failover('spend_guard')
+                return self.payload(text, context)
+
             if provider == 'claude':
-                return await self.claude(context, model, effort, lambda: cleared(gate))
-            return await self.plan(context, lambda: cleared(gate))
+                if spend_guarded():
+                    raise Failover('spend_guard')
+                return await self.claude(context, model, effort, cleared)
+            return await self.plan(context, cleared)
 
-        config = {'claude_chat_model': self.claude_chat_model, **context}
+        config = {'claude_chat_model': self.claude_chat_model, **context, 'claude_spend_guard': spend_guarded()}
         order = route(config, context['model'], context['effort'])
         if self.force_provider:
-            order = route({**config, 'provider': self.force_provider}, context['model'], context['effort'])[:1]
+            order = [choice for choice in order if choice[0] == self.force_provider]
         fence = context.get('fence') or {}
-        result, _ = await call(order, attempt, fence.get('recheck'), fence.get('record'))
+        result, _ = await call(order, attempt, fence.get('record'))
         if result is None:  # Nothing was sent: Claude alone was asked, and it's unavailable.
             result = ChatResult(status='failed', error=RATE_LIMITED)
         result.elapsed_ms = round((time.monotonic()-began)*1000)
@@ -1026,11 +1035,12 @@ class Chat:
 
     async def claude(self, context, model, effort, cleared):
         """The same request on Claude's API. Failover on a limit, an outage, a lost connection before any output, or a
-        key that's missing or refused; billing and auth also skip Claude for CLAUDE_LATCH seconds."""
+        key that's missing or refused; billing and auth (a missing key too) also skip Claude for CLAUDE_LATCH seconds."""
         if latch := self.latched():
             raise Failover(latch['reason'])
         key = claude_key()
-        if key is None:
+        if key is None:  # Like a refused key: skipped a while, and the owner hears why (see Fri.owner_reviews).
+            self.claude_off = (time.monotonic() + CLAUDE_LATCH, 'auth', time.time())
             raise Failover('auth')
         try:  # Only when it's needed (the SDK costs memory), and off the event loop: the first import takes ~0.4 s.
             anthropic = sys.modules.get('anthropic') or await asyncio.to_thread(importlib.import_module, 'anthropic')
@@ -1038,35 +1048,39 @@ class Chat:
             raise Failover('connection') from None
         payload = await cleared()
         result = ChatResult(status='failed', error=FIZZLED, model=model, effort=effort, provider='claude')
-        try:
-            claude_request(payload, context, model, effort)
-        except ValueError:
-            result.error = IMAGE_LINK
-            return result
-        opened, message = False, None
-        try:
-            async with asyncio.timeout(MODEL_DEADLINE), anthropic.AsyncAnthropic(
-                    api_key=key, max_retries=0,
-                    http_client=anthropic.DefaultAsyncHttpxClient(trust_env=False)) as client:
-                for flat in (False, True):
-                    try:
-                        async with client.beta.messages.stream(**claude_request(payload, context, model, effort,
-                                                                                flat)) as stream:
-                            opened = True
-                            message = await stream.get_final_message()
-                        break
-                    except anthropic.BadRequestError as exc:  # The offered actions' grammar is too large: flat, once.
-                        if flat or not ('grammar is too large' in str(exc) or 'too complex' in str(exc)):
-                            raise
-        except Exception as exc:  # Any failure (API, a dropped or malformed stream) is a failed reply, never a dead turn.
-            reason = None if opened else claude_failover(anthropic, exc)
-            LOG.info('Claude attempt: model=%s stop_reason=None cache_read=0 failover=%s', model, reason)
-            if reason in ('billing', 'auth'):
-                self.claude_off = (time.monotonic() + CLAUDE_LATCH, reason, time.time())
-            if reason:
-                result.error = RATE_LIMITED if reason in ('rate_limited', 'billing') else CUT_OFF
-                raise Failover(reason, result) from None
-            return result
+        flat = False
+        while True:
+            try:
+                request = claude_request(payload, context, model, effort, flat)
+            except ValueError:
+                result.error = IMAGE_LINK
+                return result
+            opened, finished = False, False
+            try:
+                async with asyncio.timeout(MODEL_DEADLINE), anthropic.AsyncAnthropic(
+                        api_key=key, max_retries=0,
+                        http_client=anthropic.DefaultAsyncHttpxClient(trust_env=False)) as client:
+                    async with client.beta.messages.stream(**request) as stream:
+                        opened = True
+                        async for event in stream:
+                            if event.type == 'message_stop':
+                                finished = True
+                        message = await stream.get_final_message()
+                break
+            except Exception as exc:  # Any failure (API, a dropped or malformed stream) is a failed reply, never a dead turn.
+                if (not opened and not flat and isinstance(exc, anthropic.BadRequestError) and
+                        ('grammar is too large' in str(exc) or 'too complex' in str(exc))):
+                    # The offered actions' grammar is too large: flat, once, after the turn's full checks again.
+                    flat, payload = True, await cleared()
+                    continue
+                reason = None if opened else claude_failover(anthropic, exc)
+                LOG.info('Claude attempt: model=%s stop_reason=None cache_read=0 failover=%s', model, reason)
+                if reason in ('billing', 'auth'):
+                    self.claude_off = (time.monotonic() + CLAUDE_LATCH, reason, time.time())
+                if reason:
+                    result.error = RATE_LIMITED if reason in ('rate_limited', 'billing') else CUT_OFF
+                    raise Failover(reason, result) from None
+                return result
         data = message.usage
         cached, created = data.cache_read_input_tokens or 0, data.cache_creation_input_tokens or 0
         result.counters = {'input_tokens': data.input_tokens + cached + created, 'output_tokens': data.output_tokens,
@@ -1076,6 +1090,9 @@ class Chat:
         result.model = message.model or model
         LOG.info('Claude attempt: model=%s stop_reason=%s cache_read=%s failover=None', result.model,
                  message.stop_reason, cached)
+        if not finished or message.stop_reason is None:
+            result.error = CUT_OFF
+            return result
         if message.stop_reason == 'refusal':  # A content decision, even after the server's fallback: never retried.
             result.error, result.failover = REFUSED, 'refusal'
             return result

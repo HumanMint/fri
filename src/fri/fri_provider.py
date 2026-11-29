@@ -1,5 +1,7 @@
 """Which provider answers a model call, and the one handover to the other when the first can't answer at all."""
 
+from .private_files import private_json
+
 # The plan's tiers on Claude; the effort name carries over unchanged.
 TIERS = {'gpt-6.2-sol': 'claude-opus-5-5', 'gpt-6.1-sol': 'claude-opus-5-5',
          'gpt-6.1-terra': 'claude-sonnet-5-5', 'gpt-6-luna': 'claude-haiku-5-5'}
@@ -11,6 +13,26 @@ CAPABILITY = 'model-provider'  # The controller says which provider is primary (
 # Every failover a receipt may name, as the controller takes them; 'refusal' is recorded, never failed over.
 REASONS = ('rate_limited', 'overloaded', 'billing', 'auth', 'connection', 'usage_limit', 'refusal')
 MAX_COST_MICROS = 1_000_000_000  # The most one receipt may carry.
+SPOOL = 'provider'  # usage/provider/: receipts with their provider, cost and failover (see save_receipt).
+
+
+def save_receipt(usage, report, provider, cost_micros, failover=None):
+    """Queue the base receipt and return the richest payload to post for this attempt."""
+    name = report['attempt_id'] + '.json'
+    payload = report
+    if provider == 'claude' or failover:
+        payload = {**report, 'provider': provider, 'cost_micros': cost_micros}
+        if failover:
+            payload['failover'] = failover
+        # Write first so an interruption between the writes still leaves every field on disk.
+        private_json(usage / SPOOL / name, payload)
+    private_json(usage / name, report)
+    return payload
+
+
+def metadata_stored(response):
+    """A legacy controller can accept a receipt while dropping its metadata."""
+    return isinstance(response, dict) and response.get('metadata_stored') is True
 
 
 class Failover(Exception):
@@ -26,8 +48,10 @@ def route(config, plan_model, effort):
     """[(provider, model, effort), ...]: the primary, then the fallback. `config` is what the controller returned
     (/chat/context): its `provider` and `claude_chat_model` ('' = the tier map); an older controller sends neither, so
     the plan stays primary. Plan model ids only: the controller never stores a Claude id in them."""
-    claude = ('claude', config.get('claude_chat_model') or TIERS.get(plan_model, 'claude-opus-5-5'), effort)
     plan = ('chatgpt', plan_model, effort)
+    if config.get('claude_spend_guard') is True:
+        return [plan]
+    claude = ('claude', config.get('claude_chat_model') or TIERS.get(plan_model, 'claude-opus-5-5'), effort)
     return [claude, plan] if config.get('provider') == 'claude' else [plan, claude]
 
 
@@ -41,17 +65,17 @@ def cost_micros(model, fresh, output, read=0, written=0, searches=0):
                + searches*WEB_SEARCH_MICROS, MAX_COST_MICROS)
 
 
-async def call(order, attempt, recheck=None, record=None):
-    """attempt(provider, model, effort, gate) -> result. Tries order[0]; on Failover, tries order[1] once with
-    gate=recheck, which that backend awaits after its own sign-in, right before its request: the non-waiting privacy
-    checks, raising to stop with nothing sent. record(provider, model, effort, result, failover) is called for each
-    attempt that sent something, as it ends, so a stop there still keeps the first one's usage.
+async def call(order, attempt, record=None):
+    """attempt(provider, model, effort) -> result. Tries order[0]; on Failover, tries order[1] once. Each backend runs
+    the turn's full checks after its own sign-in, right before its request (see Chat.respond). record(provider, model,
+    effort, result, failover) is called for each attempt that sent something, as it ends, so a stop before the next one
+    still keeps the first one's usage.
 
     Returns (result, attempts). The result is the answering attempt's, or the last failed one's."""
     attempts, last = [], None
-    for index, (provider, model, effort) in enumerate(order[:2]):
+    for provider, model, effort in order[:2]:
         try:
-            result, failover = await attempt(provider, model, effort, recheck if index else None), None
+            result, failover = await attempt(provider, model, effort), None
         except Failover as exc:
             result, failover = exc.result, exc.reason
         if result is not None:

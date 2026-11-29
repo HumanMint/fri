@@ -22,7 +22,8 @@ def test_claude_stays_an_alias_of_provider_claude():
     ({}, None, None),  # An older controller: the plan first, Claude on a limit, as before.
     ({'provider': 'claude', 'claude_chat_model': 'claude-sonnet-5-5'}, None, 'claude'),
     ({'provider': 'claude', 'claude_chat_model': ''}, 'chatgpt', 'chatgpt')])
-def test_each_line_names_its_provider_and_time(monkeypatch, tmp_path, capsys, status, flag, expected):
+@pytest.mark.parametrize('acknowledged', [False, True])
+def test_each_line_names_its_provider_and_time(monkeypatch, tmp_path, capsys, status, flag, expected, acknowledged):
     posted = []
     chat = SimpleNamespace(force_provider=None, claude_chat_model='')
 
@@ -37,7 +38,7 @@ def test_each_line_names_its_provider_and_time(monkeypatch, tmp_path, capsys, st
         if request.url.path == '/agent/state':
             return httpx.Response(200, json={'config': {'voice_notes': ''}})
         posted.append(json.loads(request.content))
-        return httpx.Response(200, json={'ok': True})
+        return httpx.Response(200, json={'ok': True, **({'metadata_stored': True} if acknowledged else {})})
     client_type = httpx.AsyncClient
     monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://fictional-controller.test')
     monkeypatch.setenv('GENE_FRI_TOKEN', 'fictional-token')
@@ -52,6 +53,10 @@ def test_each_line_names_its_provider_and_time(monkeypatch, tmp_path, capsys, st
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert rows and all(row['provider'] == 'claude' and row['elapsed_ms'] == 1234 for row in rows)
     assert chat.force_provider == expected and chat.claude_chat_model == status.get('claude_chat_model', '')
-    assert all(('provider' in report) == bool(status) for report in posted)
-    if status:
-        assert posted[0]['cost_micros'] == 7
+    assert len(posted) == len(rows)
+    assert all((report['provider'], report['cost_micros'], report['role']) == ('claude', 7, 'evaluation')
+               for report in posted)
+    usage = tmp_path / 'usage'
+    assert not list(usage.glob('*.json'))
+    queued = {path.stem for path in (usage / 'provider').glob('*.json')}
+    assert queued == (set() if acknowledged else {report['attempt_id'] for report in posted})

@@ -13,8 +13,9 @@ from .fri_agent_model import STRING, analyze, obj
 from .fri_chat import Chat, ChatResult, claude_key
 from .fri_image_eval import cases as image_cases
 from .fri_image_eval import link_cases
+from .fri_provider import SPOOL, metadata_stored, save_receipt
 from .privacy import model_json
-from .subscription import Subscription, private_json
+from .subscription import Subscription
 
 
 def source(user='101', name='Mint'):
@@ -699,8 +700,12 @@ async def main(suite='voice', baseline=False, provider=None):
         # Graders still use the ChatGPT plan.
         chat.force_provider = provider or status.get('provider')
         chat.claude_chat_model = status.get('claude_chat_model') or ''
-        if chat.force_provider == 'claude' and not claude_key():
-            raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE)')
+        chat.claude_spend_guard = status.get('claude_spend_guard') is True
+        if chat.force_provider == 'claude':
+            if chat.claude_spend_guard:
+                raise SystemExit('Gene’s Claude spend guard is active')
+            if not claude_key():
+                raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE)')
         settings = await client.get(url+'/agent/state')
         settings.raise_for_status()
         config = settings.json()['config']
@@ -712,13 +717,13 @@ async def main(suite='voice', baseline=False, provider=None):
                 report = {'attempt_id': attempt, 'model': result.model or case.get('model', status['chat_model']),
                     'effort': result.effort or case.get('effort', status['chat_effort']),
                     'status': result.status, 'counters': result.counters, 'role': 'evaluation'}
-                if 'provider' in status:  # A controller that keeps provider and cost (model-provider).
-                    report.update(provider=result.provider or 'chatgpt', cost_micros=result.cost_micros)
-                path = Path(os.getenv('FRI_DATA', '/data'))/'usage'/(attempt+'.json')
-                private_json(path, report)
-                posted = await client.post(url+'/chat/usage/report', json=report)
+                usage = Path(os.getenv('FRI_DATA', '/data'))/'usage'
+                payload = save_receipt(usage, report, result.provider or 'chatgpt', result.cost_micros, result.failover)
+                posted = await client.post(url+'/chat/usage/report', json=payload)
                 posted.raise_for_status()
-                path.unlink(missing_ok=True)  # The live outbox may already have delivered this receipt.
+                (usage/(attempt+'.json')).unlink(missing_ok=True)  # The live outbox may have delivered it.
+                if payload is not report and metadata_stored(posted.json()):
+                    (usage/SPOOL/(attempt+'.json')).unlink(missing_ok=True)
             print(json.dumps({'case': case['name'], 'expect': case['expect'], 'reply': result.reply,
                 'action': result.action, 'draft': result.draft, 'status': result.status,
                 'response_kind': result.response_kind, 'reaction': result.reaction,
