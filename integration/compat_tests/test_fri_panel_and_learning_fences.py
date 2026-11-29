@@ -19,7 +19,7 @@ from compat_tests.test_fri_edit_reanswer import model
 from compat_tests.test_fri_learning import HistoryChannel, dm_owner, learning  # noqa: F401 (the fixture)
 from compat_tests.test_fri_mentions import environment
 from fri import fri as runtime
-from fri.fri_agent import Agent
+from fri.fri_agent import ERASED, Agent
 from fri.fri_chat import ChatResult
 from fri.fri_errors import UNREACHABLE, ControllerUnavailable
 from fri.fri_notices import notice_text
@@ -295,7 +295,7 @@ def batch(learning, monkeypatch, older=False):  # noqa: F811 (the fixture's valu
 
     fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=api, capabilities=frozenset(
                               () if older else offered),
-                          get_channel=lambda _: channel, get_user=lambda _: dm_owner())
+                          get_channel=lambda _: channel, get_user=lambda _: dm_owner(), deliver_usage=Mock())
     agent = Agent(fri)
     agent.state = scheduler.state()
     agent.member = AsyncMock(return_value=SimpleNamespace(roles=[SimpleNamespace(id=90)]))
@@ -309,7 +309,11 @@ def batch(learning, monkeypatch, older=False):  # noqa: F811 (the fixture's valu
 
     fri.chat = SimpleNamespace(headers=sign_in)
 
-    async def analyze(chat, instruction, data, model, effort, schema, **kwargs):
+    async def analyze(chat, instruction, data, model, effort, schema, *, ready=None, provider_config=None, **kwargs):
+        if ready is not None:
+            await chat.headers()  # Routed attempts check current access after their own sign-in.
+            if not await ready((provider_config or {}).get('provider', 'chatgpt')):
+                return {}, {}, ERASED
         asked.append(data)
         return {'summary': 'Music chat.', 'notes': []}, {'input_tokens': 20, 'output_tokens': 5}, 'completed'
 
