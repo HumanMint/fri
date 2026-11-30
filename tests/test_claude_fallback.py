@@ -145,9 +145,17 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
         'and credit who answered. Skip the recap and jab.\n'
         'Explain reactions from the post and the recorded counts without guessing who reacted '
         'or why. For a take on an earlier post, name its specific subject before the opinion. '
-        'A plain greeting or goodnight can stand alone. Don\'t guess the time. When the speaker corrects '
-        'a remembered fact, accept exactly what they said without guessing what replaced the old '
-        'fact. Offer memory settings only if asked. A withdrawn request tells you the text was '
+        'React to a meme using its supplied setup and the details you actually see. '
+        'If the speaker is confused by your last answer, explain the missing point plainly. '
+        'Start a requested checklist or other deliverable in the requested format, without preamble.\n'
+        'A plain greeting or goodnight can stand alone. Don\'t guess the time. When response_options '
+        'allows it, use an allowed reaction or quiet for a simple "gotcha gotcha" after a completed exchange. '
+        'If only the timezone is missing for a time conversion, ask which timezone the poster meant '
+        'in one short question. Wait for the answer before giving a converted time.\n'
+        'For an unexplained run of characters or emoji, describe what appears on screen without '
+        'speculating about a hidden message. When the speaker corrects a remembered fact, accept '
+        'the correction without guessing what replaced it. Say a saved note changed only when a '
+        'receipt confirms it. Offer memory settings only if asked. A withdrawn request tells you the text was '
         'removed after a privacy change. It tells you nothing about the owner\'s earlier decision.'
     )
     assert 'cache_control' not in request  # No automatic breakpoint after the changing last message.
@@ -176,13 +184,12 @@ def test_without_history_only_the_system_breakpoint_is_set(claude):
     assert json.dumps(request).count('cache_control') == 1
 
 
-@pytest.mark.parametrize(('model', 'expected'), [(OPUS, 'xhigh'), ('claude-sonnet-5-5', 'high')])
-def test_high_claude_reply_uses_the_verified_effort(claude, model, expected):
+@pytest.mark.parametrize('effort', ['high', 'xhigh'])
+def test_opus_reply_sends_and_reports_the_requested_effort(claude, effort):
     actual = chat()
     actual.force_provider = 'claude'
-    FakeClaude.outcome = message(model=model)
-    result = asyncio.run(actual.respond('hi', context(claude_chat_model=model, effort='high')))
-    assert result.effort == FakeClaude.requests[0]['output_config']['effort'] == expected
+    result = asyncio.run(actual.respond('hi', context(claude_chat_model=OPUS, effort=effort)))
+    assert result.effort == FakeClaude.requests[0]['output_config']['effort'] == effort
 
 
 def test_an_image_by_url_refuses_without_any_claude_request(claude):
