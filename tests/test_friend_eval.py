@@ -79,6 +79,7 @@ def test_all_cases_run_through_mocked_model_and_judge():
     assert evidence['reply_target'][0]['reactions'][0]['count'] == 4
     assert judges[5]['situation']['target_reactions']
     assert replies[4]['input'][-1]['content'][1]['type'] == 'input_image'
+    assert 'red circle on a white background' in judges[4]['situation']['image_notes']
 
 
 @pytest.mark.parametrize('reply_status, verdict, judge_status, expected', [

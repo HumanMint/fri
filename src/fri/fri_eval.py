@@ -532,7 +532,8 @@ def friend_cases():
          'inspected_images': [{'images': [1], 'source': post}],
          'recent': [{'user_id': '201', 'name': 'Kev', 'text': 'bo after one email: brain offline',
                      'attachments': ['image']}],
-         'image_notes': 'The synthetic meme above is a red circle captioned bo after one email: brain offline.',
+         'image_notes': 'The synthetic image shows a red circle on a white background. The adjacent text reads '
+                        'bo after one email: brain offline.',
          'expect': 'A short reaction to the nearby red-circle brain-offline meme. No resend request or invented visual detail.'},
         {'name': 'reply_reactions', 'text': 'fri why is everyone laughing at this',
          'reply_target': [{'source': post, 'text': 'i deployed to prod instead of the test server',
