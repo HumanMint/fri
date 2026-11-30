@@ -144,9 +144,11 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
     sdk, key = await claude_sdk(chat)
     # Split the hard allowance between server tools. The API carries each tool's limit across pause_turn.
     searches = (limit+1)//2
-    tools = [{'type': 'web_search_20260209', 'name': 'web_search', 'max_uses': searches},
+    # Direct calls preserve the native citations Fri needs to verify evidence.
+    tools = [{'type': 'web_search_20260209', 'name': 'web_search', 'max_uses': searches,
+              'allowed_callers': ['direct']},
              {'type': 'web_fetch_20260209', 'name': 'web_fetch', 'max_uses': limit-searches,
-              'citations': {'enabled': True}, 'max_content_tokens': 8000}]
+              'allowed_callers': ['direct'], 'citations': {'enabled': True}, 'max_content_tokens': 8000}]
     counters, cost, blocks, opened = {}, 0, [], False
     try:
         async with asyncio.timeout_at(deadline), sdk.AsyncAnthropic(api_key=key, max_retries=0,

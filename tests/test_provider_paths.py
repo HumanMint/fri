@@ -147,6 +147,7 @@ def test_web_continues_public_only_tool_calls_with_same_budget_and_fresh_gate(mo
     assert status == 'completed' and result['sources'] == ['https://example.org/source']
     first, second = sent
     assert first['tools'] == second['tools'] and sum(tool['max_uses'] for tool in first['tools']) == 5
+    assert all(tool['allowed_callers'] == ['direct'] for tool in first['tools'])
     assert set(json.loads(first['messages'][0]['content'])) == {'utc_date', 'question'}
     assert second['messages'][1] == {'role': 'assistant', 'content': (search,)}
     assert ready.await_count == 2
