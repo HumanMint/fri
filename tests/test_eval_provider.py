@@ -60,3 +60,22 @@ def test_each_line_names_its_provider_and_time(monkeypatch, tmp_path, capsys, st
     assert not list(usage.glob('*.json'))
     queued = {path.stem for path in (usage / 'provider').glob('*.json')}
     assert queued == (set() if acknowledged else {report['attempt_id'] for report in posted})
+
+
+@pytest.mark.parametrize('flag', [None, 'claude'])
+def test_claude_without_a_key_stops_before_any_case_and_names_the_way_out(monkeypatch, capsys, flag):
+    # Never a silent fall back to the plan: its scores would be recorded as Claude's.
+    def controller(request):
+        return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', 'provider': 'claude'})
+    client_type = httpx.AsyncClient
+    monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://fictional-controller.test')
+    monkeypatch.setenv('GENE_FRI_TOKEN', 'fictional-token')
+    monkeypatch.setattr(fri_eval, 'claude_key', lambda: None)
+    chat = SimpleNamespace(force_provider=None, claude_chat_model='')
+    with patch.object(fri_eval, 'Chat', return_value=chat), patch.object(
+            fri_eval.httpx, 'AsyncClient', side_effect=lambda **kw: client_type(transport=httpx.MockTransport(controller), **kw)), \
+            pytest.raises(SystemExit) as stopped:
+        asyncio.run(fri_eval.main('pronouns', provider=flag))
+    out = capsys.readouterr()
+    assert out.out == '' and ('claude (--provider)' if flag else "claude (the controller's model_provider)") in out.err
+    assert ('--provider chatgpt' in str(stopped.value)) is (flag is None)

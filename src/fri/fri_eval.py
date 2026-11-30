@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 import uuid
 from pathlib import Path
 
@@ -706,11 +707,15 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None):
         chat.force_provider = provider or status.get('provider')
         chat.claude_chat_model = claude_model or status.get('claude_chat_model') or ''
         chat.claude_spend_guard = status.get('claude_spend_guard') is True
+        # Unflagged runs follow the controller, which a fresh one sets to Claude: say which, so no score is misread.
+        source = '--provider' if provider else "the controller's model_provider"
+        print(f'eval provider: {chat.force_provider or "plan, then Claude"} ({source})', file=sys.stderr, flush=True)
         if chat.force_provider == 'claude':
             if chat.claude_spend_guard:
                 raise SystemExit('Gene’s Claude spend guard is active')
             if not claude_key():
-                raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE)')
+                raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE)' + (
+                    '' if provider else f' for {source}; pass --provider chatgpt to evaluate the plan'))
         settings = await client.get(url+'/agent/state')
         settings.raise_for_status()
         config = settings.json()['config']
