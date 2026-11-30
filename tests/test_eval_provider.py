@@ -77,5 +77,68 @@ def test_claude_without_a_key_stops_before_any_case_and_names_the_way_out(monkey
             pytest.raises(SystemExit) as stopped:
         asyncio.run(fri_eval.main('pronouns', provider=flag))
     out = capsys.readouterr()
-    assert out.out == '' and ('claude (--provider)' if flag else "claude (the controller's model_provider)") in out.err
+    assert out.out == '' and ('claude (--provider)' if flag else "claude (the controller's effective /status provider)") in out.err
     assert ('--provider chatgpt' in str(stopped.value)) is (flag is None)
+    # The exit text is unchanged: a controller answering claude has model_provider claude too.
+    assert str(stopped.value) == 'No Claude key file (FRI_ANTHROPIC_KEY_FILE)' + (
+        '' if flag else " for the controller's model_provider; pass --provider chatgpt to evaluate the plan")
+
+
+GUARDED = {'provider': 'chatgpt', 'model_provider': 'claude', 'claude_spend_guard': True}
+
+
+@pytest.mark.parametrize('status,flag,expected', [
+    ({}, None, 'plan, then Claude (older controller with no provider setting: the legacy plan-first route)'),
+    (GUARDED, None, "chatgpt (Claude spend guard fallback; the controller's model_provider is claude)"),
+    ({'provider': 'chatgpt', 'model_provider': 'chatgpt', 'claude_spend_guard': True}, None,
+     "chatgpt (the controller's effective /status provider)"),
+    ({'provider': 'chatgpt', 'model_provider': 'chatgpt'}, None, "chatgpt (the controller's effective /status provider)"),
+    ({'provider': 'claude', 'model_provider': 'claude', 'claude_spend_guard': False}, None,
+     "claude (the controller's effective /status provider)"),
+    (GUARDED, 'chatgpt', 'chatgpt (--provider)')])
+def test_the_banner_names_where_the_provider_came_from(monkeypatch, tmp_path, capsys, status, flag, expected):
+    # Log-only: route, report lines and exit stay as before; only the stderr banner names the source.
+    chat = SimpleNamespace(force_provider=None, claude_chat_model='')
+
+    async def respond(text, context):
+        return ChatResult(status='completed', reply='sure.', provider='chatgpt', elapsed_ms=5, model='gpt-6.1-sol')
+    chat.respond = respond
+
+    def controller(request):
+        if request.url.path == '/status':
+            return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', **status})
+        if request.url.path == '/agent/state':
+            return httpx.Response(200, json={'config': {'voice_notes': ''}})
+        return httpx.Response(200, json={'ok': True, 'metadata_stored': True})
+    client_type = httpx.AsyncClient
+    monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://fictional-controller.test')
+    monkeypatch.setenv('GENE_FRI_TOKEN', 'fictional-token')
+    monkeypatch.setenv('FRI_DATA', str(tmp_path))
+    monkeypatch.setattr(fri_eval, 'claude_key', lambda: 'fictional-key')
+    with patch.object(fri_eval, 'Chat', return_value=chat), patch.object(
+            fri_eval.httpx, 'AsyncClient', side_effect=lambda **kw: client_type(transport=httpx.MockTransport(controller), **kw)):
+        try:
+            asyncio.run(fri_eval.main('pronouns', provider=flag))
+        except SystemExit as stopped:
+            assert str(stopped.value).startswith('Evaluation failed: ')
+    out = capsys.readouterr()
+    assert out.err.splitlines()[0] == 'eval provider: ' + expected
+    assert chat.force_provider == (flag or status.get('provider'))
+    rows = [json.loads(line) for line in out.out.splitlines()]
+    assert rows and all(row['provider'] == 'chatgpt' for row in rows)
+
+
+def test_a_spend_guard_still_stops_a_flagged_claude_run(monkeypatch, capsys):
+    def controller(request):
+        return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', **GUARDED})
+    client_type = httpx.AsyncClient
+    monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://fictional-controller.test')
+    monkeypatch.setenv('GENE_FRI_TOKEN', 'fictional-token')
+    chat = SimpleNamespace(force_provider=None, claude_chat_model='')
+    with patch.object(fri_eval, 'Chat', return_value=chat), patch.object(
+            fri_eval.httpx, 'AsyncClient', side_effect=lambda **kw: client_type(transport=httpx.MockTransport(controller), **kw)), \
+            pytest.raises(SystemExit) as stopped:
+        asyncio.run(fri_eval.main('pronouns', provider='claude'))
+    assert str(stopped.value) == 'Gene’s Claude spend guard is active'
+    out = capsys.readouterr()
+    assert out.out == '' and out.err == 'eval provider: claude (--provider)\n'

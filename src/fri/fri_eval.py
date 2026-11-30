@@ -709,7 +709,15 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None):
         chat.claude_spend_guard = status.get('claude_spend_guard') is True
         # Unflagged runs follow the controller, which a fresh one sets to Claude: say which, so no score is misread.
         source = '--provider' if provider else "the controller's model_provider"
-        print(f'eval provider: {chat.force_provider or "plan, then Claude"} ({source})', file=sys.stderr, flush=True)
+        if provider:
+            label = source
+        elif not status.get('provider'):
+            label = 'older controller with no provider setting: the legacy plan-first route'
+        elif status.get('model_provider') == 'claude' and chat.claude_spend_guard and status['provider'] != 'claude':
+            label = "Claude spend guard fallback; the controller's model_provider is claude"
+        else:
+            label = "the controller's effective /status provider"
+        print(f'eval provider: {chat.force_provider or "plan, then Claude"} ({label})', file=sys.stderr, flush=True)
         if chat.force_provider == 'claude':
             if chat.claude_spend_guard:
                 raise SystemExit('Gene’s Claude spend guard is active')
