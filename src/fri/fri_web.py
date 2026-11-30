@@ -195,7 +195,8 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
         raise
     text = [block for block in blocks if block.type == 'text']
     answer = ''.join(block.text for block in text).strip()
-    cited = [getattr(citation, 'url', None) for block in text for citation in block.citations or ()]
+    fetches = [block.content for block in blocks if block.type == 'web_fetch_tool_result']
+    cited = [cited_url(citation, fetches) for block in text for citation in block.citations or ()]
     sources = list(dict.fromkeys(url for url in cited if public_url(url)))[:8]
     searched = any(block.type == 'web_search_tool_result' and isinstance(block.content, list) and block.content
                    for block in blocks)
@@ -208,6 +209,23 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
     return Analysis({'error': UNVERIFIED}, counters, 'invalid_output', cost)
 
 
+
+def cited_url(citation, fetches):
+    """A search citation's own URL, or the fetched page a passage citation quotes; never a guess."""
+    if (url := getattr(citation, 'url', None)) is not None:
+        return url
+    # The API doesn't say how document_index counts several fetches, so only a lone fetch is mapped, and only when
+    # the quoted passage is really in it.
+    quoted = getattr(citation, 'cited_text', None)
+    if (getattr(citation, 'type', None) != 'char_location' or getattr(citation, 'document_index', None) != 0
+            or len(fetches) != 1 or getattr(fetches[0], 'type', None) != 'web_fetch_result'
+            or not isinstance(quoted, str) or not quoted.strip()):
+        return None
+    source = getattr(getattr(fetches[0], 'content', None), 'source', None)
+    data = getattr(source, 'data', None)
+    if getattr(source, 'type', None) == 'text' and isinstance(data, str) and quoted.strip() in data:
+        return getattr(fetches[0], 'url', None)
+    return None
 def links_requested(text):
     if re.search(r"\b(?:no|without|skip|omit)\s+(?:the\s+)?(?:links?|sources?|urls?|citations?)\b", text, re.I):
         return False
