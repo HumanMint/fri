@@ -25,6 +25,7 @@ from .fri_history_search import requested as history_requested
 from .fri_images import details, image_context, look, lookable, media, started_a_thread
 from .fri_memes import carried, reacted
 from .fri_pending import Clarification, completion, research_query
+from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
 from .gene_controls import (
     COMMANDS,
@@ -72,6 +73,7 @@ class Actions:
         self.pending = None
         self.conversation = {}
         self.research = None
+        self.earlier = None  # The speaker's earlier exchange a lookup searches (see said_earlier), rechecked at its fence.
         self.search_count = 0
         self.image_context = {}
         self.music_receipts = []  # This member's Gene receipts here, as the controller has them.
@@ -174,14 +176,42 @@ class Actions:
             str(getattr(getattr(self.fri, 'user', None), 'id', '')))
 
     def said_earlier(self, query):
-        """An exact public excerpt of the speaker's own earlier message here (the controller's saved turns hold only
-        theirs): never Fri's reply or a mention's invitation. The controller checks it again before the search."""
-        if OWN_TURNS not in self.fri.capabilities or self.invitation:
+        """The speaker's own earlier exchange here (the controller's saved turns hold only theirs) that query is an exact
+        public excerpt of, unless Fri knows it taken back: never Fri's reply or a mention's invitation. See still_said,
+        and the controller checks it again before the search."""
+        if not self.looks_again():
+            return None
+        return next((turn for turn in (self.turn_context or {}).get('turns', []) if public_query(query, turn.get(
+            'input', '')) and str((turn.get('source') or {}).get('id', '')).isdigit() and not self.taken_back(
+            exchange(turn))), None)
+
+    def looks_again(self):
+        return OWN_TURNS in self.fri.capabilities and not self.invitation
+
+    def taken_back(self, ids):
+        """Whether Fri knows one of these messages edited or deleted, its withdrawal not yet taken by the controller
+        included, or can't tell (saved context held back)."""
+        ids = {str(i) for i in ids if str(i).isdigit()}
+        return bool(self.agent.saved_turns.closed() or ids & self.agent.withdrawn.keys()
+                    or any(int(i) in self.agent.unsent for i in ids) or self.agent.saved_turns.withheld(ids))
+
+    async def still_said(self, turn, query):
+        """Whether the earlier message is still there as the speaker wrote it, holding query (as pending_unchanged)."""
+        source = turn['source']
+        if source.get('kind') != 'discord_message':
+            return True  # A /fri panel interaction can't be edited or deleted.
+        channel = getattr(self.event, 'channel', None)
+        if channel is None or source.get('channel_id') != str(channel.id):
             return False
-        return any(public_query(query, turn.get('input', '')) for turn in (self.turn_context or {}).get('turns', []))
+        try:
+            original = await channel.fetch_message(int(source['id']))
+        except discord.HTTPException:
+            return False
+        return (original.author.id == self.user and not original.webhook_id
+                and public_query(query, clean(original.content, 4000)))
 
     def no_topic(self):
-        mine = ' or in their own recent messages here' if OWN_TURNS in self.fri.capabilities else ''
+        mine = ' or in their own recent messages here' if self.looks_again() else ''
         return {'blocked': f'No public topic in this message{mine}. Ask briefly which topic they mean.'}
 
     async def pending_unchanged(self):
@@ -329,7 +359,7 @@ class Actions:
             actions['web_search'] = {'description': 'Look up current public facts with live web access and sources. '
                 'query is a short exact public question from the current message or pending web topic'
                 + (", or the speaker's own earlier message here when they ask to look again. "
-                   if OWN_TURNS in self.fri.capabilities else '. ') +
+                   if self.looks_again() else '. ') +
                 'Include what the user wants to know, not just a generic keyword. The isolated researcher can rewrite queries.'}
             from .fri_image_share import descriptor
             from .fri_image_share import requested as image_requested
@@ -468,12 +498,16 @@ class Actions:
             return result
         if kind == 'web_search':
             query = research_query(action.get('query'), self.message, self.pending)
-            earlier = not query and self.said_earlier(action.get('query'))
+            earlier = None if query else self.said_earlier(action.get('query'))
             query = action.get('query') if earlier else query
             if not self.agent.state.get('web_search_enabled') or not query or self.search_count:
                 return self.no_topic()
             if not public_query(query, self.message) and not earlier and not await self.pending_unchanged():
                 return {'blocked': 'The earlier question changed. Ask briefly which topic they mean.'}
+            if earlier:
+                self.earlier = earlier  # Before any wait: fenced rechecks it right before the search.
+                if not await self.still_said(earlier, query) or self.taken_back(exchange(earlier)):
+                    return self.no_topic()
             if not public_query(query, self.message):
                 # Validate provenance before searching; a later command or timeout can
                 # consume the pending question without losing the completed research.
@@ -858,6 +892,8 @@ class Actions:
             raise TurnUnreachable(UNREACHABLE)
         if reason:
             raise AuthorErased()
+        if self.earlier and self.taken_back(exchange(self.earlier)):  # Its words would go out to the web.
+            raise GateClosed('message deleted')
         if closed := self.closed(fence, web):
             raise GateClosed(closed)
 

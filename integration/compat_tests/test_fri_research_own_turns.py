@@ -58,6 +58,9 @@ def turn_b(monkeypatch, tmp_path, client, *, capable=True, invitation=None):
     actions.scope, actions.message, actions.model, actions.effort = SCOPE, AGAIN, 'model', 'high'
     actions.event = event(user=20, channel=1, content=AGAIN)
     actions.event.id = int(source()['id'])
+    # The earlier message, as Discord has it now: still there as they wrote it.
+    actions.event.channel.fetch_message = AsyncMock(
+        return_value=SimpleNamespace(author=SimpleNamespace(id=20), webhook_id=None, content=ASKED))
     actions.invitation = invitation
     actions.turn_context = client.post('/chat/context', headers=headers('fri'), json=SCOPE).json()
     actions.revision = actions.turn_context['revision']
@@ -137,8 +140,8 @@ def test_a_mention_invitation_stays_current_message_only(monkeypatch, tmp_path, 
         said(controls.store)
         invitation = SimpleNamespace(outside=outside, current=AsyncMock(return_value=True), require_current=AsyncMock())
         fri, actions, calls = turn_b(monkeypatch, tmp_path, client, invitation=invitation)
-        if outside:
-            assert 'look again' not in (await actions.available())['web_search']['description']
+        assert 'look again' not in (await actions.available())['web_search']['description']
+        assert 'own recent messages' not in actions.no_topic()['blocked']
         with patch.object(Actions, 'lookup_public', new=found()) as lookup, \
                 patch.object(Actions, 'channels', new=AsyncMock(return_value={'1': None})):
             web = actions.invited_web if outside else actions.execute
@@ -179,4 +182,68 @@ def test_the_plan_request_changes_only_in_the_web_search_description(monkeypatch
             requests[capable] = json.dumps(calls[0])
         old, new = (json.dumps(offered[c]['web_search']['description'])[1:-1] for c in (False, True))
         assert new in requests[True] and requests[True] == requests[False].replace(old, new)
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('case', ['edited', 'deleted', 'edited_unseen', 'deleted_unseen', 'webhook', 'held_back'])
+def test_a_message_taken_back_while_fri_thinks_is_never_searched(monkeypatch, tmp_path, controls_api, case):  # noqa: F811
+    """Taken back after Fri read its context, the controller not told yet: Fri itself sends nothing."""
+    async def scenario():
+        client, controls = controls_api
+        asked = said(controls.store)
+        fri, actions, calls = turn_b(monkeypatch, tmp_path, client)
+        agent, gone = actions.agent, int(asked['id'])
+        fetch = actions.event.channel.fetch_message
+        if case == 'edited':  # As Agent.unchanged and the raw edit handler mark one.
+            agent.withdraw(SimpleNamespace(id=gone, channel=SimpleNamespace(id=1)))
+            fetch.return_value.content = 'never mind'
+        elif case == 'deleted':  # As the raw delete handler does.
+            agent.unsend(1, [gone], 123)
+            fetch.side_effect = discord.NotFound(SimpleNamespace(status=404, reason='gone'), 'gone')
+        elif case == 'edited_unseen':  # No event reached Fri: only Discord can tell.
+            fetch.return_value.content = 'never mind'
+        elif case == 'deleted_unseen':
+            fetch.side_effect = discord.NotFound(SimpleNamespace(status=404, reason='gone'), 'gone')
+        elif case == 'webhook':
+            fetch.return_value.webhook_id = 5
+        else:
+            monkeypatch.setattr(agent.saved_turns, 'closed', lambda: True)
+        with patch.object(Actions, 'lookup_public', new=found()) as lookup:
+            result = await actions.execute({'kind': 'web_search', 'query': TOPIC})
+        lookup.assert_not_awaited()
+        assert result['blocked'].endswith('Ask briefly which topic they mean.')
+        assert '/chat/research/start' not in calls
+        await fri.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('how', ['edited', 'deleted'])
+def test_a_message_taken_back_after_the_permit_is_never_searched(monkeypatch, tmp_path, controls_api, how):  # noqa: F811
+    """Taken back between the controller's permit and the request (an OAuth refresh, say): the fence stops it."""
+    async def scenario():
+        from fri.fri_errors import GateClosed
+        client, controls = controls_api
+        asked = said(controls.store)
+        fri, actions, calls = turn_b(monkeypatch, tmp_path, client)
+        agent, gone, permit = actions.agent, int(asked['id']), fri.api
+
+        async def api(method, path, body=None):
+            result = await permit(method, path, body)
+            if path == '/chat/research/start':
+                if how == 'edited':
+                    agent.withdraw(SimpleNamespace(id=gone, channel=SimpleNamespace(id=1)))
+                else:
+                    agent.unsend(1, [gone], 123)
+            return result
+        fri.api, sent = api, []
+
+        async def lookup(chat, query, model, effort, *, ready=None, **_):
+            await ready()
+            sent.append(query)
+        monkeypatch.setattr('fri.fri_actions.routing_enabled', lambda _: False)
+        monkeypatch.setattr('fri.fri_actions.lookup', lookup)
+        with pytest.raises(GateClosed):
+            await actions.execute({'kind': 'web_search', 'query': TOPIC})
+        assert '/chat/research/start' in calls and not sent
+        await fri.close()
     asyncio.run(scenario())
