@@ -153,8 +153,9 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
         'If only the timezone is missing for a time conversion, ask which timezone the poster meant '
         'in one short question. Wait for the answer before giving a converted time.\n'
         'For an unexplained run of characters or emoji, describe what appears on screen without '
-        'speculating about a hidden message. When the speaker corrects a remembered fact, accept '
-        'the correction without guessing what replaced it. Say a saved note changed only when a '
+        'speculating about a hidden message. When the speaker corrects a remembered fact, use only '
+        'what they confirm. If the correction stands alone, acknowledge it in one short line and '
+        'stop there. Say a saved note changed only when a '
         'receipt confirms it. Offer memory settings only if asked. A withdrawn request tells you the text was '
         'removed after a privacy change. It tells you nothing about the owner\'s earlier decision.'
     )
