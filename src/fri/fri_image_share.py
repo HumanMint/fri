@@ -19,6 +19,7 @@ from .fri_image_request import image_request, receipt_query
 from .privacy import clean
 
 API = 'https://safebooru.donmai.us'
+POSTS_API = 'https://danbooru.donmai.us/posts.json'  # Safebooru can challenge server-side API requests.
 MAX_BYTES = 4 * 1024 * 1024
 MAX_PIXELS = 20_000_000
 MAX_ATTEMPTS = 3
@@ -209,7 +210,7 @@ class ImageShare:
         async with httpx.AsyncClient(timeout=httpx.Timeout(20, connect=10), trust_env=False,
                 follow_redirects=False, transport=transport,
                 headers={'User-Agent': 'Gene-Fri/1.0', 'Accept-Encoding': 'identity'}) as client:
-            raw, _ = await read(client, API+'/posts.json', 256*1024, {'application/json'},
+            raw, _ = await read(client, POSTS_API, 256*1024, {'application/json'},
                 params={'tags': tag+' rating:g order:random', 'limit': 6})
             posts = json.loads(raw)
             if not isinstance(posts, list):

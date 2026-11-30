@@ -212,3 +212,51 @@ def test_claude_continuity_eval_reports_research_and_refinement_spend(monkeypatc
         result = results[name]
         assert (result.provider, result.model, result.effort) == ('claude', 'claude-sonnet-5-5', 'high')
         assert result.cost_micros == 10300 and result.counters['output_tokens'] == 10
+
+
+PAGE = 'https://example.org/article'
+
+
+def fetch_result(url=PAGE, data='Opening day is March 26. Tickets go on sale in February.', error=False):
+    from anthropic.types.beta import BetaWebFetchToolResultBlock
+    content = ({'type': 'web_fetch_tool_result_error', 'error_code': 'url_not_accessible'} if error else
+               {'type': 'web_fetch_result', 'url': url, 'retrieved_at': '2026-11-30T00:00:00Z',
+                'content': {'type': 'document', 'title': 'Article', 'citations': {'enabled': True},
+                            'source': {'type': 'text', 'media_type': 'text/plain', 'data': data}}})
+    return BetaWebFetchToolResultBlock.model_validate(
+        {'type': 'web_fetch_tool_result', 'tool_use_id': 'srvtoolu_1', 'content': content})
+
+
+def passage(index=0, quoted='Opening day is March 26.'):
+    from anthropic.types.beta import BetaTextBlock
+    return BetaTextBlock.model_validate({'type': 'text', 'text': 'Opening day is March 26.', 'citations': [
+        {'type': 'char_location', 'document_index': index, 'document_title': 'Article', 'start_char_index': 0,
+         'end_char_index': 24, 'cited_text': quoted}]})
+
+
+def web_lookup(monkeypatch, *responses):
+    mock_claude(monkeypatch, fri_web, *responses)
+    chat = chat_for(lambda request: httpx.Response(500))
+    return asyncio.run(fri_web.lookup(chat, 'When is opening day?', 'gpt-6-luna', 'low',
+                                      ready=AsyncMock(return_value=True), provider_config={'provider': 'claude'}))
+
+
+def test_a_passage_from_the_one_fetched_page_cites_that_page_across_a_pause(monkeypatch):
+    result, _, status = web_lookup(monkeypatch, response(fetch_result(), stop='pause_turn'), response(passage()))
+    assert status == 'completed' and result['sources'] == [PAGE]
+
+
+@pytest.mark.parametrize('blocks', [
+    (fetch_result(), passage(index=1)),  # An index past the one page.
+    (fetch_result(), passage(quoted='Opening day is April 1.')),  # Not on the page.
+    (fetch_result(), passage(quoted=' ')),
+    (fetch_result(), fetch_result(url='https://example.net/other'), passage()),  # Which page is ambiguous.
+    (fetch_result(error=True), fetch_result(), passage()),  # A failed fetch may or may not take an index.
+    (fetch_result(error=True), passage()),
+    (fetch_result(url='http://127.0.0.1/private'), passage()),
+    (fetch_result(), SimpleNamespace(type='text', text='Opening day is March 26.', citations=[SimpleNamespace(
+        type='char_location', cited_text='Opening day is March 26.')])),  # No index.
+])
+def test_a_passage_citation_that_does_not_map_to_one_verified_public_page_fails_closed(monkeypatch, blocks):
+    result, _, status = web_lookup(monkeypatch, response(*blocks))
+    assert status == 'invalid_output' and 'sources' not in result

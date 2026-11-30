@@ -40,13 +40,17 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
                         agent_channels=agent_channels, agent_history_channels=history_channels)
     client = TestClient(create_app(settings))
     store = client.app.state.store
-    AgentStore(store, settings).update({'enabled': True}, 0, '10')
+    controller = AgentStore(store, settings)
+    changes = {'enabled': True}
+    if 'model_provider' in controller.state():
+        changes['model_provider'] = 'chatgpt'  # These fixtures exercise the plan-based model stubs.
+    controller.update(changes, 0, '10')
     fri = configured(monkeypatch)
     fri.data = tmp_path
     fri._connection.user = SimpleNamespace(id=99)
     fri.capabilities = frozenset(client.get('/fri/contract', headers=headers('fri')).json()['capabilities'])
     agent = fri.agent = Agent(fri)
-    agent.state = AgentStore(store, settings).state()
+    agent.state = controller.state()
     agent.record = AsyncMock()
     everyone = SimpleNamespace(id=123, name='@everyone')
     guild = SimpleNamespace(id=123, me=fri.user, default_role=everyone)

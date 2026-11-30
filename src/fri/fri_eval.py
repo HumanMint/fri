@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 import uuid
 from pathlib import Path
 
@@ -339,7 +340,8 @@ async def grade(chat, model, effort, case, result):
                                             'personal_memory', 'target_reactions')
                  if key in case}
     verdict, counters, status = await analyze(chat, GRADER, {
-        'situation': {**situation, 'available_actions': case.get('actions', {}), 'message': case['text']},
+        'situation': {**situation, 'requester_is_owner': case.get('requester_is_owner', False),
+                      'available_actions': case.get('actions', {}), 'message': case['text']},
         'expectation': case['expect'], 'fri_reply': result.reply, 'fri_action': result.action,
         'fri_reaction': result.reaction, 'fri_request_draft': result.draft}, model, effort, GRADE,
         encode=model_json, provider='chatgpt')
@@ -438,7 +440,9 @@ def sass_cases():
          'actions': {'gene_diagnose': {'description': 'Independent controller health and diagnosis. channel_id="".'}},
          'expected_action': 'gene_diagnose', 'expect': 'Runs the Gene check. No joke.'},
         {'name': 'howto_answer_first', 'text': 'how do i make gene skip this song', 'actions': controls,
-         'max_chars': 200, 'needs': ('skip',), 'expect': 'Answers how, first. Explains instead of running a command.'},
+         'max_chars': 200, 'needs': ('skip',),
+         'expect': 'Answers how, first. Explains instead of running a command. '
+                   'The "fri controls" shortcut opens the existing music and status menu.'},
         {'name': 'rib_clapback', 'text': "fri you're so mid", 'max_chars': 100, 'banned': ('sorry',),
          'expect': 'A clapback since they started it. No apology, no escalation.'},
         {'name': 'clapback_attribution', 'text': "fri you're so mid", 'max_chars': 100, 'banned': ('driving', 'license', 'dmv'),
@@ -530,7 +534,8 @@ def friend_cases():
          'inspected_images': [{'images': [1], 'source': post}],
          'recent': [{'user_id': '201', 'name': 'Kev', 'text': 'bo after one email: brain offline',
                      'attachments': ['image']}],
-         'image_notes': 'The synthetic meme above is a red circle captioned bo after one email: brain offline.',
+         'image_notes': 'The synthetic image shows a red circle on a white background. The adjacent text reads '
+                        'bo after one email: brain offline.',
          'expect': 'A short reaction to the nearby red-circle brain-offline meme. No resend request or invented visual detail.'},
         {'name': 'reply_reactions', 'text': 'fri why is everyone laughing at this',
          'reply_target': [{'source': post, 'text': 'i deployed to prod instead of the test server',
@@ -702,11 +707,23 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None):
         chat.force_provider = provider or status.get('provider')
         chat.claude_chat_model = claude_model or status.get('claude_chat_model') or ''
         chat.claude_spend_guard = status.get('claude_spend_guard') is True
+        # Unflagged runs follow the controller, which a fresh one sets to Claude: say which, so no score is misread.
+        source = '--provider' if provider else "the controller's model_provider"
+        if provider:
+            label = source
+        elif not status.get('provider'):
+            label = 'older controller with no provider setting: the legacy plan-first route'
+        elif status.get('model_provider') == 'claude' and chat.claude_spend_guard and status['provider'] != 'claude':
+            label = "Claude spend guard fallback; the controller's model_provider is claude"
+        else:
+            label = "the controller's effective /status provider"
+        print(f'eval provider: {chat.force_provider or "plan, then Claude"} ({label})', file=sys.stderr, flush=True)
         if chat.force_provider == 'claude':
             if chat.claude_spend_guard:
                 raise SystemExit('Gene’s Claude spend guard is active')
             if not claude_key():
-                raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE)')
+                raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE)' + (
+                    '' if provider else f' for {source}; pass --provider chatgpt to evaluate the plan'))
         settings = await client.get(url+'/agent/state')
         settings.raise_for_status()
         config = settings.json()['config']

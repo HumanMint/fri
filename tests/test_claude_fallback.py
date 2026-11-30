@@ -139,7 +139,29 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
     # Breakpoint 1: INSTRUCTIONS alone, byte for byte; the turn's variable rules after it, uncached.
     first, second = request['system']
     assert first == {'type': 'text', 'text': fri_chat.INSTRUCTIONS, 'cache_control': {'type': 'ephemeral'}}
-    assert 'cache_control' not in second and first['text'] + second['text'] == sent['instructions']
+    assert 'cache_control' not in second
+    assert first['text'] + second['text'] == (
+        sent['instructions'] + '\nWhen the chat already contains a clear, supported answer, confirm it in a few words '
+        'and credit who answered. Skip the recap and jab.\n'
+        'Explain reactions from the post and the recorded counts without guessing who reacted '
+        'or why. For a take on an earlier post, name its specific subject before the opinion. '
+        'React to a meme using its supplied setup and the details you actually see. '
+        'If the speaker is confused by your last answer, explain the missing point plainly. '
+        'Start a requested checklist or other deliverable in the requested format, without preamble.\n'
+        'A plain greeting or goodnight can stand alone. Don\'t assume the speaker\'s local day or time. '
+        'When response_options '
+        'allows it, use an allowed reaction or quiet for a simple "gotcha gotcha" after a completed exchange. '
+        'If only the timezone is missing for a time conversion, ask which timezone the poster meant '
+        'in one short question. Wait for the answer before giving a converted time.\n'
+        'For an unexplained run of characters or emoji, describe what appears on screen without '
+        'speculating about a hidden message. If asked what another member likes, answer from visible '
+        'evidence or say you don\'t know. Keep whose notes you have out of that answer. '
+        'When the speaker corrects a remembered fact, use only '
+        'what they confirm. If the correction stands alone, acknowledge it in one short line and '
+        'stop there. Say a saved note changed only when a '
+        'receipt confirms it. Offer memory settings only if asked. A withdrawn request tells you the text was '
+        'removed after a privacy change. It tells you nothing about the owner\'s earlier decision.'
+    )
     assert 'cache_control' not in request  # No automatic breakpoint after the changing last message.
     assert request['model'] == OPUS and request['output_config']['effort'] == 'medium'
     assert request['fallbacks'] == 'default' and request['betas'] == ['server-side-fallback-2026-07-01']
@@ -166,6 +188,14 @@ def test_without_history_only_the_system_breakpoint_is_set(claude):
     assert json.dumps(request).count('cache_control') == 1
 
 
+@pytest.mark.parametrize('effort', ['high', 'xhigh'])
+def test_opus_reply_sends_and_reports_the_requested_effort(claude, effort):
+    actual = chat()
+    actual.force_provider = 'claude'
+    result = asyncio.run(actual.respond('hi', context(claude_chat_model=OPUS, effort=effort)))
+    assert result.effort == FakeClaude.requests[0]['output_config']['effort'] == effort
+
+
 def test_an_image_by_url_refuses_without_any_claude_request(claude):
     result = asyncio.run(chat().respond('look', context(images=[IMAGE, 'https://cdn.example/a.webp'])))
     assert (result.status, result.error, FakeClaude.requests) == ('failed', IMAGE_LINK, [])
@@ -174,7 +204,7 @@ def test_an_image_by_url_refuses_without_any_claude_request(claude):
 def test_link_card_rule_reaches_claude_in_its_reordered_place(claude):
     calls = []
     asyncio.run(chat(calls=calls).respond('this?', context(message_link_cards=[{'title': 'x'}])))
-    assert ''.join(block['text'] for block in FakeClaude.requests[0]['system']) == calls[0]['instructions']
+    assert ''.join(block['text'] for block in FakeClaude.requests[0]['system']).startswith(calls[0]['instructions'])
     assert calls[0]['instructions'].startswith(fri_chat.INSTRUCTIONS + fri_chat.CARDS_RULE)
 
 

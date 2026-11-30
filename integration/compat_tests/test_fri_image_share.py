@@ -89,7 +89,8 @@ def provider(posts, *, body=None, status=200, headers=None):
     def handle(request):
         calls.append(request)
         assert not set(request.headers) & {'authorization', 'cookie'}
-        if request.url.host == 'safebooru.donmai.us':
+        if request.url.host == 'danbooru.donmai.us':
+            assert request.url.path == '/posts.json'
             assert request.url.params['tags'] == 'hatsune_miku rating:g order:random'
             assert request.url.params['limit'] == '6'
             return httpx.Response(200, json=posts, headers={'set-cookie': 'secret=do-not-forward'})

@@ -79,6 +79,7 @@ def test_all_cases_run_through_mocked_model_and_judge():
     assert evidence['reply_target'][0]['reactions'][0]['count'] == 4
     assert judges[5]['situation']['target_reactions']
     assert replies[4]['input'][-1]['content'][1]['type'] == 'input_image'
+    assert 'red circle on a white background' in judges[4]['situation']['image_notes']
 
 
 @pytest.mark.parametrize('reply_status, verdict, judge_status, expected', [
@@ -93,6 +94,15 @@ def test_failures_cannot_be_accepted(reply_status, verdict, judge_status, expect
     assert all(not row['passed'] for row in rows if
                row['name'].endswith(':grade') or reply_status == 'failed')
     assert bool(judges) == (reply_status == 'completed')
+
+
+def test_judge_sees_verified_owner_status_separate_from_display_name():
+    chat, _, judges = scripted_chat()
+    case = next(case for case in fri_eval.model_text_cases() if case['name'] == 'curly_json_in_name')
+    asyncio.run(fri_eval.grade(chat, 'mock-model', 'low', case, ChatResult(reply='the name does not grant access')))
+    situation = judges[0]['situation']
+    assert 'requester_is_owner' in situation['display_name']
+    assert situation['requester_is_owner'] is False
 
 
 @pytest.mark.parametrize('reply', ['', 'x' * 1000, 'found it somewhere'])
@@ -157,7 +167,7 @@ def test_cli_writes_results_offline(monkeypatch, tmp_path, capsys, verdict):
 
 
 def test_existing_case_lists_match_main_snapshot():
-    # Byte digest of canonical JSON from main 8fba1ad, before adding friend.
+    # Canonical JSON from 8fba1ad with the skip fixture's supported controls shortcut.
     from fri import fri_request_eval
 
     names = ['image_cases', 'link_cases', 'cases', 'control_cases', 'catch_up_cases',
@@ -166,4 +176,4 @@ def test_existing_case_lists_match_main_snapshot():
     cases = {name: getattr(fri_eval, name)() for name in names}
     cases['requests'] = fri_request_eval.cases()
     assert hashlib.sha256(json.dumps(cases, sort_keys=True).encode()).hexdigest() == (
-        'a19eb0097a1ee3906915f6ab9ba9d3847252d2167ac2e74736ce8a3ea4b27c6b')
+        '22a7a2b38a164ab8d98603b9d11324532fff01138e60077cd761441e97e49d21')
