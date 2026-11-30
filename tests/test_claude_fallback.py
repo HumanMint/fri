@@ -176,6 +176,15 @@ def test_without_history_only_the_system_breakpoint_is_set(claude):
     assert json.dumps(request).count('cache_control') == 1
 
 
+@pytest.mark.parametrize(('model', 'expected'), [(OPUS, 'xhigh'), ('claude-sonnet-5-5', 'high')])
+def test_high_claude_reply_uses_the_verified_effort(claude, model, expected):
+    actual = chat()
+    actual.force_provider = 'claude'
+    FakeClaude.outcome = message(model=model)
+    result = asyncio.run(actual.respond('hi', context(claude_chat_model=model, effort='high')))
+    assert result.effort == FakeClaude.requests[0]['output_config']['effort'] == expected
+
+
 def test_an_image_by_url_refuses_without_any_claude_request(claude):
     result = asyncio.run(chat().respond('look', context(images=[IMAGE, 'https://cdn.example/a.webp'])))
     assert (result.status, result.error, FakeClaude.requests) == ('failed', IMAGE_LINK, [])

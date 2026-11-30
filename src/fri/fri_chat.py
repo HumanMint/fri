@@ -1057,6 +1057,8 @@ class Chat:
         except Exception:
             raise Failover('connection') from None
         payload = await cleared()
+        if (model, effort) == ('claude-opus-5-5', 'high'):
+            effort = 'xhigh'  # Opus needed this effort to match Fri's Plan reply quality.
         result = ChatResult(status='failed', error=FIZZLED, model=model, effort=effort, provider='claude')
         flat = False
         while True:
