@@ -40,6 +40,7 @@ from .privacy import clean
 from .web_policy import public_query
 
 CATCH_UP_MESSAGES, CATCH_UP_SECONDS = 100, 12 * 3600
+OWN_TURNS = 'research-own-turns'  # A controller that lets a lookup reuse the speaker's own saved words here.
 CATCH_UP_CHARS = 20000  # Serialized rows, so emoji-heavy chat can't blow up the prompt.
 RETURN_SECONDS = 5 * 60  # The speaker's own recent messages ("yo", "back") are part of coming back.
 MAX_THREADS = 6  # Active public threads a read can pick from, most recently active first.
@@ -171,6 +172,17 @@ class Actions:
         return burst_continuation(rows[-2], discord_source(self.event), clean(self.event.content, 4000),
             action.get('action'), action.get('argument'), self.revision,
             str(getattr(getattr(self.fri, 'user', None), 'id', '')))
+
+    def said_earlier(self, query):
+        """An exact public excerpt of the speaker's own earlier message here (the controller's saved turns hold only
+        theirs): never Fri's reply or a mention's invitation. The controller checks it again before the search."""
+        if OWN_TURNS not in self.fri.capabilities or self.invitation:
+            return False
+        return any(public_query(query, turn.get('input', '')) for turn in (self.turn_context or {}).get('turns', []))
+
+    def no_topic(self):
+        mine = ' or in their own recent messages here' if OWN_TURNS in self.fri.capabilities else ''
+        return {'blocked': f'No public topic in this message{mine}. Ask briefly which topic they mean.'}
 
     async def pending_unchanged(self):
         if not self.pending or not self.event:
@@ -315,7 +327,9 @@ class Actions:
             actions['run_learning'] = {'description': 'Run one learning pass only when explicitly requested, within the existing budget. channel_id="".'}
         if self.agent.state.get('web_search_enabled'):
             actions['web_search'] = {'description': 'Look up current public facts with live web access and sources. '
-                'query is a short exact public question from the current message or pending web topic. '
+                'query is a short exact public question from the current message or pending web topic'
+                + (", or the speaker's own earlier message here when they ask to look again. "
+                   if OWN_TURNS in self.fri.capabilities else '. ') +
                 'Include what the user wants to know, not just a generic keyword. The isolated researcher can rewrite queries.'}
             from .fri_image_share import descriptor
             from .fri_image_share import requested as image_requested
@@ -454,16 +468,23 @@ class Actions:
             return result
         if kind == 'web_search':
             query = research_query(action.get('query'), self.message, self.pending)
+            earlier = not query and self.said_earlier(action.get('query'))
+            query = action.get('query') if earlier else query
             if not self.agent.state.get('web_search_enabled') or not query or self.search_count:
-                return {'blocked': 'Provide a short public topic in the current message; private context cannot be sent to web search.'}
-            if not public_query(query, self.message) and not await self.pending_unchanged():
-                return {'blocked': 'The earlier question changed. Send the public topic again.'}
+                return self.no_topic()
+            if not public_query(query, self.message) and not earlier and not await self.pending_unchanged():
+                return {'blocked': 'The earlier question changed. Ask briefly which topic they mean.'}
             if not public_query(query, self.message):
                 # Validate provenance before searching; a later command or timeout can
                 # consume the pending question without losing the completed research.
-                await self.fri.api('POST', '/chat/research/start', {**self.scope,
-                    'revision': self.revision, 'source': discord_source(self.event).model_dump(),
-                    'input': self.message, 'query': query})
+                try:
+                    await self.fri.api('POST', '/chat/research/start', {**self.scope,
+                        'revision': self.revision, 'source': discord_source(self.event).model_dump(),
+                        'input': self.message, 'query': query})
+                except ControllerRejected:
+                    if not earlier:
+                        raise
+                    return self.no_topic()  # Taken back, or memory changed, since the context was read.
             self.search_count += 1
             result, status = await self.lookup_public(query)
             if status == 'completed' and result.get('answer') and result.get('sources'):
