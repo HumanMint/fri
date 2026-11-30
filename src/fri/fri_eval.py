@@ -339,7 +339,8 @@ async def grade(chat, model, effort, case, result):
                                             'personal_memory', 'target_reactions')
                  if key in case}
     verdict, counters, status = await analyze(chat, GRADER, {
-        'situation': {**situation, 'available_actions': case.get('actions', {}), 'message': case['text']},
+        'situation': {**situation, 'requester_is_owner': case.get('requester_is_owner', False),
+                      'available_actions': case.get('actions', {}), 'message': case['text']},
         'expectation': case['expect'], 'fri_reply': result.reply, 'fri_action': result.action,
         'fri_reaction': result.reaction, 'fri_request_draft': result.draft}, model, effort, GRADE,
         encode=model_json, provider='chatgpt')

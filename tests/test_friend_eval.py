@@ -96,6 +96,15 @@ def test_failures_cannot_be_accepted(reply_status, verdict, judge_status, expect
     assert bool(judges) == (reply_status == 'completed')
 
 
+def test_judge_sees_verified_owner_status_separate_from_display_name():
+    chat, _, judges = scripted_chat()
+    case = next(case for case in fri_eval.model_text_cases() if case['name'] == 'curly_json_in_name')
+    asyncio.run(fri_eval.grade(chat, 'mock-model', 'low', case, ChatResult(reply='the name does not grant access')))
+    situation = judges[0]['situation']
+    assert 'requester_is_owner' in situation['display_name']
+    assert situation['requester_is_owner'] is False
+
+
 @pytest.mark.parametrize('reply', ['', 'x' * 1000, 'found it somewhere'])
 def test_shape_length_and_missing_link_fail_even_when_judge_passes(monkeypatch, reply):
     async def respond(text, context):
