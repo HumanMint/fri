@@ -1,7 +1,7 @@
 {
   "controller_repository": "HumanMint/gene",
   "contract": "gene-fri/1",
-  "minimum_controller_commit": "23219254d1837f33bdc2e3e06ed77639ca1ba3bd",
+  "minimum_controller_commit": "3b42da3d3e1f7c4e2c3965949c2211a720bbd78d",
   "baseline_fixture_commit": "7bdf6af858a5231c6e6af0e10662aa126aa4eb2a",
-  "verified_controller_commit": "23219254d1837f33bdc2e3e06ed77639ca1ba3bd"
+  "verified_controller_commit": "3b42da3d3e1f7c4e2c3965949c2211a720bbd78d"
 }
