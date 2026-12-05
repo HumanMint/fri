@@ -18,7 +18,7 @@ from forge_fakes import gone, job_for
 from test_forge_job import FIX, HELPER, REPAIR_FROZEN, REPAIR_TEST, finish_of
 from test_forge_proxy import BODY, MESSAGES, mint, send, upstream_calls
 
-from fri_forge import shortcuts
+from fri_forge import isolation, shortcuts
 from fri_forge.gitpolicy import changed_in_checkout
 from fri_forge.job import serve
 from fri_forge.ledger import Ledger
@@ -425,6 +425,9 @@ def test_the_agent_and_every_check_are_launched_as_the_agent_uid(w, monkeypatch)
             super().__init__(args, **kwargs)
     monkeypatch.setattr(subprocess, "Popen", Spy)
     monkeypatch.setattr(os, "lchown", lambda path, uid, gid: chowns.append((str(path), uid)))
+    # The Spy runs everything as this user, so the sweep (which would signal every process of it) is recorded, not run.
+    swept = []
+    monkeypatch.setattr(isolation, "kill_agent_processes", swept.append)
     client, cfg = w.forge({"reproduce": {"edits": {REPAIR_FROZEN[0]: REPAIR_TEST}}, "build": [{"edits": FIX}]},
                           agent_uid=4242)
     serve(client, cfg, once=True)
@@ -435,6 +438,7 @@ def test_the_agent_and_every_check_are_launched_as_the_agent_uid(w, monkeypatch)
     assert sum("standin_cli" in n for n in names) == 2 and sum("-m pytest" in n for n in names) >= 3
     assert sum("-m ruff" in n for n in names) >= 2
     assert all(who == {"user": 4242, "group": 4242, "extra_groups": []} for _, who in ours)
+    assert set(swept) == {4242} and len(swept) >= 5  # after every stage
     assert all(not who for argv, who in launched if argv[0] == "git")  # git, the gate and the commit stay the wrapper's
     # The tree was handed over without its .git, and taken back after every stage.
     handed = [p for p, uid in chowns if uid == 4242]

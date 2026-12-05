@@ -41,6 +41,24 @@ if role == "sleeper":  # leaves a child behind, then waits to be killed
     time.sleep(60)
     sys.exit(0)
 
+if role == "daemon":  # double-forks a daemon in a session of its own, closes its stdio, and the stage returns
+    import time
+    read_end, write_end = os.pipe()
+    if os.fork() == 0:
+        os.setsid()
+        if os.fork() == 0:
+            null = os.open(os.devnull, os.O_RDWR)
+            for fd in (0, 1, 2):
+                os.dup2(null, fd)
+            os.write(write_end, str(os.getpid()).encode())
+            time.sleep(300)
+        os._exit(0)
+    os.close(write_end)
+    pid = int(os.read(read_end, 32))
+    os.kill(pid, 0)  # it is alive when the stage ends
+    print(json.dumps({**report, "daemon_pid": pid, "daemon_alive": True, "daemon_sid": os.getsid(pid), "own_sid": os.getsid(0)}))
+    sys.exit(0)
+
 ppid = os.getppid()
 if role == "agent":
     report["reads"] = {"pid1_environ": attempt(read("/proc/1/environ")),

@@ -189,8 +189,13 @@ class UsageTap:
     """Reads usage out of a response as it streams past: a JSON body, or server-sent events."""
 
     def __init__(self, sse: bool):
-        self.sse, self.buffer, self.usage, self.final = sse, b"", {}, False
-        self.model = ""
+        self.sse, self.buffer, self.usage, self.model = sse, b"", {}, ""
+        self._closing = self._bad = False  # the closing usage event arrived; a priced counter wasn't a count
+
+    @property
+    def final(self) -> bool:
+        """Usage is final only when the closing event arrived and every counter that is priced is a count."""
+        return self._closing and not self._bad and "input_tokens" in self.usage and "output_tokens" in self.usage
 
     def feed(self, chunk: bytes) -> None:
         self.buffer += chunk
@@ -220,13 +225,21 @@ class UsageTap:
             usage = message.get("usage") if isinstance(message, dict) else None
             if event.get("type") == "message_delta":
                 usage = event.get("usage")
-                self.final = isinstance(usage, dict) and "output_tokens" in usage
+                self._closing = isinstance(usage, dict) and "output_tokens" in usage
             elif not self.sse and isinstance(usage, dict):
-                self.final = "output_tokens" in usage
+                self._closing = "output_tokens" in usage
             if isinstance(usage, dict):
-                self.usage.update({k: v for k, v in usage.items() if type(v) is int})
+                for key in PRICED:
+                    if key in usage:
+                        if type(usage[key]) is int and usage[key] >= 0:
+                            self.usage[key] = usage[key]
+                        else:
+                            self._bad = True
         except ValueError:
             pass
+
+
+PRICED = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
 def actual_cost(cfg: ProxyConfig, model: str, usage: Mapping[str, int]) -> int:

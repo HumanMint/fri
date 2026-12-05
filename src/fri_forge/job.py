@@ -67,6 +67,7 @@ class ProxyHandle:
     def __init__(self, url: str, token: str, transport: httpx.BaseTransport | None = None):
         self._http = httpx.Client(base_url=url.rstrip("/"), timeout=30, transport=transport,
                                   headers={"Authorization": f"Bearer {token}"})
+        self._closed = False
 
     def receipt(self) -> dict | None:
         try:
@@ -87,14 +88,24 @@ class ProxyHandle:
             return None
 
     def close(self) -> None:
-        """Ends the job at the proxy. An unconfirmed close is logged (type or status only); it never raises."""
+        """Ends the job at the proxy, once. Only a 2xx confirms it; anything else is logged (type or status only).
+        Never raises. The receipt stays readable afterwards."""
+        if self._closed:
+            return
+        self._closed = True
         try:
             reply = self._http.post("/close")
-            if reply.is_error:
+            if not reply.is_success:
                 log.warning("the proxy did not confirm the close: status %d", reply.status_code)
         except httpx.HTTPError as exc:
             log.warning("the proxy did not confirm the close: %s", type(exc).__name__)
-        self._http.close()
+
+    def release(self) -> None:
+        """Closes the local HTTP client. Never raises."""
+        try:
+            self._http.close()
+        except Exception as exc:
+            log.warning("closing the proxy client failed: %s", type(exc).__name__)
 
 
 class Run:
@@ -114,12 +125,14 @@ class Run:
         return text
 
     def scrub(self, text: str) -> str:
-        return self.cfg.clean(self.redact(text), 2000)
+        """The exact credentials go before `clean` and again after it: normalising can rebuild one."""
+        return self.redact(self.cfg.clean(self.redact(text), 2000))
 
     def finish(self, outcome: str, gate: str, summary: str = "", candidate: dict | None = None) -> str:
         """Every string the agent could have shaped (a gate reason, a path, a diff stat, the summary) is scrubbed
         of the job token and the forge bearer, and cleaned, before it goes to fri-core."""
         checks = {k: self.scrub(v) for k, v in {**self.last_checks, "gate": gate}.items()}
+        _quietly(self.job.id, "closing the job at the proxy", self.proxy.close)  # before the receipt: the last the proxy says
         body = {"outcome": outcome, "checks": checks, "summary": self.scrub(summary),
                 "spend": {"proxy_receipt": self.proxy.receipt()}, "attempts": self.attempts}
         if candidate:
@@ -364,11 +377,13 @@ def run_job(job: Job, client: JobClient, cfg: ForgeConfig) -> str:
     except Exception as exc:  # the type only: a message could carry spec or code text
         log.error("job %s failed: %s", job.id, type(exc).__name__)
         try:
-            return run.finish("needs_attention", f"forge error: {type(exc).__name__}")
+            return run.finish("needs_attention", str(exc) if isinstance(exc, isolation.AgentProcessesLeft)
+                              else f"forge error: {type(exc).__name__}")
         except Exception:
             return "unreported"
     finally:  # each step on its own: one failing never skips the other, and neither ends the worker
-        _quietly(job.id, "closing the proxy handle", run.proxy.close)
+        _quietly(job.id, "closing the job at the proxy", run.proxy.close)  # a no-op once finish closed it
+        _quietly(job.id, "closing the proxy client", run.proxy.release)
         _quietly(job.id, "removing the worktree", lambda: shutil.rmtree(run.base) if run.base.exists() else None)
 
 
@@ -383,14 +398,14 @@ MAX_BACKOFF = 300
 
 
 def serve(client: JobClient, cfg: ForgeConfig, *, idle: float = 15, once: bool = False) -> None:
-    """Claim and run jobs. A temporary claim failure (a transport error, a 5xx, a 429, a malformed reply) is retried with a
+    """Claim and run jobs. A temporary claim failure (a request error, a 5xx, a 429, a malformed reply) is retried with a
     doubling wait of at most MAX_BACKOFF seconds; any other client error means the forge is misconfigured
     and ends the worker."""
     failures = 0
     while True:
         try:
             job = client.claim()
-        except httpx.TransportError as exc:
+        except httpx.RequestError as exc:  # a transport error, or a body that can't be read or decoded
             reason = type(exc).__name__
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code != 429 and exc.response.status_code < 500:

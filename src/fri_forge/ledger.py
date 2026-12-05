@@ -35,8 +35,15 @@ class Ledger:
         self._next = 1
         self.broken = False
         try:
-            data = path.read_bytes() if path.exists() else b""
+            existed = path.exists()
+            data = path.read_bytes() if existed else b""
             self._fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            if not existed:  # the new directory entry must survive a crash too, or a durable reservation is lost with it
+                directory = os.open(path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
             self._load(data)
         except (OSError, ValueError, KeyError, TypeError) as exc:
             raise LedgerError(f"ledger unreadable: {type(exc).__name__}") from None

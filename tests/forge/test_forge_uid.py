@@ -90,3 +90,10 @@ def test_a_file_with_two_names_is_never_handed_over(report):
 
 def test_a_timeout_ends_the_whole_process_group(report):
     assert report["timeout"] == "TimeoutError" and report["uid_processes_left"] == []
+
+
+def test_no_process_of_the_agent_uid_outlives_a_stage_whatever_its_group_or_session(report):
+    daemon = report["daemon"]
+    # The test means something only if the daemon was alive, in a session of its own, when the stage returned.
+    assert daemon["daemon_alive"] and daemon["daemon_sid"] != daemon["own_sid"] and daemon["code"] == 0
+    assert report["daemon_left"] == []

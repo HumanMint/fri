@@ -16,6 +16,7 @@ import shutil
 import signal
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from contextlib import contextmanager
@@ -25,6 +26,10 @@ from typing import Callable, Iterator, Sequence
 
 class IsolationError(Exception):
     """Something in the tree can't safely change hands: the job fails closed."""
+
+
+class AgentProcessesLeft(IsolationError):
+    """A process of the agent uid outlived its stage (or the check that none did failed): the job fails closed."""
 
 
 def _chown_tree(top: Path, uid: int, gid: int, *, top_too: bool, giving: bool, skip: tuple[str, ...] = ()) -> None:
@@ -105,13 +110,60 @@ def kill_group(pid: int) -> None:
         pass
 
 
+# The helper's whole program. It runs as the agent uid in a fresh exec with an empty environment and is given
+# nothing of the wrapper's: kill(-1) signals every process that uid may signal, the helper itself excepted.
+# Once only other users' processes are left the kernel answers ESRCH, or EPERM when the wrapper and PID 1 exist.
+_SWEEP = """
+import os, signal, sys, time
+if os.getuid() != int(sys.argv[2]) or os.geteuid() != int(sys.argv[2]) or os.getuid() == 0:
+    sys.exit(2)  # started as anyone but the agent uid it was told to sweep: it signals nothing
+end = time.monotonic() + float(sys.argv[1])
+while True:
+    try:
+        os.kill(-1, signal.SIGKILL)
+        os.kill(-1, 0)
+    except (ProcessLookupError, PermissionError):
+        sys.exit(0)
+    if time.monotonic() >= end:
+        sys.exit(1)
+    time.sleep(0.02)
+"""
+SWEEP_WAIT = 5.0
+
+
+def _spawn(uid: int, wait: float) -> subprocess.Popen:
+    return subprocess.Popen(
+        [sys.executable, "-I", "-c", _SWEEP, str(wait), str(uid)], cwd="/", env={}, user=uid, group=uid, extra_groups=[],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def kill_agent_processes(uid: int | None, wait: float = SWEEP_WAIT) -> None:
+    """After a stage: end every process of the agent uid, not only the stage's process group (a daemon that
+    called setsid is in no group the wrapper holds). With no separate agent uid there is nothing to sweep, and
+    this never runs as or against the wrapper's own uid. A helper that fails, dies or hangs means processes
+    remain: the job fails, it never proceeds."""
+    if uid is None or uid == 0 or uid == os.geteuid():
+        return
+    try:
+        helper = _spawn(uid, wait)
+    except OSError:
+        raise AgentProcessesLeft("agent processes outlived the stage") from None
+    try:
+        done = helper.wait(timeout=wait + 5) == 0
+    except subprocess.TimeoutExpired:
+        helper.kill()
+        done = False
+    if not done:
+        raise AgentProcessesLeft("agent processes outlived the stage")
+
+
 def run_group(argv: Sequence[str], *, cwd: Path, env: dict[str, str], uid: int | None, deadline: float,
               stdin: str | None = None, tick: Callable[[], None] | None = None, tick_every: float = 30,
               merge_stderr: bool = False) -> tuple[int, str]:
     """(exit status, output) of a command in its own session as `uid`. `tick` runs every `tick_every` seconds
     while it works (a heartbeat); it may raise to withdraw the job. `deadline` is a `time.monotonic()` time.
-    The whole process group is killed on a timeout, on any exception, and when the command is done, so
-    nothing it started outlives the stage."""
+    The whole process group is killed on a timeout, on any exception, and when the command is done, and then
+    every other process of `uid` too, so nothing it started outlives the stage."""
     who = {} if uid is None else {"user": uid, "group": uid, "extra_groups": []}
     proc = subprocess.Popen(
         list(argv), cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -131,3 +183,4 @@ def run_group(argv: Sequence[str], *, cwd: Path, env: dict[str, str], uid: int |
     finally:
         kill_group(proc.pid)
         proc.poll() is None and proc.wait()
+        kill_agent_processes(uid)

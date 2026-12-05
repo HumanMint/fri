@@ -84,4 +84,9 @@ except TimeoutError:
     time.sleep(0.5)
     report["timeout"] = "TimeoutError"
 report["uid_processes_left"] = uid_processes()
+
+# A daemon that left the stage's process group (setsid, double fork, stdio closed): the stage returns while it
+# lives, and the wrapper's sweep must have ended it, whatever its group or session.
+report["daemon"] = stage("daemon")
+report["daemon_left"] = uid_processes()
 print(json.dumps(report))
