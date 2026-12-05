@@ -153,7 +153,7 @@ def test_ping_after_another_members_meme_gets_text_without_ambient_expansion(mon
             async def respond(_, context):
                 if not context.get('action_result'):
                     assert not context['invited_context'] and 'work_save' in context['actions']
-                    return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': str(channel.id)})
+                    return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': str(channel.id), 'window': 'recent'})
                 assert context['images'] and 'work_save' not in context['actions']
                 assert 'image_search' not in context['actions']
                 return final
@@ -2854,7 +2854,7 @@ def test_on_demand_meme_read_checks_sources_before_reply_and_prevents_persistenc
             if len(contexts) == 1:
                 assert not context['invited_context'] and not context.get('images')
                 assert 'work_save' in context['actions']
-                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1'})
+                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'})
             assert context['images'] and context['inspected_images'][0]['source']['user_id'] == '30'
             assert not {'work_save', 'prepare_post', 'preview_voice', 'reminder_prepare', 'plan_prepare', 'image_search'} & set(context['actions'])
             if change == 'privacy':

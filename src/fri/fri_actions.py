@@ -21,14 +21,12 @@ from .fri_errors import (
     TurnUnreachable,
 )
 from .fri_history_search import READ_ONLY_AFTER_HISTORY, HistorySearch
-from .fri_history_search import requested as history_requested
 from .fri_images import details, image_context, look, lookable, media, started_a_thread
 from .fri_memes import carried, reacted
 from .fri_pending import Clarification, completion, research_query
 from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
 from .gene_controls import (
-    COMMANDS,
     arguments,
     correction,
     grounded,
@@ -308,102 +306,35 @@ class Actions:
         return channels
 
     async def available(self):
-        if self.invitation and self.invitation.outside:
+        """What this turn offers, each tool's offer in today's order (the registry's, fri.agent.tools)."""
+        from .agent.tools import Offering, registry
+        from .agent.tools.legacy import OFFER
+        specs = {spec.name: spec for spec in registry()}
+        outside = bool(self.invitation and self.invitation.outside)
+        if outside:
             if not await self.invitation.current():
                 return {}
-            actions = {}
-            if self.agent.state.get('web_search_enabled'):
-                actions['web_search'] = {'description': 'Look up current public facts with sources. '
-                    'query must be a short exact public question from the current message. '
-                    'Never export nearby chat, captions, images, member details or private context.'}
-            if self.web_research:
-                actions['web_sources'] = {'description': 'Show retained public sources in this conversation. '
-                    'query="" means latest; otherwise use an exact saved query. No new search.'}
+            order, channels = ('web_search', 'web_sources'), {}
+        else:
+            channels = await self.channels()
+            if not channels:
+                return {}
+            order = OFFER
+        offering = Offering({}, channels, {})
+        for name in order:
+            if (offer := await specs[name].offer(self, offering)) is not None:
+                offering.offered[name] = offer
+        actions = offering.offered
+        if outside:
             return actions
-        channels = await self.channels()
-        if not channels:
-            return {}
-        def listed(key, channel):
-            row = {'channel_id': key, 'name': clean(channel.name, 60)}
-            if isinstance(channel, discord.Thread) and channel.parent:
-                row['thread_in'] = clean(channel.parent.name, 60)
-            return row
-        # A forum holds threads, not posts: its threads are listed, the forum itself isn't read.
-        readable = {k: v for k, v in (await self.channels(around=True)).items() if posts_in(v)}
-        # A forum's threads can be all there is to read, so fall back to the first of those.
-        default = next((k for k, v in channels.items() if posts_in(v)), next(iter(readable), None))
-        actions = {} if default is None else {'read_recent': {'channels': [listed(k, v) for k, v in readable.items()],
-                    'default_channel_id': default, 'limit': 20, 'max_age_days': 7,
-                    'description': 'Read one small recent batch when asked: text, what each post carries '
-                    '(image, gif, video, file), and a look at up to four of the newest still images. '
-                    'Another listed channel or thread when they ask about it. No saved personal notes.',
-                    'windows': {'recent': 'the read described above', 'since_my_last_message': CATCH_UP,
-                                'pins': PINNED}}}
-        if self.invitation and 'read_recent' in actions:
-            actions['read_recent'].update(limit=12, max_age_days=6/24,
-                description='Read up to twelve preceding same-channel messages from the last six hours '
-                'when this mention needs nearby conversation, memes or images. Looks at the image the ping '
-                'replies to or carries, else up to four of the newest nearby still images, each with its author. '
-                'Another listed channel or thread, when they ask about it, reads its latest twenty from the last week. '
-                'This read disables persistent writes and external image selection for this turn; '
-                'complete current requests need no read.')
-        if isinstance(self.event, discord.Message) and history_requested(self.message):
-            actions['history_search'] = self.history.descriptor(channels)
-        if self.owner:
-            self.settings_version = self.agent.state['version']
-            actions['preview_voice'] = {'description': 'Prepare an owner-only voice/personality settings preview. '
-                'No coding request; nothing is saved until Apply. voice_notes is the complete replacement style preference.',
-                'current_voice_notes': self.agent.config['voice_notes'], 'max_characters': 1500}
-            actions['learning_overview'] = {'description': 'Read the latest learning reports and summaries. channel_id="".'}
-            actions['run_learning'] = {'description': 'Run one learning pass only when explicitly requested, within the existing budget. channel_id="".'}
-        if self.agent.state.get('web_search_enabled'):
-            actions['web_search'] = {'description': 'Look up current public facts with live web access and sources. '
-                'query is a short exact public question from the current message or pending web topic'
-                + (", or the speaker's own earlier message here when they ask to look again. "
-                   if self.looks_again() else '. ') +
-                'Include what the user wants to know, not just a generic keyword. The isolated researcher can rewrite queries.'}
-            from .fri_image_share import descriptor
-            from .fri_image_share import requested as image_requested
-            if (self.media_allowed and not self.private_evidence and isinstance(self.event, discord.Message)
-                    and image_requested(self.message)):
-                actions['image_search'] = descriptor()
-        if self.web_research:
-            actions['web_sources'] = {'description': 'Show sources from saved public research in this conversation. '
-                'query="" means latest; otherwise use an exact saved query. No new search.'}
-        if self.guild == self.fri.guild_id and isinstance(self.event, discord.Message):
-            actions['gene_diagnose'] = {'description': 'Read independent Gene heartbeat/command receipts and '
-                'investigate a reported failure. Works when Gene commands are unavailable. channel_id="". '
-                'Luna triages; Sol xhigh diagnoses. Existing-feature faults may enter the owner-authorized '
-                'verification/repair pipeline; a report alone never approves code or deployment.'}
-            catalog = await self.fri.api('GET', '/controls/catalog')
-            offered = {key: COMMANDS[key][2] for key in catalog.get('actions', []) if key in COMMANDS}
-            if offered:
-                actions['gene_command'] = {'commands': offered, 'description': 'Use an existing Gene command now, '
-                    'as this member with normal permissions. No owner development approval is needed. '
-                    'Requires an explicit current request, not an example or capability question. '
-                    'action is a listed command; argument is a song, numeric volume, or empty.'}
-        from .fri_workspace import available
-        actions.update(available(self))
-        from .fri_social import available as social_available
-        actions.update(social_available(self))
-        if isinstance(self.event, discord.Message):
-            goals = [k for k in ('play', 'volume') if k in actions.get('gene_command', {}).get('commands', {})
-                     and requested(self.message, k)]
-            if 'web_search' in actions and not self.pending:
-                goals.append('web')
-            if goals:
-                actions['clarify'] = {'goals': goals, 'description': 'Ask ONE necessary question and hold this request for 5 minutes. '
-                    'For play/volume, topic="". For web, topic is the original public QUESTION as an exact current-message excerpt. '
-                    'question is the short reply shown to the member. Do not ask again when their answer resolves it.'}
         if self.private_evidence:
             for kind in PERSISTENT_MODEL_WRITES:
                 actions.pop(kind, None)
             if 'clarify' in actions:
                 goals = [goal for goal in actions['clarify']['goals'] if goal in ('play', 'volume')]
                 if goals:
-                    actions['clarify'] = {**actions['clarify'], 'goals': goals,
-                        'description': 'Ask for the song or numeric volume explicitly requested in the current member message. '
-                        'The harness supplies a fixed question; no referenced text may be retained. topic="".'}
+                    from .agent.tools.text import CLARIFY_PRIVATE
+                    actions['clarify'] = {**actions['clarify'], 'goals': goals, 'description': CLARIFY_PRIVATE}
                 else:
                     actions.pop('clarify')
         return actions
