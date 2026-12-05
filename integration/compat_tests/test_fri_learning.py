@@ -9,13 +9,13 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_agent_store import AgentStore, snowflake_floor
-from gene.store import Store
 
 from compat_tests.test_api import headers
 from fri.fri_agent import Agent
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_agent_store import AgentStore, snowflake_floor
+from fri.state.store import Store
 
 GONE = {'code': 10008, 'message': 'Unknown Message'}  # Discord's 404 for a message that's gone, as it answers it.
 
@@ -32,7 +32,7 @@ def dm_owner(send=None):
 @pytest.fixture
 def learning(tmp_path, monkeypatch):
     clock = [1792450800.0]
-    monkeypatch.setattr('gene.fri_agent_store.time.time', lambda: clock[0])
+    monkeypatch.setattr('fri.state.fri_agent_store.time.time', lambda: clock[0])
     settings = Settings(tmp_path/'learning.db', '123', '10', 'runtime-'+'x'*32,
         'worker-'+'x'*32, 'deploy-'+'x'*32, workshop_channel_id='456',
         fri_token='fri-'+'x'*32, agent_channels='1,2', agent_history_channels='1,2', agent_role_id='90')

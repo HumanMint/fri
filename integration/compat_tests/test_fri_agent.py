@@ -8,10 +8,6 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_agent_store import AgentStore
-from gene.store import Store
 
 from compat_tests.test_api import actor, headers
 from compat_tests.test_fri_chat import response_event
@@ -19,6 +15,10 @@ from compat_tests.test_fri_learning import dm_owner
 from fri.fri_agent import ERASED, Agent, BehaviorPreview
 from fri.fri_agent_model import SUMMARY, analyze
 from fri.fri_chat import Chat
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_agent_store import AgentStore
+from fri.state.store import Store
 
 
 @pytest.fixture

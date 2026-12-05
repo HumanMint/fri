@@ -175,7 +175,7 @@ def test_a_delayed_erasure_never_lets_a_post_from_before_a_note_removal_back(mon
     T-20 stays out of what a reply reads. Then an older "forget me" of theirs, from T-30, was carried out late, and
     memory turned on again. The erasure dropped the removal's cutoff for its own earlier one, and the post came back
     as the reply target. It stays out."""
-    from gene.fri_memory_store import edit, entries, save
+    from fri.state.fri_memory_store import edit, entries, save
 
     async def scenario():
         fri, agent, said, _ = world(monkeypatch, tmp_path, offset)

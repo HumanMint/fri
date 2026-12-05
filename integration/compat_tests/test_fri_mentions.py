@@ -14,9 +14,6 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_agent_store import AgentStore
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_chat import CONTEXT, response_event
@@ -29,6 +26,9 @@ from fri.fri_chat import Chat, ChatResult
 from fri.fri_errors import UNREACHABLE, ControllerRejected, ControllerUnavailable
 from fri.fri_mentions import CONTEXT_CHANGED, NOTICES, Invitation
 from fri.fri_notices import ReplyInProgress
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_agent_store import AgentStore
 
 
 def environment(monkeypatch, tmp_path, *, channel_id=8, provider='chatgpt'):

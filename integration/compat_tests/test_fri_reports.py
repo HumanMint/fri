@@ -7,9 +7,6 @@ from unittest.mock import AsyncMock, create_autospec, patch
 import discord
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import AgentStore
-from gene.store import Store
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_exploration import archive, assigned, finish, note, row
@@ -19,6 +16,9 @@ from compat_tests.test_fri_runtime import configured
 from fri import feedback as commands
 from fri.fri_agent import Agent
 from fri.fri_reports import REPORT_ID, ReportButton, report_component, report_message, summary
+from fri.state.api import create_app
+from fri.state.fri_agent_store import AgentStore
+from fri.state.store import Store
 
 
 def complete(learning, outcome='note'):

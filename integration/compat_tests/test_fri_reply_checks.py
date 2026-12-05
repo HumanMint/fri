@@ -11,11 +11,6 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 from fastapi.testclient import TestClient
-from gene import fri_reply_checks as controller_checks
-from gene.api import ChatUsage, create_app
-from gene.config import Settings
-from gene.fri_agent_store import AgentStore
-from gene.store import Store
 
 import fri.fri_reply_checks as module
 from compat_tests.test_api import headers
@@ -27,6 +22,11 @@ from fri.fri_agent_model import MODEL_CLAIM_READY, Analysis
 from fri.fri_errors import ControllerRejected
 from fri.fri_protocol import CAPABILITIES, compatible, contract
 from fri.fri_reply_checks import CATEGORIES, FIXES, SCHEMA, TOPICS, check, describe
+from fri.state import fri_reply_checks as controller_checks
+from fri.state.api import ChatUsage, create_app
+from fri.state.config import Settings
+from fri.state.fri_agent_store import AgentStore
+from fri.state.store import Store
 from fri.subscription import SubscriptionError
 
 FINDING = {'category': 'misunderstood', 'severity': 'medium', 'topic': 'games',

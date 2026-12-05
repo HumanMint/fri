@@ -9,10 +9,6 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_social_store import Social
-from gene.fri_workspace_store import Workspace
 
 from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_unsend import model, no_debounce
@@ -23,6 +19,10 @@ from fri.fri_context import ChatSource
 from fri.fri_errors import ControllerRejected
 from fri.fri_social import execute as social_execute
 from fri.fri_workspace import execute as workspace_execute
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_social_store import Social
+from fri.state.fri_workspace_store import Workspace
 
 MARKER = 'synthetic-private-marker'  # Synthetic words a withdrawal must keep from going anywhere.
 DM = {'guild_id': '123', 'user_id': '10', 'channel_id': '456', 'conversation_id': 'private:999'}
