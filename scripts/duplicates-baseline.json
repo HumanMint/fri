@@ -148,9 +148,10 @@
   "fri.fri_loops_eval:offered",
   "fri.fri_recall_eval:offered"
  ],
- "same-name:97f98993a9": [
+ "same-name:a000bc8fc0": [
   "fri.agent.tools.__init__:register",
-  "fri.jpcall.discord_command:register"
+  "fri.jpcall.discord_command:register",
+  "fri.persona.policy:register"
  ],
  "same-name:a3767b993d": [
   "fri.fri:carried",
