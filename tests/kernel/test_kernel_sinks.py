@@ -1,0 +1,159 @@
+import asyncio
+
+import pytest
+
+from fri.kernel import epochs, sinks
+from fri.kernel.audience import Audience
+from fri.kernel.evidence import Authorized, Fixed, Mutation, Readable, ReadSet, SourceRef
+from fri.kernel.ids import ConversationId, UserId
+from fri.kernel.requests import ProviderRequest, assemble
+
+U1, U2 = UserId("1"), UserId("2")
+DM1, DM2 = ConversationId("private:1"), ConversationId("private:2")
+REF = SourceRef("message", "9")
+
+
+@pytest.fixture
+def world(monkeypatch):
+    source = epochs.MemoryEpochs()
+    monkeypatch.setattr(epochs, "_source", source)
+    seen = {"dispatch": [], "send": [], "commit": []}
+
+    async def dispatch_transport(request):
+        seen["dispatch"].append(request)
+        return "response"
+
+    async def discord_transport(effect):
+        seen["send"].append(effect)
+        return "receipt"
+
+    async def writer(mutation, in_transaction):
+        in_transaction()  # a stale read set aborts here, before any write
+        seen["commit"].append(mutation)
+        return "committed"
+
+    monkeypatch.setattr(sinks, "_dispatch_transport", None)
+    monkeypatch.setattr(sinks, "_discord_transport", None)
+    monkeypatch.setattr(sinks, "_writer", None)
+    monkeypatch.setattr(sinks, "on_commit", [])
+    sinks.install(
+        dispatch_transport=dispatch_transport, discord_transport=discord_transport, writer=writer
+    )
+    return source, seen
+
+
+def fresh(source):
+    return ReadSet({(REF, source.current(REF))})
+
+
+def request(read_set):
+    return ProviderRequest(Audience.own(U1), (Fixed("x"),), read_set)
+
+
+def effect(read_set):
+    return Authorized("fri", "reply", Audience.dm(U1, DM1), {}, read_set, "e1")
+
+
+def mutation(read_set):
+    return Mutation("note", {"a": 1}, read_set)
+
+
+CASES = [
+    ("dispatch", sinks.dispatch, request, "check_before_dispatch", "response"),
+    ("send", sinks.send, effect, "check_before_send", "receipt"),
+    ("commit", sinks.commit, mutation, "check_in_commit", "committed"),
+]
+
+
+@pytest.mark.parametrize("name,sink,build,check,result", CASES)
+def test_fresh_reaches_transport_and_stale_does_not(world, name, sink, build, check, result):
+    source, seen = world
+    assert asyncio.run(sink(build(fresh(source)))) == result
+    assert len(seen[name]) == 1
+    stale = fresh(source)
+    source.bump([REF])
+    with pytest.raises(epochs.Stale) as e:
+        asyncio.run(sink(build(stale)))
+    assert e.value.refs == {REF}
+    assert len(seen[name]) == 1
+
+
+@pytest.mark.parametrize("name,sink,build,check,result", CASES)
+def test_patching_one_check_lets_only_that_sink_through(
+    world, monkeypatch, name, sink, build, check, result
+):
+    source, seen = world
+    stale = fresh(source)
+    source.bump([REF])
+    monkeypatch.setattr(sinks, check, lambda read_set: None)
+    assert asyncio.run(sink(build(stale))) == result
+    for other_name, other_sink, other_build, _, _ in CASES:
+        if other_name != name:
+            with pytest.raises(epochs.Stale):
+                asyncio.run(other_sink(other_build(stale)))
+
+
+def test_wrong_types_are_refused(world):
+    source, _ = world
+    rs = fresh(source)
+    with pytest.raises(TypeError):
+        asyncio.run(sinks.dispatch(effect(rs)))
+    with pytest.raises(TypeError):
+        asyncio.run(sinks.send(mutation(rs)))
+    with pytest.raises(TypeError):
+        asyncio.run(sinks.commit(request(rs)))
+    with pytest.raises(TypeError):
+        asyncio.run(sinks.commit("text"))
+
+
+def test_not_installed_and_double_install(monkeypatch):
+    for name in ("_dispatch_transport", "_discord_transport", "_writer"):
+        monkeypatch.setattr(sinks, name, None)
+    for coro in (
+        sinks.dispatch(request(ReadSet())),
+        sinks.send(effect(ReadSet())),
+        sinks.commit(mutation(ReadSet())),
+    ):
+        with pytest.raises(RuntimeError):
+            asyncio.run(coro)
+
+    async def noop(*args):
+        return None
+
+    sinks.install(dispatch_transport=noop, discord_transport=noop, writer=noop)
+    with pytest.raises(RuntimeError):
+        sinks.install(dispatch_transport=noop, discord_transport=noop, writer=noop)
+
+
+def test_on_commit_hook_sees_the_mutation(world):
+    source, _ = world
+    got = []
+    sinks.on_commit.append(lambda m, receipt: got.append((m.kind, receipt)))
+    asyncio.run(sinks.commit(mutation(fresh(source))))
+    assert got == [("note", "committed")]
+
+
+def test_check_runs_under_admission(world, monkeypatch):
+    source, _ = world
+    held = []
+    monkeypatch.setattr(
+        sinks, "check_before_dispatch", lambda read_set: held.append(epochs.admission.locked())
+    )
+    asyncio.run(sinks.dispatch(request(fresh(source))))
+    assert held == [True]
+
+
+def test_assemble_unions_read_sets_and_checks_audience():
+    ref2 = SourceRef("turn", "5")
+    target = Audience.dm(U1, DM1)
+    a = Readable("a", {REF}, Audience.own(U1), ReadSet({(REF, 1)}))
+    b = Readable("b", {ref2}, Audience.dm(U1, DM1), ReadSet({(ref2, 2)}))
+    req = assemble(target, [Fixed("persona"), a, b])
+    assert req.read_set.pairs == {(REF, 1), (ref2, 2)}
+    assert req.parts == (Fixed("persona"), a, b) and isinstance(req.parts, tuple)
+    with pytest.raises(ValueError):
+        assemble(Audience.dm(U2, DM2), [a, b])  # another member's DM
+    with pytest.raises(ValueError):
+        assemble(Audience.channel(ConversationId("public:3"), everyone_can_read=True), [b])
+    with pytest.raises(TypeError):
+        assemble(target, ["raw text"])
