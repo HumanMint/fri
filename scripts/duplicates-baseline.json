@@ -70,6 +70,10 @@
   "fri.fri_reply_checks:words",
   "fri.gene_controls:words"
  ],
+ "same-name:4b86ee7032": [
+  "fri.evals.dev:Options",
+  "fri.kernel.requests:Options"
+ ],
  "same-name:4cce47856f": [
   "fri.fri_social:show_preview",
   "fri.fri_workspace:show_preview"
