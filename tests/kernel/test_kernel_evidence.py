@@ -348,7 +348,7 @@ def test_enum_values_must_be_scalars():
 def test_payload_keys_are_listed():
     r = rd("x")
     seal({"content": r, "count": Fixed(1), "key": Fixed("v")})
-    for bad in ("Text", "1a", "has space", "x" * 41, "", "ünï", "a-b", "text", "zzz"):
+    for bad in ("Text", "1a", "has space", "x" * 41, "", "ünï", "a-b", "unlisted", "zzz"):
         with pytest.raises(TypeError):
             seal({bad: Fixed("v")})  # a short identifier is not enough: it must be listed
     with pytest.raises(TypeError):
