@@ -43,11 +43,15 @@ class Confirmation:
 
 def _typed(value: Any) -> Any:
     """Every value tagged by its type, so application data can't forge a tag: text is
-    ["s", text] and a mapping with a "$bytes" key is a ["m", ...], never ["b", ...]."""
+    ["s", hex of its UTF-8 bytes] and a mapping with a "$bytes" key is a ["m", ...], never
+    ["b", ...]. Distinct values never share an encoding: an enum carries its class's qualified
+    name, and a str is hex of its UTF-8 (with surrogatepass), so U+1F642 and its surrogate-pair
+    spelling differ and a lone surrogate encodes."""
     if isinstance(value, _Id):
         return ["id", type(value).__name__, str(value)]
     if isinstance(value, enum.Enum):
-        return ["e", type(value).__name__, _typed(value.value)]
+        cls = type(value)
+        return ["e", cls.__module__, cls.__qualname__, _typed(value.value)]
     if isinstance(value, bool):
         return ["bool", value]
     if value is None:
@@ -57,7 +61,7 @@ def _typed(value: Any) -> Any:
     if isinstance(value, float):
         return ["f", repr(value)]
     if isinstance(value, str):
-        return ["s", value]
+        return ["s", value.encode("utf-8", "surrogatepass").hex()]
     if isinstance(value, bytes):
         return ["b", value.hex()]
     if isinstance(value, Mapping):

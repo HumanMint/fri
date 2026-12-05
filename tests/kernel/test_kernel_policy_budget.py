@@ -267,3 +267,29 @@ def test_budget_is_declared_for_m2():
 def test_kernel_paths_manifest():
     lines = (Path(budget.__file__).parent / "KERNEL_PATHS").read_text().splitlines()
     assert "src/fri/kernel/**" in lines and "tests/kernel/**" in lines
+
+
+class Other(enum.Enum):
+    RED = "red"  # same value, other class
+
+
+def test_distinct_values_never_share_an_encoding():
+    emoji, pair = "\U0001f642", chr(0xD83D) + chr(0xDE42)  # a character and its surrogate pair
+    assert emoji != pair
+    d = lambda v: policy.payload_digest("reply", AUD, {"data": v})  # noqa: E731
+    assert d(Fixed(emoji).text) != d(Fixed(pair).text)
+    assert d(Color.RED) != d(Other.RED)
+    assert d(Color.RED) == d(Color.RED)
+    assert d(chr(0xD800)) != d(chr(0xD801))  # a lone surrogate still encodes
+
+    def effect(text, enum_member=Color.RED):
+        return policy.authorize(
+            ME, "reply", AUD, {"content": Fixed(text), "flag": enum_member},
+            offered=frozenset({"reply"}), effect_id="e",
+        )  # fmt: skip
+
+    assert policy._mac(effect(emoji)) != policy._mac(effect(pair))
+    assert policy._mac(effect(emoji)) != policy._mac(effect(emoji, Other.RED))
+    policy.verify(effect(pair))  # a lone-surrogate-bearing effect still stamps and verifies
+    ids = lambda t: policy.effect_id("t", "reply", {"text": t})  # noqa: E731
+    assert ids(emoji) != ids(pair)
