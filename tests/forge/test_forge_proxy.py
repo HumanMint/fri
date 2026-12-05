@@ -4,7 +4,6 @@ import math
 import os
 import time
 
-import httpx
 import pytest
 from forge_fakes import KEY, SECRET
 
@@ -23,7 +22,7 @@ def send(w, method="POST", path=MESSAGES, token=None, body=BODY, headers=None, c
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
     kwargs = {"content": content} if content is not None else {"json": body} if body is not None else {}
-    return httpx.request(method, w.url + path, headers=headers, timeout=10, **kwargs)
+    return w.http.request(method, path, headers=headers, **kwargs)
 
 
 def upstream_calls(w):
@@ -126,7 +125,9 @@ def test_the_monthly_cap_counts_every_job_this_month(world):
 ])
 def test_anything_off_the_allowlist_is_refused(w, path, method):
     reply = send(w, method, path, token=mint(), body=None)
-    assert reply.status_code == 403 and reply.json()["error"]["type"] == "not_allowed"
+    # An authority-form target (`//host/...`) is rejected by the HTTP parser itself, still before any handler.
+    assert reply.status_code == 400 if path.startswith("//") else (
+        reply.status_code == 403 and reply.json()["error"]["type"] == "not_allowed")
     assert w.upstream.requests == [] and w.core.denied == 0
 
 

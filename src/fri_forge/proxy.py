@@ -159,8 +159,9 @@ def actual_cost(cfg: ProxyConfig, model: str, usage: Mapping[str, int]) -> int:
 
 
 class Proxy:
-    def __init__(self, cfg: ProxyConfig, ledger: Ledger):
-        self.cfg, self.ledger = cfg, ledger
+    def __init__(self, cfg: ProxyConfig, ledger: Ledger, connector=None):
+        """`connector` is a factory called inside the running loop (tests reach upstreams over a Unix socket)."""
+        self.cfg, self.ledger, self.connector = cfg, ledger, connector
         self.session: aiohttp.ClientSession | None = None
 
     def app(self) -> web.Application:
@@ -293,7 +294,8 @@ class Proxy:
     async def _send(self, request: web.Request, url: str, raw: bytes, *, key: bool,
                     headers: tuple[str, ...] = _FORWARD):
         if self.session is None:
-            self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.cfg.upstream_timeout))
+            self.session = aiohttp.ClientSession(
+                connector=self.connector() if self.connector else None, timeout=aiohttp.ClientTimeout(total=self.cfg.upstream_timeout))
         out = {k: v for k, v in request.headers.items() if k.lower() in headers}
         if key:  # the client's own auth is dropped; the key is added here and nowhere else
             out["x-api-key"] = self.cfg.api_key

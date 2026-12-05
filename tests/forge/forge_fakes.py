@@ -6,10 +6,14 @@ import hashlib
 import json
 import os
 import secrets
+import shutil
 import subprocess
+import tempfile
 import threading
 from pathlib import Path
 
+import aiohttp
+import httpx
 from aiohttp import web
 
 from fri_forge import token as tokens
@@ -21,19 +25,25 @@ GIT = ("git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "
 
 
 class Server:
-    """An aiohttp app on its own thread, so the synchronous forge can talk to it."""
+    """An aiohttp app on its own thread, so the synchronous forge can talk to it. On a Unix socket by
+    default: the offline check denies TCP, even on loopback. `tcp=True` is for the one test that needs a
+    real git client."""
 
-    def __init__(self, app: web.Application):
+    def __init__(self, app: web.Application, tcp: bool = False):
         self.loop = asyncio.new_event_loop()
+        self.tcp = tcp
+        self.dir = None if tcp else tempfile.mkdtemp(prefix="f")  # short: a Unix socket path is capped at ~100
+        self.path = None if tcp else os.path.join(self.dir, "s")
         ready = threading.Event()
 
         def run():
             asyncio.set_event_loop(self.loop)
             self.runner = web.AppRunner(app)
             self.loop.run_until_complete(self.runner.setup())
-            site = web.TCPSite(self.runner, "127.0.0.1", 0)
+            site = web.TCPSite(self.runner, "127.0.0.1", 0) if tcp else web.UnixSite(self.runner, self.path)
             self.loop.run_until_complete(site.start())
-            self.port = site._server.sockets[0].getsockname()[1]
+            if tcp:
+                self.port = site._server.sockets[0].getsockname()[1]
             ready.set()
             self.loop.run_forever()
 
@@ -43,19 +53,28 @@ class Server:
 
     @property
     def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
+        return f"http://127.0.0.1:{self.port}" if self.tcp else "http://unix"
+
+    def transport(self) -> httpx.HTTPTransport | None:
+        return None if self.tcp else httpx.HTTPTransport(uds=self.path)
+
+    def connector(self):
+        return None if self.tcp else (lambda: aiohttp.UnixConnector(path=self.path))
 
     def stop(self) -> None:
         asyncio.run_coroutine_threadsafe(self.runner.cleanup(), self.loop).result(10)
         self.loop.call_soon_threadsafe(self.loop.stop)
         self.thread.join(10)
+        if self.dir:
+            shutil.rmtree(self.dir, ignore_errors=True)
 
 
 class Upstream:
     """The model API and git host. Records every request; `violations` lists anything that must never
     happen: a request without the key, or one that carries a job token or the forge bearer."""
 
-    def __init__(self, git_root: Path | None = None, forbidden: list[str] | None = None):
+    def __init__(self, git_root: Path | None = None, forbidden: list[str] | None = None,
+                 core: "Core | None" = None, tcp: bool = False):
         self.requests: list[tuple[str, str, dict, bytes]] = []
         self.violations: list[str] = []
         self.forbidden = forbidden if forbidden is not None else []
@@ -63,11 +82,13 @@ class Upstream:
         self.usage = (100, 50)
         self.mode = "ok"  # ok | hang | error | nousage
         self.stream_split = True
-        app = web.Application()
+        app = web.Application(client_max_size=10 * 1024 * 1024)
         app.router.add_route("POST", "/a/v1/messages", self.messages)
         app.router.add_route("POST", "/a/v1/messages/count_tokens", self.messages)
         app.router.add_route("*", "/g/{tail:.*}", self.git)
-        self.server = Server(app)
+        if core:
+            core.mount(app)
+        self.server = Server(app, tcp)
 
     def _record(self, request: web.Request, body: bytes, keyed: bool = True) -> None:
         headers = dict(request.headers)
@@ -132,7 +153,8 @@ class Upstream:
 
 
 class Core:
-    """A fake fri-core job API with the four I-10 routes. `finishes` is what the forge reported."""
+    """A fake fri-core job API with the four I-10 routes, mounted on the upstream app. `finishes` is what the
+    forge reported."""
 
     def __init__(self, jobs: list[dict]):
         self.jobs = list(jobs)
@@ -141,12 +163,12 @@ class Core:
         self.finishes: dict[str, dict] = {}
         self.cancel = False
         self.denied = 0
-        app = web.Application(client_max_size=10 * 1024 * 1024)
+
+    def mount(self, app: web.Application) -> None:
         app.router.add_post("/forge/claim", self.claim)
         app.router.add_post("/forge/jobs/{id}/heartbeat", self.heartbeat)
         app.router.add_put("/forge/jobs/{id}/artifact", self.artifact)
         app.router.add_post("/forge/jobs/{id}/finish", self.finish)
-        self.server = Server(app)
 
     def _auth(self, request: web.Request) -> None:
         if request.headers.get("Authorization") != f"Bearer {BEARER}":

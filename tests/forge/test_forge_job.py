@@ -81,7 +81,7 @@ def test_the_agent_gets_the_job_token_and_the_proxy_url_and_nothing_else_secret(
     client, cfg = w.forge(script)
     serve(client, cfg, once=True)
     env = json.loads(dump.read_text())
-    assert env["ANTHROPIC_AUTH_TOKEN"] == job["proxy_token"] and env["ANTHROPIC_BASE_URL"] == w.url + "/anthropic"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == job["proxy_token"] and env["ANTHROPIC_BASE_URL"] == w.proxy_url + "/anthropic"
     assert [v for v in env.values() if KEY in v or BEARER in v] == []
     assert not [k for k in env if k.startswith("FORGE_") and k not in ("FORGE_STAGE", "FORGE_ATTEMPT")]
     # A summary that echoes the token or a credential is scrubbed before it is reported.
@@ -287,7 +287,7 @@ def test_a_job_never_prints_its_token():
 def test_the_client_refuses_a_wrong_bearer_and_a_bad_artifact(world):
     import httpx
     w = world()
-    stranger = JobClient(w.url + "/core", "wrong-bearer", "forge/test")
+    stranger = JobClient(w.proxy_url + "/core", "wrong-bearer", "forge/test", transport=w.server.transport())
     with pytest.raises(httpx.HTTPStatusError) as caught:
         stranger.claim()
     assert "wrong-bearer" not in str(caught.value) and w.core.denied == 1
@@ -299,3 +299,47 @@ def test_the_client_refuses_a_wrong_bearer_and_a_bad_artifact(world):
     with pytest.raises(ValueError, match="5 MB"):
         client.upload(job, b"x" * (5 * 1024 * 1024 + 1), "0" * 64)
     assert w.core.artifacts == {}
+
+
+def loopback_tcp() -> bool:
+    """The offline check denies even loopback TCP; the real git client below needs it."""
+    import socket
+    try:
+        with socket.socket() as server:
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            socket.create_connection(server.getsockname(), timeout=2).close()
+        return True
+    except OSError:
+        return False
+
+
+@pytest.mark.skipif(not loopback_tcp(), reason="loopback TCP is denied here")
+def test_the_real_git_client_fetches_the_base_through_the_proxy(world):
+    w = world(tcp=True)
+    job = w.queue(job_for(w.sha))
+    client, cfg = w.forge(SCRIPT)
+    assert cfg.fetch is None and cfg.agent_env == {"STANDIN_SOCKET": ""}
+    serve(client, cfg, once=True)
+    done = finish_of(w, job)
+    assert done["outcome"] == "candidate" and sorted(done["candidate"]["paths"]) == sorted(HELPER)
+    paths = [p for _, p, _, _ in w.upstream.requests]
+    assert "/g/HumanMint/fri.git/info/refs" in paths and "/g/HumanMint/fri.git/git-upload-pack" in paths
+    assert w.upstream.violations == []
+
+
+def test_the_git_routes_relay_upload_pack_and_nothing_else(world):
+    from forge_fakes import SECRET
+
+    w = world()
+    token = tokens.mint(SECRET, "aaaaaaaaaaaa", 1000, int(__import__("time").time()) + 60)
+    head = {"Authorization": f"Bearer {token}", "Git-Protocol": "version=2"}
+    refs = w.http.get("/github/HumanMint/fri.git/info/refs?service=git-upload-pack", headers=head)
+    assert refs.status_code == 200 and b"version 2" in refs.content
+    assert b"git-upload-pack" in refs.headers["content-type"].encode()
+    w.http.post("/github/HumanMint/fri.git/git-upload-pack", headers=head, content=b"0000")
+    seen = [(m, p) for m, p, _, _ in w.upstream.requests]
+    assert seen == [("GET", "/g/HumanMint/fri.git/info/refs"), ("POST", "/g/HumanMint/fri.git/git-upload-pack")]
+    assert w.upstream.requests[0][2].get("Git-Protocol") == "version=2"
+    assert w.http.get("/github/HumanMint/fri.git/info/refs?service=git-upload-pack").status_code == 401
+    assert w.ledger.totals("aaaaaaaaaaaa").requests == 0  # git costs nothing and writes no reservation

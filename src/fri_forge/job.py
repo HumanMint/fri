@@ -52,13 +52,15 @@ class ForgeConfig:
     heartbeat_every: float = 30
     agent_env: Mapping[str, str] = field(default_factory=dict)
     agent_uid: int | None = None
+    transport: httpx.BaseTransport | None = None  # tests reach the proxy over a Unix socket
+    fetch: Callable[[Path, Job], None] | None = None  # replaces the fetch through the proxy (tests)
 
 
 class ProxyHandle:
     """What the wrapper asks of the proxy with the job token: the receipt, and ending the job."""
 
-    def __init__(self, url: str, token: str):
-        self._http = httpx.Client(base_url=url.rstrip("/"), timeout=30,
+    def __init__(self, url: str, token: str, transport: httpx.BaseTransport | None = None):
+        self._http = httpx.Client(base_url=url.rstrip("/"), timeout=30, transport=transport,
                                   headers={"Authorization": f"Bearer {token}"})
 
     def receipt(self) -> dict | None:
@@ -82,7 +84,7 @@ class Run:
         self.job, self.client, self.cfg = job, client, cfg
         self.root = cfg.work_dir / job.id / "tree"
         self.home = cfg.work_dir / job.id / "home"
-        self.proxy = ProxyHandle(cfg.proxy_url, job.proxy_token)
+        self.proxy = ProxyHandle(cfg.proxy_url, job.proxy_token, cfg.transport)
         self.deadline = time.monotonic() + job.minutes * 60
         self.attempts = 0
         self.last_checks = {"tests": "fail", "lint": "fail", "gate": "not run"}
@@ -112,11 +114,13 @@ class Run:
         self.root.mkdir(parents=True)
         self.home.mkdir()
         git(self.root, "init", "-q")
-        # The fetch goes through the proxy with the job token as a header; git never sees a credential store.
-        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader",
-               "GIT_CONFIG_VALUE_0": f"Authorization: Bearer {job.proxy_token}"}
-        git(self.root, "fetch", "-q", "--no-tags", f"{cfg.proxy_url}/github/HumanMint/{job.repo}.git",
-            job.base_sha, env=env)
+        if cfg.fetch:
+            cfg.fetch(self.root, job)
+        else:  # through the proxy, with the job token as a header; git never sees a credential store
+            env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader",
+                   "GIT_CONFIG_VALUE_0": f"Authorization: Bearer {job.proxy_token}"}
+            git(self.root, "fetch", "-q", "--no-tags", f"{cfg.proxy_url}/github/HumanMint/{job.repo}.git",
+                job.base_sha, env=env)
         git(self.root, "checkout", "-q", "--detach", job.base_sha)
         if git(self.root, "rev-parse", "HEAD") != job.base_sha:
             raise GateRefused("Fetched commit is not the job's base")
