@@ -266,3 +266,15 @@ def job_for(sha: str, *, secret: bytes = SECRET, job_id: str | None = None, kind
             "allowed_paths": list(allowed), "frozen_tests": [{"path": p, "sha256": s} for p, s in frozen],
             "caps": {"usd_micros": cap, "minutes": minutes, "attempts": attempts},
             "proxy_token": tokens.mint(secret, job_id, cap, expires or int(time.time()) + 3600)}
+
+
+def gone(pid: int, seconds: float = 10) -> bool:
+    """True once no process has this pid (an orphan is reaped by init soon after it is killed)."""
+    import time
+    for _ in range(int(seconds / 0.05)):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False

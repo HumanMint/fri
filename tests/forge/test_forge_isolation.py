@@ -3,11 +3,11 @@ here the 'agent' is the test's own uid, so chown works without privileges."""
 
 import os
 import stat
-import subprocess
 import sys
 import time
 
 import pytest
+from forge_fakes import gone
 
 from fri_forge import isolation
 
@@ -77,14 +77,9 @@ def test_a_command_that_runs_out_of_time_loses_its_whole_group(tmp_path):
               f"open({str(pid_file)!r}, 'w').write(str(subprocess.Popen(['sleep', '60']).pid))\ntime.sleep(60)\n")
     with pytest.raises(TimeoutError):
         isolation.run_group([sys.executable, "-c", script], cwd=tmp_path, env=dict(os.environ), uid=None,
-                            deadline=time.monotonic() + 1.5)
+                            deadline=time.monotonic() + 5)
     pid = int(pid_file.read_text())
-    for _ in range(100):
-        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-        if not state or state.startswith("Z"):
-            break
-        time.sleep(0.05)
-    assert not state or state.startswith("Z")
+    assert gone(pid), "the agent's own child outlived the job"
 
 
 def test_the_prompt_goes_in_once_and_ticks_run_while_it_waits(tmp_path):

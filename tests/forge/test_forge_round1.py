@@ -13,7 +13,7 @@ from pathlib import Path
 
 import aiohttp
 import pytest
-from forge_fakes import job_for
+from forge_fakes import gone, job_for
 from test_forge_job import FIX, HELPER, REPAIR_FROZEN, REPAIR_TEST, finish_of
 from test_forge_proxy import BODY, MESSAGES, mint, send, upstream_calls
 
@@ -123,12 +123,7 @@ def test_a_withdrawn_job_kills_the_agents_whole_process_group(w, tmp_path):
     serve(client, cfg, once=True)
     assert job["id"] not in w.core.finishes
     pid = int(pid_file.read_text())
-    for _ in range(100):
-        state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
-        if not state or state.startswith("Z"):
-            break
-        time.sleep(0.05)
-    assert not state or state.startswith("Z"), "the agent's own child outlived the job"
+    assert gone(pid), "the agent's own child outlived the job"
 
 
 # --- B-4: a body that isn't shaped as the API says is refused, never a 500 ---------------------------------
