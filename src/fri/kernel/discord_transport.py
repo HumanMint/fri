@@ -60,7 +60,7 @@ def everyone_can_read(channel, fetched=None) -> bool:
     return True
 
 
-def audience_of(target, fetched=None, *, owner_id=None) -> Audience:
+def audience_of_target(target, fetched=None, *, owner_id=None) -> Audience:
     """Who may read what is said in `target` (a channel, thread or DM), from the live object.
 
     A DM is bound to its member (the owner's DM is `Audience.owner`); a guild channel or thread is
@@ -79,6 +79,36 @@ def audience_of(target, fetched=None, *, owner_id=None) -> Audience:
     return Audience.channel(
         ConversationId(f"public:{target.id}"), everyone_can_read=everyone_can_read(target, fetched)
     )
+
+
+_client = None  # The client `make_transport` was given: the gateway cache `audience_of` reads.
+
+
+def audience_of(channel_id: ChannelId) -> Audience:
+    """Who may read what is said in the channel with this ID, from the gateway cache only (never a fetch).
+
+    Looks the channel up in the installed client's cache (threads and cached DMs included) and
+    answers with `audience_of_target`, the one computation of an audience. A channel it can't
+    resolve (nothing installed, not cached, or no audience for it) gets the narrowest audience:
+    that conversation alone, readable by no one else, so nothing about it can ever be written
+    anywhere wider. Never `None`, and never raises for a well-formed `ChannelId`.
+    """
+    if not isinstance(channel_id, ChannelId):
+        raise TypeError("audience_of needs a ChannelId")
+    narrowest = Audience.channel(ConversationId(f"public:{channel_id}"), everyone_can_read=False)
+    client = _client
+    if client is None:
+        return narrowest
+    try:
+        channel = client.get_channel(int(channel_id))
+    except (ValueError, TypeError):
+        return narrowest
+    if channel is None:
+        return narrowest
+    try:
+        return audience_of_target(channel, owner_id=getattr(client, "owner_id", None))
+    except Refused:
+        return narrowest
 
 
 # ---- what Fri reads from a message ----------------------------------------------------------
@@ -120,7 +150,7 @@ def cached_message(message, *, value=message_text, owner_id=None) -> Readable:
         message_id,
         author_id,
         channel_id,
-        lambda: audience_of(message.channel, owner_id=owner_id),
+        lambda: audience_of_target(message.channel, owner_id=owner_id),
     )
 
 
@@ -140,7 +170,7 @@ async def fetch_message(
     got = await fenced_fetch(
         MessageId(str(message_id)),
         ChannelId(str(channel.id)),
-        lambda: audience_of(channel, owner_id=owner_id),
+        lambda: audience_of_target(channel, owner_id=owner_id),
         fetch,
     )
     return None if got is None or got.value is None else got
@@ -162,7 +192,7 @@ async def scan_messages(
         return out
 
     return await fenced_scan(
-        ChannelId(str(channel.id)), lambda: audience_of(channel, owner_id=owner_id), scan
+        ChannelId(str(channel.id)), lambda: audience_of_target(channel, owner_id=owner_id), scan
     )
 
 
@@ -183,7 +213,7 @@ def channel_name(channel, *, owner_id=None) -> Readable:
     """A channel or thread name: source `channel`, with the audience of that channel, so a
     restricted channel's name is refused in an open channel's payload."""
     ref = SourceRef("channel", str(channel.id))
-    return _named(channel.name, {ref}, audience_of(channel, owner_id=owner_id))
+    return _named(channel.name, {ref}, audience_of_target(channel, owner_id=owner_id))
 
 
 def role_name(role) -> Readable:
@@ -289,6 +319,8 @@ def make_transport(client, component_ids, *, receipt_urls=lambda: ()):
     the registered custom-ID patterns (regexes that must match a whole ID); `receipt_urls()` the
     links a tool receipt gave (E-4c). The destination is the live channel of the handle, computed
     right before the request, never copied from the grant."""
+    global _client
+    _client = client
     patterns = [re.compile(p) for p in component_ids]
 
     async def transport(effect, recheck):
@@ -347,7 +379,7 @@ def make_transport(client, component_ids, *, receipt_urls=lambda: ()):
                   "message.delete": "delete", "reaction.add": "add_reaction"}[op]
         call = getattr(target, method)
         # Nothing awaits before this point; the request is the only await.
-        recheck(audience_of(channel, owner_id=getattr(client, "owner_id", None)))
+        recheck(audience_of_target(channel, owner_id=getattr(client, "owner_id", None)))
         rendered = {"op": op, "content": payload.get("content"), "embeds": shown_embeds,
                     "components": components}
         for hook in list(record):

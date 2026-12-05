@@ -5,7 +5,7 @@ derived from the payload; `Authorized` is built only by the kernel. jpcall is ex
 import re
 
 from .kernel import policy, sinks
-from .kernel.discord_transport import audience_of, make_transport
+from .kernel.discord_transport import audience_of_target, make_transport
 from .kernel.ids import UserId
 
 # `AllowedMentions.none()` as a payload: bools only, so it carries no text.
@@ -41,12 +41,12 @@ async def out(op, target, *, event, audience=None, view=None, delete_after=None,
     """Send `op` (`message.send`, `message.reply`, `message.edit`, `message.delete`, `reaction.add`) to `target`.
 
     `event` is the turn's or event's ID (it makes the effect's ID stable for a retry). `audience` is
-    `audience_of(target)` unless the caller has a narrower one. Returns what the call site used before: the
+    `audience_of_target(target)` unless the caller has a narrower one. Returns what the call site used before: the
     message discord.py returned. `Stale` and `Refused` from the kernel propagate; so do discord.py's errors."""
     action = 'discord.'+op
     channel = target if op == 'message.send' else target.channel
     effect = policy.authorize(
-        UserId(str(_client.user.id)), action, audience or audience_of(channel, owner_id=_client.owner_id), payload,
+        UserId(str(_client.user.id)), action, audience or audience_of_target(channel, owner_id=_client.owner_id), payload,
         offered=frozenset({action}), effect_id=policy.effect_id(str(event), action, payload),
         handles=(target, *([view] if view is not None else []),
                  *([{'delete_after': delete_after}] if delete_after is not None else [])))

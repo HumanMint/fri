@@ -1136,7 +1136,7 @@ def test_no_dm_low_battery_after_an_erasure_during_the_membership_check(monkeypa
             return SimpleNamespace(id=20)
         agent.member = member
         event = SimpleNamespace(id=1, guild=None, author=SimpleNamespace(id=20), add_reaction=AsyncMock(),
-                                channel=Mock(spec=discord.DMChannel, id=5, recipient=SimpleNamespace(id=20)))
+                                channel=Mock(spec=discord.DMChannel, guild=None, id=5, recipient=SimpleNamespace(id=20)))
         try:
             assert await agent.recharging(event, True, since) is False
             event.add_reaction.assert_not_awaited()
@@ -2364,7 +2364,7 @@ def test_a_dm_low_battery_needs_a_current_member(monkeypatch, tmp_path, member):
         agent.config['support_dms'] = True
         agent.member = AsyncMock(return_value=SimpleNamespace(id=20) if member else None)
         event = SimpleNamespace(id=1, guild=None, author=SimpleNamespace(id=20), add_reaction=AsyncMock(),
-                                channel=Mock(spec=discord.DMChannel, id=5, recipient=SimpleNamespace(id=20)))
+                                channel=Mock(spec=discord.DMChannel, guild=None, id=5, recipient=SimpleNamespace(id=20)))
         try:
             assert await agent.recharging(event, True) is member
             agent.member.assert_awaited_once_with(20, fresh=True)

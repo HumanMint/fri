@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from fri import discord_out
+from fri.kernel import discord_transport as kernel_discord
 from fri.kernel import sinks
 
 
@@ -13,6 +14,7 @@ from fri.kernel import sinks
 def discord_transport(monkeypatch):
     monkeypatch.setattr(sinks, "_transport", dict.fromkeys(("dispatch", "send", "commit")))
     monkeypatch.setattr(discord_out, "_client", None)
+    monkeypatch.setattr(kernel_discord, "_client", None)
     real = discord_out.install_transport
 
     def install(client):  # a test's Fri may run setup_hook; the production hook installs once

@@ -281,7 +281,8 @@ def test_reply_check_usage_survives_a_paired_rollback(controller, tmp_path, monk
 def test_owner_can_read_the_summary_only_in_dms(controller, guild, monkeypatch):
     store, client = controller
     agent = runtime(client, [], monkeypatch)
-    message = SimpleNamespace(author=SimpleNamespace(id=10), guild=guild, reply=AsyncMock())
+    place = SimpleNamespace(id=2, guild=guild) if guild else Mock(spec=discord.DMChannel, guild=None, id=2, recipient=SimpleNamespace(id=10))
+    message = SimpleNamespace(id=1, author=SimpleNamespace(id=10), guild=guild, channel=place, reply=AsyncMock())
     assert asyncio.run(agent.owner_control(message, 'show reply checks'))
     text = message.reply.await_args.args[0]
     assert text == 'dm me for that one.' if guild else text.startswith('no unhappy follow-ups in the last 7 days')

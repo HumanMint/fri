@@ -233,7 +233,7 @@ class Owner:
     """The owner's discord.User: send() opens the DM channel first, so failures can land before the message."""
 
     def __init__(self):
-        self.dm = Mock(spec=discord.DMChannel, id=5010, recipient=SimpleNamespace(id=10), send=AsyncMock())
+        self.dm = Mock(spec=discord.DMChannel, guild=None, id=5010, recipient=SimpleNamespace(id=10), send=AsyncMock())
         self.create_dm = AsyncMock(return_value=self.dm)
 
 

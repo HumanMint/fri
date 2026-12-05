@@ -277,7 +277,7 @@ def direct(fri, agent, rows):
     @asynccontextmanager
     async def typing():
         yield
-    channel = Mock(spec=discord.DMChannel, id=555, recipient=SimpleNamespace(id=20), typing=typing)
+    channel = Mock(spec=discord.DMChannel, guild=None, id=555, recipient=SimpleNamespace(id=20), typing=typing, history=None)
     channel.fetch_message = AsyncMock(side_effect=lambda mid: rows[mid])
     get_channel = fri.get_channel
     fri.get_channel = lambda cid: channel if cid == channel.id else get_channel(cid)

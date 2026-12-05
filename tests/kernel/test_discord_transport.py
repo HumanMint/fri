@@ -145,7 +145,7 @@ def test_a_widened_channel_is_refused_for_a_grant_made_while_it_was_restricted()
     transport()
     channel = Channel(10, deny=True)
     m = a_message(channel)
-    grant = dt.audience_of(channel)
+    grant = dt.audience_of_target(channel)
     channel.overwrites = {}  # opened since
     with pytest.raises(policy.Refused):
         send("message.reply", m, {"content": Fixed("hi")}, audience=grant)
