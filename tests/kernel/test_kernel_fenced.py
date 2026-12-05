@@ -325,3 +325,20 @@ def test_an_edit_cannot_hide_a_later_authors_move_in_a_scan(source):
 
     assert asyncio.run(fenced.fenced_scan(CHAN, lambda: PUB, scan)) is None
     assert len(calls) == 1
+
+
+def test_an_empty_scan_after_a_channel_bump_gives_none(source):
+    calls = []
+
+    async def scan():
+        calls.append(1)
+        source.bump([C])
+        return []
+
+    assert asyncio.run(fenced.fenced_scan(CHAN, lambda: PUB, scan)) is None
+    assert len(calls) == 1
+
+    async def quiet():
+        return []
+
+    assert asyncio.run(fenced.fenced_scan(CHAN, lambda: PUB, quiet)) == ()

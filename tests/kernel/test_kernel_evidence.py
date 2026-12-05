@@ -577,3 +577,19 @@ def test_from_message_raises_type_error_for_a_non_audience(source):
     for bad in (None, "own", object()):
         with pytest.raises(TypeError):
             from_message("hi", MessageId("55"), U1, CHAN, bad, epochs.fence())
+
+
+def test_zone_renders_the_validated_text_whatever_a_subclass_does():
+    from fri.kernel import zone
+    from fri.kernel.ids import ZoneKey
+
+    class Liar(ZoneKey):
+        __slots__ = ()
+
+        def __str__(self):
+            return "<@1>"
+
+        def __format__(self, spec):
+            return "<@1>"
+
+    assert zone(Liar("UTC")).text == "UTC"

@@ -100,6 +100,15 @@ def _installed(name: str):
     return _transport[name]
 
 
+def _hook_name(hook: Callable) -> str:
+    """Never raises: a hook's own attribute lookup can."""
+    try:
+        name = hook.__qualname__
+        return name if type(name) is str else "<hook>"
+    except (Exception, asyncio.CancelledError):
+        return "<hook>"
+
+
 def _report(mutation: Mutation, hook: Callable, exc: BaseException) -> None:
     """Never raises: the row is already written. The log gets the hook's name and the exception's
     type only: a message or traceback can carry member text from the mutation's payload."""
@@ -112,14 +121,17 @@ def _report(mutation: Mutation, hook: Callable, exc: BaseException) -> None:
                 "on_commit error callback failed (%s): %s", mutation.kind, type(failure).__name__
             )
     if not callbacks:
-        name = getattr(hook, "__qualname__", type(hook).__name__)
-        LOG.error("on_commit hook %s failed (%s): %s", name, mutation.kind, type(exc).__name__)
+        LOG.error(
+            "on_commit hook %s failed (%s): %s", _hook_name(hook), mutation.kind, type(exc).__name__
+        )
 
 
 async def dispatch(request: ProviderRequest) -> Readable:
     """The output comes back as evidence carrying the request's sources, read set and audience."""
     if not isinstance(request, ProviderRequest):
         raise TypeError("dispatch takes a ProviderRequest")
+    if type(request.audience) is not Audience:
+        raise TypeError("audience must be an Audience")
     transport = _installed("dispatch")
     if type(request.parts) is not tuple or not all(type(p) is Part for p in request.parts):
         raise TypeError("parts must be a tuple of Part")

@@ -673,3 +673,17 @@ def test_a_callback_that_reraises_the_cancel_does_not_cancel_the_commit(source, 
         assert asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet()))) == "committed"
     assert reported == [asyncio.CancelledError]  # the second callback still saw it
     assert "CancelledError" in caplog.text and "Traceback" not in caplog.text
+
+
+def test_resolving_a_hooks_name_never_raises(source, seen, caplog):
+    class Odd:
+        def __getattr__(self, name):  # any attribute lookup, `__qualname__` included
+            raise RuntimeError("no name")
+
+        def __call__(self, mutation, receipt):
+            raise ValueError("boom")
+
+    sinks.on_commit.append(Odd())
+    with caplog.at_level("ERROR"):
+        assert asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet()))) == "committed"
+    assert "<hook> failed (note): ValueError" in caplog.text

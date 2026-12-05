@@ -8,6 +8,7 @@ import hashlib
 import hmac
 import json
 import secrets
+import struct
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
 
@@ -59,7 +60,7 @@ def _typed(value: Any) -> Any:
     if isinstance(value, int):
         return ["i", value]
     if isinstance(value, float):
-        return ["f", repr(value)]
+        return ["f", struct.pack(">d", value).hex()]  # the bits: NaN payloads differ
     if isinstance(value, str):
         return ["s", value.encode("utf-8", "surrogatepass").hex()]
     if isinstance(value, bytes):

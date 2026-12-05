@@ -19,7 +19,7 @@ from typing import Awaitable, Callable, Iterable
 from . import epochs
 from .audience import Audience
 from .epochs import FenceMoved
-from .evidence import Readable, from_message
+from .evidence import Readable, SourceRef, from_message
 from .ids import ChannelId, MessageId, UserId
 
 RETRIES = 2  # after the first try: the fetch is repeated, never the turn
@@ -66,6 +66,10 @@ async def fenced_scan(
         wrap_audience = audience()  # right after the fence: no await between
         triples = tuple(await scan())
         wrapped, moved = [], set()
+        try:  # the channel counts even when the scan returned no rows
+            epochs.check_fence(fence, [SourceRef("channel", channel_id)])
+        except FenceMoved as e:
+            moved |= e.refs
         for mid, author, value in triples:  # every moved ref, so an edit can't hide a forget-me
             try:
                 wrapped.append(from_message(value, mid, author, channel_id, wrap_audience, fence))

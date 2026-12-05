@@ -85,6 +85,8 @@ class ProviderRequest:
     read_set: ReadSet = field(init=False)  # always derived from the parts' contents
 
     def __post_init__(self) -> None:
+        if type(self.audience) is not Audience:
+            raise TypeError("audience must be an Audience")
         if self.options is not None and type(self.options) is not Options:
             raise TypeError("options must be Options or None")
         parts = tuple(p if type(p) is Part else Part(p) for p in self.parts)

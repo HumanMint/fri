@@ -256,7 +256,7 @@ def zone(key: ZoneKey | Readable) -> Formatted:
     value = key.value if isinstance(key, Readable) else key
     if not isinstance(value, ZoneKey):
         raise TypeError("zone takes a ZoneKey")
-    text = f"{value}"
+    text = str.__str__(value)  # the validated text, whatever a subclass does to __str__
     if isinstance(key, Readable):
         return Formatted(text, key.sources, key.read_set)
     return Formatted(text, frozenset(), ReadSet())

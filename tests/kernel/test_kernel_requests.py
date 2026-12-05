@@ -79,8 +79,23 @@ def test_assemble_checks_reach_and_dispatch_recomputes_the_read_set(source):
     sinks.install(dispatch_transport=transport)
     out = asyncio.run(sinks.dispatch(request))
     assert (
-        out.value == "out" and out.read_set.pairs == evidence().read_set.pairs and seen[0].model == Fixed("m")
+        out.value == "out"
+        and out.read_set.pairs == evidence().read_set.pairs
+        and seen[0].model == Fixed("m")
     )
     object.__setattr__(request, "parts", (Fixed("x"),))  # a bare part after construction
+    with pytest.raises(TypeError):
+        asyncio.run(sinks.dispatch(request))
+
+
+def test_a_requests_audience_must_be_an_audience(source):
+    for bad in ("own", None, 1):
+        with pytest.raises(TypeError):
+            ProviderRequest(bad, (Fixed("x"),))
+        with pytest.raises(TypeError):
+            assemble(bad, [Fixed("x")])
+    sinks.install(dispatch_transport=lambda r, recheck: (recheck(), "out")[1])
+    request = ProviderRequest(OWN, (Fixed("x"),))
+    object.__setattr__(request, "audience", "own")  # set after construction
     with pytest.raises(TypeError):
         asyncio.run(sinks.dispatch(request))
