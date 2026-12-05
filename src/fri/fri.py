@@ -1687,25 +1687,25 @@ class Fri(discord.Client):
     # goes by the channel. discord.py sends a thread event for each thread under it that the cache holds; the
     # controller knows the others from the turns saved in them. A permission change withdraws nothing.
     async def on_guild_channel_delete(self, channel):
-        scope.channel_removed(channel)  # The kernel's epochs move before any await (see fri_scope).
+        await scope.channel_removed(channel)  # The kernel's epochs move before any await (see fri_scope).
         if self.agent and channel.guild:
             self.agent.channel_withdrawals.withdraw(channel.guild.id, channel.id)
 
     async def on_raw_thread_delete(self, payload):
-        scope.thread_removed(payload.thread_id)
+        await scope.thread_removed(payload.thread_id)
         if self.agent:
             self.agent.channel_withdrawals.withdraw(payload.guild_id, payload.thread_id)
 
     # A channel that narrows (its overwrites, age restriction or category, a category's overwrites, the default
     # role's permissions) or leaves moves its epoch, so evidence read from it goes stale at the sink.
     async def on_guild_channel_update(self, before, after):
-        scope.channel_updated(before, after)
+        await scope.channel_updated(before, after)
 
     async def on_guild_role_update(self, before, after):
-        scope.role_updated(before, after)
+        await scope.role_updated(before, after)
 
     async def on_guild_remove(self, guild):
-        scope.guild_removed(guild)
+        await scope.guild_removed(guild)
 
     async def on_raw_message_edit(self, payload):
         if self.agent:

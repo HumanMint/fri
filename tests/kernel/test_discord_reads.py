@@ -82,15 +82,35 @@ def test_a_channel_restricted_before_the_fence_yields_the_restricted_audience():
     assert run(wrapped).audience == RESTRICTED
 
 
-def test_a_channel_restricted_during_the_fetch_is_read_again_with_the_new_audience(source):
+def test_a_channel_scope_change_during_a_fetch_is_absent_not_retried(source):
     channel = FakeChannel(10)
+    calls = []
 
     def narrows():
+        calls.append(1)
         channel.restrict()
         source.bump([CHAN])  # the listener's channel_scope_changed
 
-    got = run(dt.fetch_message(History(channel, message(channel), before=narrows), 100))
-    assert got.audience == RESTRICTED
+    history = History(channel, message(channel), before=narrows)
+    assert run(dt.fetch_message(history, 100)) is None and calls == [1]
+
+
+def test_an_edit_during_a_fetch_is_read_again(source):
+    channel = FakeChannel(10)
+    history = History(channel, message(channel), before=lambda: source.bump([MSG]))
+    assert run(dt.fetch_message(history, 100)).sources == {AUTHOR, MSG, CHAN}
+
+
+def test_a_moved_author_during_a_fetch_is_absent(source):
+    channel = FakeChannel(10)
+    history = History(channel, message(channel), before=lambda: source.bump([AUTHOR]))
+    assert run(dt.fetch_message(history, 100)) is None
+
+
+def test_an_empty_scan_after_a_channel_scope_change_is_absent(source):
+    channel = FakeChannel(10)
+    history = History(channel, before=lambda: source.bump([CHAN]))
+    assert run(dt.scan_messages(history, history.read)) is None
 
 
 def test_a_scan_wraps_each_message_and_holds_back_one_before_its_authors_cutoff():
