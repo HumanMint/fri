@@ -27,12 +27,18 @@ async def start(app, host='127.0.0.1', port=0):
     # A graceful stop waits for open connections; a peer holding one open must not hang Fri's shutdown.
     server = EmbeddedServer(uvicorn.Config(app, access_log=False, log_config=None, timeout_graceful_shutdown=5))
     task = asyncio.create_task(server.serve([sock]))
-    while not server.started:
-        if task.done():
-            sock.close()
-            task.result()
-            raise RuntimeError('embedded controller stopped before it started')
-        await asyncio.sleep(0.01)
+    try:
+        while not server.started:
+            if task.done():
+                task.result()
+                raise RuntimeError('embedded controller stopped before it started')
+            await asyncio.sleep(0.01)
+    except BaseException:  # Cancelled or failed mid-start: leave nothing bound and no task running.
+        server.should_exit = True
+        with contextlib.suppress(Exception):
+            await task
+        sock.close()
+        raise
     return server, task, sock.getsockname()[1]
 
 
