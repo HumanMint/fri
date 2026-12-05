@@ -74,7 +74,12 @@ class Fixed:
 
 @dataclass(frozen=True)
 class Authorized:
-    """An effect bound to its actor, audience, payload and provenance. Made only by `authorize()`."""
+    """An effect bound to its actor, audience, payload and provenance. Made only by `authorize()`.
+
+    The data that leaves (content, embeds as dicts, file names and sizes, components as dicts) is
+    the payload; handles carry no member data the payload lacks. `handles` holds live objects the
+    transport needs (a `discord.Message`/`Interaction` target, a `discord.ui.View`); the kernel
+    never freezes or inspects them."""
 
     actor: str
     action: str
@@ -82,6 +87,7 @@ class Authorized:
     payload: Mapping[str, Any]
     read_set: ReadSet
     effect_id: str
+    handles: tuple = field(default=(), compare=False, hash=False)
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "payload", freeze(self.payload))

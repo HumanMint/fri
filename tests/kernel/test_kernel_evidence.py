@@ -64,3 +64,10 @@ def test_nested_containers_are_immutable():
 def test_readable_sources_frozen():
     r = Readable("x", [M1, M1], AUD, ReadSet())
     assert r.sources == frozenset({M1})
+
+
+def test_handles_are_opaque_and_outside_equality():
+    live = object()
+    a = Authorized("a", "reply", AUD, {}, ReadSet(), "e", handles=(live,))
+    b = Authorized("a", "reply", AUD, {}, ReadSet(), "e")
+    assert a.handles == (live,) and a == b

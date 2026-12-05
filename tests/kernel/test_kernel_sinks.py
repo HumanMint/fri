@@ -19,11 +19,11 @@ def world(monkeypatch):
     monkeypatch.setattr(epochs, "_source", source)
     seen = {"dispatch": [], "send": [], "commit": []}
 
-    async def dispatch_transport(request):
+    async def dispatch_transport(request, recheck):
         seen["dispatch"].append(request)
         return "response"
 
-    async def discord_transport(effect):
+    async def discord_transport(effect, recheck):
         seen["send"].append(effect)
         return "receipt"
 
@@ -32,9 +32,7 @@ def world(monkeypatch):
         seen["commit"].append(mutation)
         return "committed"
 
-    monkeypatch.setattr(sinks, "_dispatch_transport", None)
-    monkeypatch.setattr(sinks, "_discord_transport", None)
-    monkeypatch.setattr(sinks, "_writer", None)
+    monkeypatch.setattr(sinks, "_transport", dict.fromkeys(("dispatch", "send", "commit")))
     monkeypatch.setattr(sinks, "on_commit", [])
     sinks.install(
         dispatch_transport=dispatch_transport, discord_transport=discord_transport, writer=writer
@@ -85,7 +83,7 @@ def test_patching_one_check_lets_only_that_sink_through(
     source, seen = world
     stale = fresh(source)
     source.bump([REF])
-    monkeypatch.setattr(sinks, check, lambda read_set: None)
+    monkeypatch.setattr(sinks, check, lambda *args: None)
     assert asyncio.run(sink(build(stale))) == result
     for other_name, other_sink, other_build, _, _ in CASES:
         if other_name != name:
@@ -106,9 +104,8 @@ def test_wrong_types_are_refused(world):
         asyncio.run(sinks.commit("text"))
 
 
-def test_not_installed_and_double_install(monkeypatch):
-    for name in ("_dispatch_transport", "_discord_transport", "_writer"):
-        monkeypatch.setattr(sinks, name, None)
+def test_not_installed_and_install_per_sink(monkeypatch):
+    monkeypatch.setattr(sinks, "_transport", dict.fromkeys(("dispatch", "send", "commit")))
     for coro in (
         sinks.dispatch(request(ReadSet())),
         sinks.send(effect(ReadSet())),
@@ -118,11 +115,19 @@ def test_not_installed_and_double_install(monkeypatch):
             asyncio.run(coro)
 
     async def noop(*args):
-        return None
+        return "ok"
 
-    sinks.install(dispatch_transport=noop, discord_transport=noop, writer=noop)
+    sinks.install(discord_transport=noop)  # one sink at a time
+    assert asyncio.run(sinks.send(effect(ReadSet()))) == "ok"
     with pytest.raises(RuntimeError):
-        sinks.install(dispatch_transport=noop, discord_transport=noop, writer=noop)
+        asyncio.run(sinks.dispatch(request(ReadSet())))
+    with pytest.raises(RuntimeError):
+        sinks.install(discord_transport=noop)
+    with pytest.raises(RuntimeError):  # nothing is installed when any one is refused
+        sinks.install(dispatch_transport=noop, discord_transport=noop)
+    with pytest.raises(RuntimeError):
+        asyncio.run(sinks.dispatch(request(ReadSet())))
+    sinks.install(dispatch_transport=noop, writer=noop)
 
 
 def test_on_commit_hook_sees_the_mutation(world):
@@ -131,16 +136,6 @@ def test_on_commit_hook_sees_the_mutation(world):
     sinks.on_commit.append(lambda m, receipt: got.append((m.kind, receipt)))
     asyncio.run(sinks.commit(mutation(fresh(source))))
     assert got == [("note", "committed")]
-
-
-def test_check_runs_under_admission(world, monkeypatch):
-    source, _ = world
-    held = []
-    monkeypatch.setattr(
-        sinks, "check_before_dispatch", lambda read_set: held.append(epochs.admission.locked())
-    )
-    asyncio.run(sinks.dispatch(request(fresh(source))))
-    assert held == [True]
 
 
 def test_assemble_unions_read_sets_and_checks_audience():
@@ -157,3 +152,27 @@ def test_assemble_unions_read_sets_and_checks_audience():
         assemble(Audience.channel(ConversationId("public:3"), everyone_can_read=True), [b])
     with pytest.raises(TypeError):
         assemble(target, ["raw text"])
+
+
+def test_commit_check_uses_the_snapshot_taken_at_enqueue(world):
+    source, _ = world
+    rs = fresh(source)
+    gate = None
+
+    async def writer(mutation, in_transaction):
+        await gate.wait()  # the writer thread is busy; the loop moves on
+        in_transaction()
+        return "committed"
+
+    sinks._transport["commit"] = writer
+
+    async def go():
+        nonlocal gate
+        gate = asyncio.Event()
+        task = asyncio.ensure_future(sinks.commit(mutation(rs)))
+        await asyncio.sleep(0)  # enqueued: the snapshot is taken
+        source.bump([REF])
+        gate.set()
+        return await task
+
+    assert asyncio.run(go()) == "committed"
