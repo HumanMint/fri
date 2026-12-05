@@ -3,10 +3,10 @@ import asyncio
 import socket
 
 import pytest
+from test_state_embedded import environment, free_port
 
 from fri.state import serve
 from fri.state.embed import Controller
-from test_state_embedded import environment, free_port
 
 
 def bindable(port):
