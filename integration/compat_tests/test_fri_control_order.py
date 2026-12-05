@@ -62,7 +62,7 @@ def test_a_memory_control_never_waits_for_an_earlier_message_that_isnt_one(monke
         if earlier.startswith('<@99>'):
             outside = SimpleNamespace(**{**vars(channel), 'id': 8})
             waiting.channel = outside
-        waiting.reply.return_value = SimpleNamespace(id=waiting.id+1, content='hold on', delete=AsyncMock())
+        waiting.reply.return_value = SimpleNamespace(channel=waiting.channel, id=waiting.id+1, content='hold on', delete=AsyncMock())
         control = message('fri forget me')
         control.reply.return_value = SimpleNamespace(id=control.id+1, content='done')
         fri.busy.add(20)  # A reply to them that's still going, so the chat waits its turn.

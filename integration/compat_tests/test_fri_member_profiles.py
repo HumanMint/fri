@@ -93,7 +93,8 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
         thread.is_nsfw = lambda: False
         thread.permissions_for = lambda who: discord.Permissions.all()
         channels[cid] = thread
-    channels[DM] = SimpleNamespace(id=DM, guild=None, name='dm', typing=typing, history=history)
+    channels[DM] = Mock(spec=discord.DMChannel, id=DM, recipient=SimpleNamespace(id=20), typing=typing, history=history)
+    channels[DM].name = 'dm'
     guild.fetch_member = AsyncMock(side_effect=lambda user: SimpleNamespace(id=user, bot=user == 99))
     guild.fetch_channel = AsyncMock(side_effect=lambda cid: channels[cid])
     guild.fetch_roles = AsyncMock(return_value=[])

@@ -234,7 +234,8 @@ class Actions:
         around, for read_recent, adds active public threads, and in public the other channels Fri
         reads that everyone in the server could read anyway (open_to_everyone). This channel's own
         threads and, in a thread, its parent and siblings have this channel's audience."""
-        from .fri_memory import PUBLIC_THREADS, open_to_everyone
+        from .fri_memory import open_to_everyone
+        from .kernel.discord_transport import PUBLIC_THREADS
 
         member = await self.agent.member(self.user, fresh=fresh, guild_id=self.guild)
         if not member or not self.agent.config['enabled']:

@@ -20,8 +20,10 @@ IDS = itertools.count(100000000000000001)
 def event(user=10):
     channel = SimpleNamespace(id=456, typing=Mock(return_value=AsyncMock()), permissions_for=lambda _: discord.Permissions.all())
     guild = SimpleNamespace(id=123, fetch_channel=AsyncMock(return_value=channel), fetch_roles=AsyncMock(return_value=[]))
+    channel.guild = guild  # A guild channel, so the kernel resolves its audience.
     message = SimpleNamespace(id=next(IDS), author=SimpleNamespace(id=user, display_name='Member'), guild=guild,
-        channel=channel, content='', edited_at=None, reply=AsyncMock(return_value=SimpleNamespace(delete=AsyncMock())))
+        channel=channel, content='', edited_at=None,
+        reply=AsyncMock(return_value=SimpleNamespace(id=next(IDS), channel=channel, delete=AsyncMock())))
     channel.fetch_message = AsyncMock(return_value=message)  # Discord's copy: unedited, unless a test changes it.
     return message
 
@@ -98,7 +100,7 @@ def test_late_notice_cannot_survive_a_finished_reply():
         busy = {10}
         notices, message = WaitingNotices(busy), event()
         started, finish = asyncio.Event(), asyncio.Event()
-        sent = SimpleNamespace(delete=AsyncMock())
+        sent = SimpleNamespace(id=message.id+1, channel=message.channel, delete=AsyncMock())
         async def slow_send(*args, **kwargs):
             started.set()
             await finish.wait()
@@ -122,7 +124,7 @@ def test_notice_retention_is_bounded_and_delete_failure_is_nonfatal():
     async def scenario():
         busy = {10}
         notices, message = WaitingNotices(busy), event()
-        sent = [SimpleNamespace(delete=AsyncMock()) for _ in range(4)]
+        sent = [SimpleNamespace(id=message.id+1+i, channel=message.channel, delete=AsyncMock()) for i in range(4)]
         message.reply.side_effect = sent
         for _ in sent:
             await notices.send(message)
