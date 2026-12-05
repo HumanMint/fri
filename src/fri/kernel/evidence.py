@@ -252,7 +252,9 @@ def timestamp(number: Readable | Fixed, style: str) -> Formatted:
     set, so the timestamp goes stale with them."""
     if type(style) is not str or style not in _STYLES:
         raise ValueError("style is one of t T d D f F R")
-    value = number.value if isinstance(number, Readable) else getattr(number, "text", None)
+    if not isinstance(number, (Readable, Fixed)):
+        raise TypeError("timestamp takes a Readable or Fixed number")
+    value = number.value if isinstance(number, Readable) else number.text
     if type(value) not in (int, float) or (type(value) is float and not math.isfinite(value)):
         raise TypeError("timestamp takes a finite number")
     text = f"<t:{int(value)}:{style}>"

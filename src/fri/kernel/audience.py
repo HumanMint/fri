@@ -31,6 +31,8 @@ class Audience:
     addressed_to: UserId | None = None  # only MEMBER_TO_OWNER: the owner it was addressed to
 
     def __post_init__(self) -> None:
+        if type(self.kind) is not Kind:
+            raise TypeError("kind must be a Kind")
         for name, kind in (
             ("member", UserId),
             ("addressed_to", UserId),
