@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from dataclasses import dataclass
-from typing import Iterable, Protocol
+from typing import Callable, Iterable, Protocol
 
 from .evidence import ReadSet, SourceRef
 from .ids import ChannelId, GuildId, MessageId, UserId
@@ -283,6 +283,20 @@ async def clear_chats(user: UserId) -> None:
     `server_memory` epoch."""
     _store_changed()
     raise NotImplementedError("M2")
+
+
+async def store_maintenance(run: Callable[[], None]) -> None:
+    """The store's housekeeping (D-024, D-028): retention, the cleanup of rows whose provenance revision moved, and
+    the lapse of expired member summaries. A stored read used to make these writes as it read; it filters now (so its
+    bytes don't depend on whether this ran), and this runs them, so the disk doesn't grow.
+
+    Unlike the withdrawal entry points it has a body. It moves the store-change counter first, like them, so a read in
+    flight retries and never straddles a pass; then, serialized with them under `admission`, it runs `run` (a plain
+    function, which opens its own transactions) on a worker thread. `run` is the caller's: this module never imports
+    the store."""
+    _store_changed()
+    async with admission:
+        await asyncio.to_thread(run)
 
 
 for _entry in (

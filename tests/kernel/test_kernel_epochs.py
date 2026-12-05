@@ -139,3 +139,32 @@ def test_channel_scope_changed_refuses_a_non_channel_id(source):
         assert epochs.current(SourceRef("channel", "11")) == 0
 
     asyncio.run(go())
+
+
+def test_store_maintenance_moves_the_counter_first_and_runs_the_pass_off_the_loop(source):
+    seen = []
+
+    def run():
+        seen.append((epochs._store_changes, threading.get_ident()))  # the loop-only reader would raise here
+
+    async def go():
+        before = epochs.store_changes()
+        await epochs.store_maintenance(run)
+        return before, epochs.store_changes()
+
+    before, after = asyncio.run(go())
+    assert after == before + 1 and seen[0][0] == before + 1  # moved before the pass began
+    assert seen[0][1] != threading.get_ident()
+
+
+def test_store_maintenance_surfaces_the_passes_failure_after_moving_the_counter(source):
+    def run():
+        raise RuntimeError("pass failed")
+
+    async def go():
+        before = epochs.store_changes()
+        with pytest.raises(RuntimeError, match="pass failed"):
+            await epochs.store_maintenance(run)
+        assert epochs.store_changes() == before + 1
+
+    asyncio.run(go())
