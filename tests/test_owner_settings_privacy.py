@@ -5,7 +5,9 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
+
+import discord
 
 from fri.fri_agent import Agent
 from fri.fri_agent_settings import DEFAULTS
@@ -41,7 +43,15 @@ def owner_message(text, public):
     @asynccontextmanager
     async def typing():
         yield
-    channel = SimpleNamespace(id=CHANNEL, typing=typing)
+    # A channel everyone can read, or the owner's DM: what the kernel's audience function needs.
+    everyone = SimpleNamespace(name='@everyone')
+    channel = SimpleNamespace(
+        id=CHANNEL, typing=typing, guild=SimpleNamespace(id=GUILD, default_role=everyone), overwrites={},
+        is_nsfw=lambda: False,
+        permissions_for=lambda who: discord.Permissions(view_channel=True, read_message_history=True))
+    if not public:
+        channel = Mock(spec=discord.DMChannel, id=CHANNEL, guild=None, recipient=SimpleNamespace(id=OWNER),
+                       typing=typing)
     return SimpleNamespace(id=1, guild=SimpleNamespace(id=GUILD) if public else None, channel=channel,
                            author=SimpleNamespace(id=OWNER), content=text, reply=reply), sent
 

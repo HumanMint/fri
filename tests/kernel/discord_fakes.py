@@ -51,11 +51,3 @@ def message(channel, message_id=100, author=7, content="synthetic words", embeds
         channel=channel,
     )
 
-
-# E's payload keys (brief E-4a); until A's keys-only PR lands the tests add them to the kernel's list.
-E_KEYS = frozenset(
-    "content embeds components reply_to allowed_mentions mention_author suppress_embeds suppress emoji "
-    "channel_id message_id title description url color timestamp fields name value inline footer text "
-    "icon_url author image thumbnail type custom_id label style placeholder options default min_values "
-    "max_values disabled parse users roles everyone replied_user".split()
-)

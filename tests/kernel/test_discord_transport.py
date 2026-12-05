@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
-from discord_fakes import E_KEYS, OWNER, FakeChannel, dm
+from discord_fakes import OWNER, FakeChannel, dm
 
 from fri.kernel import discord_transport as dt
 from fri.kernel import epochs, evidence, policy, sinks
@@ -19,11 +19,6 @@ PATTERNS = [r"fri:test:[a-f0-9]{8}", r"fri:home:chat"]
 OPEN = Audience.channel(ConversationId("public:10"), everyone_can_read=True)
 NONE = {"everyone": False, "users": False, "roles": False, "replied_user": False}
 MSG = SourceRef("message", "9")
-
-
-@pytest.fixture(autouse=True)
-def keys(monkeypatch):  # TEMPORARY: until E's key names are in KEY_NAMES (A's keys-only PR)
-    monkeypatch.setattr(evidence, "KEY_NAMES", evidence.KEY_NAMES | E_KEYS)
 
 
 def run(coro):
