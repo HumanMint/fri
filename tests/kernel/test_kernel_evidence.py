@@ -240,53 +240,6 @@ def test_from_message_off_the_loop_thread_raises():
     asyncio.run(go())
 
 
-def test_a_fetch_by_id_with_an_edit_in_between_is_refused_at_wrap(source):
-    mid = MessageId("55")
-    ref = SourceRef("message", mid)
-
-    async def go():
-        fence = epochs.fence(ref)  # before the await
-        await asyncio.sleep(0)  # the fetch is in flight
-        source.bump([ref])  # the edit event lands
-        with pytest.raises(epochs.FenceMoved) as e:
-            from_message("old content", mid, AUD, fence)
-        assert isinstance(e.value, epochs.Stale) and e.value.refs == {ref}
-        retry = from_message("new content", mid, AUD, epochs.fence(ref))  # the caller retries
-        assert retry.read_set.pairs == {(ref, 1)}
-        with pytest.raises(ValueError):
-            from_message("x", MessageId("56"), AUD, fence)  # a fence for another message
-
-    asyncio.run(go())
-
-
-def test_a_scan_is_fenced_by_the_channels_change_counter(source):
-    chan = ChannelId("10")
-    m1, m2 = MessageId("1"), MessageId("2")
-    r1, r2 = SourceRef("message", m1), SourceRef("message", m2)
-
-    async def go():
-        held = epochs.fence_scan(chan)
-        epochs.channel_changed(chan)  # an unrelated edit while the scan was in flight
-        with pytest.raises(epochs.FenceMoved):
-            from_message("a", m1, AUD, held)
-        assert epochs.fence_scan(ChannelId("11")) == epochs.fence_scan(ChannelId("11"))
-        # a scan that completes cleanly: only the messages' own pairs are carried
-        held = epochs.fence_scan(chan)
-        wrapped = [from_message("a", m1, AUD, held), from_message("b", m2, AUD, held)]
-        assert [w.read_set.pairs for w in wrapped] == [{(r1, 0)}, {(r2, 0)}]
-        assert all(len(w.read_set.refs) == 1 for w in wrapped)
-        # an unrelated edit after the scan does not touch it
-        epochs.channel_changed(chan)
-        epochs.validate(wrapped[0].read_set)
-        # an edit of a scanned message after the scan is stale
-        source.bump([r2])
-        epochs.validate(wrapped[0].read_set)
-        with pytest.raises(epochs.Stale):
-            epochs.validate(wrapped[1].read_set)
-
-    asyncio.run(go())
-
-
 def test_fence_functions_need_the_loop_thread(source):
     async def go():
         for call in (
@@ -298,6 +251,40 @@ def test_fence_functions_need_the_loop_thread(source):
                 await asyncio.to_thread(call)
 
     asyncio.run(go())
+
+
+def test_fixed_needs_exact_text_or_bytes():
+    class Str(str):
+        pass
+
+    for bad in (Str("x"), 3, None, bytearray(b"x")):
+        with pytest.raises(TypeError):
+            Fixed(bad)
+    assert Fixed("a").text == "a" and Fixed(b"a").text == b"a"
+
+
+def test_an_enum_member_with_added_state_or_a_mixin_is_refused():
+    class Color(enum.Enum):
+        RED = "red"
+
+    class Mixed(str, enum.Enum):
+        A = "a"
+
+    class Level(enum.IntEnum):
+        ONE = 1
+
+    assert freeze(Color.RED) is Color.RED
+    for bad in (Mixed.A, Level.ONE):
+        with pytest.raises(TypeError):
+            freeze(bad)
+    Color.RED.note = "attached after the fact"
+    try:
+        with pytest.raises(TypeError):
+            freeze(Color.RED)
+        with pytest.raises(TypeError):
+            seal({"c": Color.RED})
+    finally:
+        del Color.RED.note
 
 
 def test_scalars_must_be_exact_types():

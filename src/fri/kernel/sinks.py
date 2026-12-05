@@ -25,6 +25,7 @@ one task the caller cannot cancel."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from typing import Any, Callable
 
@@ -40,7 +41,11 @@ COMMIT_CHECK_TIMEOUT = 5.0
 _transport: dict[str, Any] = {"dispatch": None, "send": None, "commit": None}
 
 # Called as hook(mutation, receipt) after each commit; the withdrawal simulation appends here.
+# A hook that raises never makes the committed write look failed: every hook runs, and each error
+# goes to `on_commit_errors` callbacks as (mutation, error), or to the log if there are none.
 on_commit: list[Callable[[Mutation, Any], None]] = []
+on_commit_errors: list[Callable[[Mutation, Exception], None]] = []
+LOG = logging.getLogger(__name__)
 
 
 class CheckTimeout(Stale):
@@ -95,13 +100,27 @@ def _installed(name: str):
     return _transport[name]
 
 
+def _report(mutation: Mutation, exc: Exception) -> None:
+    """Never raises: the row is already written."""
+    callbacks = list(on_commit_errors)
+    for callback in callbacks:
+        try:
+            callback(mutation, exc)
+        except Exception:
+            LOG.exception("on_commit error callback failed (%s)", mutation.kind)
+    if not callbacks:
+        LOG.error("on_commit hook failed (%s)", mutation.kind, exc_info=exc)
+
+
 async def dispatch(request: ProviderRequest) -> Readable:
     """The output comes back as evidence carrying the request's sources, read set and audience."""
     if not isinstance(request, ProviderRequest):
         raise TypeError("dispatch takes a ProviderRequest")
     transport = _installed("dispatch")
-    if not all(isinstance(p, (Readable, Fixed)) for p in request.parts):
-        raise TypeError("parts must be Readable or Fixed")
+    if type(request.parts) is not tuple or not all(
+        isinstance(p, (Readable, Fixed)) for p in request.parts
+    ):
+        raise TypeError("parts must be a tuple of Readable or Fixed")
     # recomputed here: the request's own read_set field is never trusted
     read_set = ReadSet.of(p for p in request.parts if isinstance(p, Readable))
     check_dispatch_audience(request.audience, read_set)
@@ -121,6 +140,7 @@ async def send(effect: Authorized):
 
     def recheck(destination: Audience) -> None:
         nonlocal rechecked
+        rechecked = False
         check_destination(effect, destination)
         check_before_send(effect.read_set)
         rechecked = True
@@ -160,8 +180,14 @@ async def commit(mutation: Mutation):
         receipt = await writer(mutation, in_transaction)
         if not checked:
             raise RuntimeError("the writer returned without running in_transaction()")
-        for hook in on_commit:
-            hook(mutation, receipt)
+        errors = []
+        for hook in list(on_commit):
+            try:
+                hook(mutation, receipt)
+            except Exception as exc:
+                errors.append(exc)
+        for exc in errors:
+            _report(mutation, exc)
         return receipt
 
     # the writer and its hooks are one task: cancelling the caller can't drop a committed row

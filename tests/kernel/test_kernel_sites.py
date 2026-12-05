@@ -4,7 +4,7 @@ allowlist and a self-test that it catches what it should."""
 import ast
 from pathlib import Path
 
-from kernel_astutil import import_map, package_of
+from kernel_astutil import import_map, in_kernel, package_of, qualified
 
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src" / "fri"
@@ -19,50 +19,23 @@ MEMBER_TO_OWNER_SITES: frozenset[str] = frozenset()
 # neither `.map`, `map_n` nor `join`. Each one is reviewed.
 DERIVE_SITES: frozenset[str] = frozenset()
 
-# Files that may call `from_message(...)`: only the kernel's Discord module, E-4a's file.
-FROM_MESSAGE_SITES: frozenset[str] = frozenset()
-
 
 def fixed_sites() -> frozenset[str]:
     lines = (SRC / "kernel" / "FIXED_SITES").read_text().splitlines()
     return frozenset(line.strip() for line in lines if line.strip() and not line.startswith("#"))
 
 
-def leaf(func: ast.AST, imap: dict[str, str]) -> str | None:
-    """The name a call really calls, through an import alias (`Fixed as F`)."""
-    if isinstance(func, ast.Name):
-        return imap.get(func.id, func.id).rsplit(".", 1)[-1]
-    if isinstance(func, ast.Attribute):
-        return func.attr
-    return None
-
-
-def qualified(node: ast.AST, imap: dict[str, str]) -> str | None:
-    if isinstance(node, ast.Name):
-        return imap.get(node.id)
-    if isinstance(node, ast.Attribute):
-        base = qualified(node.value, imap)
-        return f"{base}.{node.attr}" if base else None
-    return None
-
-
 def calls(name: str):
+    """Calls of the kernel's `name`, resolved through imports: `sensor.Readable(1)` isn't one."""
+
     def find(tree, imap):
-        return [n for n in ast.walk(tree) if isinstance(n, ast.Call) and leaf(n.func, imap) == name]
+        return [
+            n
+            for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and in_kernel(qualified(n.func, imap), name)
+        ]
 
     return find
-
-
-def kernel_derive(tree, imap):
-    """Only `fri.kernel`'s derive, resolved through imports: another object's `.derive()` isn't."""
-    return [
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Call)
-        and (q := qualified(n.func, imap))
-        and q.startswith("fri.kernel")
-        and q.endswith(".derive")
-    ]
 
 
 def fixed_not_a_string_literal(tree, imap):
@@ -79,7 +52,8 @@ MTO = {"MEMBER_TO_OWNER", "member_to_owner"}
 
 
 def member_to_owner(tree, imap):
-    """Construction, not inspection: a comparison or a `case` pattern with the kind is neither."""
+    """Construction of the audience: its constructor, or the kind named outside a comparison or
+    `case` pattern. A bare string that happens to say the same is nothing."""
     inspected = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Compare):
@@ -89,23 +63,43 @@ def member_to_owner(tree, imap):
                     inspected |= {id(e) for e in operand.elts}
         elif isinstance(n, ast.MatchValue):
             inspected.add(id(n.value))
+
+    def is_kind(node):
+        return in_kernel(qualified(node, imap), "Kind")
+
+    def text(node):
+        return isinstance(node, ast.Constant) and node.value in MTO
+
     out = []
     for n in ast.walk(tree):
-        if isinstance(n, ast.Call) and leaf(n.func, imap) == "member_to_owner":
-            out.append(n)
-        elif id(n) in inspected:
+        if id(n) in inspected:
             continue
-        elif (
-            (isinstance(n, ast.Attribute) and n.attr in MTO)
-            or (isinstance(n, ast.Name) and n.id in MTO)
-            or (isinstance(n, ast.alias) and n.name in MTO)
-            or (isinstance(n, ast.Constant) and n.value in MTO)
-        ):
+        if isinstance(n, ast.Call):
+            if in_kernel(qualified(n.func, imap), "member_to_owner"):
+                out.append(n)
+            elif (
+                isinstance(n.func, ast.Name)
+                and n.func.id == "getattr"
+                and len(n.args) == 2
+                and is_kind(n.args[0])
+                and text(n.args[1])
+            ):
+                out.append(n)
+            elif is_kind(n.func) and n.args and text(n.args[0]):  # Kind("member_to_owner")
+                out.append(n)
+        elif isinstance(n, ast.Attribute) and n.attr in MTO and is_kind(n.value):
+            out.append(n)
+        elif isinstance(n, ast.Subscript) and is_kind(n.value) and text(n.slice):
             out.append(n)
     return out
 
 
+def kernel_derive(tree, imap):
+    return calls("derive")(tree, imap)
+
+
 # rule name -> (finder, is this relative path allowed to have a hit?)
+DISCORD_TRANSPORT = KERNEL + "discord_transport.py"
 RULES = {
     "Authorized( only in kernel/policy.py": (
         calls("Authorized"),
@@ -127,15 +121,23 @@ RULES = {
         kernel_derive,
         lambda r: r.startswith(KERNEL) or r in DERIVE_SITES,
     ),
-    "from_message( only in the kernel": (
-        calls("from_message"),
-        lambda r: r.startswith(KERNEL) or r in FROM_MESSAGE_SITES,
-    ),
     "synthetic( only in evals": (
         calls("synthetic"),
         lambda r: r.startswith(("src/fri/evals/", KERNEL)),
     ),
 }
+# the fence primitives: kernel files only, and not the Discord module, which uses the helpers
+for _name in ("fence", "fence_scan", "check_fence", "from_message"):
+    RULES[f"{_name}( only in the kernel, not the Discord module"] = (
+        calls(_name),
+        lambda r: r.startswith(KERNEL) and r != DISCORD_TRANSPORT,
+    )
+# the helpers: the Discord module only (the file does not exist yet; the rule lists it)
+for _name in ("fenced_fetch", "fenced_scan", "from_cache"):
+    RULES[f"{_name}( only in kernel/discord_transport.py"] = (
+        calls(_name),
+        lambda r: r == DISCORD_TRANSPORT,
+    )
 
 
 def find(rule: str, source: str, rel: str) -> list[ast.AST]:
@@ -156,11 +158,12 @@ def test_the_rules_hold_over_the_source():
 
 
 def test_the_allowlists_start_empty():
-    assert MEMBER_TO_OWNER_SITES == DERIVE_SITES == FROM_MESSAGE_SITES == frozenset()
+    assert MEMBER_TO_OWNER_SITES == DERIVE_SITES == frozenset()
     assert fixed_sites() == frozenset()
 
 
 OUT = "src/fri/surface/x.py"
+EV = "from fri.kernel.evidence import {n}\n"
 
 
 def hits(rule, source, rel=OUT):
@@ -169,24 +172,30 @@ def hits(rule, source, rel=OUT):
 
 def test_authorized_and_readable_rules_catch():
     rule = "Authorized( only in kernel/policy.py"
-    assert hits(rule, "a = Authorized(1)") == 1
-    assert hits(rule, "m.Authorized(1)") == 1
-    assert hits(rule, "from fri.kernel.evidence import Authorized as A\nA(1)") == 1
+    assert hits(rule, EV.format(n="Authorized") + "a = Authorized(1)") == 1
     assert hits(rule, "import fri.kernel.evidence as ev\nev.Authorized(1)") == 1
-    assert hits(rule, "Authorized(1)", KERNEL + "policy.py") == 0
-    assert hits(rule, "Authorized(1)", KERNEL + "sinks.py") == 1
+    assert hits(rule, "from fri.kernel import evidence\nevidence.Authorized(1)") == 1
+    assert hits(rule, EV.format(n="Authorized as A") + "A(1)") == 1
+    assert hits(rule, EV.format(n="Authorized") + "Authorized(1)", KERNEL + "policy.py") == 0
+    assert hits(rule, EV.format(n="Authorized") + "Authorized(1)", KERNEL + "sinks.py") == 1
     rule = "Readable( only in state and kernel"
-    assert hits(rule, "Readable(1)") == 1
-    assert hits(rule, "from fri.kernel.evidence import Readable as R\nR(1)") == 1
-    assert hits(rule, "Readable(1)", "src/fri/state/x.py") == 0
-    assert hits(rule, "Readable(1)", KERNEL + "evidence.py") == 0
-    assert hits(rule, "x = Readable") == 0  # a mention
+    assert hits(rule, EV.format(n="Readable") + "Readable(1)") == 1
+    assert hits(rule, EV.format(n="Readable as R") + "R(1)") == 1
+    assert hits(rule, EV.format(n="Readable") + "Readable(1)", "src/fri/state/x.py") == 0
+    assert hits(rule, EV.format(n="Readable") + "Readable(1)", KERNEL + "evidence.py") == 0
+    assert hits(rule, EV.format(n="Readable") + "x = Readable") == 0  # a mention
+    # a class of the same name elsewhere is not the kernel's
+    assert hits(rule, "import sensor\nsensor.Readable(1)") == 0
+    assert hits(rule, "from sensor import Readable\nReadable(1)") == 0
+    assert hits(rule, "class Readable: pass\nReadable(1)") == 0
+    assert hits(rule, "import fri.kernel_tools as kt\nkt.Readable(1)") == 0
 
 
 def test_fixed_rule_catches():
     rule = "Fixed( with bytes or a non-literal only at listed sites"
+    head = EV.format(n="Fixed")
     for fine in ('Fixed("a")', 'Fixed(text="a")'):
-        assert hits(rule, fine) == 0
+        assert hits(rule, head + fine) == 0
     for bad in (
         "Fixed(name)",
         'Fixed(f"a{x}")',
@@ -194,38 +203,50 @@ def test_fixed_rule_catches():
         'Fixed("a" + b)',
         "Fixed()",
         'Fixed(b"png")',  # bytes only at listed sites, literal or not
+    ):
+        assert hits(rule, head + bad) == 1, bad
+    for bad in (
         "from fri.kernel.evidence import Fixed as F\nF(name)",
         "from fri.kernel import evidence\nevidence.Fixed(name)",
         "import fri.kernel.evidence as ev\nev.Fixed(b'x')",
     ):
         assert hits(rule, bad) == 1, bad
-    assert hits(rule, "Fixed(name)", KERNEL + "evidence.py") == 0
+    assert hits(rule, head + "Fixed(name)", KERNEL + "evidence.py") == 0
+    assert hits(rule, "from other import Fixed\nFixed(name)") == 0
+
+
+KIND = "from fri.kernel.audience import Audience, Kind\n"
 
 
 def test_member_to_owner_rule_catches_construction_not_inspection():
     rule = "MEMBER_TO_OWNER only at listed sites"
     for bad in (
         "Audience.member_to_owner(a, b)",
-        "member_to_owner(a, b)",
         "Audience(Kind.MEMBER_TO_OWNER, member=a)",
         'Kind["MEMBER_TO_OWNER"]',
         'getattr(Kind, "MEMBER_TO_OWNER")',
         'Kind("member_to_owner")',
-        "from fri.kernel.audience import MEMBER_TO_OWNER",
         "kinds = [Kind.MEMBER_TO_OWNER]",
-        'import_module("fri.kernel.audience").Audience.member_to_owner(a, b)',
+        "x = Kind.MEMBER_TO_OWNER",
     ):
-        assert hits(rule, bad) >= 1, bad
+        assert hits(rule, KIND + bad) == 1, bad
+    assert hits(rule, "from fri.kernel.audience import Audience as A\nA.member_to_owner(a, b)") == 1
     for fine in (
         "if a.kind == Kind.MEMBER_TO_OWNER: pass",
         "if a.kind is not Kind.MEMBER_TO_OWNER: pass",
         "if a.kind in (Kind.MEMBER_TO_OWNER, Kind.OWN): pass",
+        'if a.kind == Kind["MEMBER_TO_OWNER"]: pass',
         "match a.kind:\n    case Kind.MEMBER_TO_OWNER:\n        pass\n    case _:\n        pass",
+        'label = "member_to_owner"',  # a string that happens to say the same
+        'if row.get("kind") == "MEMBER_TO_OWNER": pass',
         "x = 1",
     ):
-        assert hits(rule, fine) == 0, fine
-    assert hits(rule, "member_to_owner(a, b)", KERNEL + "audience.py") == 0
-    assert hits(rule, "member_to_owner(a, b)", KERNEL + "sinks.py") >= 1
+        assert hits(rule, KIND + fine) == 0, fine
+    # another library's `member_to_owner` or Kind is nothing
+    assert hits(rule, "import other\nother.member_to_owner(a)") == 0
+    assert hits(rule, "from other import Kind\nx = Kind.MEMBER_TO_OWNER") == 0
+    assert hits(rule, KIND + "Audience.member_to_owner(a, b)", KERNEL + "audience.py") == 0
+    assert hits(rule, KIND + "Audience.member_to_owner(a, b)", KERNEL + "sinks.py") == 1
 
 
 def test_derive_rule_resolves_the_kernels_derive_only():
@@ -246,19 +267,42 @@ def test_derive_rule_resolves_the_kernels_derive_only():
         "def derive(x): return x\nderive(1)",
         "from cryptography import derive\nderive(1)",
         "import hashlib\nhashlib.derive(1)",
-        "x = derive",
+        "import fri.kernel_tools\nfri.kernel_tools.derive(1)",
+        "from fri import kernel_tools\nkernel_tools.derive(1)",
+        "from fri.kernel import derive\nx = derive",
     ):
         assert hits(rule, fine) == 0, fine
     assert hits(rule, "from fri.kernel import derive\nderive(1)", KERNEL + "policy.py") == 0
 
 
-def test_call_rules_catch():
-    for rule, name, ok in (
-        ("from_message( only in the kernel", "from_message", KERNEL + "discord_transport.py"),
-        ("synthetic( only in evals", "synthetic", "src/fri/evals/x.py"),
-    ):
-        assert hits(rule, f"{name}(a, b)") == 1
-        assert hits(rule, f"kernel.{name}(a, b)") == 1
-        assert hits(rule, f"from fri.kernel.evidence import {name} as f\nf(a)") == 1
-        assert hits(rule, f"{name}(a, b)", ok) == 0
-        assert hits(rule, f"x = {name}") == 0
+def test_the_fence_primitives_are_for_the_kernel_not_the_discord_module():
+    for name in ("fence", "fence_scan", "check_fence", "from_message"):
+        rule = f"{name}( only in the kernel, not the Discord module"
+        call = f"epochs.{name}(x)"
+        head = "from fri.kernel import epochs\n"
+        assert hits(rule, head + call) == 1
+        assert hits(rule, head + call, "src/fri/surface/x.py") == 1
+        assert hits(rule, head + call, DISCORD_TRANSPORT) == 1  # it uses the helpers instead
+        assert hits(rule, head + call, KERNEL + "fenced.py") == 0
+        assert hits(rule, f"from fri.kernel.evidence import {name} as f\nf(x)") == 1
+        assert hits(rule, f"import other\nother.{name}(x)") == 0
+
+
+def test_the_fence_helpers_are_for_the_discord_module_only():
+    for name in ("fenced_fetch", "fenced_scan", "from_cache"):
+        rule = f"{name}( only in kernel/discord_transport.py"
+        head = f"from fri.kernel.fenced import {name}\n"
+        assert hits(rule, head + f"await {name}(a, b, c)") == 1
+        assert hits(rule, head + f"await {name}(a, b, c)", KERNEL + "sinks.py") == 1
+        # the Discord module's file does not exist yet; a fixture stands in for it
+        assert hits(rule, head + f"await {name}(a, b, c)", DISCORD_TRANSPORT) == 0
+        assert hits(rule, f"from other import {name}\n{name}(a)") == 0
+
+
+def test_synthetic_rule_catches():
+    rule = "synthetic( only in evals"
+    head = EV.format(n="synthetic")
+    assert hits(rule, head + "synthetic(a, b)") == 1
+    assert hits(rule, "from fri.kernel import evidence\nevidence.synthetic(a, b)") == 1
+    assert hits(rule, head + "synthetic(a, b)", "src/fri/evals/x.py") == 0
+    assert hits(rule, head + "x = synthetic") == 0

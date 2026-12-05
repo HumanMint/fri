@@ -31,6 +31,16 @@ class Audience:
     addressed_to: UserId | None = None  # only MEMBER_TO_OWNER: the owner it was addressed to
 
     def __post_init__(self) -> None:
+        for name, kind in (
+            ("member", UserId),
+            ("addressed_to", UserId),
+            ("conversation", ConversationId),
+        ):
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, kind):
+                raise TypeError(f"{name} must be a {kind.__name__}")
+        if type(self.everyone_can_read) is not bool:
+            raise TypeError("everyone_can_read must be a bool")
         need_member = self.kind not in (Kind.CHANNEL, Kind.SERVER)
         need_conversation = self.kind in (Kind.DM, Kind.CHANNEL)
         if (self.addressed_to is not None) != (self.kind is Kind.MEMBER_TO_OWNER):

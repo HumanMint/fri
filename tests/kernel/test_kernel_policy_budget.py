@@ -1,5 +1,6 @@
 import copy
 import dataclasses
+import enum
 import os
 import subprocess
 import sys
@@ -28,6 +29,10 @@ CHAN = Audience.channel(ConversationId("public:7"), everyone_can_read=True)
 CLOSED = Audience.channel(ConversationId("public:7"), everyone_can_read=False)
 OTHER_CHAN = Audience.channel(ConversationId("public:8"), everyone_can_read=True)
 REF = SourceRef("turn", "1")
+
+
+class Color(enum.Enum):
+    RED = "red"
 
 
 def rd(value, audience, ref=REF):
@@ -169,6 +174,36 @@ def test_digest_tags_bytes_and_orders_sets_without_the_hash_seed():
         assert out.returncode == 0, out.stderr
         ids.add(out.stdout.strip())
     assert len(ids) == 1
+
+
+def test_the_encoding_cannot_be_forged_by_application_data():
+    d = lambda v: policy.payload_digest("reply", AUD, {"data": v})  # noqa: E731
+    pairs = [
+        (b"AB", {"$bytes": "4142"}),
+        (b"AB", "4142"),
+        ((1, 2), frozenset({1, 2})),
+        ((1, 2), [1, 2, None]),
+        (1, True),
+        (1, 1.0),
+        (1, "1"),
+        (None, "None"),
+        (None, ""),
+        ("a", ("a",)),
+        ({"a": 1}, (("a", 1),)),
+        ({"s": "x"}, ["s", "x"]),
+        (UserId("1"), "1"),
+        (UserId("1"), ConversationId("private:1")),
+        (UserId("1"), 1),
+        ("x", Color.RED),
+        ({1: 1}, {"1": 1}),
+    ]
+    for a, b in pairs:
+        assert d(a) != d(b), (a, b)
+    assert d({"a": 1, "b": 2}) == d({"b": 2, "a": 1})
+    assert d(frozenset({3, 1, 2})) == d(frozenset({1, 2, 3}))
+    assert d((1, 2)) == d([1, 2])  # a list and a tuple are the same sealed value
+    with pytest.raises(TypeError):
+        d(object())
 
 
 def test_payload_digest_covers_action_audience_and_payload():

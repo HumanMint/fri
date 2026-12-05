@@ -190,3 +190,21 @@ REACHES = {  # source -> every target kind it may reach
 def test_the_whole_matrix(source):
     for name, target in ALL.items():
         assert ALL[source].allows(target) == (name in REACHES[source]), (source, name)
+
+
+def test_bindings_are_exactly_typed():
+    for flag in ("false", "", 1, 0, None, "x"):
+        with pytest.raises(TypeError):
+            Audience(Kind.CHANNEL, conversation=C1, everyone_can_read=flag)
+    for bad in ("1", 1, b"1"):
+        with pytest.raises(TypeError):
+            Audience(Kind.OWN, member=bad)
+        with pytest.raises(TypeError):
+            Audience(Kind.MEMBER_TO_OWNER, member=U1, addressed_to=bad)
+    for bad in ("public:10", 10, DM1.channel_id):
+        with pytest.raises(TypeError):
+            Audience(Kind.CHANNEL, conversation=bad, everyone_can_read=False)
+    # a channel id is not a member id, though both are digit strings
+    with pytest.raises(TypeError):
+        Audience(Kind.OWN, member=ChannelId("1"))
+    assert Audience.channel(C1, everyone_can_read=False).everyone_can_read is False

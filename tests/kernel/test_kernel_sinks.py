@@ -262,7 +262,12 @@ def test_recheck_refuses_a_destination_other_than_the_grant(source, monkeypatch)
     outcomes = []
 
     async def transport(effect, recheck):
-        for destination in (effect.audience, PUB, Audience.dm(U2, ConversationId("private:2"))):
+        for destination in (
+            effect.audience,
+            PUB,
+            Audience.dm(U2, ConversationId("private:2")),
+            effect.audience,  # the last recheck is the one that counts
+        ):
             try:
                 recheck(destination)
                 outcomes.append("ok")
@@ -272,11 +277,11 @@ def test_recheck_refuses_a_destination_other_than_the_grant(source, monkeypatch)
     sinks.install(discord_transport=transport)
     effect = build_effect(readable(source))
     asyncio.run(sinks.send(effect))
-    assert outcomes == ["ok", "refused", "refused"]
+    assert outcomes == ["ok", "refused", "refused", "ok"]
     monkeypatch.setattr(sinks, "check_destination", lambda effect, destination: None)
     outcomes.clear()
     asyncio.run(sinks.send(effect))
-    assert outcomes == ["ok", "ok", "ok"]
+    assert outcomes == ["ok", "ok", "ok", "ok"]
 
 
 def test_send_refuses_a_transport_that_never_rechecked(source):
@@ -286,7 +291,14 @@ def test_send_refuses_a_transport_that_never_rechecked(source):
     async def wrong_destination(effect, recheck):
         recheck(PUB)
 
-    for transport in (careless, wrong_destination):
+    async def checked_then_failed(effect, recheck):
+        recheck(effect.audience)
+        try:
+            recheck(PUB)  # the last recheck failed, and the transport swallowed it
+        except Refused:
+            pass
+
+    for transport in (careless, wrong_destination, checked_then_failed):
         sinks._transport["send"] = transport
         with pytest.raises((RuntimeError, Refused)):
             asyncio.run(sinks.send(build_effect(readable(source))))
@@ -384,20 +396,26 @@ def test_commit_on_the_loop_thread_with_a_writer_on_the_loop(source, seen):
 
 def test_commit_completes_while_the_loop_is_busy(source, monkeypatch):
     rs = readable(source).read_set
-    hopping, loop_blocked = threading.Event(), threading.Event()
+    hopping, loop_blocked, queued = (threading.Event() for _ in range(3))
     checks = []
-    real = sinks.check_in_commit
+    real_check, real_hop = sinks.check_in_commit, asyncio.run_coroutine_threadsafe
 
     def timed_check(read_set):
         checks.append(time.monotonic())  # runs on the loop
-        real(read_set)
+        real_check(read_set)
+
+    def hop(coro, loop):
+        future = real_hop(coro, loop)  # the callback is queued on the (blocked) loop
+        queued.set()
+        return future
 
     monkeypatch.setattr(sinks, "check_in_commit", timed_check)
+    monkeypatch.setattr(asyncio, "run_coroutine_threadsafe", hop)
 
     async def writer(mutation, in_transaction):
         def transaction():
             hopping.set()
-            loop_blocked.wait(5)  # the hop happens only after the loop is blocked
+            loop_blocked.wait(5)  # hop only once the loop is blocked
             in_transaction()  # blocks this thread until the loop is free
 
         await asyncio.to_thread(transaction)
@@ -409,15 +427,16 @@ def test_commit_completes_while_the_loop_is_busy(source, monkeypatch):
         task = asyncio.ensure_future(sinks.commit(Mutation("note", OWN, {}, rs)))
         while not hopping.is_set():
             await asyncio.sleep(0.005)
+        # the loop blocks in a sync call until the writer thread's hop is queued behind it
         loop_blocked.set()
-        time.sleep(0.2)  # the loop is blocked in a sync call; the writer thread waits on it
-        freed = time.monotonic()
+        assert queued.wait(5), "the hop was never queued"
+        blocked_until = time.monotonic()
+        assert not checks  # the loop has not run the check: it was blocked
         result = await asyncio.wait_for(task, 5)
-        return result, freed
+        return result, blocked_until
 
-    result, freed = asyncio.run(go())
-    assert result == "committed" and len(checks) == 1
-    assert checks[0] >= freed  # the check only ran once the loop was free
+    result, blocked_until = asyncio.run(go())
+    assert result == "committed" and len(checks) == 1 and checks[0] >= blocked_until
 
 
 def test_cancelling_the_caller_does_not_drop_the_commit_hook(source):
@@ -453,14 +472,39 @@ def test_cancelling_the_caller_does_not_drop_the_commit_hook(source):
 
 def test_checked_is_reset_for_each_transaction_attempt(source):
     async def retrying_writer(mutation, in_transaction):
-        in_transaction()
-        source.bump([REF])  # a withdrawal lands; the second attempt must not count the first
-        in_transaction()
+        in_transaction()  # the first attempt passed
+        source.bump([REF])  # a withdrawal lands
+        try:
+            in_transaction()  # the retry fails...
+        except epochs.Stale:
+            pass  # ...and the writer swallows it and returns as if it had checked
         return "committed"
 
     sinks.install(writer=retrying_writer)
-    with pytest.raises(epochs.Stale):
+    with pytest.raises(RuntimeError, match="in_transaction"):
         asyncio.run(sinks.commit(Mutation("note", OWN, {}, readable(source).read_set)))
+
+
+def test_a_raising_hook_never_makes_the_commit_look_failed(source, seen, caplog):
+    order, reported = [], []
+
+    def bad(mutation, receipt):
+        order.append("bad")
+        raise ValueError("hook broke")
+
+    sinks.on_commit.extend([bad, lambda m, r: order.append("after")])
+    # no error callbacks: it goes to the log
+    with caplog.at_level("ERROR"):
+        assert asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet()))) == "committed"
+    assert order == ["bad", "after"] and "on_commit hook failed (note)" in caplog.text
+    assert "hook broke" not in caplog.text.split("Traceback")[0]  # no member content in the message
+    # with callbacks, they get the error; a broken callback doesn't surface either
+    sinks.on_commit_errors.extend(
+        [lambda m, e: reported.append((m.kind, str(e))), lambda m, e: 1 / 0]
+    )
+    assert asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet()))) == "committed"
+    assert reported == [("note", "hook broke")]
+    assert len(seen["commit"]) == 2
 
 
 DEADLOCK = """
@@ -529,3 +573,7 @@ def test_dispatch_never_trusts_the_requests_read_set_field(source, seen, monkeyp
     object.__setattr__(stale, "parts", ("raw text",))
     with pytest.raises(TypeError):
         asyncio.run(sinks.dispatch(stale))
+    for not_a_tuple in ([Fixed("x")], (p for p in [Fixed("x")])):
+        object.__setattr__(stale, "parts", not_a_tuple)
+        with pytest.raises(TypeError):
+            asyncio.run(sinks.dispatch(stale))

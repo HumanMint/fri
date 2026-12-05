@@ -13,7 +13,7 @@ from typing import Any, Iterable, Mapping
 
 from .audience import Audience
 from .evidence import Authorized, Readable, ReadSet, seal
-from .ids import UserId
+from .ids import UserId, _Id
 
 # Per-process and private: only `authorize()` can stamp an effect, and only `verify()` checks one.
 _KEY = secrets.token_bytes(32)
@@ -41,23 +41,44 @@ class Confirmation:
     payload_digest: str
 
 
-def _canonical(value: Any) -> str:
-    def plain(o: Any) -> Any:  # frozen payloads: mappingproxy, frozenset, enums, audiences
-        if isinstance(o, Mapping):
-            return dict(o)
-        if isinstance(o, (set, frozenset)):
-            return sorted(o, key=_canonical)  # not repr: that depends on the hash seed
-        if isinstance(o, enum.Enum):
-            return o.value
-        if isinstance(o, bytes):
-            return {"$bytes": o.hex()}  # tagged, so it can't collide with a str
-        if dataclasses.is_dataclass(o) and not isinstance(o, type):
-            return {f.name: getattr(o, f.name) for f in dataclasses.fields(o)}
-        raise TypeError(f"not canonical JSON: {type(o).__name__}")
+def _typed(value: Any) -> Any:
+    """Every value tagged by its type, so application data can't forge a tag: text is
+    ["s", text] and a mapping with a "$bytes" key is a ["m", ...], never ["b", ...]."""
+    if isinstance(value, _Id):
+        return ["id", type(value).__name__, str(value)]
+    if isinstance(value, enum.Enum):
+        return ["e", type(value).__name__, _typed(value.value)]
+    if isinstance(value, bool):
+        return ["bool", value]
+    if value is None:
+        return ["n"]
+    if isinstance(value, int):
+        return ["i", value]
+    if isinstance(value, float):
+        return ["f", repr(value)]
+    if isinstance(value, str):
+        return ["s", value]
+    if isinstance(value, bytes):
+        return ["b", value.hex()]
+    if isinstance(value, Mapping):
+        pairs = [[_typed(k), _typed(v)] for k, v in value.items()]
+        return ["m", sorted(pairs, key=_dump)]
+    if isinstance(value, (list, tuple)):
+        return ["l", [_typed(v) for v in value]]
+    if isinstance(value, (set, frozenset)):
+        return ["set", sorted((_typed(v) for v in value), key=_dump)]
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        fields = [[f.name, _typed(getattr(value, f.name))] for f in dataclasses.fields(value)]
+        return ["dc", type(value).__name__, fields]
+    raise TypeError(f"not canonical: {type(value).__name__}")
 
-    return json.dumps(
-        value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), default=plain
-    )
+
+def _dump(typed: Any) -> str:
+    return json.dumps(typed, ensure_ascii=True, separators=(",", ":"))
+
+
+def _canonical(value: Any) -> str:
+    return _dump(_typed(value))
 
 
 def effect_id(turn_id: str, action: str, args: Mapping[str, Any]) -> str:

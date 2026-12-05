@@ -81,8 +81,18 @@ def _scalar(value: Any) -> bool:
     return type(value) in _SCALARS or isinstance(value, _Id)
 
 
+# what a plain Enum member's own __dict__ holds; anything more is state added to the member
+_ENUM_OWN = {"_value_", "_name_", "__objclass__", "_sort_order_"}
+
+
 def _enum(value: Any) -> bool:
-    return isinstance(value, enum.Enum) and _scalar(value.value)
+    """A plain Enum member (no int or str mixin) with a scalar value and no added attributes."""
+    return (
+        isinstance(value, enum.Enum)
+        and not isinstance(value, (int, str, bytes, float))
+        and _scalar(value.value)
+        and set(vars(value)) <= _ENUM_OWN
+    )
 
 
 def freeze(value: Any) -> Any:
@@ -130,8 +140,9 @@ class Readable:
 
 def from_message(value: Any, message_id: MessageId, audience: Audience, fence: Fence) -> Readable:
     """The one constructor for evidence read from Discord rather than the store. Call it on the
-    loop thread, with a fence taken before the fetch started: `epochs.fence(message ref)` for a
-    fetch by ID, `epochs.fence_scan(channel_id)` for a scan. It raises `FenceMoved` if that
+    loop thread, with a fence taken before the fetch started (`fenced_fetch`, `fenced_scan` and
+    `from_cache` in `fenced.py` do this; no one else calls it): a message fence must be for this
+    message, a scan fence for the audience's channel. It raises `FenceMoved` if that
     counter moved while the fetch was in flight; the caller retries the fetch, not the turn, at
     most twice, and after that the evidence is absent. The read set holds only the message's
     `(ref, epoch)`: the fence is never carried, so an unrelated edit after the scan touches
@@ -140,8 +151,11 @@ def from_message(value: Any, message_id: MessageId, audience: Audience, fence: F
     from . import epochs  # epochs imports this module
 
     ref = SourceRef("message", message_id)
-    if isinstance(fence.key, SourceRef) and fence.key != ref:
-        raise ValueError("the fence is for another message")
+    if isinstance(fence.key, SourceRef):
+        if fence.key != ref:
+            raise ValueError("the fence is for another message")
+    elif audience.conversation is None or fence.key[1] != str(audience.conversation.channel_id):
+        raise ValueError("the scan fence is for another channel")
     epochs.check_fence(fence)
     return Readable(value, {ref}, audience, ReadSet({(ref, epochs.current(ref))}))
 
@@ -160,7 +174,7 @@ class Fixed:
     text: str | bytes
 
     def __post_init__(self) -> None:
-        if not isinstance(self.text, (str, bytes)):
+        if type(self.text) not in (str, bytes):
             raise TypeError("Fixed holds text or bytes")
 
 

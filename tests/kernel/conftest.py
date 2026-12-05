@@ -14,4 +14,5 @@ def source(monkeypatch):
     monkeypatch.setattr(sinks, "_transport", dict.fromkeys(("dispatch", "send", "commit")))
     monkeypatch.setattr(epochs, "_channel_changes", {})
     monkeypatch.setattr(sinks, "on_commit", [])
+    monkeypatch.setattr(sinks, "on_commit_errors", [])
     return source

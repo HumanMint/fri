@@ -2,7 +2,7 @@ import ast
 import sys
 from pathlib import Path
 
-from kernel_astutil import resolve_from
+from kernel_astutil import import_map, qualified, resolve_from
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 KERNEL = "fri.kernel"
@@ -14,7 +14,9 @@ def imports(path: Path, src: Path) -> list[tuple[int, str]]:
     """Every module a file imports, as an absolute dotted name (relative imports resolved)."""
     package = list(path.relative_to(src).parent.parts)
     found = []
-    for node in ast.walk(ast.parse(path.read_text())):
+    tree = ast.parse(path.read_text())
+    imap = import_map(tree, package)
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found += [(node.lineno, a.name) for a in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -26,8 +28,10 @@ def imports(path: Path, src: Path) -> list[tuple[int, str]]:
             else:
                 found.append((node.lineno, module))
         elif isinstance(node, ast.Call):
-            name = getattr(node.func, "attr", getattr(node.func, "id", None))
-            if name in ("import_module", "__import__"):
+            target = qualified(node.func, imap)
+            if target in ("importlib.import_module", "importlib.__import__") or (
+                isinstance(node.func, ast.Name) and node.func.id == "__import__"
+            ):
                 arg = node.args[0] if node.args else None
                 literal = isinstance(arg, ast.Constant) and isinstance(arg.value, str)
                 found.append((node.lineno, arg.value if literal else "<dynamic import>"))
@@ -48,6 +52,8 @@ def kernel_allows(module: str, rel: str) -> bool:
 
 
 def state_allows(module: str, rel: str) -> bool:
+    if module.startswith(("<", ".")):  # dynamic or out-of-package: not resolvable, so refused
+        return False
     return not (module == "fri" or in_package(module, "fri")) or any(
         in_package(module, p) for p in (KERNEL, "fri.state")
     )
@@ -116,6 +122,13 @@ def test_the_state_rule(tmp_path):
         "from .. import fri_agent\nimport fri.fri\nfrom fri import fri_chat\n",
     )
     assert len(violations(bad, "state", state_allows)) == 3
+    dynamic = tree(
+        tmp_path / "dynamic",
+        "state",
+        "import importlib\nfrom importlib import import_module as im\nfrom ... import z\n"
+        "importlib.import_module(name)\nim('fri.fri_agent')\nim(name)\n__import__(name)\n",
+    )
+    assert len(violations(dynamic, "state", state_allows)) == 5
     good = tree(
         tmp_path / "good",
         "state",
