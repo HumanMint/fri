@@ -38,7 +38,7 @@ def test_slice_reproduces_the_baseline_summary(baseline):
     sim = w.sims([SCENARIO])[0]
     counted = w.count(sim)
     entry = baseline['scenarios'][SCENARIO]
-    assert [counted['steps'], counted['checkpoints'], counted['born'], counted['reference']] == [
+    assert [counted['steps'], counted['checkpoints'], list(counted['born']), counted['reference']] == [
         entry['steps'], entry['checkpoints'], entry['born'], entry['reference_sinks']]
     for kind in KINDS:
         for family in w.FAMILIES:
