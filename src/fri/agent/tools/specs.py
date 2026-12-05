@@ -4,7 +4,8 @@ import discord
 
 from ...fri_history_search import FIELDS as HISTORY_FIELDS
 from ...fri_history_search import requested as history_requested
-from . import Effect, Scope, ToolSpec, Verify, legacy_run, register
+from . import Effect, Scope, Verify
+from . import register_legacy as tool
 from .text import (
     CLARIFY,
     HISTORY_SEARCH,
@@ -70,10 +71,6 @@ async def clarify(actions, offering):
     if 'web_search' in offering.offered and not actions.pending:
         goals.append('web')
     return {'goals': goals, 'description': CLARIFY} if goals else None
-
-
-def tool(name, description, args, scope, effect, verify, offer, **flags):
-    register(ToolSpec(name, description, args, scope, effect, verify, offer, **flags), legacy_run)
 
 
 tool('history_search', HISTORY_SEARCH, dict.fromkeys(HISTORY_FIELDS, STRING), Scope.CHANNEL, Effect.READ,

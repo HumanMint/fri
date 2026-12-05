@@ -148,6 +148,10 @@
   "fri.fri_loops_eval:offered",
   "fri.fri_recall_eval:offered"
  ],
+ "same-name:97f98993a9": [
+  "fri.agent.tools.__init__:register",
+  "fri.jpcall.discord_command:register"
+ ],
  "same-name:a3767b993d": [
   "fri.fri:carried",
   "fri.fri_memes:carried"
@@ -203,6 +207,10 @@
  "same-name:cda6f05485": [
   "fri.fri_member_summary:sources",
   "fri.fri_meme_media:sources"
+ ],
+ "same-name:cfb425fedd": [
+  "fri.fri_agent:gene_command",
+  "fri.surface.tools.specs:gene_command"
  ],
  "same-name:da97e2fcd1": [
   "fri.jpcall.config:load_config",
