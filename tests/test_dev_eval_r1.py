@@ -254,7 +254,7 @@ def test_the_midrun_cap_is_the_months_remaining_headroom(dev_env, unit_ceiling):
 def test_dev_accepts_only_suites_that_reach_no_search_or_server_tools(dev_env):
     assert dev_eval.DEV_SUITES == ('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'endings',
                                    'images', 'image-sharing', 'image-sharing-detailed', 'requests', 'loops', 'times',
-                                   'memory', 'recall', 'stills', 'sass', 'friend', 'model-text')
+                                   'memory', 'recall', 'stills', 'sass', 'friend', 'model-text', 'skill-recap')
     with pytest.raises(SystemExit, match='continuity'):
         dev_run(dev_env, 'continuity')
     assert not dev_env.fake.requests

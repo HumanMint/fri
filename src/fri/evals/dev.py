@@ -43,7 +43,7 @@ TRANSPORT = None  # Tests only: an httpx2 transport under the guard, in place of
 # Every suite but `continuity`, which reaches Claude's server-side search (a per-search fee this ledger doesn't meter).
 DEV_SUITES = ('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'endings', 'images',
               'image-sharing', 'image-sharing-detailed', 'requests', 'loops', 'times', 'memory', 'recall', 'stills',
-              'sass', 'friend', 'model-text')
+              'sass', 'friend', 'model-text', 'skill-recap')
 USAGE_KEYS = {'input_tokens': 'fresh', 'output_tokens': 'output', 'cache_read_input_tokens': 'read',
               'cache_creation_input_tokens': 'written'}
 
