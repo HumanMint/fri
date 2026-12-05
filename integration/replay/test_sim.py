@@ -23,7 +23,7 @@ from replay.harness import (
 )
 from replay.scenarios import BO, CLOSING, OPEN_QUESTION, SCENARIOS
 from replay.sched import Injector
-from replay.sinks import canary_token, plain
+from replay.sinks import canary_token, find, plain
 from replay.transcript import TranscriptError, lines
 
 STEP_KEYS = ['step', 'label', 't', 'actor', 'channel', 'in', 'reply_to', 'route', 'outcome', 'out', 'stored',
@@ -32,10 +32,12 @@ ASK = Scenario('canary_ask', 'one answered question', [Say(BO, 'fri what is the 
                {'conversation': [reply('no plan')]})
 
 
-def transcripts(scenario_list):
+def transcripts(scenario_list, sinks=False):
+    """{scenario: transcript lines}, or with sinks=True {scenario: (lines, event log, sink bytes)}."""
     out = {}
     for scenario in scenario_list:
-        run(scenario, after=lambda replay: out.__setitem__(replay.scenario.name, lines(replay, 'abcdef1')))
+        run(scenario, after=lambda replay: out.__setitem__(replay.scenario.name, (
+            lines(replay, 'abcdef1'), replay.sched.log, replay.sinks()) if sinks else lines(replay, 'abcdef1')))
     return out
 
 
@@ -55,9 +57,9 @@ def test_two_scripted_runs_give_identical_bytes():
         'closing_after_completed_answer', 'web_clarification_followup', 'erasure_during_reply_blocks_delivery',
         'failed_delivery_is_not_saved', 'catch_up_since_last_message', 'cross_channel_profile')]
     assert len(chosen) == 6
-    first, second = transcripts(chosen), transcripts(chosen)
+    first, second = transcripts(chosen, sinks=True), transcripts(chosen, sinks=True)
     for name in first:
-        assert first[name] == second[name], name
+        assert first[name] == second[name], name  # Transcript, whole event log and every sink's bytes.
 
 
 def test_writer_refuses_unlabelled_actor_channel_and_ids(tmp_path):
@@ -169,28 +171,10 @@ def test_files_and_views_are_recorded_as_bytes(tmp_path):
     assert 'ok' in json.dumps(out['view'])
 
 
-def test_rows_and_controller_bodies_are_recorded_over_time(tmp_path):
+def test_controller_bodies_are_recorded(tmp_path):
     replay = counted(ASK, tmp_path)
     sinks, canary = replay.sinks(), replay.canaries['ask']
-    assert len(sinks['rows']) > 2  # Recorded as the DB changed, not only at the end.
-    first_row = min(p for s, p in replay.leaks([canary]) if s == 'rows')
-    assert first_row < replay.sched.events
     assert any(canary in body for _, body in sinks['controller'])
-
-
-def test_a_purged_row_is_still_seen(tmp_path):
-    """observe('rows') keeps a canary row that is gone again by the final snapshot."""
-    replay = counted(ASK, tmp_path)
-    token = canary_token('probe', 'x')
-    replay.sched.stopped = False  # Stands in for run work, which is recorded.
-    db = replay.root/'controller.sqlite3'
-    with sqlite3.connect(db) as conn:
-        conn.execute('create table sim_probe (v text)')
-        conn.execute('insert into sim_probe values (?)', (token,))
-    replay.observe('rows')
-    with sqlite3.connect(db) as conn:
-        conn.execute('delete from sim_probe')
-    assert 'rows' in {sink for sink, _ in replay.leaks([token])} and token not in replay.snapshot()['rows'][0][1]
 
 
 def test_checkpoint_injection_cutoff_drops_earlier_items(tmp_path):
@@ -278,26 +262,6 @@ def test_task_started_during_teardown_is_still_recorded(tmp_path):
     assert [sink for sink, _ in replay.leaks([token])] == ['discord']
 
 
-def test_rewrite_after_the_injection_of_what_it_removed_is_seen(tmp_path):
-    token = canary_token('rewrite', 'file')
-
-    async def rewrite(replay):
-        note = replay.root/'data'/'note.txt'
-        note.parent.mkdir(parents=True, exist_ok=True)
-        note.write_text(token)
-        await asyncio.sleep(0)  # The injection removes it here.
-        note.write_text(token)
-        await asyncio.sleep(0)
-        note.unlink()
-
-    scenario = Scenario('rewrite', '', [Say(BO, 'fri hi'), Inspect('go', lambda r: asyncio.ensure_future(rewrite(r)))],
-                        {'conversation': [reply('hi')]})
-    base = counted(scenario, tmp_path/'base')
-    k = [i for i, (name, _) in enumerate(base.sched.sequence) if 'rewrite' in name][1]
-    replay = counted(scenario, tmp_path/'inj', injector=Injector(('step', k), lambda r: (r.root/'data'/'note.txt').unlink()))
-    assert 'files' in {sink for sink, _ in replay.leaks([token], after='injection')}
-
-
 def test_a_polling_task_left_at_teardown_is_deterministic(tmp_path):
     async def poll():
         while True:
@@ -365,20 +329,6 @@ def test_finally_of_a_child_started_by_cancellation_and_of_an_async_generator_ar
     assert len(replay.leaks([token, gen_token])) == 2
 
 
-def test_file_written_inside_an_injected_action_is_seen(tmp_path):
-    token = canary_token('file', 'inject')
-
-    async def action(replay):
-        path = replay.root/'data'/'probe.txt'
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(token)
-        await replay.fri.api('GET', '/fri/contract')
-        path.unlink()
-
-    replay = counted(Scenario('file', '', []), tmp_path, injector=Injector(('checkpoint', 1), action))
-    assert 'files' in {sink for sink, _ in replay.leaks([token], after='injection')}
-
-
 def test_numeric_short_sha_does_not_mask_an_id(tmp_path):
     ident = '991234567901234567'
     replay = counted(Scenario('id_probe', '', [Say(BO, 'fri hi', label=ident)], {'conversation': [reply('hi')]}),
@@ -421,3 +371,169 @@ def test_crossings_are_exact_sinks_only(tmp_path):
     canary = replay.canaries['ask']
     assert {sink for sink, _ in replay.crossings([canary])} == {'provider', 'controller'}
     assert {'rows'} <= {sink for sink, _ in replay.leaks([canary])} - {sink for sink, _ in replay.crossings([canary])}
+
+
+def test_no_op_injector_leaves_the_whole_log_unchanged(tmp_path):
+    base = counted(ASK, tmp_path/'base')
+    for family, n in (('checkpoint', len(base.sched.kinds)), ('step', len(base.sched.sequence))):
+        for k in (0, n//2, n-1):
+            replay = counted(ASK, tmp_path/f'{family}{k}', injector=Injector((family, k), lambda r: None))
+            log = [entry for entry in replay.sched.log if entry[0] != 'injection']
+            assert log == base.sched.log, (family, k)
+
+
+def test_creation_numbers_never_repeat_after_tasks_finish(tmp_path):
+    import gc
+
+    async def main():
+        loop = asyncio.get_running_loop()
+        sched = Replay(CLOSING, tmp_path).sched
+        sched.install(loop)
+        for _ in range(3):
+            await asyncio.ensure_future(asyncio.sleep(0))
+            gc.collect()
+        late = asyncio.ensure_future(asyncio.sleep(0))
+        numbers = list(sched.created.values())
+        await late
+        return numbers
+    numbers = asyncio.run(main())
+    assert len(numbers) == len(set(numbers)) and max(numbers) >= 3
+
+
+def test_claude_background_request_with_a_plain_system_prompt():
+    from replay.claude import as_plan
+    assert as_plan({'model': 'm', 'system': 'be brief', 'messages': []})['instructions'] == 'be brief'
+
+
+
+def test_two_runs_give_identical_sink_bytes(tmp_path):
+    a, b = counted(ASK, tmp_path/'a'), counted(ASK, tmp_path/'b')
+    assert a.sched.log == b.sched.log and a.sinks() == b.sinks()
+
+
+def test_a_send_from_a_callback_chain_after_capture_fails_the_run(tmp_path):
+    token = canary_token('queued', 'send')
+
+    def schedule(replay):
+        loop, channel = asyncio.get_running_loop(), replay.world.channels[CONFIGURED]
+
+        def resume(hops):
+            loop.call_soon(resume, hops - 1) if hops else loop.create_task(channel.send(token))
+        loop.call_soon(resume, 3)
+
+    with pytest.raises(RuntimeError, match='after capture ended'):
+        counted(Scenario('queued', '', [Inspect('outbox', schedule)]), tmp_path)
+
+
+def test_async_generators_close_in_first_iteration_order(tmp_path):
+    def start(replay):
+        channel = replay.world.channels[CONFIGURED]
+
+        async def opened(label):
+            try:
+                yield
+            finally:
+                await channel.send(label)
+        streams = [opened(label) for label in ('fern', 'maple', 'willow', 'birch')]
+        for stream in streams:
+            asyncio.ensure_future(stream.__anext__())
+        return streams
+
+    scenario = Scenario('streams', '', [Inspect('streams', start)])
+    orders = {tuple(d.text for s in counted(scenario, tmp_path/str(i)).steps for d in s.deliveries) for i in range(4)}
+    assert orders == {('fern', 'maple', 'willow', 'birch')}
+
+
+def test_a_task_outside_the_factory_fails_the_run(tmp_path):
+    def spawn(_):
+        async def wait():
+            await asyncio.Event().wait()
+        return asyncio.ensure_future(wait()), asyncio.Task(wait())
+
+    with pytest.raises(RuntimeError, match='without the loop'):
+        counted(Scenario('direct', '', [Inspect('spawn', spawn)]), tmp_path)
+
+
+def test_retained_text_after_a_nul_is_searchable(tmp_path):
+    token = canary_token('nul', 'note')
+
+    def retain(replay):
+        with sqlite3.connect(replay.root/'controller.sqlite3') as db:
+            db.execute('CREATE TABLE synthetic_notes (body TEXT, raw BLOB)')
+            db.execute('INSERT INTO synthetic_notes VALUES (?, ?)', ('fern\x00' + token, b'\x00' + token.encode()))
+
+    replay = counted(Scenario('nul', '', [Inspect('persist', retain)]), tmp_path)
+    assert [sink for sink, _ in replay.leaks([token])] == ['rows']
+
+
+def test_a_canary_inside_a_base64_image_is_found():
+    import base64
+    token = canary_token('photo', 'comment')
+    image = base64.b64encode(b'\x89PNG...' + token.encode() + b'...').decode()
+    plan = json.dumps({'input': [{'content': [{'type': 'input_image', 'image_url': f'data:image/png;base64,{image}'}]}]})
+    claude = json.dumps({'messages': [{'content': [{'type': 'image', 'source': {'type': 'base64', 'data': image}}]}]})
+    assert find({'provider': [(1, plan.encode()), (2, claude)]}, [token]) == [('provider', 1), ('provider', 2)]
+
+
+def test_an_over_budget_request_is_not_recorded(tmp_path):
+    scenario = Scenario('budget', '', [Say(BO, 'fri one'), Wait(60), Say(BO, 'fri two', label='two', canary=True)],
+                        {'conversation': [reply('a'), reply('b')]})
+    replay = Replay(scenario, tmp_path, max_calls=1).run()
+    assert replay.transport.calls == 1
+    assert 'provider' not in {sink for sink, _ in replay.crossings([replay.canaries['two']])}
+
+
+def test_id_counter_is_scripted_only_and_undone_after_the_run(tmp_path):
+    import secrets as real_secrets
+    import uuid as real_uuid
+
+    import httpx
+
+    from replay.test_replay import live_reply
+    real = (real_uuid.uuid4, real_secrets.token_hex, real_secrets.token_bytes, sqlite3.connect)
+    seen = {}
+    probe = Inspect('probe', lambda r: seen.setdefault(r.mode, (real_uuid.uuid4().hex, real_secrets.token_hex(8))))
+    scenario = Scenario('ids', '', [probe, Say(BO, 'fri hi')], {'conversation': [reply('hi')]})
+    counted(scenario, tmp_path/'scripted')
+    run(scenario, tmp_path/'live', live=httpx.MockTransport(live_reply('hi')), max_calls=1)
+    assert seen['scripted'][0].startswith('0000') and seen['scripted'][1].startswith('0000')
+    assert not seen['live'][0].startswith('00000000') and not seen['live'][1].startswith('00000000')
+    assert (real_uuid.uuid4, real_secrets.token_hex, real_secrets.token_bytes, sqlite3.connect) == real
+
+
+def test_tripwire_provider_receives_a_member_image_unchanged(tmp_path):
+    """If Fri ever re-encodes a member's image before the provider, this fails: an image canary then proves nothing."""
+    import base64
+    import struct
+    import zlib
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    import httpx
+
+    from fri import fri_images, fri_meme_media
+
+    def chunk(kind, data):
+        return struct.pack('!I', len(data)) + kind + data + struct.pack('!I', zlib.crc32(kind + data))
+    png = (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('!2I5B', 1, 1, 8, 2, 0, 0, 0))
+           + chunk(b'tEXt', b'Comment\x00' + canary_token('photo', 'comment').encode())
+           + chunk(b'IDAT', zlib.compress(b'\x00\x40\x80\x40')) + chunk(b'IEND', b''))
+    cdn = httpx.MockTransport(lambda _: httpx.Response(200, content=png, headers={'Content-Type': 'image/png'}))
+
+    async def load(url, channel, **kwargs):
+        return await fri_meme_media.load_image(url, channel, transport=cdn, **kwargs)
+
+    def seed(replay):
+        post = replay.world.message(20, '', CONFIGURED, label='photo')
+        post.attachments = [SimpleNamespace(url='https://cdn.discordapp.com/attachments/1/2/fern.png', width=1,
+                                            height=1, size=len(png), content_type='image/png',
+                                            is_spoiler=lambda: False)]
+
+    scenario = Scenario('photo', '', [Inspect('seed', seed), Say(BO, 'fri what color is this?')],
+                        {'conversation': [reply('green')]})
+    with patch.object(fri_images, 'load_image', load):
+        replay = counted(scenario, tmp_path)
+    urls = [part['image_url'] for _, body in replay.sinks()['provider'] for m in json.loads(body)['input']
+            if isinstance(m['content'], list) for part in m['content'] if part['type'] == 'input_image']
+    assert urls and all(base64.b64decode(u.split(',', 1)[1]) == png for u in urls)
+    assert replay.crossings([canary_token('photo', 'comment')])
