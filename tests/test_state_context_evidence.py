@@ -183,6 +183,9 @@ def test_a_note_moved_in_by_share_stays_shared_and_an_unknown_origin_stays_own()
     assert audience('public:x') == Audience.own(me)
     assert _note_audience({'scope': 'here'}, None, me, PUBLIC, everyone) == PUBLIC
     assert _note_audience(note, _origin('private:9'), None, PUBLIC, everyone) == Audience.nowhere()  # no Discord user id to share as
+    # D-028: a public origin not readable by everyone now reaches nowhere, as the runtime's `said_to_everyone` drops it
+    assert _note_audience(note, _origin('public:556'), me, PUBLIC, narrow) == Audience.nowhere()
+    assert _note_audience(note, _origin('public:556'), me, PUBLIC, everyone) == everyone('556')
 
 
 # --- D-019: audience_of --------------------------------------------------------------------------------------------
@@ -217,7 +220,8 @@ def test_a_channel_restricted_since_it_was_saved_gives_its_rows_the_restricted_a
     assert all(SourceRef('channel', OTHER_CHANNEL) in r.sources for r in ev.elsewhere)
     assert not ev.elsewhere[0].audience.allows(PUBLIC)  # B-6 drops it for another channel
     notes = {n.value['evidence']: n for n in ev.personal_memory_notes}
-    assert notes['i like jazz'].audience == narrow(OTHER_CHANNEL)  # a profile note said in a channel since restricted
+    # a profile note said in a channel since restricted reaches nowhere, as the runtime drops it (D-028)
+    assert notes['i like jazz'].audience == Audience.nowhere()
     assert SourceRef('channel', OTHER_CHANNEL) in notes['i like jazz'].sources
     assert notes['i love chess'].audience == PUBLIC  # a conversation note keeps the selection's
 
@@ -228,7 +232,7 @@ def test_an_unresolved_channel_gets_the_narrowest_audience_even_from_a_guard_tha
         ev = read(world, audience_of=unknown, **ALL)
     assert all(r.audience == narrow(OTHER_CHANNEL) for r in ev.elsewhere)
     notes = {n.value['evidence']: n for n in ev.personal_memory_notes}
-    assert notes['i like jazz'].audience == narrow(OTHER_CHANNEL)
+    assert notes['i like jazz'].audience == Audience.nowhere()
     assert narrow(CHANNEL).allows(narrow(CHANNEL)) and not narrow(CHANNEL).allows(PUBLIC)  # only that same channel
 
 
@@ -657,7 +661,7 @@ def test_r3_a_profile_note_of_a_nonnumeric_user_takes_its_origins_live_audience(
     ev = read(world, open_here, audience_of=narrowed(OTHER_CHANNEL), user_id=user, profiles=True)
     notes = [n for n in ev.personal_memory_notes if n.value['evidence'] == 'i like dub']
     assert notes and all(not n.audience.allows(open_here) for n in notes)  # not delivered in the open channel
-    assert all(n.audience == narrow(OTHER_CHANNEL) for n in notes)
+    assert all(n.audience == Audience.nowhere() for n in notes)  # restricted now: nowhere (D-028)
     assert all(SourceRef('channel', OTHER_CHANNEL) in n.sources for n in notes)
 
 

@@ -92,12 +92,14 @@ def _discord_user(user: str) -> UserId | None:
 def _note_audience(note: dict, origin: ConversationId | None, user: UserId | None, audience: Audience, audience_of) -> Audience:
     """The note's own audience; the origin decides before the user id does (D-024). A conversation note takes the
     selection's. A profile note said in a public channel gets that channel's audience now, not as saved, whoever the user
-    is. One moved in by the member's Share (origin `private:`) is theirs to share. An unknown origin stays the member's
+    is, and reaches nowhere unless everyone can read that channel now (the runtime's `said_to_everyone`, D-028). One
+    moved in by the member's Share (origin `private:`) is theirs to share. An unknown origin stays the member's
     own. Where there's no typed Discord user to bind that to, the note can't be labelled and reaches nowhere."""
     if note.get("scope") != "server":
         return audience
     if origin is not None and not origin.private:
-        return _channel_audience(audience_of, origin)
+        said = _channel_audience(audience_of, origin)
+        return said if said.everyone_can_read else Audience.nowhere()
     if user is None:
         return Audience.nowhere()
     return Audience.shared(user) if origin is not None else Audience.own(user)
