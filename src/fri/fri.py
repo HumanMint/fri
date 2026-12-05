@@ -17,6 +17,7 @@ from discord import app_commands
 from discord.ext import tasks
 
 from . import feedback as commands
+from .agent.tools.records import rendered
 from .fri_actions import Actions
 from .fri_chat import Chat, ChatResult, submittable
 from .fri_context import discord_source
@@ -457,6 +458,7 @@ class Fri(discord.Client):
         LOG.warning('Usage receipt set aside in usage/rejected: %s', cause)
 
     async def chat_once(self, text, context):
+        rendered(context)
         attempt_messages = set()
         prepared = False
 
@@ -498,6 +500,8 @@ class Fri(discord.Client):
                     if row.get('fri') and str(row.get('id', '')).isdigit()]
             ours += [int(row['source']['id']) for row in context.get('reply_target', []) + context.get('invited_context', [])
                      if me and row.get('source', {}).get('user_id') == me and str(row['source'].get('id', '')).isdigit()]
+            if fence is not None:  # The tool loop's interim read set (see fri_runner), until B-6's.
+                fence.setdefault('read_ids', set()).update(str(mid) for mid in carried)
             if self.agent:  # Before the checks below refetch them: a delete after that is marked (see unsend).
                 self.agent.saw(carried, ours)
             # Fri's own replies in view that drew on a member's summary, while Gene still holds them as said: it
