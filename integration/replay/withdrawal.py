@@ -380,7 +380,7 @@ def fri_sha():
         return 'unknown'
 
 
-def matrix(names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS, mutant_scenarios=('wd_single_reply', 'wd_web_two_step')):
+def matrix(names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS, mutant_scenarios=('wd_single_reply', 'wd_saves_note', 'wd_web_two_step')):
     """Everything a run reports for the chosen slice: {scenario: {...}} and the mutant verdicts."""
     result, plain = {}, {}
     for sim in sims(names):
