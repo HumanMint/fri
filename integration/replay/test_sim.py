@@ -7,12 +7,14 @@ import re
 import sqlite3
 from pathlib import Path
 
+import discord
 import pytest
 
 from replay.harness import (
     CONFIGURED,
     FRI,
     GUILD,
+    FailNextDelivery,
     Inspect,
     Replay,
     Say,
@@ -862,3 +864,52 @@ def test_a_mention_only_message_reaches_the_sinks_as_hey(tmp_path):
     readme = (Path(__file__).parent/'README.md').read_text()
     table = readme.split('### Encodings at the exact sinks', 1)[1].split('A tripwire', 1)[0]
     assert any('`hey`' in row and 'mention' in row for row in table.splitlines())
+
+
+@pytest.mark.parametrize('pin_order', [True, False])
+def test_transcript_is_independent_of_cancellation_send_order(tmp_path, monkeypatch, pin_order):
+    """Sol r7-1: controller and model calls during cancellation are summarized apart from the steps, so a receipt's
+    tokens can't move between transcripts with asyncio's order. Errors there still reach report()."""
+    def spawn(replay):
+        channel = replay.world.channels[CONFIGURED]
+
+        async def finish(tokens):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                try:
+                    await channel.send(f'cleanup {tokens}')
+                except discord.HTTPException:
+                    return
+                result = await replay.fri.api('POST', '/chat/usage/report', {
+                    'attempt_id': f'{tokens:032x}', 'model': 'synthetic', 'effort': '',
+                    'status': 'completed', 'counters': {'input_tokens': tokens},
+                })
+                assert result['ok']
+
+        return [asyncio.create_task(finish(n), name=f'cleanup {n}') for n in (1, 2)]
+
+    scenario = Scenario('cleanup_usage', '', [Inspect('spawn', spawn), FailNextDelivery()])
+    native_all_tasks = asyncio.all_tasks
+    runs = []
+    for i in range(2 if pin_order else 12):
+        replay = Replay(scenario, tmp_path/str(i))
+
+        def ordered_tasks(*args, replay=replay, i=i):
+            tasks = native_all_tasks(*args)
+            return tasks if replay.sched.cancel_at is None else sorted(tasks, key=asyncio.Task.get_name,
+                                                                         reverse=bool(i))
+
+        with monkeypatch.context() as patched:
+            if pin_order:
+                patched.setattr(asyncio, 'all_tasks', ordered_tasks)
+            replay.run()
+        runs.append(replay)
+
+    assert all(r.ordered() == runs[0].ordered() for r in runs)
+    for replay in runs:
+        assert sorted(json.loads(body)['content'] for _, body in replay.streams['discord']) == ['cleanup 1', 'cleanup 2']
+        usage = [pos for pos, body in replay.streams['controller'] if json.loads(body)['path'] == '/chat/usage/report']
+        assert len(usage) == 1 and usage[0] >= replay.sched.cancel_at
+        assert [c.status for c in replay.cancellation.controller] == [200]
+    assert all(lines(r) == lines(runs[0]) for r in runs)

@@ -134,12 +134,17 @@ Use `run(scenario, after=fn)` to read a replay before its temporary directory is
 
 ## What teardown does not promise
 Cancellation and generator cleanup run in asyncio's own order, which is not fixed, and no injection point falls there.
-- **The transcript ends at `cancel_at`.** Sends during cancellation are not in a step's deliveries, so they're
-  not in the transcript or the route outcomes. They are in the exact streams, with their log positions, and in
+- **The transcript's per-step fields end at `cancel_at`.** Everything summarized during cancellation (deliveries,
+  model calls, controller calls, tool actions) goes to `replay.cancellation`, not to a step, so it's not in the
+  transcript's steps or route outcomes. Sends are still in the exact streams, with their log positions, and in
   `crossings()`; two runs may order them differently.
+- **`checks` and `report()` come from the final state and the cancellation step.** When cleanup tasks race each
+  other for a shared fixture (for example a one-shot delivery failure), there is no single final state, so those
+  can differ between runs. Controller errors during cancellation still fail the run.
 - **A generator advanced during its own shutdown.** Tasks spawned by cancelled tasks are drained before
   asyncio's generator shutdown runs. A task spawned *during* that shutdown that advances a generator first
   iterated before cancellation can leave the close failed and the generator's cleanup unrun.
+- **Exotic SQL sizes.** A `randomblob()` size string longer than Python's integer digit limit is not supported.
 - **A task that keeps swallowing cancellation** can hold teardown past the settle limit, with no end if it never
   stops: `wait_for` waits for the cancelled work to finish. When that work does finish late, the run fails.
 
