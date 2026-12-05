@@ -311,12 +311,13 @@ check() {
   # Every test is in exactly one leg: tests marked `red` need a real Red bot and run only in the red leg.
   for leg in $legs; do
     case $leg in
-      unit) suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider --ignore=tests/state tests ;;
-      state) suite state run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' tests/state ;;
+      unit) suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider tests ;;
+      state) suite state run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
+        "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' integration/state ;;
       integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
         "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' integration/compat_tests integration/replay ;;
       red) suite red run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
-        "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider -m red integration/compat_tests tests/state ;;
+        "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider -m red integration/compat_tests integration/state ;;
       ruff) suite ruff run '' 1 "$FRI_VENV/bin/ruff" check --no-cache . ;;
     esac
   done

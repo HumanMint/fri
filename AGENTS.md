@@ -7,7 +7,7 @@ The companion has no shell, SSH, Docker, GitHub or worker/deployer credentials.
 - Full offline verification (unit, state, integration and replay against the in-repo controller, red, ruff):
   `scripts/offline-checks.sh setup` once, then `scripts/offline-checks.sh`. Only the red leg (tests marked
   `red`, which need a real Red bot) uses a Gene checkout; `setup fri` and `check unit state integration ruff`
-  don't. `uv run pytest` runs `tests/state` (about 40 minutes); add `--ignore=tests/state` for the quick loop.
+  don't. Gene's ported controller tests live in `integration/state`, so `uv run pytest` stays fast.
   Reviewers use the same script.
 - Scratch space (owner, 2026-11-24): remove each review or experiment worktree or clone when its task
   ends, keeping only logs, results and evidence. Share one dependency cache (uv's default cache;

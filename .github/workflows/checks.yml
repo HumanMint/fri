@@ -30,7 +30,7 @@ jobs:
           key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
           restore-keys: uv-${{ runner.os }}-
       - run: uv sync --frozen
-      - run: uv run --no-sync pytest -q --ignore=tests/state  # Gene's controller tests: the state job
+      - run: uv run --no-sync pytest -q
       - run: uv run --no-sync ruff check .
       - run: chmod -R go-rwx src
       - run: docker build -f ops/Dockerfile --target dependencies -t fri-dependencies:check .
