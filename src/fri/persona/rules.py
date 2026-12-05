@@ -58,6 +58,13 @@ CLAUDE_ONLY = (
 # The Fixed texts below are a listed site (kernel/FIXED_SITES): rules and the owner's notes become request text here.
 UNSEEN, BESIDE, SUMMARY, CARDS, IMAGES, CLAUDE = (
     Fixed(text) for text in (UNSEEN_RULE, BESIDE_RULE, SUMMARY_RULE, CARDS_RULE, IMAGES_RULE, CLAUDE_ONLY))
+# The patch notes' own header, not VOICE_NOTES_HEADER: the two surfaces never shared bytes.
+PATCH_NOTES_VOICE_HEADER = '\nOwner voice notes:\n'
+
+
+def patch_notes_voice(notes):
+    """The same notes under the patch notes' header, for that surface only."""
+    return Fixed(PATCH_NOTES_VOICE_HEADER + notes)
 
 
 def voice_notes(notes):
