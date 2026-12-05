@@ -13,8 +13,8 @@ from fri import fri_chat
 
 CASES = [(name, variant) for name, case in CONTEXTS.items() for variant in case['variants']]
 BASELINE = {
-    'VOICE': '81f74154d672b7dac26cb059a5f065640a3c59a89b8119fc7511fb4982a639c9',
-    'INSTRUCTIONS': '409702540c78e2b36f6262d342ee6e6e1be24ab35d41a66ab785bdc6f864a077',
+    'VOICE': '6ad0f3635c36851489269c6d0b1017659700543fbebdd76e368496f9aacdfd02',
+    'INSTRUCTIONS': 'bb905c5e2bc520d69880609ee0ed71011b93fa99d7233fe9dd36cdb7db6ddcf6',
     'fri_memes.PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'fri_memes.INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
     'fri_memes.CHAT_LINE': '359bc376b99cb10217c9006230ea5c2d368e526b2ecb0438ef39e036a5502660',
