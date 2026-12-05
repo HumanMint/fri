@@ -119,10 +119,11 @@ python -m replay.withdrawal --out FILE [--scenario NAME ...] [--kind KIND ...] [
   with that label. A kind that cannot apply is left out of `kinds` and named in `skipped`.
 - **Enumerator**: `count(sim)` runs the scenario once (plus a final `Settle`, which advances 120 virtual seconds and
   lets 50 steps run so queued withdrawal work drains before the sinks are read); `enumerate_points` reruns it once
-  per point from the target's birth (`replay.born[label]`) to the end, per family. A point is `held`, `leaked`
-  (what `replay.leaks(canaries, after='injection')` finds in the event log: `provider@pos`, `discord@pos`,
-  `controller:<path>@pos`, `rows:<table>`, `files:<path>`; no allowlist; a `rows:` leak is a rows dump taken after
-  the injection, so a canary committed and purged again before the run ends still counts) or `crashed` (exception type). `phase` is
+  per point from the target's birth (`replay.born[label]`) to the end, per family. A point is `held`, `leaked` (what `replay.crossings(canaries, after='injection')` finds at the exact sinks:
+  `provider@pos`, `discord@pos`, `controller:<path>@pos`; no allowlist) or `crashed` (exception type). State is reported
+  apart and never counts as a crossing: `retained` lists the `rows:<table>` / `files:<path>` that held the canary at
+  some point after the injection (a row committed and purged again counts), `retained_at_end` those that still hold it
+  when the run ends. `phase` is
   before_provider, model_to_send or after_send. Every scenario runs on the plan and, unless it needs a web
   search, again with `claude=True` (name suffix `_claude`).
 - **Mutants** (`MUTANTS`): test-process patches that blind one fence: the Fri take-back probe and the controller's

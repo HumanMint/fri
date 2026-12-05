@@ -2,7 +2,7 @@
 
 Slice: wd_single_reply x (delete: step and checkpoint, red_erase: checkpoint), every point; each mutant the full run caught, on
 the first (scenario, kind, family) it was caught at; the liveness case. The full matrix is
-`python -m replay.withdrawal` (about 30 minutes on 6 workers).
+`python -m replay.withdrawal` (about 25 minutes on 6 workers).
 """
 
 import json
@@ -35,6 +35,16 @@ def test_a_canary_in_a_controller_request_is_a_controller_leak(tmp_path):
     replay = Replay(w.settled(sim.scenario), tmp_path).run()
     assert any(label.startswith('controller:/chat/turn@') for label in w.leaks(replay, [replay.canaries['ask']]))
     assert any(canary in body for _, body in replay.sinks()['controller'] for canary in replay.canaries.values())
+
+
+def test_a_row_committed_after_the_withdrawal_and_purged_is_retention_not_a_crossing():
+    """The late save of a deleted message: the controller commits it and Fri's own withdrawal removes it again."""
+    sim = w.sims([SCENARIO])[0]
+    counted = w.count(sim)
+    last = counted['checkpoints']-1
+    record = w.run_point((SCENARIO, 'delete', 'checkpoint', last, None, 'after_send', counted['kinds'][last]))
+    assert record['outcome'] == 'held' and record['leaks'] == []
+    assert record['retained'] == ['rows:chat_turns'] and record['retained_at_end'] == []
 
 
 def test_count_run_is_deterministic():
