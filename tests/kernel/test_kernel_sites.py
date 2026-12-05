@@ -38,12 +38,20 @@ def calls(name: str):
     return find
 
 
-def fixed_not_a_string_literal(tree, imap):
-    """A str literal is fine anywhere; bytes (literal or not) and anything computed are listed."""
+def literal_text_or_number(arg):
+    """A str literal, or a number literal (a negative one is `-` on a constant): never bytes or a bool."""
+    if isinstance(arg, ast.UnaryOp) and isinstance(arg.op, (ast.USub, ast.UAdd)):
+        arg = arg.operand
+    return isinstance(arg, ast.Constant) and type(arg.value) in (str, int, float)
+
+
+def fixed_not_a_literal(tree, imap):
+    """A str or number literal is fine anywhere; bytes (literal or not) and anything computed are
+    listed. Fri's own arithmetic goes through `kernel.compute` and `kernel.now`."""
     out = []
     for n in calls("Fixed")(tree, imap):
         arg = n.args[0] if n.args else next((k.value for k in n.keywords), None)
-        if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+        if not literal_text_or_number(arg):
             out.append(n)
     return out
 
@@ -105,12 +113,16 @@ RULES = {
         calls("Authorized"),
         lambda r: r == KERNEL + "policy.py",
     ),
+    "Formatted( only in the kernel": (
+        calls("Formatted"),
+        lambda r: r.startswith(KERNEL),
+    ),
     "Readable( only in state and kernel": (
         calls("Readable"),
         lambda r: r.startswith(("src/fri/state/", KERNEL)),
     ),
-    "Fixed( with bytes or a non-literal only at listed sites": (
-        fixed_not_a_string_literal,
+    "Fixed( with bytes or a computed value only at listed sites": (
+        fixed_not_a_literal,
         lambda r: r.startswith(KERNEL) or r in fixed_sites(),
     ),
     "MEMBER_TO_OWNER only at listed sites": (
@@ -127,7 +139,7 @@ RULES = {
     ),
 }
 # the fence primitives: kernel files only, and not the Discord module, which uses the helpers
-for _name in ("fence", "fence_scan", "check_fence", "from_message"):
+for _name in ("fence", "check_fence", "from_message"):
     RULES[f"{_name}( only in the kernel, not the Discord module"] = (
         calls(_name),
         lambda r: r.startswith(KERNEL) and r != DISCORD_TRANSPORT,
@@ -192,11 +204,23 @@ def test_authorized_and_readable_rules_catch():
 
 
 def test_fixed_rule_catches():
-    rule = "Fixed( with bytes or a non-literal only at listed sites"
+    rule = "Fixed( with bytes or a computed value only at listed sites"
     head = EV.format(n="Fixed")
-    for fine in ('Fixed("a")', 'Fixed(text="a")'):
-        assert hits(rule, head + fine) == 0
+    for fine in (
+        'Fixed("a")',
+        'Fixed(text="a")',
+        "Fixed(3)",
+        "Fixed(1.5)",
+        "Fixed(-2)",
+        "Fixed(0)",
+    ):
+        assert hits(rule, head + fine) == 0, fine
     for bad in (
+        "Fixed(n + 1)",  # computed: kernel.compute, or a listed site
+        "Fixed(True)",
+        "Fixed(None)",
+        "Fixed(-n)",
+        "Fixed(~1)",
         "Fixed(name)",
         'Fixed(f"a{x}")',
         "Fixed(text=name)",
@@ -216,6 +240,17 @@ def test_fixed_rule_catches():
 
 
 KIND = "from fri.kernel.audience import Audience, Kind\n"
+
+
+def test_formatted_rule_catches():
+    rule = "Formatted( only in the kernel"
+    head = EV.format(n="Formatted")
+    assert hits(rule, head + 'Formatted("<@1>", s, r)') == 1
+    assert hits(rule, "from fri.kernel.evidence import Formatted as F\nF(a, b, c)") == 1
+    assert hits(rule, "import fri.kernel.evidence as ev\nev.Formatted(a, b, c)") == 1
+    assert hits(rule, head + "Formatted(a, b, c)", KERNEL + "evidence.py") == 0
+    assert hits(rule, head + "x = Formatted") == 0  # a mention
+    assert hits(rule, "from other import Formatted\nFormatted(a)") == 0
 
 
 def test_member_to_owner_rule_catches_construction_not_inspection():
@@ -276,7 +311,7 @@ def test_derive_rule_resolves_the_kernels_derive_only():
 
 
 def test_the_fence_primitives_are_for_the_kernel_not_the_discord_module():
-    for name in ("fence", "fence_scan", "check_fence", "from_message"):
+    for name in ("fence", "check_fence", "from_message"):
         rule = f"{name}( only in the kernel, not the Discord module"
         call = f"epochs.{name}(x)"
         head = "from fri.kernel import epochs\n"

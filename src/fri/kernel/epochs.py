@@ -30,16 +30,22 @@ class FenceMoved(Stale):
 
 @dataclass(frozen=True)
 class Fence:
-    """A counter's value taken before an await; see `from_message`. Never part of a read set."""
+    """The registry's bump sequence taken before an await; see `from_message`. Never part of a
+    read set."""
 
-    key: SourceRef | tuple[str, str]
-    counter: int
+    seq: int
 
 
 class EpochSource(Protocol):
     def current(self, ref: SourceRef) -> int:
         """Must never block or take a lock a writer can hold: it runs on the loop while the
         writer thread waits for it inside a transaction."""
+
+    def sequence(self) -> int:
+        """A counter that rises by one on every bump, of any ref. Same rules as `current`."""
+
+    def last_bump(self, ref: SourceRef) -> int:
+        """The `sequence()` value at the ref's latest bump; 0 if it never moved."""
 
 
 _thread: int | None = None
@@ -62,6 +68,16 @@ class MemoryEpochs:
 
     def __init__(self) -> None:
         self._epochs: dict[SourceRef, int] = {}
+        self._seq = 0
+        self._last: dict[SourceRef, int] = {}
+
+    def sequence(self) -> int:
+        _assert_loop_thread()
+        return self._seq
+
+    def last_bump(self, ref: SourceRef) -> int:
+        _assert_loop_thread()
+        return self._last.get(ref, 0)
 
     def current(self, ref: SourceRef) -> int:
         _assert_loop_thread()
@@ -69,15 +85,13 @@ class MemoryEpochs:
 
     def bump(self, refs: Iterable[SourceRef]) -> None:
         _assert_loop_thread()
+        self._seq += 1
         for ref in refs:
             self._epochs[ref] = self.current(ref) + 1
+            self._last[ref] = self._seq
 
 
 _source: EpochSource = MemoryEpochs()
-
-# One in-memory counter per channel, moved by `channel_changed`: what a scan of the channel fences.
-# It is not the `channel` SourceRef, which means the channel itself changed (removed or restricted).
-_channel_changes: dict[str, int] = {}
 
 # Serializes withdrawal entry points with each other. The sinks do not take it: a withdrawal moves
 # its epochs synchronously before its first await, so a sink's check sees them without a lock.
@@ -95,37 +109,20 @@ def current(ref: SourceRef) -> int:
     return _source.current(ref)
 
 
-def fence(ref: SourceRef) -> Fence:
-    """Record a ref's counter. Synchronous, on the loop, taken before the await of a fetch by ID
-    (`ref` is the message's `SourceRef("message", id)`). A read from the gateway cache has no
-    await, so its fence is taken at wrap time."""
-    return Fence(ref, current(ref))
-
-
-def fence_scan(channel_id: ChannelId) -> Fence:
-    """Record a channel's change counter, before the await of a scan (history, search)."""
+def fence() -> Fence:
+    """Record the bump sequence. Synchronous, on the loop, taken before the await of a fetch or
+    a scan. A read from the gateway cache has no await, so its fence is taken at wrap time."""
     _assert_loop_thread()
-    return Fence(("scan", str(channel_id)), _channel_changes.get(str(channel_id), 0))
+    return Fence(_source.sequence())
 
 
-def channel_changed(channel_id: ChannelId) -> None:
-    """An edit or delete was seen in the channel. `withdraw_message` (M2) calls it together with
-    moving the message's epoch; which updates count as a change is decided there."""
+def check_fence(fence: Fence, refs: Iterable[SourceRef]) -> None:
+    """Raise `FenceMoved` naming each of `refs` that was bumped after the fence was taken. Only
+    the wrapped refs count: an edit to an unrelated message forces no retry."""
     _assert_loop_thread()
-    _channel_changes[str(channel_id)] = _channel_changes.get(str(channel_id), 0) + 1
-
-
-def check_fence(fence: Fence) -> None:
-    """Raise `FenceMoved` if the fenced counter moved since."""
-    if isinstance(fence.key, SourceRef):
-        now = current(fence.key)
-    else:
-        _assert_loop_thread()
-        now = _channel_changes.get(fence.key[1], 0)
-    if now != fence.counter:
-        raise FenceMoved(
-            frozenset({fence.key}) if isinstance(fence.key, SourceRef) else frozenset()
-        )
+    moved = frozenset(ref for ref in refs if _source.last_bump(ref) > fence.seq)
+    if moved:
+        raise FenceMoved(moved)
 
 
 def validate(read_set: ReadSet) -> None:
@@ -193,8 +190,7 @@ async def pause() -> None:
 
 async def withdraw_message(message_id: MessageId) -> None:
     """A raw Discord edit, delete or bulk delete. Moves the message's epoch even when it is
-    in no saved turn yet, because an in-flight turn may hold it in its read set, and calls
-    `channel_changed` for its channel."""
+    in no saved turn yet, because an in-flight turn may hold it in its read set."""
     raise NotImplementedError("M2")
 
 

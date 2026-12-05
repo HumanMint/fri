@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import dataclasses
 import enum
 from types import MappingProxyType
@@ -10,6 +11,7 @@ from fri.kernel.audience import Audience
 from fri.kernel.evidence import (
     Authorized,
     Fixed,
+    Formatted,
     Mutation,
     Readable,
     ReadSet,
@@ -20,11 +22,15 @@ from fri.kernel.evidence import (
     synthetic,
 )
 from fri.kernel.ids import ChannelId, ConversationId, MessageId, UserId
+from fri.kernel.keys import KEY_NAMES
+from fri.kernel.policy import Refused, authorize, verify
 
 U1, U2 = UserId("1"), UserId("2")
 AUD = Audience.own(U1)
 DM2 = Audience.dm(U2, ConversationId("private:2"))
 M1, M2 = SourceRef("message", "1"), SourceRef("message", "2")
+CHAN = ChannelId("11")
+CHANNEL = Audience.channel(ConversationId("public:11"), everyone_can_read=True)
 
 
 def rd(value, ref=M1, audience=AUD, epoch=0):
@@ -126,34 +132,49 @@ class Color(enum.Enum):
 
 def test_seal_collects_provenance_and_stores_values():
     r = rd("member words")
-    frozen, read_set = seal(
+    frozen, read_set, paths = seal(
         {
-            "text": r,
+            "content": r,
             "label": Fixed("ok"),
-            "who": U1,
-            "n": 3,
-            "ok": True,
-            "x": None,
-            "c": Color.RED,
-            "list": [r, 1],
-            "nested": {"deep": (Fixed("a"),)},
+            "target": U1,
+            "count": Fixed(3),
+            "flag": True,
+            "nested": {"key": None, "value": Color.RED},
+            "items": [r, Fixed(1.5)],
         }  # fmt: skip
     )
-    assert frozen["text"] == "member words" and frozen["label"] == "ok"
-    assert frozen["list"] == ("member words", 1) and frozen["nested"]["deep"] == ("a",)
+    assert frozen["content"] == "member words" and frozen["label"] == "ok"
+    assert frozen["items"] == ("member words", 1.5) and frozen["count"] == 3
     assert isinstance(frozen, MappingProxyType)
     assert read_set == r.read_set
-    assert seal({"a": 1})[1] == ReadSet()  # nothing readable, nothing to fence
+    assert paths == {("content",), ("items", 0)}  # the Readable leaves, nothing else
+    assert seal({"count": Fixed(1)})[1:] == (ReadSet(), frozenset())
 
 
-def test_seal_refuses_a_plain_str_and_unknown_leaves():
-    for bad in ({"text": "plain"}, {"a": ["plain"]}, {"a": {"b": b"raw"}}, {"a": object()}):
+def test_seal_refuses_a_plain_str_a_bare_number_and_unknown_leaves():
+    for bad in (
+        {"content": "plain"},
+        {"items": ["plain"]},
+        {"file": b"raw"},
+        {"count": 3},  # a number has provenance too
+        {"count": 1.5},
+        {"items": [1]},
+        {"count": {1, 2}},
+        {"label": object()},
+    ):
         with pytest.raises(TypeError):
             seal(bad)
     with pytest.raises(TypeError):
         seal({1: Fixed("x")})  # keys are str
     with pytest.raises(TypeError):
         seal([Fixed("x")])
+
+
+def test_a_readable_number_is_a_leaf_and_an_id_is_a_leaf_with_no_provenance():
+    n = rd(3)
+    frozen, read_set, paths = seal({"count": n, "target": U2, "items": [U1, n]})
+    assert frozen["count"] == 3 and frozen["target"] == U2 and read_set == n.read_set
+    assert paths == {("count",), ("items", 1)}
 
 
 def test_map_keeps_the_parent_provenance():
@@ -172,25 +193,24 @@ def test_map_n_unions_provenance_and_passes_values_only():
         seen.append(values)
         return "-".join(str(v) for v in values)
 
-    out = map_n(fn, a, Fixed("f"), b, 7, U1)
-    assert seen == [("x", "f", "y", 7, U1)]
+    out = map_n(fn, a, Fixed("f"), b, Fixed(7), Color.RED, True, None)
+    assert seen == [("x", "f", "y", 7, Color.RED, True, None)]
     assert not any(isinstance(v, (Readable, Fixed)) for v in seen[0])
-    assert isinstance(out, Readable) and out.value == "x-f-y-7-1"
+    assert isinstance(out, Readable) and out.value == "x-f-y-7-Color.RED-True-None"
     assert out.sources == {M1, M2} and out.read_set.pairs == {(M1, 2), (M2, 5)}
     assert out.read_set.audiences == {AUD, DM2}  # every parent's audience stays in the read set
     assert out.audience == AUD  # the first Readable's
     with pytest.raises(ValueError, match="at least one Readable"):
         map_n(lambda *v: "".join(v), Fixed("a"), Fixed("b"))  # no Fixed minted from anywhere
-    with pytest.raises(TypeError):
-        map_n(lambda v, w: v, rd("x"), "plain")
-    with pytest.raises(TypeError):
-        Fixed(3)  # Fixed holds text or bytes
+    for bad in ("plain", 3, 1.5, U1):  # a bare str, number or ID is no part
+        with pytest.raises(TypeError):
+            map_n(lambda v, w: v, rd("x"), bad)
 
 
 def test_bytes_leaves():
     data = rd(b"\x89PNG")
-    frozen, read_set = seal({"file": data, "pad": Fixed(b"\x00")})
-    assert frozen["file"] == b"\x89PNG" and frozen["pad"] == b"\x00" and read_set == data.read_set
+    frozen, read_set, _ = seal({"file": data, "label": Fixed(b"\x00")})
+    assert frozen["file"] == b"\x89PNG" and frozen["label"] == b"\x00" and read_set == data.read_set
     for raw in (b"raw", bytearray(b"raw")):
         with pytest.raises(TypeError):
             seal({"file": raw})
@@ -201,10 +221,13 @@ def test_bytes_leaves():
 
 
 def test_join():
-    assert join(Fixed("a"), 1) == Fixed("a1")  # the all-Fixed path stays in the kernel
-    out = join(Fixed("hi "), rd("sam", M1), Fixed(" #"), 3, U2)
-    assert out.value == "hi sam #32" and out.read_set.refs == {M1}
-    assert join(Fixed("a"), 1, Color.RED, None) == Fixed("a1redNone")
+    assert join(Fixed("a"), Fixed(1)) == Fixed("a1")  # the all-Fixed path stays in the kernel
+    out = join(Fixed("hi "), rd("sam", M1), Fixed(" #"), rd(3, M2))
+    assert out.value == "hi sam #3" and out.read_set.refs == {M1, M2}
+    assert join(Fixed("a"), Fixed(1.5), Color.RED) == Fixed("a1.5red")
+    for bad in (1, 1.5, U1, True, None, "plain"):  # no bare number, ID, bool, None or str
+        with pytest.raises(TypeError):
+            join(Fixed("a"), bad)
     with pytest.raises(TypeError):
         join(rd({"not": "text"}))
 
@@ -221,21 +244,23 @@ def test_from_message_reads_its_own_epoch(source):
     ref = SourceRef("message", mid)
 
     async def go():
-        before = from_message("hi", mid, AUD, epochs.fence(ref))
+        before = from_message("hi", mid, U1, CHAN, AUD, epochs.fence())
         source.bump([ref])
-        after = from_message("hi", mid, AUD, epochs.fence(ref))
+        after = from_message("hi", mid, U1, CHAN, AUD, epochs.fence())
         return before, after
 
     before, after = asyncio.run(go())
-    assert before.read_set.pairs == {(ref, 0)} and after.read_set.pairs == {(ref, 1)}
-    assert before.sources == {ref} and before.audience == AUD
+    me, ch = SourceRef("member", "1"), SourceRef("channel", "11")
+    assert before.read_set.pairs == {(ref, 0), (me, 0), (ch, 0)}
+    assert after.read_set.pairs == {(ref, 1), (me, 0), (ch, 0)}
+    assert before.sources == {ref, me, ch} and before.audience == AUD
 
 
 def test_from_message_off_the_loop_thread_raises():
     async def go():
-        fence = epochs.fence(SourceRef("message", "55"))
+        fence = epochs.fence()
         with pytest.raises(RuntimeError, match="off the event-loop thread"):
-            await asyncio.to_thread(from_message, "hi", MessageId("55"), AUD, fence)
+            await asyncio.to_thread(from_message, "hi", MessageId("55"), U1, CHAN, AUD, fence)
 
     asyncio.run(go())
 
@@ -243,9 +268,10 @@ def test_from_message_off_the_loop_thread_raises():
 def test_fence_functions_need_the_loop_thread(source):
     async def go():
         for call in (
-            lambda: epochs.fence(SourceRef("message", "1")),
-            lambda: epochs.fence_scan(ChannelId("1")),
-            lambda: epochs.channel_changed(ChannelId("1")),
+            epochs.fence,
+            lambda: epochs.check_fence(epochs.Fence(0), []),
+            lambda: source.sequence(),
+            lambda: source.last_bump(SourceRef("message", "1")),
         ):
             with pytest.raises(RuntimeError, match="off the event-loop thread"):
                 await asyncio.to_thread(call)
@@ -253,14 +279,18 @@ def test_fence_functions_need_the_loop_thread(source):
     asyncio.run(go())
 
 
-def test_fixed_needs_exact_text_or_bytes():
+def test_fixed_needs_exact_text_bytes_or_a_number():
     class Str(str):
         pass
 
-    for bad in (Str("x"), 3, None, bytearray(b"x")):
+    class Int(int):
+        pass
+
+    for bad in (Str("x"), Int(3), True, None, bytearray(b"x")):
         with pytest.raises(TypeError):
             Fixed(bad)
     assert Fixed("a").text == "a" and Fixed(b"a").text == b"a"
+    assert Fixed(3).text == 3 and Fixed(1.5).text == 1.5
 
 
 def test_an_enum_member_with_added_state_or_a_mixin_is_refused():
@@ -315,14 +345,189 @@ def test_enum_values_must_be_scalars():
             seal({"c": bad})
 
 
-def test_payload_keys_are_short_identifiers_or_ids():
+def test_payload_keys_are_listed():
     r = rd("x")
-    seal({"text": r, UserId("123"): Fixed("v"), "a_1": 1})
-    for bad in ("Text", "1a", "has space", "x" * 41, "", "ünï", "a-b"):
+    seal({"content": r, "count": Fixed(1), "key": Fixed("v")})
+    for bad in ("Text", "1a", "has space", "x" * 41, "", "ünï", "a-b", "text", "zzz"):
         with pytest.raises(TypeError):
-            seal({bad: Fixed("v")})
-    seal({"x" * 40: Fixed("v")})  # the longest allowed
+            seal({bad: Fixed("v")})  # a short identifier is not enough: it must be listed
+    with pytest.raises(TypeError):
+        seal({UserId("123"): Fixed("v")})  # an ID is never a key
+    assert all(k.isidentifier() for k in KEY_NAMES) and "content" in KEY_NAMES
     # a dynamic key is a value: a list of pairs
     seal({"pairs": [{"key": r, "value": Fixed("v")}]})
     # keys inside a Readable's value are that Readable's business
-    assert seal({"t": rd({"Any Key": 1})})[0]["t"]["Any Key"] == 1
+    assert seal({"content": rd({"Any Key": 1})})[0]["content"]["Any Key"] == 1
+
+
+# ---- numbers, IDs and formatters (C-2)
+
+
+def test_now_and_compute_make_fixed_numbers():
+    from fri.kernel import compute, now
+
+    t = now()
+    assert isinstance(t, Fixed) and type(t.text) is float and t.text > 1e9
+    assert compute(lambda a, b: a + b, Fixed(100), Fixed(60)) == Fixed(160)
+    assert compute(lambda: 5) == Fixed(5)
+    for bad in (rd(1), 1, "1", Formatted("x", frozenset(), ReadSet())):
+        with pytest.raises(TypeError):
+            compute(lambda a: a, bad)  # only Fixed in: nothing evidence-derived comes out
+    with pytest.raises(TypeError):
+        compute(lambda a: a > 1, Fixed(2))  # a bool is not a Fixed
+
+
+def test_mention_of_an_id_and_of_a_readable_id():
+    from fri.kernel import mention
+
+    assert mention(U1) == Formatted("<@1>", frozenset(), ReadSet())
+    assert mention(ChannelId("11")).text == "<#11>"
+    parsed = rd("42").map(UserId)  # an ID parsed from evidence stays evidence
+    out = mention(parsed)
+    assert isinstance(out, Formatted) and out.text == "<@42>"
+    assert out.sources == parsed.sources and out.read_set == parsed.read_set
+    for bad in ("42", 42, MessageId("1"), rd("42"), rd(42), Fixed("<@1>")):
+        with pytest.raises(TypeError):
+            mention(bad)
+
+
+def test_timestamp_of_a_fixed_or_readable_number():
+    from fri.kernel import timestamp
+
+    assert timestamp(Fixed(1700000000), "F") == Formatted(
+        "<t:1700000000:F>", frozenset(), ReadSet()
+    )
+    assert timestamp(Fixed(1700000000.9), "R").text == "<t:1700000000:R>"
+    due = rd(1700000000, M2, epoch=4)
+    out = timestamp(due, "t")
+    assert isinstance(out, Formatted) and out.text == "<t:1700000000:t>"
+    assert out.sources == due.sources and out.read_set == due.read_set
+    for style in "tTdDfFR":
+        timestamp(Fixed(1), style)
+    for bad in ("", "x", "FF", "tT", None, 1):
+        with pytest.raises(ValueError):
+            timestamp(Fixed(1), bad)
+    for bad in (
+        Fixed("1"),
+        Fixed(b"1"),
+        rd("1"),
+        rd(True),
+        1,
+        Fixed(float("nan")),
+        Fixed(float("inf")),
+    ):
+        with pytest.raises(TypeError):
+            timestamp(bad, "F")
+
+
+def test_formatted_is_checked_like_evidence():
+    with pytest.raises(TypeError):
+        Formatted(b"x", frozenset(), ReadSet())
+    with pytest.raises(ValueError, match="missing"):
+        Formatted("x", {M1}, ReadSet())
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        Formatted("x", frozenset(), ReadSet()).text = "y"
+
+
+def test_a_timestamp_of_a_readable_number_goes_stale_and_is_refused_by_reach(source):
+    from fri.kernel import timestamp
+
+    ref = SourceRef("message", "9")
+    due = Readable(1700000000, {ref}, DM2, ReadSet({(ref, 0)}))
+    out = timestamp(due, "F")
+    epochs.validate(out.read_set)
+    assert out.read_set.audiences == {DM2}  # it keeps where the number may go
+    source.bump([ref])
+    with pytest.raises(epochs.Stale):
+        epochs.validate(out.read_set)
+    with pytest.raises(Refused):  # a DM's number does not reach a channel
+        authorize(
+            U1, "reply", CHANNEL, {"content": out}, offered=frozenset({"reply"}), effect_id="e"
+        )
+
+
+def test_join_result_type_follows_its_parts():
+    from fri.kernel import mention, timestamp
+
+    due = rd(1700000000, M2)
+    stamp = timestamp(due, "F")
+    out = join(Fixed("due "), stamp)
+    assert isinstance(out, Formatted) and out.text == "due <t:1700000000:F>"
+    assert out.sources == due.sources and out.read_set == due.read_set
+    assert join(Fixed("hi "), mention(U1)) == Formatted("hi <@1>", frozenset(), ReadSet())
+    mixed = join(Fixed("a "), stamp, rd("text", M1))  # a Readable part makes it a Readable
+    assert isinstance(mixed, Readable) and mixed.value == "a <t:1700000000:F>text"
+    assert mixed.sources == {M1, M2} and mixed.read_set.pairs == {(M1, 0), (M2, 0)}
+    assert isinstance(join(Fixed("a"), Fixed(1)), Fixed)
+    # map_n takes a Formatted part (its text) and always gives a Readable
+    got = map_n(lambda a, b: a + b, rd("x", M1), stamp)
+    assert (
+        isinstance(got, Readable) and got.value == "x<t:1700000000:F>" and got.sources == {M1, M2}
+    )
+
+
+def test_an_id_is_not_text_a_number_is_not_text():
+    from fri.kernel import mention
+
+    for bad in (U1, MessageId("1"), 3, 1.5):
+        with pytest.raises(TypeError):
+            join(Fixed("a"), bad)
+        with pytest.raises(TypeError):
+            map_n(lambda a, b: a, rd("x"), bad)
+    assert join(Fixed("to "), mention(U1)).text == "to <@1>"  # the formatter is the way
+
+
+def test_seal_takes_formatted_leaves_and_records_the_readable_paths():
+    from fri.kernel import mention, timestamp
+
+    due = rd(1700000000, M2)
+    text = rd("member words", M1)
+    frozen, read_set, paths = seal(
+        {
+            "content": join(Fixed("due "), timestamp(due, "F")),
+            "label": Fixed("button"),
+            "items": [text, mention(U1), Fixed(2), {"value": text}],
+            "target": U1,
+        }  # fmt: skip
+    )
+    assert frozen["content"] == "due <t:1700000000:F>" and frozen["items"][1] == "<@1>"
+    assert read_set.refs == {M1, M2}  # the Formatted leaf's sources are in the read set
+    assert paths == {("items", 0), ("items", 3, "value")}  # Formatted, Fixed and IDs are not text
+    assert seal({"content": text})[2] == {("content",)}
+    assert seal({"items": {text}})[2] == {("items", "*")}
+
+
+def test_authorized_readable_paths_are_a_field_of_the_stamp(source):
+    r = rd("words")
+    effect = authorize(
+        U1,
+        "reply",
+        AUD,
+        {"content": r, "label": Fixed("x")},
+        offered=frozenset({"reply"}),
+        effect_id="e",
+    )
+    assert effect.readable_paths == {("content",)}
+    verify(effect)
+    for tampered in (frozenset(), {("content",), ("label",)}, {("label",)}):
+        forged = copy.copy(effect)
+        object.__setattr__(forged, "readable_paths", frozenset(tampered))
+        with pytest.raises(Refused):
+            verify(forged)  # saying a text leaf is not text would skip the preview rule
+    replaced = dataclasses.replace(effect, readable_paths=frozenset())  # replace keeps the stamp
+    with pytest.raises(Refused):
+        verify(replaced)
+
+
+def test_an_id_leaf_passes_authorize():
+    effect = authorize(
+        U1,
+        "reply",
+        AUD,
+        {"target": U2, "items": [MessageId("5"), ChannelId("6")], "content": Fixed("x")},
+        offered=frozenset({"reply"}),
+        effect_id="e",
+    )
+    assert effect.payload["target"] == U2 and effect.readable_paths == frozenset()
+    with pytest.raises(TypeError):
+        authorize(U1, "reply", AUD, {U2: Fixed("x")}, offered=frozenset({"reply"}), effect_id="e")

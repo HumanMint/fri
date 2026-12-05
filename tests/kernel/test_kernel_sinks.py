@@ -21,7 +21,7 @@ from fri.kernel.evidence import (
     SourceRef,
     from_message,
 )
-from fri.kernel.ids import ConversationId, MessageId, UserId
+from fri.kernel.ids import ChannelId, ConversationId, MessageId, UserId
 from fri.kernel.policy import Refused
 from fri.kernel.requests import ProviderRequest, assemble
 
@@ -30,6 +30,7 @@ OWN = Audience.own(U1)
 DM1 = Audience.dm(U1, ConversationId("private:1"))
 PUB = Audience.channel(ConversationId("public:10"), everyone_can_read=True)
 REF = SourceRef("message", "9")
+CH = ChannelId("10")
 
 
 def readable(source, audience=OWN):
@@ -43,7 +44,7 @@ def build_request(r):
 
 def build_effect(r):
     return policy.authorize(
-        U1, "reply", DM1, {"text": r}, offered=frozenset({"reply"}), effect_id="e1"
+        U1, "reply", DM1, {"content": r}, offered=frozenset({"reply"}), effect_id="e1"
     )
 
 
@@ -56,6 +57,7 @@ def seen():
     seen = {"dispatch": [], "send": [], "entered": [], "commit": []}
 
     async def dispatch_transport(request, recheck):
+        recheck()  # a dispatch transport rechecks right before its provider call
         seen["dispatch"].append(request)
         return "response"
 
@@ -185,7 +187,7 @@ def test_dispatch_output_is_evidence_with_the_requests_provenance(source, seen):
     # so a reply built from it cannot be authorized for a channel
     with pytest.raises(Refused):
         policy.authorize(
-            U1, "reply", PUB, {"text": out}, offered=frozenset({"reply"}), effect_id="e"
+            U1, "reply", PUB, {"content": out}, offered=frozenset({"reply"}), effect_id="e"
         )
 
 
@@ -193,7 +195,7 @@ def test_from_message_evidence_goes_stale_when_the_message_is_withdrawn(source, 
     mid = MessageId("77")
 
     async def go():
-        evidence = from_message("hello", mid, OWN, epochs.fence(SourceRef("message", mid)))
+        evidence = from_message("hello", mid, U1, CH, OWN, epochs.fence())
         request = assemble(OWN, [evidence])
         source.bump([SourceRef("message", mid)])  # an edit or delete lands before dispatch
         with pytest.raises(epochs.Stale):
@@ -215,7 +217,7 @@ def effect_without_the_reach_check(monkeypatch, audience, read_set_of):
             U1,
             "reply",
             audience,
-            {"text": read_set_of},
+            {"content": read_set_of},
             offered=frozenset({"reply"}),
             effect_id="e",
         )
@@ -235,13 +237,15 @@ def test_send_refuses_evidence_that_may_not_reach_the_target(source, seen, monke
 
 def test_send_refuses_an_effect_authorize_did_not_stamp(source, seen, monkeypatch):
     good = build_effect(readable(source))
-    other = policy.authorize(U1, "pin", DM1, {"n": 1}, offered=frozenset({"pin"}), effect_id="e9")
+    other = policy.authorize(
+        U1, "pin", DM1, {"count": Fixed(1)}, offered=frozenset({"pin"}), effect_id="e9"
+    )
     copied = copy.copy(good)
     object.__setattr__(copied, "payload", other.payload)
     in_place = copy.copy(good)
     object.__setattr__(in_place, "audience", PUB)
     forged = [
-        dataclasses.replace(good, payload={"text": "other words"}),  # replace keeps the stamp
+        dataclasses.replace(good, payload={"content": "other words"}),  # replace keeps the stamp
         dataclasses.replace(good, audience=PUB),
         dataclasses.replace(good, effect_id="e2"),
         copied,
@@ -302,6 +306,52 @@ def test_send_refuses_a_transport_that_never_rechecked(source):
         sinks._transport["send"] = transport
         with pytest.raises((RuntimeError, Refused)):
             asyncio.run(sinks.send(build_effect(readable(source))))
+
+
+def test_dispatch_refuses_a_transport_that_never_rechecked(source):
+    async def careless(request, recheck):
+        return "called the provider"
+
+    async def checked_then_failed(request, recheck):
+        recheck()
+        source.bump([REF])
+        try:
+            recheck()  # the last recheck failed, and the transport swallowed it
+        except epochs.Stale:
+            pass
+        return "called the provider"
+
+    async def good(request, recheck):
+        recheck()
+        return "ok"
+
+    request = build_request(readable(source))
+    for transport in (careless, checked_then_failed):
+        sinks._transport["dispatch"] = transport
+        with pytest.raises((RuntimeError, epochs.Stale)):
+            asyncio.run(sinks.dispatch(request))
+    source.bump([REF])
+    sinks._transport["dispatch"] = good
+    fresh = build_request(readable(source))
+    assert asyncio.run(sinks.dispatch(fresh)).value == "ok"
+    source.bump([REF])  # the flag was reset at entry: an earlier success never counts
+    sinks._transport["dispatch"] = careless
+    with pytest.raises(RuntimeError, match="recheck"):
+        asyncio.run(sinks.dispatch(build_request(readable(source))))
+
+
+def test_dispatch_takes_formatted_parts_and_their_sources_are_in_its_read_set(source, seen):
+    from fri.kernel import timestamp
+
+    due = Readable(1700000000, {REF}, DM1, ReadSet({(REF, source.current(REF))}))
+    request = assemble(DM1, [Fixed("due "), timestamp(due, "F")])
+    assert request.read_set == due.read_set
+    assert asyncio.run(sinks.dispatch(request)).sources == {REF}
+    source.bump([REF])  # the number's source moved: the prompt is stale
+    with pytest.raises(epochs.Stale):
+        asyncio.run(sinks.dispatch(request))
+    with pytest.raises(Refused):  # and a DM's number does not reach a channel prompt
+        assemble(PUB, [timestamp(due, "F")])
 
 
 def test_recheck_also_revalidates_epochs(source):

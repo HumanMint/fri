@@ -1,1 +1,2 @@
-# Files that may call Fixed(...) with a non-literal argument. A literal string is fine anywhere.
+# Files that may call Fixed(...) with bytes or a computed argument. A str or number literal is fine
+# anywhere; Fri's own arithmetic uses kernel.compute and kernel.now, which need no listing.

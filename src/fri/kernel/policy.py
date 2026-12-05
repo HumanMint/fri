@@ -100,6 +100,7 @@ def _mac(effect: Authorized) -> bytes:
         effect.payload,
         effect.read_set,
         effect.effect_id,
+        effect.readable_paths,
     ]
     return hmac.new(_KEY, _canonical(fields).encode(), hashlib.sha256).digest()
 
@@ -144,13 +145,13 @@ def authorize(
     """Refuse (raise `Refused`) an action not offered this turn; one built from a `Readable` whose
     audience does not allow `audience`; one whose required permissions Fri or the asker lacks; or
     one needing the actor's confirmation of this payload. The payload is sealed once (see
-    `evidence.seal`): its read set is whatever its `Readable`s carry, and a plain-str leaf is a
+    `evidence.seal`): its read set is whatever its `Readable`s carry, and a plain str or number leaf is a
     `TypeError`. The digest, the stored payload and the read set all come from that one snapshot."""
     if not isinstance(actor, UserId):
         raise TypeError("actor is a UserId")
     if action not in offered:
         raise Refused(f"{action} was not offered this turn")
-    frozen, read_set = seal(payload)
+    frozen, read_set, readable_paths = seal(payload)
     check_reach(read_set, audience)
     if required:
         if permissions is None:
@@ -165,6 +166,8 @@ def authorize(
         and confirmation.payload_digest == payload_digest(action, audience, frozen)
     ):
         raise Refused(f"{action} needs the actor's confirmation of this payload")
-    effect = Authorized(actor, action, audience, frozen, read_set, effect_id, handles)
+    effect = Authorized(
+        actor, action, audience, frozen, read_set, effect_id, readable_paths, handles
+    )
     object.__setattr__(effect, "stamp", _mac(effect))
     return effect

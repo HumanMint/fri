@@ -19,7 +19,7 @@ def request(text="ok", evidence=None):
 
 
 def effect(evidence=None):
-    payload = {"text": evidence} if evidence else {"n": 1}
+    payload = {"content": evidence} if evidence else {"count": Fixed(1)}
     return policy.authorize(U1, "reply", DM, payload, offered=frozenset({"reply"}), effect_id="e1")
 
 
@@ -80,6 +80,7 @@ def test_a_hung_transport_blocks_nothing_else(source):
     async def dispatch_transport(request, recheck):
         if request.parts[0].text == "hang":
             await asyncio.Event().wait()
+        recheck()
         return "done"
 
     sent = []

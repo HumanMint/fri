@@ -10,10 +10,10 @@ No lock is held across a transport: a withdrawal moves its epochs synchronously 
 await, so the check and the hand-off (no `await` between them) see it. Transports are called as
 `transport(argument, recheck)`; one that waits internally (rate-limit bucket, auth refresh,
 retry) must call `recheck` again immediately before its final write, and it raises `Stale` if a
-source has moved since. `dispatch`'s is `recheck()`. `send`'s is `recheck(destination)`: the
-transport computes `destination` (an `Audience`) from the live Discord target it is about to
-write to, and `Refused` is raised unless it equals the audience the effect was granted for; a
-transport that returns without calling it is a `RuntimeError`.
+source has moved since; it also resets the flag the sink reads afterwards, so a transport that
+returns without a last `recheck` is a `RuntimeError` on all three sinks. `dispatch`'s is
+`recheck()`. `send`'s is `recheck(destination)`: the transport computes `destination` (an `Audience`) from the live Discord target it is about to
+write to, and `Refused` is raised unless it equals the audience the effect was granted for.
 
 A `writer` is called as `writer(mutation, in_transaction)` and must call `in_transaction()`
 inside its transaction before it writes. It checks that the mutation's evidence may reach its
@@ -32,7 +32,7 @@ from typing import Any, Callable
 from . import epochs, policy
 from .audience import Audience
 from .epochs import Stale
-from .evidence import Authorized, Fixed, Mutation, Readable, ReadSet
+from .evidence import Authorized, Fixed, Formatted, Mutation, Readable, ReadSet
 from .requests import ProviderRequest
 
 # Seconds the writer thread waits for the loop's epoch read before it aborts the transaction.
@@ -118,14 +118,24 @@ async def dispatch(request: ProviderRequest) -> Readable:
         raise TypeError("dispatch takes a ProviderRequest")
     transport = _installed("dispatch")
     if type(request.parts) is not tuple or not all(
-        isinstance(p, (Readable, Fixed)) for p in request.parts
+        isinstance(p, (Readable, Formatted, Fixed)) for p in request.parts
     ):
-        raise TypeError("parts must be a tuple of Readable or Fixed")
+        raise TypeError("parts must be a tuple of Readable, Formatted or Fixed")
     # recomputed here: the request's own read_set field is never trusted
-    read_set = ReadSet.of(p for p in request.parts if isinstance(p, Readable))
+    read_set = ReadSet.of(p for p in request.parts if not isinstance(p, Fixed))
     check_dispatch_audience(request.audience, read_set)
     check_before_dispatch(read_set)
-    output = await transport(request, lambda: check_before_dispatch(read_set))
+    rechecked = False
+
+    def recheck() -> None:
+        nonlocal rechecked
+        rechecked = False
+        check_before_dispatch(read_set)
+        rechecked = True
+
+    output = await transport(request, recheck)
+    if not rechecked:
+        raise RuntimeError("the transport returned without calling recheck()")
     return Readable(output, read_set.refs, request.audience, read_set)
 
 

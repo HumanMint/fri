@@ -41,17 +41,17 @@ def rd(value, audience, ref=REF):
 
 def call(action="reply", offered=frozenset({"reply"}), audience=AUD, payload=None, **kw):
     kw.setdefault("effect_id", "e1")
-    payload = {"text": Fixed("hi"), "n": 1} if payload is None else payload
+    payload = {"content": Fixed("hi"), "count": Fixed(1)} if payload is None else payload
     return policy.authorize(ME, action, audience, payload, offered=offered, **kw)
 
 
 def test_authorize_returns_the_sealed_effect():
     r = rd("what they said", AUD)
-    a = call(payload={"text": r, "tag": Fixed("x")})
+    a = call(payload={"content": r, "label": Fixed("x")})
     assert isinstance(a, Authorized) and a.action == "reply" and a.effect_id == "e1"
-    assert a.payload["text"] == "what they said" and a.payload["tag"] == "x"
+    assert a.payload["content"] == "what they said" and a.payload["label"] == "x"
     assert a.read_set == r.read_set and a.handles == ()
-    assert call(payload={"n": 1}).read_set == ReadSet()
+    assert call(payload={"count": Fixed(1)}).read_set == ReadSet()
 
 
 def test_bytes_need_provenance_too():
@@ -63,7 +63,7 @@ def test_bytes_need_provenance_too():
 
 def test_payload_without_provenance_is_refused():
     with pytest.raises(TypeError):
-        call(payload={"text": "plain member text"})
+        call(payload={"content": "plain member text"})
 
 
 def test_a_reply_built_from_a_dm_cannot_be_authorized_for_a_channel():
@@ -71,23 +71,23 @@ def test_a_reply_built_from_a_dm_cannot_be_authorized_for_a_channel():
     request = assemble(DM, [Fixed("persona"), evidence])  # a DM request is fine
     assert request.read_set.audiences == {DM}
     # the caller supplies no read set and no basis: the evidence carries its own audience
-    assert call(audience=DM, payload={"text": evidence}).audience == DM
+    assert call(audience=DM, payload={"content": evidence}).audience == DM
     with pytest.raises(policy.Refused, match="evidence"):
-        call(audience=CHAN, payload={"text": evidence})
+        call(audience=CHAN, payload={"content": evidence})
     with pytest.raises(policy.Refused):
-        call(audience=CHAN, payload={"a": [{"b": evidence}]})  # however deep
+        call(audience=CHAN, payload={"items": [{"nested": evidence}]})  # however deep
 
 
 def test_reach_rules():
     assert call(audience=CHAN).audience == CHAN  # a fixed notice carries no audience
     closed = rd("c", CLOSED)
-    assert call(audience=CLOSED, payload={"t": closed}).audience == CLOSED
+    assert call(audience=CLOSED, payload={"content": closed}).audience == CLOSED
     with pytest.raises(policy.Refused):
-        call(audience=OTHER_CHAN, payload={"t": closed})
+        call(audience=OTHER_CHAN, payload={"content": closed})
     with pytest.raises(policy.Refused):
-        call(audience=CHAN, payload={"t": closed})  # the same channel, opened to everyone
+        call(audience=CHAN, payload={"content": closed})  # the same channel, opened to everyone
     note = rd("note", Audience.shared(ME))  # a SHARED note keeps SHARED, wherever it was learned
-    assert call(audience=CHAN, payload={"t": note}).audience == CHAN
+    assert call(audience=CHAN, payload={"content": note}).audience == CHAN
 
 
 def test_derive():
@@ -112,11 +112,11 @@ def test_actor_is_a_user_id():
 
 
 def test_the_stamp_verifies_and_covers_every_field():
-    effect = call(payload={"text": rd("hi", AUD)})
+    effect = call(payload={"content": rd("hi", AUD)})
     policy.verify(effect)  # does not raise
     assert effect.stamp and "stamp" not in repr(effect)
     for field, other in (
-        ("payload", {"text": "other"}),
+        ("payload", {"content": "other"}),
         ("audience", DM),
         ("action", "pin"),
         ("effect_id", "e2"),
@@ -141,13 +141,14 @@ def test_handles_pass_through():
 
 
 def test_effect_id_is_derived():
-    one = policy.effect_id("t1", "send", {"a": 1, "b": [1, 2], "c": "é"})
-    assert one == policy.effect_id("t1", "send", {"c": "é", "b": [1, 2], "a": 1})
+    args = {"count": 1, "items": [1, 2], "label": "é"}
+    one = policy.effect_id("t1", "send", args)
+    assert one == policy.effect_id("t1", "send", {"label": "é", "items": [1, 2], "count": 1})
     assert len(one) == 16 and int(one, 16) >= 0
-    assert one != policy.effect_id("t2", "send", {"a": 1, "b": [1, 2], "c": "é"})
-    assert one != policy.effect_id("t1", "react", {"a": 1, "b": [1, 2], "c": "é"})
-    assert one != policy.effect_id("t1", "send", {"a": 2, "b": [1, 2], "c": "é"})
-    frozen = seal({"a": 1, "b": [1, 2], "c": Fixed("é")})[0]
+    assert one != policy.effect_id("t2", "send", args)
+    assert one != policy.effect_id("t1", "react", args)
+    assert one != policy.effect_id("t1", "send", {**args, "count": 2})
+    frozen = seal({"count": Fixed(1), "items": [Fixed(1), Fixed(2)], "label": Fixed("é")})[0]
     assert one == policy.effect_id("t1", "send", frozen)
     assert policy.effect_id("t\0", "x", {}) != policy.effect_id(
         "t", "\0x", {}
@@ -237,7 +238,7 @@ def test_required_permissions():
 def test_confirmation(monkeypatch):
     monkeypatch.setattr(policy, "NEEDS_CONFIRMATION", frozenset({"pin"}))
     offered = frozenset({"pin", "reply"})
-    payload = {"text": Fixed("hi")}
+    payload = {"content": Fixed("hi")}
     digest = policy.payload_digest("pin", AUD, seal(payload)[0])
     good = policy.Confirmation(ME, digest)
     assert call("pin", offered, payload=payload, confirmation=good).action == "pin"
@@ -245,7 +246,7 @@ def test_confirmation(monkeypatch):
     for bad in (
         None,
         policy.Confirmation(OTHER, digest),  # someone else's yes
-        policy.Confirmation(ME, policy.payload_digest("pin", AUD, {"text": "other"})),
+        policy.Confirmation(ME, policy.payload_digest("pin", AUD, {"content": "other"})),
         policy.Confirmation(ME, policy.payload_digest("unpin", AUD, seal(payload)[0])),
         policy.Confirmation(ME, policy.payload_digest("pin", DM, seal(payload)[0])),
     ):

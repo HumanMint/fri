@@ -7,31 +7,66 @@ from fri.kernel.audience import Audience
 from fri.kernel.evidence import SourceRef, from_message
 from fri.kernel.ids import ChannelId, ConversationId, MessageId, UserId
 
-U1 = UserId("1")
+U1, U2 = UserId("1"), UserId("2")
 OWN = Audience.own(U1)
 CHAN = ChannelId("11")
 PUB = Audience.channel(ConversationId("public:11"), everyone_can_read=False)
 M1, M2 = MessageId("1"), MessageId("2")
 R1, R2 = SourceRef("message", M1), SourceRef("message", M2)
+A1, A2 = SourceRef("member", U1), SourceRef("member", U2)
+C = SourceRef("channel", CHAN)
+ELSEWHERE = SourceRef("message", "99")
 
 
-def test_a_fetch_by_id_with_an_edit_in_between_is_retried(source):
+def fetching(source, bump, values=("old content", "new content"), author=U1):
+    """A fetch whose first attempt has `bump` land while it is in flight."""
     calls = []
 
     async def fetch():
         calls.append(1)
         await asyncio.sleep(0)  # the fetch is in flight
         if len(calls) == 1:
-            source.bump([R1])  # the edit event lands before this reply is wrapped
-            return "old content"
-        return "new content"
+            source.bump(bump)
+        return values[min(len(calls), len(values)) - 1], author
 
-    async def go():
-        return await fenced.fenced_fetch(M1, PUB, fetch)
+    return calls, fetch
 
-    got = asyncio.run(go())
-    assert len(calls) == 2 and got.value == "new content"
-    assert got.read_set.pairs == {(R1, 1)} and got.sources == {R1}
+
+def test_a_fetch_by_id_with_an_edit_in_between_is_retried(source):
+    calls, fetch = fetching(source, [R1])
+
+    got = asyncio.run(fenced.fenced_fetch(M1, CHAN, PUB, fetch))
+    assert len(calls) == 2 and got.value == "new content"  # the first result was thrown away
+    assert got.sources == {R1, A1, C}
+    assert got.read_set.pairs == {(R1, 1), (A1, 0), (C, 0)}  # all three, each at its epoch
+
+
+@pytest.mark.parametrize(
+    "ref", [A1, C], ids=["forget-me or memory-off: the author", "channel restricted: the channel"]
+)
+def test_a_withdrawal_of_the_author_or_channel_in_flight_leaves_no_stale_readable(source, ref):
+    calls, fetch = fetching(source, [ref])
+    got = asyncio.run(fenced.fenced_fetch(M1, CHAN, PUB, fetch))
+    assert len(calls) == 2 and got.value == "new content"  # never "old content"
+    assert got.read_set.pairs >= {(ref, 1)}  # the retry read the moved epoch
+
+    async def always():
+        source.bump([ref])
+        return "x", U1
+
+    assert asyncio.run(fenced.fenced_fetch(M1, CHAN, PUB, always)) is None
+
+
+def test_the_author_is_covered_though_it_is_unknown_before_the_fetch(source):
+    calls, fetch = fetching(source, [A2], author=U2)  # the fetch finds out it is U2's message
+    got = asyncio.run(fenced.fenced_fetch(M1, CHAN, PUB, fetch))
+    assert len(calls) == 2 and A2 in got.sources
+
+
+def test_an_unrelated_bump_forces_no_retry(source):
+    calls, fetch = fetching(source, [ELSEWHERE, A2, SourceRef("channel", "77")])
+    got = asyncio.run(fenced.fenced_fetch(M1, CHAN, PUB, fetch))
+    assert len(calls) == 1 and got.value == "old content"
 
 
 def test_a_fetch_that_keeps_moving_gives_up_after_two_retries(source):
@@ -40,43 +75,51 @@ def test_a_fetch_that_keeps_moving_gives_up_after_two_retries(source):
     async def fetch():
         calls.append(1)
         source.bump([R1])
-        return "never current"
+        return "never current", U1
 
-    assert asyncio.run(fenced.fenced_fetch(M1, PUB, fetch)) is None
+    assert asyncio.run(fenced.fenced_fetch(M1, CHAN, PUB, fetch)) is None
     assert len(calls) == 3  # the first try and two retries, never the turn
 
 
 def test_the_fence_is_taken_before_the_await_by_api(source, monkeypatch):
     order = []
     real = epochs.fence
-    monkeypatch.setattr(epochs, "fence", lambda ref: (order.append("fence"), real(ref))[1])
+    monkeypatch.setattr(epochs, "fence", lambda: (order.append("fence"), real())[1])
 
     async def fetch():
         order.append("fetch")
-        return "x"
+        return "x", U1
 
-    asyncio.run(fenced.fenced_fetch(M1, PUB, fetch))
+    asyncio.run(fenced.fenced_fetch(M1, CHAN, PUB, fetch))
     assert order == ["fence", "fetch"]  # a caller passes no fence, so it can't be late
 
 
-def test_a_scan_with_an_unrelated_edit_in_the_channel_is_retried(source):
+def scanning(source, bump):
     calls = []
 
     async def scan():
         calls.append(1)
         await asyncio.sleep(0)
         if len(calls) == 1:
-            epochs.channel_changed(CHAN)  # an edit elsewhere in the channel while it was in flight
-        return [(M1, "a"), (M2, "b")]
+            source.bump(bump)
+        return [(M1, U1, "a"), (M2, U2, "b")]
 
-    async def go():
-        return await fenced.fenced_scan(CHAN, PUB, scan)
+    return calls, scan
 
-    got = asyncio.run(go())
-    assert len(calls) == 2
-    # only each message's own pair is carried: nothing from the fence enters a read set
-    assert [g.read_set.pairs for g in got] == [{(R1, 0)}, {(R2, 0)}]
-    assert all(len(g.read_set.refs) == 1 for g in got)
+
+@pytest.mark.parametrize("ref", [R2, A2, C], ids=["a message", "an author", "the channel"])
+def test_a_scan_with_a_scanned_source_moving_is_retried(source, ref):
+    calls, scan = scanning(source, [ref])
+    got = asyncio.run(fenced.fenced_scan(CHAN, PUB, scan))
+    assert len(calls) == 2 and [g.value for g in got] == ["a", "b"]
+    assert [g.sources for g in got] == [{R1, A1, C}, {R2, A2, C}]  # three each, never the fence
+    assert all(len(g.read_set.pairs) == 3 for g in got)
+
+
+def test_a_scan_with_an_unrelated_edit_is_not_retried(source):
+    calls, scan = scanning(source, [ELSEWHERE])  # an edit to another message of the channel
+    got = asyncio.run(fenced.fenced_scan(CHAN, PUB, scan))
+    assert len(calls) == 1 and len(got) == 2
 
 
 def test_a_scan_that_keeps_moving_gives_up(source):
@@ -84,25 +127,21 @@ def test_a_scan_that_keeps_moving_gives_up(source):
 
     async def scan():
         calls.append(1)
-        epochs.channel_changed(CHAN)
-        return [(M1, "a")]
+        source.bump([C])
+        return [(M1, U1, "a")]
 
     assert asyncio.run(fenced.fenced_scan(CHAN, PUB, scan)) is None
     assert len(calls) == 3
 
 
-def test_after_the_scan_an_unrelated_edit_is_nothing_but_a_scanned_one_is_stale(source):
-    other = ChannelId("12")
-
+def test_after_the_scan_a_bump_makes_only_what_it_touches_stale(source):
     async def scan():
-        return [(M1, "a"), (M2, "b")]
+        return [(M1, U1, "a"), (M2, U2, "b")]
 
     async def go():
-        other_fence = epochs.fence_scan(other)  # taken before the edit below
         got = await fenced.fenced_scan(CHAN, PUB, scan)
-        epochs.channel_changed(CHAN)  # an unrelated edit after the scan
+        source.bump([ELSEWHERE])  # unrelated: nothing is stale
         epochs.validate(got[0].read_set)
-        epochs.check_fence(other_fence)  # another channel's counter did not move
         source.bump([R2])  # a scanned message is edited after the scan
         epochs.validate(got[0].read_set)
         with pytest.raises(epochs.Stale):
@@ -111,25 +150,43 @@ def test_after_the_scan_an_unrelated_edit_is_nothing_but_a_scanned_one_is_stale(
     asyncio.run(go())
 
 
-def test_a_scan_fence_must_match_the_audiences_channel(source):
+def test_from_message_binds_the_channel_to_the_audience(source):
     async def go():
-        sibling = epochs.fence_scan(ChannelId("12"))
+        fence = epochs.fence()
         with pytest.raises(ValueError, match="another channel"):
-            from_message("s", M1, PUB, sibling)  # a different channel's fence
-        with pytest.raises(ValueError, match="another channel"):
-            from_message("s", M1, OWN, epochs.fence_scan(CHAN))  # no conversation to match
-        assert from_message("s", M1, PUB, epochs.fence_scan(CHAN)).sources == {R1}
+            from_message("s", M1, U1, ChannelId("12"), PUB, fence)  # not the audience's channel
+        assert from_message("s", M1, U1, CHAN, OWN, fence).audience == OWN  # no conversation
         dm = Audience.dm(U1, ConversationId("private:9"))
-        assert from_message("s", M1, dm, epochs.fence_scan(ChannelId("9"))).audience == dm
+        assert from_message("s", M1, U1, ChannelId("9"), dm, fence).audience == dm
+        for bad in (("1", U1, CHAN), (M1, "1", CHAN), (M1, U1, "11")):  # IDs are typed
+            with pytest.raises(TypeError):
+                from_message("s", *bad, PUB, fence)
+
+    asyncio.run(go())
+
+
+def test_a_fence_covers_only_the_refs_it_is_asked_about(source):
+    async def go():
+        fence = epochs.fence()
+        source.bump([R1])
+        epochs.check_fence(fence, [R2, A1, C])
+        with pytest.raises(epochs.FenceMoved) as e:
+            epochs.check_fence(fence, [R1, R2])
+        assert e.value.refs == {R1}
+        epochs.check_fence(epochs.fence(), [R1])  # a fence taken after the bump sees nothing
 
     asyncio.run(go())
 
 
 def test_from_cache_fences_at_wrap_time(source):
     async def go():
-        got = fenced.from_cache("cached", M1, PUB)
-        assert got.read_set.pairs == {(R1, 0)}
+        got = fenced.from_cache("cached", M1, U1, CHAN, PUB)
+        assert got.read_set.pairs == {(R1, 0), (A1, 0), (C, 0)}
         source.bump([R1])
-        assert fenced.from_cache("cached", M1, PUB).read_set.pairs == {(R1, 1)}
+        assert fenced.from_cache("cached", M1, U1, CHAN, PUB).read_set.pairs == {
+            (R1, 1),
+            (A1, 0),
+            (C, 0),
+        }
 
     asyncio.run(go())
