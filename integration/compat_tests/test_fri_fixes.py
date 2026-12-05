@@ -12,9 +12,6 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.store import Store
 
 from compat_tests.test_api import headers
 from fri import fri_fixes
@@ -24,6 +21,9 @@ from fri.fri_errors import ControllerRejected
 from fri.fri_fixes import TELL_ID, TellReporter, check, follow, offers_tell, tell, tell_component
 from fri.fri_reviews import review_message
 from fri.reviews import request_reference
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.store import Store
 
 GENE, FRI, OWNER, MEMBER = 88, 99, 10, 20
 
@@ -184,7 +184,7 @@ def test_nothing_but_a_live_fix_is_announced(world, ending):
 
 
 def test_no_fixed_line_while_genes_runtime_is_unknown_until_a_maintainer_clears_it(world, tmp_path):
-    from gene.runtime_state import main as runtime_state
+    from fri.state.runtime_state import main as runtime_state
     error, job_id = filed(world)
     ship(world.store, job_id)
     unknown(world.store)

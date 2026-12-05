@@ -13,7 +13,6 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
@@ -21,6 +20,7 @@ from compat_tests.test_fri_reports import complete, event
 from fri.fri_agent import Agent
 from fri.fri_errors import ControllerRejected
 from fri.fri_reports import ReportButton
+from fri.state.api import create_app
 
 REPORT = {'id': 'a'*32, 'body': 'Learning pass a'}  # A pending report as the controller lists it (no card).
 

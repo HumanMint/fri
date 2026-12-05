@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import httpx
 import pytest
-from gene.store import Conflict, Store
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_chat import response_event
@@ -18,6 +17,7 @@ from compat_tests.test_fri_runtime import configured, event
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_responses import quick_closure
+from fri.state.store import Conflict, Store
 
 
 def source(age=0, user='20', channel='456', guild='123'):

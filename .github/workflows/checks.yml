@@ -1,6 +1,6 @@
 name: checks
 # Runs on every pull request and on each push to main, except Markdown-only changes (a change to
-# docs/integration-pair.json, which picks the controller the integration job runs against, still runs). A newer
+# docs/integration-pair.json, which picks the Gene commit the red leg runs against, still runs). A newer
 # push to the same pull request cancels its older run; runs on main always finish.
 on:
   push:
@@ -30,7 +30,7 @@ jobs:
           key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
           restore-keys: uv-${{ runner.os }}-
       - run: uv sync --frozen
-      - run: uv run --no-sync pytest -q
+      - run: uv run --no-sync pytest -q --ignore=tests/state  # Gene's controller tests: the state job
       - run: uv run --no-sync ruff check .
       - run: chmod -R go-rwx src
       - run: docker build -f ops/Dockerfile --target dependencies -t fri-dependencies:check .
@@ -58,8 +58,9 @@ jobs:
           print('A source-only rebuild shares the dependency layers')
           PY
   integration:
-    # The pinned integration and replay suites against the real controller, as scripts/offline-checks.sh runs them
-    # locally: Gene is public, so its exact paired commit is fetched without credentials, and only setup uses the network.
+    # The unit, integration and replay suites against the in-repo controller (fri.state), plus the red leg, as
+    # scripts/offline-checks.sh runs them locally. Only the red leg needs Gene (a Red bot): it is public, so its
+    # exact paired commit is fetched without credentials. Only setup uses the network.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -89,4 +90,28 @@ jobs:
       - run: scripts/offline-checks.sh setup
         env:
           GENE_REPO: ${{ runner.temp }}/gene
-      - run: scripts/offline-checks.sh check
+      - run: scripts/offline-checks.sh check unit integration red ruff
+  state:
+    # Gene's controller tests, ported to fri.state: no Gene checkout, run in parallel with the integration job.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install uv==0.11.30
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-state-${{ runner.os }}-${{ hashFiles('uv.lock') }}
+          restore-keys: uv-state-${{ runner.os }}-
+      - name: Let the check deny the network with unshare -rn
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare -rn true
+      - run: scripts/offline-checks.sh setup fri
+      - run: scripts/offline-checks.sh check state

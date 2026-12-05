@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
@@ -25,6 +24,7 @@ from compat_tests.test_fri_panel_and_learning_fences import batch
 from compat_tests.test_fri_reports import complete
 from fri.fri_agent import Agent
 from fri.fri_reports import summary
+from fri.state.api import create_app
 
 # 1. The learning model.
 

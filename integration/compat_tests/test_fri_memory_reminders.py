@@ -5,14 +5,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_memory_store import edit, entries
-from gene.fri_social_store import Social
-from gene.store import Conflict, Store
 
 from compat_tests.test_fri_social import DM, api, confirmed, due, future, reminder, runtime, source  # noqa: F401
 from fri.fri_social import deliver_one
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_memory_store import edit, entries
+from fri.state.fri_social_store import Social
+from fri.state.store import Conflict, Store
 
 
 def preference(store, revision=0):

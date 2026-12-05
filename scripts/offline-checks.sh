@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Offline verification shared by maintainers and review agents.
 #
-#   scripts/offline-checks.sh setup   # once per Gene commit; the only step that uses the network
-#   scripts/offline-checks.sh [check] # credential-free, network-denied: tests, integration, ruff
-#   scripts/offline-checks.sh all     # setup, then check
+#   scripts/offline-checks.sh setup [fri]   # once per Gene commit; the only step that uses the network
+#   scripts/offline-checks.sh [check] [LEG...]  # credential-free, network-denied
+#   scripts/offline-checks.sh all           # setup, then check
 #
-# The paired controller is the exact Gene commit in docs/integration-pair.json
-# (verified_controller_commit), extracted with `git archive` and given its own venv from that
-# commit's uv.lock. Environment overrides: GENE_SHA, GENE_REPO (default ../gene),
-# FRI_OFFLINE_CACHE, FRI_OFFLINE_KEEP (cached Gene commits kept besides the current one, default 10;
+# Legs (default: all): unit, state (Gene's controller tests, ported), integration and ruff run in Fri's
+# venv and need no Gene checkout. red runs only the tests marked `red` (they need a real Red bot) in a Gene
+# venv: the exact Gene commit in docs/integration-pair.json (verified_controller_commit), extracted with
+# `git archive` and given its own venv from that commit's uv.lock, with the controller coming from
+# fri.state. `setup fri` and `check unit state integration ruff` never touch Gene.
+# Environment overrides: GENE_SHA, GENE_REPO (default ../gene), FRI_OFFLINE_CACHE, FRI_OFFLINE_KEEP (cached Gene commits kept besides the current one, default 10;
 # setup removes older ones unused for 7 days), FRI_VENV (default .venv), OFFLINE_ISOLATION=python to accept the Python-only
 # guard (best effort) inside an outer network-denied sandbox. Bash 3.2 compatible (macOS /bin/bash).
 # Nothing runs Python with the caller's environment before `check` clears it.
@@ -25,24 +27,29 @@ PROFILE='(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(all
 
 die() { echo "offline-checks: $*" >&2; exit 1; }
 
-if [ -z "${GENE_SHA:-}" ]; then
-  # Parsed without Python: no interpreter starts before the environment is cleared.
-  GENE_SHA=$(sed -n 's/.*"verified_controller_commit"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' \
-    "$FRI/docs/integration-pair.json" | head -n 1)
-fi
-case $GENE_SHA in
-  *[!0-9a-f]* | '') die "GENE_SHA must be a full 40-character lowercase hex commit, got: $GENE_SHA" ;;
-esac
-[ ${#GENE_SHA} -eq 40 ] || die "GENE_SHA must be a full 40-character lowercase hex commit, got: $GENE_SHA"
-GENE_DIR=$CACHE_ROOT/$GENE_SHA
-GENE_SRC=$GENE_DIR/src
-GENE_VENV=$GENE_DIR/venv
-READY=$GENE_DIR/.ready
+# Only the red leg and its setup need Gene; the other legs never read the pin.
+need_gene() {
+  if [ -z "${GENE_SHA:-}" ]; then
+    # Parsed without Python: no interpreter starts before the environment is cleared.
+    GENE_SHA=$(sed -n 's/.*"verified_controller_commit"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' \
+      "$FRI/docs/integration-pair.json" | head -n 1)
+  fi
+  case $GENE_SHA in
+    *[!0-9a-f]* | '') die "GENE_SHA must be a full 40-character lowercase hex commit, got: $GENE_SHA" ;;
+  esac
+  [ ${#GENE_SHA} -eq 40 ] || die "GENE_SHA must be a full 40-character lowercase hex commit, got: $GENE_SHA"
+  GENE_DIR=$CACHE_ROOT/$GENE_SHA
+  GENE_SRC=$GENE_DIR/src
+  GENE_VENV=$GENE_DIR/venv
+  READY=$GENE_DIR/.ready
+}
 
 setup() {
   echo "setup: may use the network for dependency downloads (uv); no credentials are read."
   command -v uv >/dev/null || die 'uv is required (https://docs.astral.sh/uv/)'
   (cd "$FRI" && UV_PROJECT_ENVIRONMENT="$FRI_VENV" uv sync --frozen)
+  [ "${1:-}" != fri ] || return 0
+  need_gene
   git -C "$GENE_REPO" cat-file -e "$GENE_SHA^{commit}" 2>/dev/null ||
     die "Gene commit $GENE_SHA is not in $GENE_REPO; fetch it first: git -C $GENE_REPO fetch origin"
   [ ! -L "$READY" ] || die "$READY is a symlink, which setup never makes; check $GENE_DIR and remove it by hand"
@@ -254,6 +261,10 @@ canaries() {
   # Prove each layer every run: the Python guard alone, then the OS sandbox alone.
   run "$WORK/guard" 0 "$FRI_VENV/bin/python" -c "$CANARY" guard | sed 's/^/canary (python-guard): /' ||
     die 'the Python network guard did not deny an outbound connection'
+  case " $LEGS " in  # The red leg runs another interpreter, so the guard is proved on it too.
+    *" red "*) run "$WORK/guard" 0 "$GENE_VENV/bin/python" -c "$CANARY" guard | sed 's/^/canary (red python-guard): /' ||
+      die 'the Python network guard did not deny an outbound connection in the Gene venv' ;;
+  esac
   if [ ${#SANDBOX[@]} -gt 0 ]; then
     run '' 1 "$FRI_VENV/bin/python" -c "$CANARY" os | sed 's/^/canary (os sandbox): /' ||
       die 'the OS sandbox did not deny an outbound connection'
@@ -261,16 +272,26 @@ canaries() {
 }
 
 check() {
-  [ -f "$READY" ] && [ "$(cat "$READY")" = "$GENE_SHA" ] ||
-    die "Gene $GENE_SHA is not prepared; run: scripts/offline-checks.sh setup"
-  touch "$GENE_DIR" 2>/dev/null || :  # Marks it recently used for prune.
+  local legs=${*:-unit state integration red ruff} leg
+  LEGS=$legs
+  for leg in $legs; do
+    case $leg in unit | state | integration | red | ruff) ;; *) die "unknown leg: $leg (use unit, state, integration, red, ruff)" ;; esac
+  done
+  case " $legs " in
+    *" red "*)
+      need_gene
+      [ -f "$READY" ] && [ "$(cat "$READY")" = "$GENE_SHA" ] ||
+        die "Gene $GENE_SHA is not prepared; run: scripts/offline-checks.sh setup"
+      touch "$GENE_DIR" 2>/dev/null || :  # Marks it recently used for prune.
+      ;;
+  esac
   [ -x "$FRI_VENV/bin/python" ] || die "no Fri environment at $FRI_VENV; run: scripts/offline-checks.sh setup"
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/fri-offline.XXXXXX")
   trap 'rm -rf "$WORK"' EXIT
   mkdir -p "$WORK/home" "$WORK/tmp" "$WORK/config" "$WORK/cache" "$WORK/guard" "$WORK/logs"
   write_guard "$WORK/guard"
   choose_isolation
-  echo "check: Gene $GENE_SHA, isolation: $ISOLATION, no credentials in environment"
+  echo "check: legs: $legs, isolation: $ISOLATION, no credentials in environment"
   canaries
   cd "$FRI"
   local failed=0 name
@@ -285,17 +306,25 @@ check() {
       failed=1
     fi
   }
-  suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider tests
-  suite integration run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
-    "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider integration/compat_tests integration/replay
-  suite ruff run '' 1 "$FRI_VENV/bin/ruff" check --no-cache .
+  # Every test is in exactly one leg: tests marked `red` need a real Red bot and run only in the red leg.
+  for leg in $legs; do
+    case $leg in
+      unit) suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider --ignore=tests/state tests ;;
+      state) suite state run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' tests/state ;;
+      integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
+        "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' integration/compat_tests integration/replay ;;
+      red) suite red run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
+        "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider -m red integration/compat_tests tests/state ;;
+      ruff) suite ruff run '' 1 "$FRI_VENV/bin/ruff" check --no-cache . ;;
+    esac
+  done
   [ "$failed" = 0 ] || die 'one or more offline checks failed'
   echo 'check: all offline checks passed'
 }
 
 case "$MODE" in
-  setup) setup ;;
-  check) check ;;
+  setup) setup "${2:-}" ;;
+  check) shift || :; check "$@" ;;
   all) setup; check ;;
   *) die "unknown mode: $MODE (use setup, check or all)" ;;
 esac
