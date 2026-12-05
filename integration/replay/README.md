@@ -70,17 +70,24 @@ written and removed again during the run is not seen; for controller rows, the `
 request that wrote it. (Rounds 1 to 3 of #438 compared rows and files at every step; each round found a new
 timing or dedup gap in that comparison, so it was removed in favour of the exact streams plus this snapshot.)
 
-Capture runs until no task and no queued loop callback is left. After the script, Fri closes. Remaining tasks then run for a
-fixed number of loop iterations (the same in every run; real time passes only while every task waits on a
-thread or a real timer). Whatever is still pending is cancelled in creation order and awaited, async
-generators are finalized, and this repeats until nothing is left. Work that never quiets down fails the run. So does a sink write after capture ends (for example from a chain
-of loop callbacks the teardown can't see, or from a scenario check), and a task created with `asyncio.Task(...)`
-instead of the loop's task factory that is still pending at teardown or writes to a sink. Async generators
-still alive at teardown are closed together, started in first-iteration order (one's cleanup may wait on
-another's); cleanup that doesn't finish within the settle limit fails the run. A generator released earlier
-is finalized when it is released, by reference counting, which repeats from run to run.
+Teardown has two phases, both with capture on. After the script, Fri closes.
 
-**Determinism.** Two runs of a scenario give the same event log and the same bytes at every sink. Randomness
+- **Settling** is counted and is an injection target: background work after a reply is where a withdrawn
+  message could still go out. Remaining tasks run for at most a fixed number of loop iterations (the same in
+  every run; real time passes only while every task waits on a thread or a real timer), until none is left.
+- **Cancellation** starts at `replay.sched.cancel_at`, the log's length at that moment. What is left is
+  cancelled and async generators are closed with asyncio's own shutdown, until nothing is left (including
+  generators another one's cleanup starts). Steps and
+  checkpoints are no longer counted and nothing can be injected. Sink writes are still recorded, in whatever
+  order they happen. Work that doesn't finish within the settle limit, or keeps starting, fails the run.
+
+A sink write after capture ends fails the run (for example from a chain of loop callbacks, which teardown does
+not wait for, or from a scenario check). So does a task created with `asyncio.Task(...)` instead of the loop's
+task factory, when it is still pending as settling ends or when it writes to a sink.
+
+**Determinism.** Two runs of a scenario give the same steps, checkpoints and sink bytes up to `cancel_at`:
+`replay.ordered()` returns that log prefix and the exact-sink items before it. During cancellation the only
+rules are that every sink write is recorded and that a write after capture ends fails the run. Randomness
 (`uuid.uuid4`, `secrets.token_*`, `secrets.randbits`, `random.SystemRandom`, SQLite `randomblob()`) is drawn
 from one counter per run, hashed so every byte varies, in scripted runs only. The final `rows`
 snapshot reads every table directly, one `table: repr(row)` line each, so text after a NUL and BLOB bytes
@@ -102,6 +109,7 @@ or a stated limit.
 |---|---|---|
 | provider, controller, discord | JSON serialization (escaping) | Canaries are ASCII letters, digits and `-`: unchanged. |
 | provider, discord | URL encoding of a canary inside a link | Unchanged, for the same reason. |
+| provider, controller | Fri's own mention (`<@id>`, `<@!id>`) removed wherever it occurs in an addressed message (`fri_context.addressed_content`) | A canary is unchanged. Removal can join the text on either side, so fragments split by Fri's mention become one marker in the sink: `find()` then reports a crossing for text the member never sent whole. Scenarios don't split canaries with mentions. |
 | discord | `discord.utils.escape_markdown` and `escape_mentions` (a zero-width space inside each mention) on member evidence, summaries, job bodies, owner post previews and request draft previews (`fri.py`, `fri_memory_panel.py`, `fri_panel.py`, `fri_workspace.show_preview`, `previews.pages`) | Unchanged: neither escapes letters, digits or `-`. |
 | discord | request draft previews paginated at 700 characters, breaking at a space or newline when one is in range (`previews.pages`) | A canary inside one long unbroken run can be split across two pages and is then not found: a limit. Scenarios keep spaces around canaries. |
 | provider, controller | `privacy.clean` on member text: credential-shaped text replaced by `[REDACTED]`, NUL removed, clipped (4,000 characters for a chat turn) | A canary in ordinary text is unchanged, digit-only canaries included. Redaction replaces a whole value after a secret name with `:` or `=` (`token: …`, `password=…`) and three dot-separated runs shaped like a Discord bot token (23–28, 6 and 25 or more word characters): a canary there, digits or not, is removed before the sink, so it didn't cross and isn't found. A canary past the clip length is cut. Reach scenarios keep canaries in ordinary text. |
@@ -123,7 +131,8 @@ without a key. A request with no script row, or a Claude web search, fails the r
 Use `run(scenario, after=fn)` to read a replay before its temporary directory is removed.
 
 ## Known limits
-- **Private asyncio attributes.** Teardown reads `loop._ready` (queued callbacks) and sets `loop._asyncgen_firstiter_hook` (generator order). `test_the_loop_still_has_the_private_attributes_teardown_reads` fails by name if a Python upgrade removes either.
+- **Callback chains at teardown.** Teardown waits on tasks, not on loop callbacks. A send at the end of a chain still queued when capture ends either lands after capture, which fails the run, or never happens because the loop closed first. Nothing is sent unrecorded; the second case is deferred work the run never did.
+- **Order during cancellation.** Cancellation and generator cleanup run in asyncio's own order, which is not fixed. Writes there are recorded with their log positions, but two runs may order them differently, and no injection point falls there.
 - **Deferred work.** A `leaked` result names the sink and the log position where the canary crossed it, not the task that scheduled the work. Work scheduled before the injection and run after it counts as after the injection.
 - **Controller stream is temporary.** The `controller` stream exists because Fri still calls the controller over
   HTTP. When those routes become in-process `State` calls (category A, step 2), it disappears: the exact stream for
