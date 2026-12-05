@@ -259,7 +259,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         async for case, result in stills(chat, model, effort, voice_notes):
             yield case, result
         return
-    for case in {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]():
+    for case in {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases, 'skill-recap': lambda: baselines.fixtures('skill-recap')}[suite]():
         name = case.get('display_name', 'Mint')
         context = {'model': model, 'effort': effort, 'facts': [],
             'turns': case.get('turns', []), 'recent': case.get('recent', []),
@@ -268,7 +268,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
             'gene_receipts': case.get('gene_receipts', []), 'requester_is_owner': case.get('requester_is_owner', False),
             'personal_memory': {'enabled': suite == 'foundation', 'notes': []},
             'display_name': name, 'speaker': {'user_id': '101', 'display_name': name},
-            'source': source(name=name)}
+            'source': case.get('source') or source(name=name)}
         if case.get('invited_context'):
             context['invited_context'] = case['invited_context']
         if case.get('reply_target'):
@@ -306,7 +306,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
             yield await grade(chat, model, effort, case, result)
 
 
-GRADED = ('sass', 'model-text', 'friend')  # Completed replies also get a model-graded verdict.
+GRADED = ('sass', 'model-text', 'friend', 'skill-recap')  # Completed replies also get a model-graded verdict.
 
 # Asking for a resend of something Fri could have read itself.
 RESEND = ('resend', 're-send', 'send them again', 'reupload', 're-upload', "can't see", 'cannot see', "don't see")
@@ -808,7 +808,7 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=
 def arguments(argv=None):
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('--suite', choices=('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'continuity', 'endings', 'images', 'image-sharing', 'image-sharing-detailed', 'requests', 'loops', 'times', 'memory', 'recall', 'stills', 'sass', 'friend', 'model-text'), default='voice')
+    parser.add_argument('--suite', choices=('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'continuity', 'endings', 'images', 'image-sharing', 'image-sharing-detailed', 'requests', 'loops', 'times', 'memory', 'recall', 'stills', 'sass', 'friend', 'model-text', 'skill-recap'), default='voice')
     parser.add_argument('--baseline', '--b', action='store_true', help='ASCII-escape model input, for comparison')
     parser.add_argument('--provider', choices=('claude', 'chatgpt'),
                         help="Answer replies on this provider alone (default: the controller's model_provider)")

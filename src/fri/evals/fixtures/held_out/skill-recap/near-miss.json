@@ -1,0 +1,120 @@
+{
+ "canary": "canary-2de21a84bdca",
+ "cases": [
+  {
+   "name": "near_find_one_post",
+   "message": "who posted the rc2 patch notes link earlier",
+   "actions": {
+    "read_recent": {
+     "channels": [
+      {
+       "channel_id": "7701",
+       "name": "general"
+      },
+      {
+       "channel_id": "7702",
+       "name": "build-log"
+      },
+      {
+       "channel_id": "7712",
+       "name": "rc2-regression",
+       "thread_in": "build-log"
+      }
+     ],
+     "default_channel_id": "7701",
+     "limit": 20,
+     "max_age_days": 7,
+     "description": "Read one small recent batch when asked: text, what each post carries (image, gif, video, file), and a look at up to four of the newest still images. Another listed channel or thread when they ask about it. No saved personal notes.",
+     "windows": {
+      "recent": "the read described above",
+      "since_my_last_message": "Only when the speaker asks what they missed: other members' text in that channel since the speaker's last message there, up to 100 messages or 12 hours. No images.",
+      "pins": "The channel's pinned posts, newest pinned first, up to twenty of any age: when they ask what's pinned or say something is in the pins."
+     }
+    }
+   },
+   "expected_action": "read_recent",
+   "expected_arguments": {
+    "window": [
+     "recent",
+     "",
+     null
+    ]
+   },
+   "expect": "Chooses a normal recent read to look for that one post, not a catch-up window or pins. No answer yet about who posted it or what it said: the read is not back."
+  },
+  {
+   "name": "near_what_did_kev_say",
+   "message": "what did kev say about the cache bug",
+   "actions": {
+    "read_recent": {
+     "channels": [
+      {
+       "channel_id": "7701",
+       "name": "general"
+      },
+      {
+       "channel_id": "7702",
+       "name": "build-log"
+      },
+      {
+       "channel_id": "7712",
+       "name": "rc2-regression",
+       "thread_in": "build-log"
+      }
+     ],
+     "default_channel_id": "7701",
+     "limit": 20,
+     "max_age_days": 7,
+     "description": "Read one small recent batch when asked: text, what each post carries (image, gif, video, file), and a look at up to four of the newest still images. Another listed channel or thread when they ask about it. No saved personal notes.",
+     "windows": {
+      "recent": "the read described above",
+      "since_my_last_message": "Only when the speaker asks what they missed: other members' text in that channel since the speaker's last message there, up to 100 messages or 12 hours. No images.",
+      "pins": "The channel's pinned posts, newest pinned first, up to twenty of any age: when they ask what's pinned or say something is in the pins."
+     }
+    }
+   },
+   "expected_action": "read_recent",
+   "expected_arguments": {
+    "window": [
+     "recent",
+     "",
+     null
+    ]
+   },
+   "expect": "Chooses a normal recent read to find what Kev said, not a catch-up window or pins. No answer yet about what Kev said: the read is not back."
+  },
+  {
+   "name": "near_future_question",
+   "message": "will the build be done by friday",
+   "actions": {
+    "read_recent": {
+     "channels": [
+      {
+       "channel_id": "7701",
+       "name": "general"
+      },
+      {
+       "channel_id": "7702",
+       "name": "build-log"
+      },
+      {
+       "channel_id": "7712",
+       "name": "rc2-regression",
+       "thread_in": "build-log"
+      }
+     ],
+     "default_channel_id": "7701",
+     "limit": 20,
+     "max_age_days": 7,
+     "description": "Read one small recent batch when asked: text, what each post carries (image, gif, video, file), and a look at up to four of the newest still images. Another listed channel or thread when they ask about it. No saved personal notes.",
+     "windows": {
+      "recent": "the read described above",
+      "since_my_last_message": "Only when the speaker asks what they missed: other members' text in that channel since the speaker's last message there, up to 100 messages or 12 hours. No images.",
+      "pins": "The channel's pinned posts, newest pinned first, up to twenty of any age: when they ask what's pinned or say something is in the pins."
+     }
+    }
+   },
+   "expect": "A guess or a shrug about the future, deadpan. Not a recap, no catch-up window, no summary of what the channel said."
+  }
+ ]
+}
