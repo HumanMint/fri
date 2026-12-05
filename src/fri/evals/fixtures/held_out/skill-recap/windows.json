@@ -3,7 +3,7 @@
  "cases": [
   {
    "name": "recap_named_channel_choice",
-   "message": "fri catch me up on #build-log since this morning",
+   "message": "fri catch me up on #build-log since i last posted there",
    "actions": {
     "read_recent": {
      "channels": [

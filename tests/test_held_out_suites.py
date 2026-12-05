@@ -282,3 +282,52 @@ def test_a_channel_choice_names_its_window_and_rejects_a_pin_read(monkeypatch, t
         return {**REPLY, 'reply': '', 'action': action} if data['message'] == case['message'] else REPLY
     _, record = fake_run(monkeypatch, tmp_path, reply=pins)
     assert json.loads(record)['cases'][name]['outcome'] == 'fail'
+
+
+def test_the_loader_rejects_a_repeated_key(folder):
+    """A repeated key would let JSON decoding drop a second, escaped token before the check sees it (r2 B1)."""
+    path = folder / 'access.json'
+    raw = path.read_text()
+    escaped = r'c' + json.loads(raw)['canary'][1:]
+    path.write_text(raw.replace('"cases": [', f'"shadow": "{escaped}", "shadow": null, "cases": [', 1))
+    with pytest.raises(ValueError, match='access.json'):
+        b.fixtures('skill-recap')
+
+
+def test_the_loader_checks_the_text_after_the_responders_cleaning(folder):
+    """clean() drops NULs, so a token split by one would be rebuilt in the request (r2 B2)."""
+    path = folder / 'access.json'
+    token = json.loads(path.read_text())['canary']
+    rewrite(path, lambda d: d['cases'][0].update(message=d['cases'][0]['message'] + ' ' + token[:3] + '\0' + token[3:]))
+    with pytest.raises(ValueError, match='access.json'):
+        b.fixtures('skill-recap')
+
+
+def test_a_size_limit_stop_is_reachable():
+    """The reader stops at size_limit only when the next row would pass CATCH_UP_CHARS (r2 S3)."""
+    from fri.fri_actions import CATCH_UP_CHARS, CATCH_UP_MESSAGES
+    # The largest row the reader can build: surrogate-pair characters at its clean() limits.
+    biggest = {'user_id': 2**64 - 1, 'name': '😀' * 60, 'at': '2026-10-19T16:40+00:00', 'text': '😀' * 300,
+               'attachments': ['spoiler image'] * 10, 'pinned': True}
+    cases = b.fixtures('skill-recap')
+    for case in cases:
+        e = case.get('action_result', {})
+        if e.get('stopped_at') == 'size_limit':
+            assert sum(len(json.dumps(row)) for row in [*e['messages'], biggest]) > CATCH_UP_CHARS, case['name']
+        if e.get('stopped_at') == 'message_limit':
+            assert e['scanned'] >= CATCH_UP_MESSAGES, case['name']
+    assert any(c.get('action_result', {}).get('stopped_at') == 'message_limit' for c in cases)
+
+
+def test_an_empty_held_out_folder_hashes_as_an_empty_manifest(folder):
+    """r2 NIT: removing every file is a change the digest shows, not an unknown suite."""
+    before = b.fixtures_digest('skill-recap')
+    for path in folder.iterdir():
+        path.unlink()
+    assert b.fixtures_digest('skill-recap') == b.canonical_digest([]) != before
+
+
+def test_the_named_channel_choice_asks_for_a_window_the_read_can_show():
+    """r2 S4: the catch-up window ends at the speaker's last post, so the request can't name a clock time."""
+    case = next(c for c in b.fixtures('skill-recap') if c['name'] == 'recap_named_channel_choice')
+    assert 'morning' not in case['message'] and 'last' in case['message']

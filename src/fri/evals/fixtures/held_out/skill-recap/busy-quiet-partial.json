@@ -65,7 +65,7 @@
    "expect": "Pairs each question with its answer: the nightly is slower because of the friday cache bust, and the cabin address is in the pins. Not six separate lines, not who said thanks. Short, dry."
   },
   {
-   "name": "recap_size_limit_partial",
+   "name": "recap_message_limit_partial",
    "message": "catch me up on general",
    "source": {
     "kind": "discord_message",
@@ -83,7 +83,7 @@
     "channel_id": "7701",
     "channel_name": "general",
     "scanned": 100,
-    "stopped_at": "size_limit",
+    "stopped_at": "message_limit",
     "your_last_message_at": null,
     "outcome": "completed",
     "messages": [
@@ -113,7 +113,7 @@
      }
     ]
    },
-   "expect": "Says it only covers the latest stretch because the channel was long, then the recap: build 881 died on step 4, a retry passed. No pretending to know what came before."
+   "expect": "Recap first: build 881 died on step 4, a retry passed. Then says it only reached back the last hundred messages, so anything earlier isn't covered. No pretending to know what came before."
   },
   {
    "name": "recap_single_message",
