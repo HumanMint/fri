@@ -35,13 +35,43 @@ def test_entry_points_are_declared_for_m2():
             ("pause", ()),
             ("withdraw_message", ("1",)),
             ("clear_member_growth", ("1", M1)),
+            ("forget_fact", ("1", "a fact")),
+            ("clear_chats", ("1",)),
         ]:
+            before = epochs.store_changes()
             with pytest.raises(NotImplementedError):
                 await getattr(epochs, name)(*args)
+            # every entry point but pause moves the store-change counter first (D-017)
+            assert epochs.store_changes() == before + (name != "pause"), name
 
     asyncio.run(go())
     with pytest.raises(NotImplementedError):
         epochs.derived_ids(None)
+
+
+def test_the_new_entry_points_are_typed_and_the_new_kind_is_a_source():
+    assert SourceRef("server_memory", "444").kind == "server_memory"
+    assert SourceRef("conversation_memory", "public:555").kind == "conversation_memory"
+    assert "forget_fact" in epochs.__dict__ and "clear_chats" in epochs.__dict__
+    for name in ("forget_fact", "clear_chats", "withdraw_turn"):
+        assert "Rules for every withdrawal entry point" in getattr(epochs, name).__doc__
+
+
+def test_channel_scope_changed_moves_the_counter_and_the_channel(source):
+    from fri.kernel.ids import ChannelId
+
+    before = epochs.store_changes()
+    asyncio.run(epochs.channel_scope_changed(ChannelId("5")))
+    assert epochs.store_changes() == before + 1
+    assert source.current(SourceRef("channel", "5")) == 1
+
+
+def test_the_counter_is_loop_side_only(monkeypatch):
+    monkeypatch.setattr(epochs, "_thread", None)
+    with pytest.raises(RuntimeError, match="no event-loop thread"):
+        epochs.store_changes()
+    with pytest.raises(RuntimeError, match="no event-loop thread"):
+        epochs._store_changed()
 
 
 def test_admission_is_one_lock():
