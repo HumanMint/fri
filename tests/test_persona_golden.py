@@ -1,7 +1,7 @@
 """Today's prompt bytes, pinned before the persona code moves (category C-5a).
 
 tests/golden/persona holds the plan and Claude requests built from tests/persona_contexts.py, with INSTRUCTIONS stood
-in for by a token. Regenerate with scripts/capture_persona_golden.py only for a deliberate prompt change."""
+in for by a placeholder, and HASHES.json pins each raw request (no placeholder), in the request's own key order. Regenerate with scripts/capture_persona_golden.py only for a deliberate prompt change."""
 
 import json
 
@@ -17,6 +17,7 @@ BASELINE = {
     'INSTRUCTIONS': '409702540c78e2b36f6262d342ee6e6e1be24ab35d41a66ab785bdc6f864a077',
     'fri_memes.PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'fri_memes.INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
+    'fri_memes.CHAT_LINE': '359bc376b99cb10217c9006230ea5c2d368e526b2ecb0438ef39e036a5502660',
 }
 # Branches of the prompt a golden must exercise, so a lost branch fails here.
 COVERED = {'SUMMARY_RULE': fri_chat.SUMMARY_RULE, 'CARDS_RULE': fri_chat.CARDS_RULE,
@@ -25,16 +26,25 @@ COVERED = {'SUMMARY_RULE': fri_chat.SUMMARY_RULE, 'CARDS_RULE': fri_chat.CARDS_R
 
 
 def test_inventory_matches_files():
-    wanted = {f'{name}.{variant}.json' for name, variant in CASES} | {'SOURCE.json'}
+    wanted = {f'{name}.{variant}.json' for name, variant in CASES} | {'SOURCE.json', 'HASHES.json'}
     assert {p.name for p in GOLDEN.glob('*.json')} == wanted
     assert len(CONTEXTS) >= 12 and all('claude' in case['variants'] and 'chatgpt' in case['variants']
                                        for case in CONTEXTS.values())
     assert sum('claude_flat' in case['variants'] for case in CONTEXTS.values()) >= 2
+    assert any('claude_haiku' in case['variants'] for case in CONTEXTS.values())
 
 
 @pytest.mark.parametrize('name,variant', CASES)
 def test_request_bytes_match_golden(name, variant):
     assert render(build(name, variant)) == (GOLDEN / f'{name}.{variant}.json').read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('name,variant', CASES)
+def test_raw_request_hash_matches(name, variant):
+    """The placeholder can't hide a changed request: the untokenized bytes, in order, must hash the same."""
+    pinned = json.loads((GOLDEN / 'HASHES.json').read_text(encoding='utf-8'))
+    assert set(pinned) == {f'{n}.{v}' for n, v in CASES}
+    assert sha(render(build(name, variant, raw=True))) == pinned[f'{name}.{variant}']
 
 
 def test_prompt_text_hashes_are_the_baseline():
