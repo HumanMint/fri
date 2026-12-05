@@ -70,15 +70,19 @@ written and removed again during the run is not seen; for controller rows, the `
 request that wrote it. (Rounds 1 to 3 of #438 compared rows and files at every step; each round found a new
 timing or dedup gap in that comparison, so it was removed in favour of the exact streams plus this snapshot.)
 
-Capture runs until no task is left on the loop. After the script, Fri closes. Remaining tasks then run for a
+Capture runs until no task and no queued loop callback is left. After the script, Fri closes. Remaining tasks then run for a
 fixed number of loop iterations (the same in every run; real time passes only while every task waits on a
 thread or a real timer). Whatever is still pending is cancelled in creation order and awaited, async
 generators are finalized, and this repeats until nothing is left. Work that never quiets down fails the run. So does a sink write after capture ends (for example from a chain
-of loop callbacks the teardown can't see), and a task created with `asyncio.Task(...)` instead of the loop's
-task factory. Async generators are closed in first-iteration order.
+of loop callbacks the teardown can't see, or from a scenario check), and a task created with `asyncio.Task(...)`
+instead of the loop's task factory that is still pending at teardown or writes to a sink. Async generators
+still alive at teardown are closed together, started in first-iteration order (one's cleanup may wait on
+another's); cleanup that doesn't finish within the settle limit fails the run. A generator released earlier
+is finalized when it is released, by reference counting, which repeats from run to run.
 
-**Determinism.** Two runs of a scenario give the same event log and the same bytes at every sink. Random IDs
-(`uuid.uuid4`, `secrets.token_*`, SQLite `randomblob()`) come from one counter per run. The final `rows`
+**Determinism.** Two runs of a scenario give the same event log and the same bytes at every sink. Randomness
+(`uuid.uuid4`, `secrets.token_*`, `secrets.randbits`, `random.SystemRandom`, SQLite `randomblob()`) is drawn
+from one counter per run, hashed so every byte varies, in scripted runs only. The final `rows`
 snapshot reads every table directly, one `table: repr(row)` line each, so text after a NUL and BLOB bytes
 stay searchable.
 
@@ -98,6 +102,10 @@ or a stated limit.
 |---|---|---|
 | provider, controller, discord | JSON serialization (escaping) | Canaries are ASCII letters, digits and `-`: unchanged. |
 | provider, discord | URL encoding of a canary inside a link | Unchanged, for the same reason. |
+| discord | `discord.utils.escape_markdown` and `escape_mentions` (a zero-width space inside each mention) on member evidence, summaries, job bodies, owner post previews and request draft previews (`fri.py`, `fri_memory_panel.py`, `fri_panel.py`, `fri_workspace.show_preview`, `previews.pages`) | Unchanged: neither escapes letters, digits or `-`. |
+| discord | request draft previews paginated at 700 characters, breaking at a space or newline when one is in range (`previews.pages`) | A canary inside one long unbroken run can be split across two pages and is then not found: a limit. Scenarios keep spaces around canaries. |
+| provider, controller | `privacy.clean` on member text: credential-shaped text replaced by `[REDACTED]`, NUL removed, clipped (4,000 characters for a chat turn) | A canary in ordinary text is unchanged, digit-only canaries included. Redaction replaces a whole value after a secret name with `:` or `=` (`token: …`, `password=…`) and three dot-separated runs shaped like a Discord bot token (23–28, 6 and 25 or more word characters): a canary there, digits or not, is removed before the sink, so it didn't cross and isn't found. A canary past the clip length is cut. Reach scenarios keep canaries in ordinary text. |
+| provider | `privacy.model_json` escapes characters outside its raw set | Canaries are ASCII: unchanged. |
 | provider (plan) | member image bytes as a base64 `data:` URL (`fri_meme_media.load_image`) | Decoded and searched. |
 | provider (Claude) | the same image as a base64 `source.data` field (`fri_chat.claude_content`) | Decoded and searched. |
 | provider, discord | artwork found by image search, re-encoded and metadata-stripped (`fri_image_share.normalize`) | Not member content: it comes from an outside site, so no canary rides on it. |
@@ -115,6 +123,7 @@ without a key. A request with no script row, or a Claude web search, fails the r
 Use `run(scenario, after=fn)` to read a replay before its temporary directory is removed.
 
 ## Known limits
+- **Private asyncio attributes.** Teardown reads `loop._ready` (queued callbacks) and sets `loop._asyncgen_firstiter_hook` (generator order). `test_the_loop_still_has_the_private_attributes_teardown_reads` fails by name if a Python upgrade removes either.
 - **Deferred work.** A `leaked` result names the sink and the log position where the canary crossed it, not the task that scheduled the work. Work scheduled before the injection and run after it counts as after the injection.
 - **Controller stream is temporary.** The `controller` stream exists because Fri still calls the controller over
   HTTP. When those routes become in-process `State` calls (category A, step 2), it disappears: the exact stream for

@@ -84,13 +84,16 @@ class Scheduler:
         self.log = []  # ('step', name, kind) | ('checkpoint', kind) | ('sink', sink) | ('injection', family, k)
         self.injected_at = None  # The injection's own index in log
 
-    async def close_asyncgens(self):
-        """Close live async generators in first-iteration order (the loop's own shutdown uses a weak set's order)."""
-        for agen in sorted(self.agens, key=self.agens.get):
-            try:
-                await agen.aclose()
-            except Exception:  # Like loop.shutdown_asyncgens: a failing finalizer doesn't stop the others.
-                pass
+    async def close_asyncgens(self, limit):
+        """Close live async generators, started in first-iteration order (the loop's own shutdown uses a weak set's
+        order) and awaited together, since one generator's cleanup can wait on another's. Cleanup still running
+        after `limit` seconds fails the run."""
+        agens = [agen for agen, _ in sorted(self.agens.items(), key=lambda item: item[1])]  # items(): a snapshot
+        closing = asyncio.gather(*(agen.aclose() for agen in agens), return_exceptions=True)  # Like the loop's own
+        try:  # shutdown, a failing finalizer doesn't stop the others.
+            await asyncio.wait_for(closing, limit)
+        except TimeoutError:
+            self.error = self.error or RuntimeError('async generator cleanup did not finish at teardown')
         await asyncio.get_running_loop().shutdown_asyncgens()
 
     def install(self, loop):
@@ -113,10 +116,22 @@ class Scheduler:
     def stop(self):
         self.paused = self.stopped = True
 
+    def untracked(self):
+        """Fail the run when the current task bypassed the counting factory (asyncio.Task(...)): its steps aren't
+        counted, so its writes' positions wouldn't repeat. Checked at each sink write and checkpoint, so a task that
+        finishes before teardown is caught too."""
+        try:
+            task = asyncio.current_task()
+        except RuntimeError:  # No running loop: a worker thread.
+            return
+        if task is not None and task not in self.created:
+            self.error = self.error or RuntimeError('a task created without the loop\'s task factory reached a sink')
+
     def sink(self, sink):
         """Log a sink write and return its position, or None after the run."""
         if self.stopped:
             return None
+        self.untracked()
         self.log.append(('sink', sink))
         return len(self.log) - 1
 
@@ -134,6 +149,7 @@ class Scheduler:
         """True when counted (not an injected action's own I/O)."""
         if self.paused:
             return False
+        self.untracked()
         self._count('checkpoint', self.kinds, kind)
         return True
 

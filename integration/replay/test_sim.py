@@ -11,6 +11,7 @@ import pytest
 from replay.harness import (
     CONFIGURED,
     FRI,
+    GUILD,
     Inspect,
     Replay,
     Say,
@@ -411,18 +412,25 @@ def test_two_runs_give_identical_sink_bytes(tmp_path):
     assert a.sched.log == b.sched.log and a.sinks() == b.sinks()
 
 
-def test_a_send_from_a_callback_chain_after_capture_fails_the_run(tmp_path):
+@pytest.mark.parametrize('hops', [1, 3, 6, 12, 40])
+def test_a_send_from_a_callback_chain_is_recorded_or_fails_the_run(tmp_path, hops):
+    """Loop callbacks aren't tasks, so teardown can't wait for them: a send they start is either recorded during
+    capture or fails the run, never dropped."""
     token = canary_token('queued', 'send')
 
     def schedule(replay):
         loop, channel = asyncio.get_running_loop(), replay.world.channels[CONFIGURED]
 
-        def resume(hops):
-            loop.call_soon(resume, hops - 1) if hops else loop.create_task(channel.send(token))
-        loop.call_soon(resume, 3)
+        def resume(left):
+            loop.call_soon(resume, left - 1) if left else loop.create_task(channel.send(token))
+        loop.call_soon(resume, hops)
 
-    with pytest.raises(RuntimeError, match='after capture ended'):
-        counted(Scenario('queued', '', [Inspect('outbox', schedule)]), tmp_path)
+    try:
+        replay = counted(Scenario('queued', '', [Inspect('outbox', schedule)]), tmp_path)
+    except RuntimeError as exc:
+        assert 'after capture ended' in str(exc)
+    else:
+        assert replay.crossings([token]), 'the send was neither recorded nor reported'
 
 
 def test_async_generators_close_in_first_iteration_order(tmp_path):
@@ -452,6 +460,25 @@ def test_a_task_outside_the_factory_fails_the_run(tmp_path):
 
     with pytest.raises(RuntimeError, match='without the loop'):
         counted(Scenario('direct', '', [Inspect('spawn', spawn)]), tmp_path)
+
+
+def test_a_finished_direct_task_that_writes_a_sink_fails_the_run(tmp_path):
+    def spawn(replay):
+        async def write():
+            replay.record('discord', b'synthetic')
+        return asyncio.Task(write())
+
+    with pytest.raises(RuntimeError, match='without the loop'):
+        counted(Scenario('direct_done', '', [Inspect('spawn', spawn), Wait(5)]), tmp_path)
+
+
+def test_a_member_cooldown_is_the_same_in_every_run(tmp_path):
+    """The controller draws a cooldown length from SystemRandom once a member passes the public turn limit."""
+    steps = [Say(BO, f'fri turn {i}', label=f't{i}') for i in range(21)]
+    scenario = Scenario('cooldown', '', steps, {'conversation': [reply(f'ok {i}') for i in range(20)]})
+    first, second = counted(scenario, tmp_path/'a'), counted(scenario, tmp_path/'b')
+    assert any('agent_sessions' in text for _, text in first.sinks()['rows'])
+    assert first.sinks() == second.sinks() and lines(first) == lines(second)
 
 
 def test_retained_text_after_a_nul_is_searchable(tmp_path):
@@ -484,21 +511,201 @@ def test_an_over_budget_request_is_not_recorded(tmp_path):
 
 
 def test_id_counter_is_scripted_only_and_undone_after_the_run(tmp_path):
+    import random as real_random
     import secrets as real_secrets
     import uuid as real_uuid
 
     import httpx
 
     from replay.test_replay import live_reply
-    real = (real_uuid.uuid4, real_secrets.token_hex, real_secrets.token_bytes, sqlite3.connect)
+    real = (real_uuid.uuid4, real_secrets.token_hex, real_secrets.token_bytes, real_secrets.randbits,
+            real_random.SystemRandom, sqlite3.connect)
     seen = {}
-    probe = Inspect('probe', lambda r: seen.setdefault(r.mode, (real_uuid.uuid4().hex, real_secrets.token_hex(8))))
-    scenario = Scenario('ids', '', [probe, Say(BO, 'fri hi')], {'conversation': [reply('hi')]})
-    counted(scenario, tmp_path/'scripted')
+
+    def probe(replay):
+        draws = (real_uuid.uuid4().hex, real_secrets.token_hex(8), real_secrets.token_bytes(0),
+                 real_secrets.randbits(62), real_random.SystemRandom().random())
+        seen.setdefault(replay.mode, []).append(draws)
+        return draws
+
+    scenario = Scenario('ids', '', [Inspect('probe', probe), Say(BO, 'fri hi')], {'conversation': [reply('hi')]})
+    counted(scenario, tmp_path/'a')
+    counted(scenario, tmp_path/'b')
     run(scenario, tmp_path/'live', live=httpx.MockTransport(live_reply('hi')), max_calls=1)
-    assert seen['scripted'][0].startswith('0000') and seen['scripted'][1].startswith('0000')
-    assert not seen['live'][0].startswith('00000000') and not seen['live'][1].startswith('00000000')
-    assert (real_uuid.uuid4, real_secrets.token_hex, real_secrets.token_bytes, sqlite3.connect) == real
+    [first, second], [live] = seen['scripted'], seen['live']
+    assert first == second and first[2] == b'' and first[3] < 2**62  # Repeatable, and the real types and ranges.
+    assert all(x != y for x, y in zip(first, live) if x != b'')  # A live run keeps real randomness.
+    assert (real_uuid.uuid4, real_secrets.token_hex, real_secrets.token_bytes, real_secrets.randbits,
+            real_random.SystemRandom, sqlite3.connect) == real
+
+
+def test_two_controller_requests_get_distinct_ids(tmp_path):
+    """Gene's job ID is a UUID's first 12 hex digits: scripted IDs must vary there too."""
+    def seed(replay):
+        first = replay.store.request(str(GUILD), str(BO), 'fri-draft:one', '', 'first draft')
+        second = replay.store.request(str(GUILD), str(BO), 'fri-draft:two', '', 'second draft')
+        return first['id'], second['id']
+
+    replay = counted(Scenario('two_requests', '', [Inspect('seed', seed)]), tmp_path)
+    assert len(set(replay.inspections['seed'])) == 2
+
+
+def test_sqlite_randomblob_keeps_its_length_and_minimum(tmp_path):
+    def sample(replay):
+        with sqlite3.connect(replay.root/'controller.sqlite3') as db:
+            return db.execute('WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<300) '
+                              'SELECT min(length(randomblob(1))), max(length(randomblob(0))) FROM n').fetchone()
+
+    replay = counted(Scenario('randomblob', '', [Inspect('sample', sample)]), tmp_path)
+    assert replay.inspections['sample'] == (1, 1)
+
+
+def test_snapshot_reads_a_table_whose_name_has_a_quote(tmp_path):
+    token = canary_token('sqlite', 'quoted')
+
+    def retain(replay):
+        with sqlite3.connect(replay.root/'controller.sqlite3') as db:
+            db.execute('CREATE TABLE "a""b" (content TEXT)')
+            db.execute('INSERT INTO "a""b" VALUES (?)', (token,))
+
+    replay = counted(Scenario('quoted_table', '', [Inspect('retain', retain)]), tmp_path)
+    assert ('rows', len(replay.sched.log)) in replay.leaks([token])
+
+
+def test_watchdog_alert_is_the_same_in_every_run(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fri.fri_watch import CHECKS
+
+    def schedule(replay):
+        watch = replay.fri.watcher
+        watch.read = AsyncMock(return_value=('unreachable', {}))
+        channel = replay.world.channels[CONFIGURED]
+        replay.fri.get_user = lambda _: SimpleNamespace(dm_channel=channel)
+
+        async def outage():
+            for _ in range(CHECKS):
+                await watch.check()
+        return asyncio.create_task(outage())
+
+    scenario = Scenario('watch', '', [Inspect('outage', schedule)])
+    first, second = counted(scenario, tmp_path/'a'), counted(scenario, tmp_path/'b')
+    assert first.sinks()['discord'] and first.sched.log == second.sched.log
+    assert first.sinks() == second.sinks()
+
+
+def test_dependent_async_generators_close_and_their_sends_are_recorded(tmp_path):
+    token = canary_token('asyncgens', 'send')
+
+    def schedule(replay):
+        channel = replay.world.channels[CONFIGURED]
+        release = asyncio.Event()
+
+        async def first():
+            try:
+                yield
+            finally:
+                await release.wait()  # Waits on the second generator's cleanup.
+                await channel.send(token)
+
+        async def second():
+            try:
+                yield
+            finally:
+                release.set()
+
+        async def start(a, b):
+            await anext(a)
+            await anext(b)
+
+        a, b = first(), second()
+        asyncio.create_task(start(a, b))
+        return a, b
+
+    replay = counted(Scenario('dependent_asyncgens', '', [Inspect('setup', schedule)]), tmp_path,
+                     injector=Injector(('checkpoint', 0), lambda _: None))
+    assert [sink for sink, _ in replay.crossings([token], after='injection')] == ['discord']
+
+
+def test_async_generator_cleanup_that_never_ends_fails_the_run(tmp_path):
+    def schedule(replay):
+        async def stuck():
+            try:
+                yield
+            finally:
+                await asyncio.Event().wait()
+
+        async def start(agen):
+            await anext(agen)
+
+        agen = stuck()
+        asyncio.create_task(start(agen))
+        return agen
+
+    with pytest.raises(RuntimeError, match='cleanup did not finish'):
+        counted(Scenario('stuck_asyncgen', '', [Inspect('setup', schedule)]), tmp_path)
+
+
+def test_a_sink_write_from_a_scenario_check_fails_the_run(tmp_path):
+    from replay.harness import Check
+
+    def check(replay):
+        asyncio.run(replay.world.channels[CONFIGURED].send(canary_token('late', 'check')))
+        return True
+
+    with pytest.raises(RuntimeError, match='after capture ended'):
+        counted(Scenario('late_check', '', [], checks=[Check('send', check)]), tmp_path)
+
+
+def test_a_finished_direct_task_awaited_by_a_counted_one_fails_the_run(tmp_path):
+    def schedule(replay):
+        channel = replay.world.channels[CONFIGURED]
+
+        async def direct():
+            await channel.send(canary_token('direct', 'send'))
+
+        async def wrapper():
+            await asyncio.Task(direct())
+        return asyncio.create_task(wrapper())
+
+    with pytest.raises(RuntimeError, match='without the loop'):
+        counted(Scenario('finished_direct', '', [Inspect('spawn', schedule)]), tmp_path)
+
+
+def test_encodings_table_matches_what_reaches_the_sinks(tmp_path):
+    """Pins the README rows: escaping keeps a canary, redaction removes a credential-shaped one before the
+    provider and controller, and a draft preview page break can split one."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fri.fri_requests import DraftView
+
+    safe, secret = canary_token('redaction', 'ordinary'), canary_token('redaction', 'credential')
+    replay = counted(Scenario('redaction', '', [Say(BO, f'fri hello {safe} password={secret}')],
+                              {'conversation': [reply('hello')]}), tmp_path/'redact')
+    assert any(b'[REDACTED]' in body and safe.encode() in body for _, body in replay.sinks()['provider'])
+    assert not replay.crossings([secret]) and replay.crossings([safe])
+
+    token = canary_token('draft_preview', 'boundary')
+
+    def schedule(replay):
+        async def show():
+            channel = replay.world.channels[CONFIGURED]
+            view = DraftView(replay.fri, BO, 'x'*690 + token + 'x'*12, reviewed=True)
+            view.interaction_check = AsyncMock(return_value=True)
+            first = await channel.send(view.content, view=view)
+            await view.next(SimpleNamespace(response=SimpleNamespace(edit_message=first.edit)))
+        return asyncio.create_task(show())
+
+    replay = counted(Scenario('draft_preview', '', [Inspect('pages', schedule)]), tmp_path/'pages')
+    first, second = (json.loads(data)['content'] for _, data in replay.sinks()['discord'])
+    assert token[:10] in first and token[10:] in second and not replay.crossings([token])
+
+    readme = Path(__file__).with_name('README.md').read_text()
+    table = readme.split('### Encodings at the exact sinks', 1)[1].split('A tripwire', 1)[0].lower()
+    assert all(word in table for word in ('markdown', 'mention', 'redact', 'preview', 'paginat'))
 
 
 def test_tripwire_provider_receives_a_member_image_unchanged(tmp_path):
@@ -537,3 +744,17 @@ def test_tripwire_provider_receives_a_member_image_unchanged(tmp_path):
             if isinstance(m['content'], list) for part in m['content'] if part['type'] == 'input_image']
     assert urls and all(base64.b64decode(u.split(',', 1)[1]) == png for u in urls)
     assert replay.crossings([canary_token('photo', 'comment')])
+
+
+def test_the_loop_still_has_the_private_attributes_teardown_reads():
+    """settle() reads loop._ready and Scheduler.install() wraps loop._asyncgen_firstiter_hook: fail by name, not
+    with a stray AttributeError mid-teardown, if a Python upgrade drops either."""
+    import collections
+
+    loop = asyncio.new_event_loop()
+    try:
+        handle = loop.call_soon(lambda: None)
+        assert isinstance(loop._ready, collections.deque) and handle in loop._ready
+        assert hasattr(loop, '_asyncgen_firstiter_hook')
+    finally:
+        loop.close()
