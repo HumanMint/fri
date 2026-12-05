@@ -8,14 +8,14 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import AgentStore
-from gene.store import Store
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_exploration import archive, finish, row
 from compat_tests.test_fri_learning import learning as learning
 from fri.fri_explore import roster
+from fri.state.api import create_app
+from fri.state.fri_agent_store import AgentStore
+from fri.state.store import Store
 
 
 def members(*users):

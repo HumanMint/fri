@@ -9,8 +9,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_withdrawn_rows import model
@@ -18,6 +16,8 @@ from compat_tests.test_split_contract import Session
 from fri.fri import Fri
 from fri.fri_agent import Agent
 from fri.fri_errors import UNREACHABLE, ControllerRejected, ControllerUnavailable
+from fri.state.api import create_app
+from fri.state.config import Settings
 
 ALICE, BOB, CAROL = 11, 12, 13
 MARKER = 'saffron-kayak-private'

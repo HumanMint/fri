@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
 from compat_tests.test_fri_learning_cutoffs import remove_a_preference, saved_preference
 from fri.fri_agent import Agent
 from fri.fri_errors import ControllerRejected
+from fri.state.api import create_app
 
 
 def planned_pass(learning, monkeypatch, moved):  # noqa: F811

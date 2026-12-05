@@ -326,6 +326,12 @@ class Fri(discord.Client):
 
     async def setup_hook(self):
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
+        if os.getenv('FRI_EMBED_CONTROLLER') == '1':  # Spike: serve the lifted controller in this process.
+            from .state import serve
+            from .state.api import create_app
+            self.embedded = await serve.start(create_app(), os.getenv('FRI_EMBED_HOST', '127.0.0.1'),
+                                              int(os.getenv('FRI_EMBED_PORT', '8787')))
+            self.url = f'http://127.0.0.1:{self.embedded[2]}'
         contract = await patiently(self, lambda: self.api('GET', '/fri/contract'))
         if not compatible(contract):
             raise RuntimeError('unsupported gene controller contract; fri did not start')
@@ -1816,6 +1822,9 @@ class Fri(discord.Client):
             await sessions(self).close_all()
             if self.session:
                 await self.session.close()
+            if getattr(self, 'embedded', None):
+                from .state import serve
+                await serve.stop(*self.embedded[:2])
             await super().close()
 
 

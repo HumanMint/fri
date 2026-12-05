@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import httpx
 import pytest
-from gene.fri_social_store import Social
 
 from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_chat import CONTEXT, response_event
@@ -17,6 +16,7 @@ from fri import feedback as commands
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_images import attach, still_there, unchanged
+from fri.state.fri_social_store import Social
 
 
 def message():

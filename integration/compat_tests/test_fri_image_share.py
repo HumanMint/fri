@@ -102,7 +102,7 @@ def provider(posts, *, body=None, status=200, headers=None):
 @pytest.mark.parametrize('request_text', [LINK_QUERY, 'https://example.com/'+'a'*240+' '+QUERY])
 def test_long_request_link_does_not_break_accepted_image_receipt(monkeypatch, tmp_path, request_text):
     async def scenario():
-        from gene.fri_research import ResearchReceipt
+        from fri.state.fri_research import ResearchReceipt
         fri, agent, event, actions = setup(monkeypatch, tmp_path)
         actions.message = event.content = request_text
         agent.run = AsyncMock(side_effect=[({'tag': 'hatsune_miku'}, {}, 'completed'),
@@ -393,9 +393,8 @@ def test_full_image_brief_blocks_private_content_after_safe_excerpt(monkeypatch,
 
 
 def test_image_brief_bounds_and_ordinary_web_limits_stay_separate():
-    from gene.fri_research import ResearchReceipt
-
     from fri.fri_image_request import MAX_REQUEST, image_request, receipt_query
+    from fri.state.fri_research import ResearchReceipt
     from fri.web_policy import public_query
     assert image_request('', DETAILED_QUERY) == DETAILED_QUERY
     assert image_request('private saved context', DETAILED_QUERY) == ''

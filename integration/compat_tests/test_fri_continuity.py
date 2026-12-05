@@ -7,21 +7,21 @@ from unittest.mock import AsyncMock, patch
 
 import discord
 import pytest
-from gene.control_store import Controls
-from gene.fri_research import start as start_research
-from gene.store import Store
 
+from compat_tests.red import runtime
 from compat_tests.test_api import headers
 from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_research import RECEIPT
 from compat_tests.test_fri_runtime import event
 from compat_tests.test_gene_controls import control_body, controls_api  # noqa: F401
-from compat_tests.test_runtime_controls import runtime
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 from fri.fri_pending import research_query
 from fri.fri_runner import run
 from fri.gene_controls import requested
+from fri.state.control_store import Controls
+from fri.state.fri_research import start as start_research
+from fri.state.store import Store
 
 
 def origin(goal='play', text='can you join the VC and play music', **scope):
