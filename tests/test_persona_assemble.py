@@ -103,20 +103,40 @@ def test_the_turn_is_encoded_by_the_encoder_it_carries():
     assert [plain(p) for p in parts[1:]] == ['ENC', 'yo', 'ENC']
 
 
-def voice_notes_calls(source):
-    """The argument text of every `voice_notes(...)` / `x.voice_notes(...)` call in a module's source."""
-    return [ast.unparse(n.args[0]) if n.args else '' for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Call)
-            and getattr(n.func, 'id', getattr(n.func, 'attr', None)) == 'voice_notes']
+def voice_notes_refs(source):
+    """Every way a module can reach `rules.voice_notes`: an attribute `x.voice_notes` (with its call's argument when
+    called), a `from ... import voice_notes` under any alias, or a `getattr`/`attrgetter` naming it."""
+    tree = ast.parse(source)
+    called = {id(n.func): ast.unparse(n.args[0]) if n.args else '' for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    refs = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Attribute) and n.attr == 'voice_notes':
+            refs.append(called.get(id(n), 'reference'))
+        elif isinstance(n, ast.ImportFrom) and any(a.name == 'voice_notes' for a in n.names):
+            refs.append('import')
+        elif (isinstance(n, ast.Call) and getattr(n.func, 'id', getattr(n.func, 'attr', None)) in ('getattr', 'attrgetter')
+              and any(isinstance(a, ast.Constant) and a.value == 'voice_notes' for a in n.args)):
+            refs.append('getattr')
+    return refs
 
 
 def test_voice_notes_text_becomes_fixed_at_one_site_with_the_contexts_field():
     """rules.voice_notes wraps a variable as `Fixed`; this keeps it from becoming a general way to make text Fixed."""
-    sites = {path.relative_to(SRC).as_posix(): calls for path in SRC.rglob('*.py')
-             if (calls := voice_notes_calls(path.read_text(encoding='utf-8')))}
+    sites = {path.relative_to(SRC).as_posix(): refs for path in SRC.rglob('*.py')
+             if path.relative_to(SRC).as_posix() != 'persona/rules.py'
+             and (refs := voice_notes_refs(path.read_text(encoding='utf-8')))}
     assert sites == {'persona/assemble.py': ["context['voice_notes']"]}
 
 
-def test_the_voice_notes_site_check_catches_a_second_call_or_another_argument():
-    assert voice_notes_calls("rules.voice_notes(context['voice_notes'])\nrules.voice_notes(other)") == [
-        "context['voice_notes']", 'other']
-    assert voice_notes_calls("voice_notes(x)") == ['x']
+@pytest.mark.parametrize('source,refs', [
+    ("rules.voice_notes(context['voice_notes'])\nrules.voice_notes(other)", ["context['voice_notes']", 'other']),
+    ("r.voice_notes(other)", ['other']),
+    ("wrap = rules.voice_notes", ['reference']),
+    ("from fri.persona.rules import voice_notes as wrap\nwrap(other)", ['import']),
+    ("from .rules import voice_notes", ['import']),
+    ("getattr(rules, 'voice_notes')(other)", ['getattr']),
+    ("operator.attrgetter('voice_notes')(rules)(other)", ['getattr']),
+    ("notes = config['voice_notes']\nvoice_notes = notes", []),
+])
+def test_the_voice_notes_site_check_catches_every_way_to_reach_it(source, refs):
+    assert voice_notes_refs(source) == refs
