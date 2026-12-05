@@ -1,0 +1,372 @@
+"""Synthetic stores for `/chat/context`'s byte goldens (A-3b PR 1, D-024, D-028).
+
+Every case is built at a frozen clock (T0) with deterministic ids, so its response is the same bytes on any run.
+`tests/golden/state_context.json` holds what the route answered for each case before the handler body moved out of
+`create_app`. Record again, only on a base that still has the old handler, with `python tests/state_context_cases.py`.
+
+A case is a name, a builder that changes the seeded world to the state just past one boundary, and the request it is
+read with. Everything is invented: ids, words and times.
+"""
+
+import itertools
+import json
+import shutil
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).parent))
+
+import state_world  # noqa: E402
+from state_world import CHANNEL, CONVERSATION, FRI, FRIEND, GUILD, OTHER_CHANNEL, USER, make, seed, src  # noqa: E402
+
+T0 = 1_796_400_000.0
+DAY = 86400
+FLAG_NAMES = ('profiles', 'summaries', 'sources', 'dependencies')
+FLAGS = [dict(zip(FLAG_NAMES, on)) for on in itertools.product((False, True), repeat=4)]
+ALL = FLAGS[-1]
+DM = 'private:900'
+GOLDEN = Path(__file__).parent / 'golden' / 'state_context.json'
+CLAIM_MONTH = time.time()  # the spend guard's month is the real one: `time.gmtime()` doesn't go through `time.time`
+
+
+def flag_key(flags):
+    return ''.join(name[0] if flags.get(name) else '-' for name in FLAG_NAMES)
+
+
+class Clock:
+    def __init__(self, now=T0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+class Frozen:
+    """T0 as the clock, uuids that count, and the world's source times shifted to T0."""
+
+    def __enter__(self):
+        self.clock, self.count = Clock(), itertools.count(1)
+        self.patches = [
+            patch.object(time, 'time', self.clock),
+            patch.object(uuid, 'uuid4', lambda: SimpleNamespace(hex=f'{next(self.count):032x}')),
+            patch.object(state_world, 'SHIFT', T0 - state_world.NOW),
+        ]
+        for p in self.patches:
+            p.start()
+        return self
+
+    def __exit__(self, *exc):
+        for p in reversed(self.patches):
+            p.stop()
+
+
+def sql(store, statement, *args):
+    with store.connection() as db:
+        db.execute(statement, args)
+
+
+def many(store, *statements):
+    with store.connection() as db:
+        for statement, *args in statements:
+            db.execute(statement, args)
+
+
+# --- builders: each takes (store, client) on a seeded world -------------------------------------------------------------
+
+def nothing(store, client):
+    pass
+
+
+def turn_boundary(store, client):  # 7 days to the second: one just past goes, one on the line stays
+    many(store, ('UPDATE chat_turns SET at=? WHERE input=?', T0 - 7 * DAY - 1, 'i love chess'),
+         ('UPDATE chat_turns SET at=? WHERE input=?', T0 - 7 * DAY, 'and yeah'))
+
+
+def research_boundary(store, client):
+    many(store, ('UPDATE web_research SET created=?', T0 - DAY - 1),
+         ("INSERT INTO web_research(guild_id,user_id,channel_id,created,receipt) VALUES (?,?,?,?,?)",
+          GUILD, USER, CONVERSATION, T0 - DAY, json.dumps({'query': 'on the line', 'answer': 'kept', 'checked_at': '2026-11-29T00:00:00+00:00',
+                                                          'sources': ['https://example.com/a']})))
+
+
+def note_boundary(store, client):
+    from fri.state.fri_memory import TTL
+    many(store, ('UPDATE personal_notes SET at=? WHERE evidence=?', T0 - TTL - 1, 'i love chess'),
+         ('UPDATE personal_notes SET at=? WHERE evidence=?', T0 - TTL, 'i like jazz'))
+
+
+def friend_moved(store, client):  # the friend's privacy revision moved: the turn and the note that drew on their words
+    many(store, ("UPDATE personal_notes SET provenance=? WHERE evidence='i love chess'", json.dumps([{'user_id': FRIEND, 'revision': 0}])),
+         ('INSERT INTO chat_revisions VALUES (?,1)', FRIEND))
+
+
+def friend_memory_off(store, client):
+    many(store, ("UPDATE personal_notes SET provenance=? WHERE evidence='i love chess'", json.dumps([{'user_id': FRIEND, 'revision': 0}])),
+         ('INSERT INTO personal_preferences VALUES (?,0)', FRIEND))
+
+
+def member_memory_off(store, client):
+    sql(store, 'INSERT INTO personal_preferences VALUES (?,0)', USER)
+
+
+def drew_on_summaries(store):
+    """The member's own summary (generation 0) under their replies, and the friend's under one reply."""
+    many(store, ("UPDATE chat_turns SET summary_generation=0 WHERE input IN ('and yeah','i love chess')",),
+         ("UPDATE chat_turns SET summary_dependencies=? WHERE input='what did sam mean'", json.dumps([{'user_id': FRIEND, 'generation': 0}])),
+         ('INSERT INTO fri_member_summary_generations VALUES (?,?,0)', GUILD, USER),
+         ('INSERT INTO fri_member_summary_generations VALUES (?,?,0)', GUILD, FRIEND),
+         ('INSERT INTO fri_member_summaries VALUES (?,?,?,0,?,?,?,?)', GUILD, FRIEND, 'likes chess', '[]', json.dumps([CONVERSATION]), T0 - 10, T0 - 10))
+
+
+def summary_boundary(refreshed):
+    from fri.state.fri_member_summary import TTL
+
+    def build(store, client):
+        drew_on_summaries(store)
+        many(store, ('UPDATE fri_member_summaries SET refreshed=? WHERE user_id=?', T0 - TTL + refreshed, USER),
+             ('UPDATE fri_member_summaries SET refreshed=? WHERE user_id=?', T0 - TTL + refreshed, FRIEND))
+    return build
+
+
+def summary_privacy_moved(store, client):  # built under revision 0, now 1: gone, with the replies that drew on it
+    drew_on_summaries(store)
+    sql(store, 'INSERT INTO chat_revisions VALUES (?,1)', USER)
+
+
+def summary_provenance_moved(store, client):
+    drew_on_summaries(store)
+    many(store, ('UPDATE fri_member_summaries SET provenance=? WHERE user_id=?', json.dumps([{'user_id': '303', 'revision': 0}]), FRIEND),
+         ('INSERT INTO chat_revisions VALUES (?,2)', '303'))
+
+
+def hold(store, user):
+    many(store, ('INSERT INTO fri_member_summary_rechecks VALUES (?,?,(SELECT through FROM fri_member_summaries WHERE guild_id=? AND user_id=?),?,1,?,0)',
+                 GUILD, user, GUILD, user, T0 - 5, ''))
+
+
+def summary_held(store, client):
+    drew_on_summaries(store)
+    hold(store, USER)
+    hold(store, FRIEND)
+
+
+def summary_held_and_expired(store, client):  # a hold doesn't keep an expired summary
+    summary_boundary(-1)(store, client)
+    hold(store, USER)
+    hold(store, FRIEND)
+
+
+def pending_boundary(offset):
+    from fri.state.fri_pending import TTL
+
+    def build(store, client):
+        sql(store, 'UPDATE chat_pending SET created=?', T0 - TTL + offset)
+    return build
+
+
+def pending_friend_moved(store, client):
+    sql(store, 'INSERT INTO chat_revisions VALUES (?,1)', FRIEND)
+
+
+def pending_after_lapse(store, client):  # the turn that left the question drew on a summary that has lapsed
+    summary_boundary(-1)(store, client)
+    sql(store, "UPDATE chat_turns SET summary_generation=0 WHERE input='look up the rules for chess castling'")
+
+
+def pending_held(store, client):  # its turn drew on a held summary
+    drew_on_summaries(store)
+    many(store, ("UPDATE chat_turns SET summary_generation=0 WHERE input='look up the rules for chess castling'",))
+    hold(store, USER)
+
+
+def pending_after_erasure(store, client):  # asked before the member last turned memory off
+    many(store, ('INSERT INTO personal_erasures VALUES (?,?)', USER, T0 - 1),
+         ('INSERT INTO personal_erasure_times VALUES (?,?,?)', USER, T0 - 1, T0 + 5000))
+
+
+def spend(store, client):  # this UTC month's Claude spend at the soft limit: the read says so, and used to write it down
+    from fri.state.store import CLAUDE_SOFT_LIMIT
+    many(store, ("INSERT INTO chat_usage(attempt_id,model,effort,status,at) VALUES ('a1','m','high','ok',?)", CLAIM_MONTH),
+         ("INSERT INTO chat_usage_cost VALUES ('a1','claude',?,NULL)", CLAUDE_SOFT_LIMIT))
+
+
+def reminder(store, id, state, *, body='water the plant', due=T0 + 3600, created=T0 - 100, expires=T0 + DAY, lease_until=0,
+             revision=0, dm='900', user=USER):
+    sql(store, 'INSERT INTO fri_reminders VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        id, GUILD, user, dm, body, '09:00', 'UTC', due, state, revision, 'src-' + id, '{}', '', created, expires, '', lease_until, '')
+
+
+def reminders(store, client):
+    reminder(store, 'r-pending-fresh', 'pending', body='fresh pending', created=T0 - 899)
+    reminder(store, 'r-pending-old', 'pending', body='old pending', created=T0 - 901)
+    reminder(store, 'r-scheduled', 'scheduled', body='scheduled', due=T0 + 60)
+    reminder(store, 'r-scheduled-moved', 'scheduled', body='revision moved', revision=7, due=T0 + 70)
+    reminder(store, 'r-claimed-live', 'claimed', body='claimed live', lease_until=T0 + 30, due=T0 + 80)
+    reminder(store, 'r-claimed-gone', 'claimed', body='claimed gone', lease_until=T0 - 1, due=T0 - 5)
+    reminder(store, 'r-sending-gone', 'sending', body='sending gone', lease_until=T0 - 1, due=T0 - 6)
+    reminder(store, 'r-sent-in', 'sent', body='sent in', due=T0 - 7, lease_until=T0 - 86399, expires=T0 + 100)
+    reminder(store, 'r-sent-out', 'sent', body='sent out', due=T0 - 8, lease_until=T0 - 86401, expires=T0 + 100)
+    reminder(store, 'r-expired', 'scheduled', body='expired', expires=T0 - 1, due=T0 + 90)
+    reminder(store, 'r-claimed-expired', 'claimed', body='claimed expired', expires=T0 - 1, lease_until=T0 + 5, due=T0 + 95)
+
+
+def reminder_lapsed_dependency(store, client):
+    reminders(store, client)
+    summary_boundary(-1)(store, client)
+    many(store, ('INSERT INTO fri_reminder_dependencies(reminder_id,guild_id,user_id,generation,revision) VALUES (?,?,?,0,0)', 'r-scheduled', GUILD, FRIEND),
+         ('INSERT INTO fri_reminder_dependencies(reminder_id,guild_id,user_id,generation,revision) VALUES (?,?,?,0,0)', 'r-sent-in', GUILD, FRIEND),
+         ('INSERT INTO fri_reminder_dependencies(reminder_id,guild_id,user_id,generation,revision) VALUES (?,?,?,0,0)', 'r-pending-fresh', GUILD, FRIEND))
+
+
+def reminder_held_dependency(store, client):
+    reminders(store, client)
+    drew_on_summaries(store)
+    hold(store, FRIEND)
+    many(store, ('INSERT INTO fri_reminder_dependencies(reminder_id,guild_id,user_id,generation,revision) VALUES (?,?,?,0,0)', 'r-scheduled', GUILD, FRIEND),
+         ('INSERT INTO fri_own_summary_writes VALUES (?,?,?,?)', 'fri_reminder_dependencies', 'r-claimed-live', GUILD, FRIEND))
+
+
+def work(store, id, title, *, scope=CONVERSATION, expires=T0 + DAY, updated=T0 - 50):
+    sql(store, "INSERT INTO fri_work VALUES (?,?,?,?,?,?,1,'open',0,?,?,?)", id, GUILD, USER, scope, title, 'body', T0 - 60, updated, expires)
+
+
+def workspace(store, client):
+    work(store, 'w-expired', 'expired draft', expires=T0 - 1)
+    work(store, 'w-live', 'live draft')
+    work(store, 'w-dependent', 'depends on a lapsed summary', updated=T0 - 40)
+    work(store, 'w-held', 'depends on a held summary', updated=T0 - 30)
+    drew_on_summaries(store)
+    many(store, ('INSERT INTO fri_work_dependencies VALUES (?,?,?,0,0)', 'w-dependent', GUILD, '404'),
+         ('INSERT INTO fri_member_summary_generations VALUES (?,?,0)', GUILD, '404'),
+         ('INSERT INTO fri_member_summaries VALUES (?,?,?,0,?,?,?,?)', GUILD, '404', 'old', '[]', '[]', T0 - 31 * DAY, T0 - 31 * DAY),
+         ('INSERT INTO fri_work_dependencies VALUES (?,?,?,0,0)', 'w-held', GUILD, FRIEND))
+    hold(store, FRIEND)
+
+
+def plan(store, id, state, *, created=T0 - 100, expires=T0 + DAY, slot=T0 + 3600, selected=-1):
+    sql(store, 'INSERT INTO fri_plans VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', id, GUILD, USER, CHANNEL, 'game ' + id,
+        json.dumps([slot, slot + 600]), 'UTC', state, selected, 0, 'psrc-' + id, '{}', '', created, expires)
+    many(store, ('INSERT INTO fri_plan_votes VALUES (?,?,?,?)', id, FRIEND, '[0]', 'going'),
+         ('INSERT INTO fri_plan_votes VALUES (?,?,?,?)', id, '303', '[0,1]', 'maybe'))
+
+
+def plans(store, client):
+    plan(store, 'p-pending-fresh', 'pending', created=T0 - 899)
+    plan(store, 'p-pending-old', 'pending', created=T0 - 901)
+    plan(store, 'p-open', 'open')
+    plan(store, 'p-finalized', 'finalized', selected=1)
+    plan(store, 'p-expired', 'open', expires=T0 - 1)
+    plan(store, 'p-underway', 'open', slot=T0 - 3 * 3600 + 5)
+    plan(store, 'p-over', 'open', slot=T0 - 3 * 3600 - 700)
+
+
+# --- the cases ------------------------------------------------------------------------------------------------------
+
+def cases():
+    """name -> (builder, conversation, flag sets, mention). Flag sets: every one of 16 for the plain worlds, ALL for the
+    rest."""
+    every, one = FLAGS, [ALL]
+    return {
+        'public': (nothing, CONVERSATION, every), 'dm': (nothing, DM, every),
+        'turn_boundary': (turn_boundary, CONVERSATION, one), 'research_boundary': (research_boundary, CONVERSATION, one),
+        'note_boundary': (note_boundary, CONVERSATION, one), 'friend_moved': (friend_moved, CONVERSATION, one),
+        'friend_memory_off': (friend_memory_off, CONVERSATION, one), 'member_memory_off': (member_memory_off, CONVERSATION, one),
+        'summary_lapsed': (summary_boundary(-1), CONVERSATION, one), 'summary_on_the_line': (summary_boundary(0), CONVERSATION, one),
+        'summary_fresh': (summary_boundary(1), CONVERSATION, one), 'summary_privacy_moved': (summary_privacy_moved, CONVERSATION, one),
+        'summary_provenance_moved': (summary_provenance_moved, CONVERSATION, one),
+        'summary_held': (summary_held, CONVERSATION, one), 'summary_held_and_expired': (summary_held_and_expired, CONVERSATION, one),
+        'pending_expired': (pending_boundary(-1), CONVERSATION, one), 'pending_on_the_line': (pending_boundary(0), CONVERSATION, one),
+        'pending_friend_moved': (pending_friend_moved, CONVERSATION, one), 'pending_after_lapse': (pending_after_lapse, CONVERSATION, one),
+        'pending_held': (pending_held, CONVERSATION, one), 'pending_after_erasure': (pending_after_erasure, CONVERSATION, one),
+        'spend_guard': (spend, CONVERSATION, one), 'plans': (plans, CONVERSATION, one),
+        'reminders': (reminders, DM, one), 'reminder_lapsed_dependency': (reminder_lapsed_dependency, DM, one),
+        'reminder_held_dependency': (reminder_held_dependency, DM, one), 'workspace': (workspace, CONVERSATION, one),
+        'workspace_dm': (workspace, DM, one),
+    }
+
+
+def build(root: Path, name, builder, conversation, frozen):
+    """The case's store, in a folder of its own, and the controller that serves it."""
+    folder = Path(tempfile.mkdtemp(dir=root))
+    controller, client, store = make(folder)
+    seed(store, client, conversation)
+    builder(store, client)
+    return folder, controller, client, store
+
+
+def scope(conversation, **flags):
+    return {'conversation_id': conversation, **flags}
+
+
+def mention_case(root):
+    """A valid mention invitation for the member, with an expired research receipt and a note past its time."""
+    folder = Path(tempfile.mkdtemp(dir=root))
+    controller, client, store = make(folder)
+    controller.app.state.agent.update({'enabled': True}, 0, '9')
+    seed(store, client)
+    event = src(5)
+    admitted = client.post('/chat/mentions/admit', headers={'Authorization': 'Bearer ' + FRI}, json={
+        'guild_id': GUILD, 'user_id': USER, 'channel_id': CHANNEL, 'conversation_id': CONVERSATION, 'source': event,
+        'content': '<@99> hi', 'bot_id': '99'}).json()
+    many(store, ('UPDATE web_research SET created=?', T0 - DAY - 1))
+    return folder, controller, client, store, {'source': event, 'mention_grant': admitted['mention_grant']}
+
+
+def expired_mention(root):
+    folder, controller, client, store, request = mention_case(root)
+    sql(store, 'UPDATE mention_grants SET expires=?', T0 - 1)
+    return folder, controller, client, store, request
+
+
+def route(client, **request):
+    from state_world import raw
+    answer = raw(client, **request)
+    return {'status': answer.status_code, 'text': answer.text}
+
+
+def record():
+    out = {}
+    root = Path(tempfile.mkdtemp())
+    try:
+        with Frozen():
+            for name, (builder, conversation, flag_sets) in cases().items():
+                folder, controller, client, store = build(root, name, builder, conversation, None)
+                base = folder / 'ctx.sqlite3'
+                for flags in flag_sets:
+                    copy = Path(tempfile.mkdtemp(dir=root)) / 'ctx.sqlite3'
+                    shutil.copy(base, copy)
+                    _, c2, _ = open_copy(copy)
+                    out.setdefault(name, {})[flag_key(flags)] = route(c2, **scope(conversation, **flags))
+            for name, factory in (('mention', mention_case), ('mention_expired', expired_mention)):
+                folder, controller, client, store, request = factory(root)
+                copy = Path(tempfile.mkdtemp(dir=root)) / 'ctx.sqlite3'
+                shutil.copy(folder / 'ctx.sqlite3', copy)
+                _, c2, _ = open_copy(copy)
+                out[name] = {flag_key({}): route(c2, **request)}
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+    GOLDEN.write_text(json.dumps(out, indent=1, sort_keys=True) + '\n')
+    print(f'recorded {sum(len(v) for v in out.values())} responses for {len(out)} cases')
+
+
+def open_copy(path):
+    """A controller on a copy of a case's database."""
+    from fastapi.testclient import TestClient
+
+    from fri.state.api import create_app
+    from fri.state.config import Settings
+    from fri.state.embed import Controller
+    settings = Settings(Path(path), GUILD, '9', 'runtime-' + 'x' * 32, 'worker-' + 'x' * 32, 'deploy-' + 'x' * 32,
+                        workshop_channel_id='50', fri_token=FRI, agent_channels=f'{CHANNEL},{OTHER_CHANNEL},557',
+                        test_guild_id='777', test_channel_id='78')
+    app = create_app(settings)
+    return Controller(app, settings), TestClient(app), app.state.store
+
+
+if __name__ == '__main__':
+    record()
