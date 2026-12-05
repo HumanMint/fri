@@ -2,7 +2,7 @@
 
 Slice: wd_single_reply x (delete: step and checkpoint, red_erase: checkpoint), every point; each mutant the full run caught, on
 the first (scenario, kind, family) it was caught at; the liveness case. The full matrix is
-`python -m replay.withdrawal` (about 5 minutes on 6 workers).
+`python -m replay.withdrawal` (about 30 minutes on 6 workers).
 """
 
 import json

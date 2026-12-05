@@ -438,7 +438,8 @@ def matrix(names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS
 def baseline(output):
     """The checked-in comparison file: per scenario x kind x family counts, mutant and liveness verdicts. No shas,
     times or paths, so a rerun on unchanged code gives the same bytes."""
-    scenarios = {name: {key: entry[key] for key in ('target', 'steps', 'checkpoints', 'born', 'reference_sinks', 'skipped')} |
+    scenarios = {name: entry if 'skipped_scenario' in entry else
+                 {key: entry[key] for key in ('target', 'steps', 'checkpoints', 'born', 'reference_sinks', 'skipped')} |
                  {'kinds': {kind: {family: body['summary'] for family, body in families.items()}
                             for kind, families in entry['kinds'].items()}}
                  for name, entry in output['scenarios'].items()}
