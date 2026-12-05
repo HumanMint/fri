@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from fri.kernel.evidence import Fixed
+from fri.kernel.requests import Role
 
 from . import rules
 from .core import CORE
@@ -20,12 +21,6 @@ class Step(enum.Enum):
     single = 'single'  # today's one call: words and action together
     tool = 'tool'  # a tool step: the core, the history and the turn, no rules, voice notes or images
     speak = 'speak'  # the speak step: parity mode builds it as `single`
-
-
-class Role(enum.Enum):
-    system = 'system'
-    user = 'user'
-    assistant = 'assistant'
 
 
 @dataclass(frozen=True)
@@ -74,7 +69,7 @@ def system_parts(context: dict, cards: bool, provider: str) -> Parts:
         chosen.append(rules.voice_notes(context['voice_notes']))
     if provider == 'claude':
         chosen.append(rules.CLAUDE)
-    return (Part(Role.system, CORE, cache=True), *(Part(Role.system, rule) for rule in chosen))
+    return (Part(Role.SYSTEM, CORE, cache=True), *(Part(Role.SYSTEM, rule) for rule in chosen))
 
 
 def history_parts(context: dict, encode) -> Parts:
@@ -84,12 +79,12 @@ def history_parts(context: dict, encode) -> Parts:
         response = turn['reply'] if turn.get('response_kind', 'reply') == 'reply' else render({
             'response_decision': turn['response_kind'], 'reaction': turn.get('reaction'),
             'text_sent': False, 'reaction_delivery': 'unverified'}, encode)
-        parts += [Part(Role.user, render({'message': turn['input'],
+        parts += [Part(Role.USER, render({'message': turn['input'],
                                           'source': turn.get('source', {'kind': 'legacy_unverified'}),
                                           'message_burst': turn.get('burst', [])}, encode)),
-                  Part(Role.assistant, response)]
+                  Part(Role.ASSISTANT, response)]
     if parts and isinstance(parts[-1].content, str) and parts[-1].content:
-        parts[-1] = Part(Role.assistant, parts[-1].content, cache=True)
+        parts[-1] = Part(Role.ASSISTANT, parts[-1].content, cache=True)
     return tuple(parts)
 
 
@@ -98,6 +93,6 @@ def assemble(step: Step, ctx: LegacyTurn, recalled=None, offered=(), bundles=Non
     if recalled or offered or bundles:
         raise ValueError('parity mode takes no recalled rows, offered tools or bundles')
     context = ctx.context
-    system = (Part(Role.system, CORE, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider)
+    system = (Part(Role.SYSTEM, CORE, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider)
     images = () if step is Step.tool else tuple(context.get('images') or ())
-    return (*system, *history_parts(context, ctx.encode), Part(Role.user, render(ctx.data, ctx.encode), images=images))
+    return (*system, *history_parts(context, ctx.encode), Part(Role.USER, render(ctx.data, ctx.encode), images=images))
