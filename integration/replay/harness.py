@@ -369,7 +369,7 @@ class ModelTransport(httpx.AsyncBaseTransport):
         rows = self.script.get(kind) or []
         if not rows or (on_claude and kind == 'web'):  # Claude's web search has no scripted format: refuse it.
             # Kept as well as raised: Fri treats any Claude failure as a failed reply, which would hide it.
-            self.refusal = UnscriptedCall(f'unscripted {kind} model call in step {self.steps[-1].label!r}')
+            self.refusal = UnscriptedCall(f'unscripted {kind} model call in step {self.replay.current().label!r}')
             raise self.refusal
         row = rows.pop(0)
         self.last_payload = payload  # Lets a scripted callable assert what the model was shown.
@@ -422,7 +422,7 @@ class ControllerSession:
             call.saved = {'model': payload.get('model') or '', 'clarification': payload.get('clarification'),
                           'retained': self._retained(payload)}
         if path == '/chat/usage/report' and payload:
-            call.tokens = payload.get('counters') or {}
+            call.tokens = dict(payload.get('counters') or {})  # A copy: the caller may reuse its dict.
             call.inference = payload.get('status') or 'unknown'
         self.replay.current().controller.append(call)
         yield _Response(response)
@@ -978,7 +978,8 @@ class Replay:
 
     def report(self):
         steps = [step.report() for step in self.steps]
-        calls = [(s.label, c) for s in [*self.steps, self.cancellation] for c in s.controller]
+        every = [*self.steps, self.cancellation]  # Totals count cancellation's work too; only `steps` leaves it out.
+        calls = [(s.label, c) for s in every for c in s.controller]
         return {'scenario': self.scenario.name, 'mode': self.mode, 'synthetic': True,
                 'model_calls': self.transport.calls, 'unused_script': self.transport.unused(),
                 'controller_errors': [c.path for _, c in calls if c.status >= 500],
@@ -988,8 +989,8 @@ class Replay:
                 'rejected_saves': [label for label, c in calls if c.rejected],
                 'inference_failures': [[label, c.inference] for label, c in calls
                                        if c.inference and c.inference != 'completed'],
-                'prompt_versions': sorted({m['prompt_version'] for s in self.steps for m in s.model}),
-                'tokens': {key: sum(s['tokens'][key] for s in steps) for key in ('input_tokens', 'output_tokens')},
+                'prompt_versions': sorted({m['prompt_version'] for s in every for m in s.model}),
+                'tokens': {key: sum(s.tokens()[key] for s in every) for key in ('input_tokens', 'output_tokens')},
                 'steps': steps, 'checks': self.results}
 
 

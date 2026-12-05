@@ -8,6 +8,7 @@ import sqlite3
 from pathlib import Path
 
 import discord
+import httpx
 import pytest
 
 from replay.harness import (
@@ -913,3 +914,99 @@ def test_transcript_is_independent_of_cancellation_send_order(tmp_path, monkeypa
         assert len(usage) == 1 and usage[0] >= replay.sched.cancel_at
         assert [c.status for c in replay.cancellation.controller] == [200]
     assert all(lines(r) == lines(runs[0]) for r in runs)
+
+
+async def post_usage(replay, attempt, counters):
+    reply = await replay.fri.api('POST', '/chat/usage/report', {
+        'attempt_id': f'{attempt:032x}', 'model': 'synthetic', 'effort': '',
+        'status': 'completed', 'counters': counters,
+    })
+    assert reply['ok']
+
+
+def two_cancellation_orders(scenario, tmp_path, monkeypatch):
+    native_all_tasks = asyncio.all_tasks
+    for reverse in (False, True):
+        replay = Replay(scenario, tmp_path/str(reverse))
+
+        def all_tasks(*args, replay=replay, reverse=reverse, **kwargs):
+            tasks = native_all_tasks(*args, **kwargs)
+            return tasks if replay.sched.cancel_at is None else sorted(tasks, key=asyncio.Task.get_name,
+                                                                         reverse=reverse)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(asyncio, 'all_tasks', all_tasks)
+            yield replay.run()
+
+
+def test_a_receipt_keeps_its_counters_when_the_caller_reuses_them(tmp_path, monkeypatch):
+    """Sol r8-1: a receipt summarized before cancel_at keeps its own counters, whatever cleanup does later."""
+    monkeypatch.setattr('replay.harness.SETTLE', 0.08)
+
+    def spawn(replay):
+        counters = {'input_tokens': 10}
+
+        async def earlier():
+            await post_usage(replay, 1, counters)
+            for count in (2, 3):
+                asyncio.create_task(flush(count), name=f'flush-{count}')
+
+        async def flush(count):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                counters['input_tokens'] = count
+                await post_usage(replay, count, counters)
+
+        return asyncio.create_task(earlier())
+
+    first, second = two_cancellation_orders(Scenario('reuse_counters', '', [Inspect('spawn', spawn)]),
+                                            tmp_path, monkeypatch)
+    for replay, want in ((first, [10, 2, 3]), (second, [10, 3, 2])):
+        posted = [(pos, record['json']['counters']['input_tokens']) for pos, body in replay.streams['controller']
+                  if (record := json.loads(body))['path'] == '/chat/usage/report']
+        assert [count for _, count in posted] == want
+        assert posted[0][0] < replay.sched.cancel_at <= posted[1][0]
+    assert first.ordered() == second.ordered()
+    a, b = (json.loads(lines(replay)[-1]) for replay in (first, second))
+    a.pop('checks'), b.pop('checks')
+    assert a == b
+
+
+def test_report_totals_count_cancellation_work(tmp_path):
+    """Sol r8-2: report() totals include the cancellation step, as its error scan does."""
+    def spawn(replay):
+        async def flush():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await replay.transport.handle_async_request(httpx.Request(
+                    'POST', 'http://provider.replay/responses',
+                    json={'model': 'synthetic', 'input': [], 'instructions': 'synthetic flush'}))
+                await post_usage(replay, 1, {'input_tokens': 17})
+
+        return asyncio.create_task(flush())
+
+    replay = counted(Scenario('teardown_usage', '', [Inspect('spawn', spawn)], {'internal': [{}]}), tmp_path)
+    [(position, _)] = replay.streams['provider']
+    assert position >= replay.sched.cancel_at
+    report = replay.report()
+    assert report['model_calls'] == 1 and not report['unused_script']
+    assert report['tokens']['input_tokens'] == 17 and report['prompt_versions']
+
+
+def test_an_unscripted_cleanup_call_names_the_cancellation_step(tmp_path, monkeypatch):
+    """Sol r8 NIT: the refusal names the step the call is summarized under."""
+    monkeypatch.setattr('replay.harness.SETTLE', 0.08)
+
+    def spawn(replay):
+        async def work():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await replay.transport.handle_async_request(httpx.Request(
+                    'POST', 'http://provider.replay/responses', json={'model': 'synthetic'}))
+        return asyncio.create_task(work())
+
+    with pytest.raises(UnscriptedCall, match="in step 'cancellation'"):
+        counted(Scenario('cleanup_refusal', '', [Inspect('spawn', spawn)]), tmp_path)
