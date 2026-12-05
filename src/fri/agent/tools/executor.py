@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Iterable, Mapping
 
 from fri.fri_outcomes import Outcome
@@ -28,7 +29,8 @@ def _typed(value: Any, kinds: Iterable[str]) -> bool:
 
 def listed_channels(offer: Mapping[str, Any]) -> set[str]:
     """The channel IDs an offer listed (read_recent's rows and its default)."""
-    ids = {str(row.get('channel_id')) for row in offer.get('channels') or () if isinstance(row, Mapping)}
+    ids = {str(row['channel_id']) for row in offer.get('channels') or ()
+           if isinstance(row, Mapping) and row.get('channel_id') is not None}
     return ids | {str(offer['default_channel_id'])} if offer.get('default_channel_id') else ids
 
 
@@ -38,6 +40,7 @@ class Executor:
     def __init__(self, turn_id: str):
         self.turn_id = turn_id
         self.outcomes: dict[str, Outcome] = {}  # effect ID -> how it ended, for every call that was let through
+        self.seen: set[str] = set()  # Legacy fingerprints of the calls let through: the repeat check's key.
 
     def effect_id(self, call: ToolCall) -> str:
         # The kernel's hash over the unwrapped values, so a later step's response (another read set) gets the same ID.
@@ -48,12 +51,15 @@ class Executor:
         `spec` is the registered ToolSpec (its `args` schema and ref marks); without one only the name, the
         repeat check and the offer apply."""
         effect = self.effect_id(call)
-        reason = None if call.name in offered and effect not in self.outcomes else UNAVAILABLE
+        # The repeat test is the base's own: ASCII-escaped JSON of the whole action, so two spellings of one string match.
+        fingerprint = json.dumps({'kind': call.name, **{key: plain(value) for key, value in call.args.items()}}, sort_keys=True)
+        reason = None if call.name in offered and fingerprint not in self.seen else UNAVAILABLE
         reason = reason or (spec is not None and self._arguments(call, spec, offered[call.name], read_ids)) or None
         if reason:
             return self._rejected(call, reason, effect)
         self._authorize(call)
         # Claimed (reads too, as the old fingerprint did): a crash or timeout mid-run leaves it uncertain, never rerun.
+        self.seen.add(fingerprint)
         self.outcomes[effect] = Outcome.UNCERTAIN
         return None
 
@@ -62,8 +68,8 @@ class Executor:
         return None
 
     def record(self, call: ToolCall, result: ToolResult) -> None:
-        if result.effect_id:
-            self.outcomes[result.effect_id] = result.outcome
+        # A read has no result effect ID; it settles under the key `check` claimed.
+        self.outcomes[result.effect_id or self.effect_id(call)] = result.outcome
 
     def _arguments(self, call, spec, offer, read_ids) -> Fixed | None:
         fields = spec.args
@@ -71,7 +77,7 @@ class Executor:
             return SHAPE
         for name, field in fields.items():
             value = plain(call.args[name])
-            kinds = field['type'] if isinstance(field['type'], list) else [field['type']]
+            kinds = field['type'] if isinstance(field['type'], (list, tuple)) else [field['type']]
             if not _typed(value, kinds) or ('enum' in field and value not in field['enum']):
                 return VALUE
             if field.get('ref') == 'channel' and str(value) not in listed_channels(offer):

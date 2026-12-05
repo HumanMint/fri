@@ -500,18 +500,20 @@ class Fri(discord.Client):
                     if row.get('fri') and str(row.get('id', '')).isdigit()]
             ours += [int(row['source']['id']) for row in context.get('reply_target', []) + context.get('invited_context', [])
                      if me and row.get('source', {}).get('user_id') == me and str(row['source'].get('id', '')).isdigit()]
-            if fence is not None:  # The tool loop's interim read set (see fri_runner), until B-6's.
-                fence.setdefault('read_ids', set()).update(str(mid) for mid in carried)
             if self.agent:  # Before the checks below refetch them: a delete after that is marked (see unsend).
                 self.agent.saw(carried, ours)
             # Fri's own replies in view that drew on a member's summary, while Gene still holds them as said: it
             # retires one once that summary goes (fri #187). First, so nothing waits between the checks below and
             # the request. Reading the context didn't ask (see Agent.extra_context): this does, with the turn's
             # budget (fri #193).
+            retired = set()
             if self.agent and context.get('recent'):
                 retired = await self.agent.retired(context['recent'], ((fence or {}).get('turn') or {}).get('guild_id'),
                                                    turn=self.agent.rechecks(fence))
                 context['recent'] = [row for row in context['recent'] if row.get('id') not in retired]
+            if fence is not None:  # The tool loop's interim read set (see fri_runner), until B-6's.
+                # shortcut: drops only rows retired above; the later access and edit checks can still withhold more, B-6's set replaces this
+                fence.setdefault('read_ids', set()).update(str(mid) for mid in carried if str(mid) not in retired)
             # The delivery check, run before the request too: the words of anyone in view who erased or
             # changed their privacy since they were read never reach the model. An outside @mention has
             # its invitation's own check instead, as before it replies.

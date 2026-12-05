@@ -24,7 +24,7 @@ class ToolCall:
     step: Fixed  # Fri's own number.
     name: str
     args: Mapping[str, Any]
-    proposed_by: str  # The effective provider and model that proposed it.
+    proposed_by: tuple[str, str]  # (provider, model) that answered the step proposing it.
 
     def __post_init__(self) -> None:
         object.__setattr__(self, 'args', _args(self.args))

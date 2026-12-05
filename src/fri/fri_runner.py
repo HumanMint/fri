@@ -86,7 +86,7 @@ async def _run(fri, actions, text, context, result, progress):
         kind = action['kind']
         call = ToolCall(f'{turn_id}:{number}', turn_id, STEP_NUMBERS[number-1], kind,
                         wrap_step({key: value for key, value in action.items() if key != 'kind'}),
-                        result.model or context.get('model') or '')
+                        (result.provider or '', result.model or context.get('model') or ''))
         spec = specs.get(kind)
         refusal = executor.check(call, offered, transcript().read_ids, spec)
         if refusal:
