@@ -60,8 +60,8 @@ def test_every_suite_has_fixtures():
 def test_key_shape_and_id():
     value = b.key('sass', PLAN, PLAN)
     assert set(value) == {'suite', 'evaluator', 'fixtures', 'responder', 'grader'}
-    assert value['fixtures'] == b.digest(b.fixtures('sass'))
-    assert b.key_id(value) == b.digest(value)[:16]
+    assert value['fixtures'] == b.canonical_digest(b.fixtures('sass'))
+    assert b.key_id(value) == b.canonical_digest(value)[:16]
     assert b.canonical(value) == json.dumps(value, sort_keys=True, separators=(',', ':'))
     assert b.key('sass', PLAN, None)['grader'] is None
     assert b.key_id(b.key('sass', PLAN, PLAN, bundle='abc')) != b.key_id(value)
@@ -225,7 +225,7 @@ def test_history_is_append_only_per_key(tmp_path):
     b.append(tmp_path / 'private' / 'history', second)
     after = (tmp_path / 'private' / 'history' / (first['key_id'] + '.jsonl')).read_text()
     assert after.startswith(before) and len(after.splitlines()) == 2
-    assert [r['run_id'] for r in b.load(tmp_path / 'private' / 'history', first['key_id'])] == [
+    assert [r['run_id'] for r in b.load_history(tmp_path / 'private' / 'history', first['key_id'])] == [
         first['run_id'], second['run_id']]
     with pytest.raises(ValueError):
         b.append(tmp_path, {**first, 'key_id': '0' * 16})
@@ -377,3 +377,14 @@ def test_cli_options_parse():
     assert (args.record, args.grader_provider, args.grader_model, args.grader_effort) == (
         'r.json', 'claude', 'claude-opus-5-5', 'high')
     assert fri_eval.arguments([]).record is None
+
+
+def test_a_dated_snapshot_of_the_responder_is_the_same_model():
+    responder = {'provider': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
+    answers = {'same': 'claude-opus-5-5', 'dated': 'claude-opus-5-5-20261101', 'older': 'claude-opus-4-8',
+               'other': 'claude-opus-5-5-mini'}
+    entries = [({'name': name, 'passed': True}, SimpleNamespace(status='completed', provider='claude', model=model))
+               for name, model in answers.items()]
+    cases = b.outcomes(entries, responder, None)
+    assert {n: c['outcome'] for n, c in cases.items()} == {
+        'same': 'pass', 'dated': 'pass', 'older': 'unresolved', 'other': 'unresolved'}

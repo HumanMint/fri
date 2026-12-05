@@ -23,7 +23,7 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'))
 
 
-def digest(value):
+def canonical_digest(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
@@ -93,13 +93,13 @@ def evaluator_digest():
 
 def key(suite, responder, grader, bundle=None):
     """The I-12 key. `bundle` None leaves the field out, so a run with no bundle keeps its old key_id."""
-    value = {'suite': suite, 'evaluator': evaluator_digest(), 'fixtures': digest(fixtures(suite)),
+    value = {'suite': suite, 'evaluator': evaluator_digest(), 'fixtures': canonical_digest(fixtures(suite)),
              'responder': responder, 'grader': grader}
     return value | ({'bundle': bundle} if bundle is not None else {})
 
 
 def key_id(value):
-    return digest(value)[:16]
+    return canonical_digest(value)[:16]
 
 
 def new_record(value, cases, *, fri_sha=None, metrics=None):
@@ -144,10 +144,16 @@ def outcomes(entries, responder, grader):
             # A judged suite's case passes only on its judge's verdict. A graded one (`:grade`) has its own checks.
             if name.endswith('_judge') and cases.get(judging, {}).get('outcome') == 'fail':
                 cases[judging] |= {'outcome': 'unresolved', 'reason': entry['reason']}
-        elif judging is None and any(raw[f] not in (None, responder[f]) for f in ('provider', 'model')):
+        elif judging is None and (raw['provider'] not in (None, responder['provider'])
+                                  or not same_model(raw['model'], responder['model'])):
             entry |= {'outcome': 'unresolved', 'reason': 'responder_mismatch'}
         cases[name] = entry
     return cases
+
+
+def same_model(answered, asked):
+    """An API may answer with a dated snapshot of the model asked for (`<asked>-20261101`): that is the same model."""
+    return answered is None or answered == asked or answered.startswith(asked + '-') and answered[len(asked)+1:].isdigit()
 
 
 def tokens(counters):
@@ -156,7 +162,7 @@ def tokens(counters):
     return sum(v for v in values if isinstance(v, int)) if any(isinstance(v, int) for v in values) else None
 
 
-def summary(cases):
+def by_outcome(cases):
     """Case names by outcome, for the exit message."""
     return {kind: [n for n, c in cases.items() if c['outcome'] == kind] for kind in ('fail', 'unresolved')}
 
@@ -173,7 +179,7 @@ def append(history_dir, record):
         out.write(json.dumps(record, sort_keys=True, separators=(',', ':')) + '\n')
 
 
-def load(history_dir, id_):
+def load_history(history_dir, id_):
     path = Path(history_dir) / (id_ + '.jsonl')
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
 
@@ -232,7 +238,7 @@ def compare(candidate_runs, history_dir, vary=(), baseline_bundle=_UNSET, metric
               'baseline_key_id': base_id, 'varied': list(vary)}
     if 'bundle' in vary:
         result['bundles'] = {'candidate': candidate_runs[0]['key'].get('bundle'), 'baseline': baseline_bundle}
-    history = load(history_dir, base_id)
+    history = load_history(history_dir, base_id)
     if not history:
         result['verdict'] = 'no-baseline'
         result['reasons'] = [f'no history on key {base_id}']

@@ -768,7 +768,7 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
         if record:
             run = baselines.new_record(baselines.key(suite, responder, grader), cases)
             Path(record).write_text(json.dumps(run, sort_keys=True, indent=1) + '\n')
-        found, stops = baselines.summary(cases), []
+        found, stops = baselines.by_outcome(cases), []
         if found['fail']:
             stops.append('Evaluation failed: '+', '.join(found['fail']))
         if found['unresolved']:
