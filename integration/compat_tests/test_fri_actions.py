@@ -449,9 +449,9 @@ def test_two_stage_reply_counts_both_calls_and_keeps_only_safe_breadcrumb(monkey
             return {'ok': True}
         fri.api = api
         fri.chat.respond = AsyncMock(side_effect=[
-            ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1'}, counters={'input_tokens': 10}),
+            ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'}, counters={'input_tokens': 10}),
             ChatResult(status='failed' if outcome == 'failed' else 'completed', reply='mostly music chat in the bit i checked',
-                       action={'kind': 'read_recent', 'channel_id': '2'} if outcome == 'second_action' else None,
+                       action={'kind': 'read_recent', 'channel_id': '2', 'window': 'recent'} if outcome == 'second_action' else None,
                        notes=[{'category': 'music', 'evidence': 'I love trance'}], counters={'input_tokens': 20})])
         if outcome != 'erased':
             result = await fri.talk(123, 999, 10, 'look around', 'private', event=event(channel=999, content='look around'))

@@ -17,6 +17,14 @@ collect_ignore = [] if importlib.util.find_spec('redbot') else ['test_runtime_co
 
 def pytest_configure(config):
     config.addinivalue_line('markers', 'red: needs a real Red bot; runs in the red leg (Gene venv)')
+    # Checked in the red leg's own session, not by a probe in another environment: without Red its tests would
+    # skip and the leg would pass having run nothing.
+    if os.environ.get('FRI_RED_LEG'):
+        try:
+            import redbot  # noqa: F401  (the import the red tests need, not only its spec)
+        except Exception as error:
+            raise pytest.UsageError(f'the red leg cannot import redbot ({type(error).__name__}), so it would run '
+                                    'nothing') from None
 
 
 gene_test_config = TemporaryDirectory(prefix='gene-test-config-')

@@ -183,7 +183,7 @@ def test_a_read_tool_after_a_failed_load_never_shows_the_image_beside_the_unseen
         async def respond(_, context):
             contexts.append({key: context.get(key) for key in ('images', 'own_media_not_inspected')})
             if not context.get('action_result'):
-                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': str(channel.id)})
+                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': str(channel.id), 'window': 'recent'})
             return ChatResult(status='completed', reply='144')
         fri.chat_once.side_effect = respond
         try:

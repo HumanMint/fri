@@ -284,8 +284,9 @@ check() {
       need_gene
       [ -f "$READY" ] && [ "$(cat "$READY")" = "$GENE_SHA" ] ||
         die "Gene $GENE_SHA is not prepared; run: scripts/offline-checks.sh setup"
-      # Without Red the red tests would skip and the leg would pass having run nothing.
-      "$GENE_VENV/bin/python" -c 'import redbot' 2>/dev/null ||
+      # Without Red the red tests would skip and the leg would pass having run nothing. -I ignores the caller's
+      # PYTHONPATH and user site, as the leg's own cleared environment does.
+      "$GENE_VENV/bin/python" -I -c 'import redbot' 2>/dev/null ||
         die "the Gene environment $GENE_VENV cannot import redbot, so the red leg would run nothing; run: scripts/offline-checks.sh setup"
       touch "$GENE_DIR" 2>/dev/null || :  # Marks it recently used for prune.
       ;;
@@ -320,7 +321,7 @@ check() {
       integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
         "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' integration/compat_tests integration/replay ;;
       red) suite red run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
-        "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider -m red integration/compat_tests integration/state ;;
+        env FRI_RED_LEG=1 "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider -m red integration/compat_tests integration/state ;;
       ruff) suite ruff run '' 1 "$FRI_VENV/bin/ruff" check --no-cache . ;;
     esac
   done

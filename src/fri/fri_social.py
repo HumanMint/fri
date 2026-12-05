@@ -16,6 +16,7 @@ from .fri_errors import HELD, ControllerRejected
 from .fri_workspace import CHANGED, send_once, taken_back
 from .privacy import clean
 from .subscription import private_json
+from .surface.tools.text import PLAN_PREPARE, REMINDER_CANCEL, REMINDER_LIST, REMINDER_PREPARE
 
 NO_MENTIONS = discord.AllowedMentions.none()
 COMPONENT = re.compile(r'^fri:social:(reminder|plan):([a-f0-9]{32}):(confirm|cancel|publish|vote[0-3]|final[0-3]|going|maybe|cannot)$')
@@ -71,14 +72,9 @@ def cancellation_requested(text, bot_id=0):
 def reminder_tools(clock):
     """The reminder tools a member's DM offers, as the model reads them (the loops eval offers these too)."""
     return {
-        'reminder_prepare': {**clock, 'description': 'Prepare a ONE-OFF personal DM reminder only when requested. '
-            'Resolve natural dates against utc_now. local_time=YYYY-MM-DDTHH:MM (24-hour), timezone=explicit IANA zone '
-            'or labeled server_default_timezone. Ask ONE brief question for ambiguous AM/PM or genuinely missing details. '
-            'body is the reminder text, max 1000 characters; due in 1 minute–30 days. This is only a preview; a fresh '
-            'Confirm button authorizes it. No recurring jobs, other-member DMs or future tools/code/music. '
-            'DST repeated/nonexistent local times require clarification or explicit UTC.'},
-        'reminder_list': {'description': 'List this member’s personal DM reminders, exact IDs and delivery states. reminder_id="".'},
-        'reminder_cancel': {'description': 'Cancel a reminder only when this member explicitly asks. First list to get its exact reminder_id; never guess.'},
+        'reminder_prepare': {**clock, 'description': REMINDER_PREPARE},
+        'reminder_list': {'description': REMINDER_LIST},
+        'reminder_cancel': {'description': REMINDER_CANCEL},
     }
 
 
@@ -97,12 +93,7 @@ def available(actions):
     if actions.public:
         if actions.private_evidence:
             return {}
-        return {'plan_prepare': {**clock, 'description': 'When asked to organize a game night or choose between times, prepare '
-            'an availability/RSVP card for THIS channel. title is an exact activity excerpt from the CURRENT message, max 100 characters; ask for it if missing. local_times is 2–4 '
-            'YYYY-MM-DDTHH:MM options separated by newlines, timezone is an IANA zone (or labeled server default). '
-            'Ask briefly for missing times or ambiguous AM/PM. Future times only, within 30 days. '
-            'The organizer must click Publish before anyone votes; authenticated members change only their own availability. '
-            'Only the organizer finalizes or cancels. No pings, calendar integration or unsolicited DMs.'}}
+        return {'plan_prepare': {**clock, 'description': PLAN_PREPARE}}
     return {}
 
 
