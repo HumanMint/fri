@@ -4,15 +4,17 @@ decides anything (the fetch, the gate, the checks, the commit, the bundle, the u
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
 import os
 import shutil
 import sys
+import tarfile
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Iterable, Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 import httpx
 
@@ -48,8 +50,7 @@ class ForgeConfig:
     agent_command: Callable[[Job, str, int], list[str]]  # (job, stage, attempt) -> argv
     credentials: Credentials
     clean: Callable[[str, int], str]
-    check_spec: Callable[[Mapping[str, str], Iterable[str]], str | None]
-    deny_names: tuple[str, ...] = ()
+    check_spec: Callable[[Mapping[str, str]], str | None]
     secrets: tuple[str, ...] = ()  # exact strings (the forge bearer) scrubbed from anything reported
     check_commands: Mapping[str, tuple[str, ...]] = field(default_factory=lambda: dict(CHECKS))
     check_timeout: float = 600
@@ -81,7 +82,7 @@ class ProxyHandle:
             reply = self._http.get("/refusals")
             reply.raise_for_status()
             body = reply.json()
-            return str(body["last"]) if body.get("count") else None
+            return f"{body['code']}: {body['field']}" if body.get("count") else None
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return None
 
@@ -145,22 +146,23 @@ class Run:
             raise GateRefused("Fetched commit is not the job's base")
         frozen_paths = tuple(path for path, _ in job.frozen_tests)
         return Policy(job.base_sha, (*job.allowed_paths, *frozen_paths),
-                      tuple(kernel_globs(self.root, job.base_sha, job.repo)), cfg.credentials)
+                      tuple(kernel_globs(self.root, job.base_sha, job.repo)), cfg.credentials,
+                      secrets=(job.proxy_token, *cfg.secrets))
 
     def stage(self, argv, env: dict[str, str], *, deadline: float, stdin: str | None = None,
-              tick=None, merge_stderr: bool = False) -> tuple[int, str]:
-        """One command as the agent uid, in the tree, with its own empty HOME. The tree is handed over for the
-        command and taken back after it, whatever happens to it."""
-        cfg = self.cfg
+              tick=None, merge_stderr: bool = False, root: Path | None = None) -> tuple[int, str]:
+        """One command as the agent uid, in a tree (the job's, unless `root` says another), with its own empty
+        HOME. The tree is handed over for the command and taken back after it, whatever happens to it."""
+        cfg, root = self.cfg, root or self.root
         with isolation.stage_home(self.base / "homes", cfg.agent_uid) as (home, scratch):
-            isolation.hand_over(self.root, cfg.agent_uid)
+            isolation.hand_over(root, cfg.agent_uid)
             try:
                 return isolation.run_group(
-                    argv, cwd=self.root, env={**env, "HOME": str(home), "TMPDIR": str(scratch)},
+                    argv, cwd=root, env={**env, "HOME": str(home), "TMPDIR": str(scratch)},
                     uid=cfg.agent_uid, deadline=deadline, stdin=stdin, tick=tick,
                     tick_every=cfg.heartbeat_every, merge_stderr=merge_stderr)
             finally:
-                isolation.take_back(self.root, cfg.agent_uid)
+                isolation.take_back(root, cfg.agent_uid)
 
     def refused(self) -> None:
         reason = self.proxy.refusal()
@@ -190,20 +192,22 @@ class Run:
             raise RuntimeError(f"the agent exited with status {code}")
         return out
 
-    def check(self, argv: Sequence[str]) -> tuple[int, str]:
-        """One check, as the agent uid with an empty environment but PATH: no token, no bearer."""
+    def check(self, argv: Sequence[str], *, root: Path | None = None, stage: str = "checks") -> tuple[int, str]:
+        """One check, as the agent uid with an empty environment but PATH: no token, no bearer. It beats like
+        the agent stage does, so a long check keeps the lease and a withdrawal ends it."""
         env = {"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
         try:
-            code, out = self.stage(list(argv), env, deadline=time.monotonic() + self.cfg.check_timeout, merge_stderr=True)
+            code, out = self.stage(list(argv), env, deadline=time.monotonic() + self.cfg.check_timeout,
+                                   merge_stderr=True, root=root, tick=lambda: self.beat(stage))
         except TimeoutError:
             return 124, "timed out"
         return code, out[-3000:]
 
-    def run_checks(self) -> tuple[bool, str]:
+    def run_checks(self, root: Path | None = None, stage: str = "checks") -> tuple[bool, str]:
         """pytest and ruff, each in its own stage."""
         notes = []
         for name, argv in self.cfg.check_commands.items():
-            code, tail = self.check(argv)
+            code, tail = self.check(argv, root=root, stage=stage)
             self.last_checks[name] = "pass" if code == 0 else "fail"
             if code:
                 notes.append(f"{name} failed:\n{tail}")
@@ -221,7 +225,7 @@ class Run:
         fails on the unchanged base for a real reason, and its digest is frozen."""
         job = self.job
         self.beat("baseline")
-        ok, _ = self.run_checks()
+        ok, _ = self.run_checks(stage="baseline")
         if not ok:
             raise GateRefused("The unchanged base does not pass its own checks")
         self.beat("reproduce")
@@ -229,16 +233,42 @@ class Run:
         paths = tuple(p for p, _ in job.frozen_tests)
         if changed_in_checkout(self.root) != sorted(paths):
             raise GateRefused("Reproduction changed more than the frozen regression tests")
-        check_worktree(self.root, Policy(job.base_sha, paths, policy.kernel, policy.credentials))
+        check_worktree(self.root, replace(policy, allowed=paths))
         saved = {p: (self.root / p).read_bytes() for p in paths}
         pinned = {p: s for p, s in job.frozen_tests if s}
         if any(repair.digest(saved[p]) != s for p, s in pinned.items()):
             raise GateRefused("The regression test does not match its frozen digest")
-        code, output = self.check([*self.cfg.check_commands["tests"], *paths])
+        code, output = self.check([*self.cfg.check_commands["tests"], *paths], stage="reproduce")
         if not repair.reproduction_failed(code, output):
             raise GateRefused("No valid failing regression on the unchanged base")
         frozen = {p: repair.digest(saved[p]) for p in paths}
-        return Policy(job.base_sha, policy.allowed, policy.kernel, policy.credentials, frozen), saved
+        return replace(policy, frozen=frozen), saved
+
+    def freeze(self) -> str:
+        """Freeze the tree as a commit under the fixed identity: what the checks run on and what ships."""
+        git(self.root, "add", "-A", "-f")
+        git(self.root, *IDENTITY, "commit", "-q", "-m", f"forge: {self.job.id}")
+        return git(self.root, "rev-parse", "HEAD")
+
+    def verify(self, sha: str) -> tuple[bool, str]:
+        """The checks, on a fresh copy of the commit that belongs to the agent uid. Whatever a check writes
+        stays in the copy, so what is packaged is what was tested."""
+        copy = self.base / "checked"
+        shutil.rmtree(copy, ignore_errors=True)
+        copy.mkdir()
+        try:
+            data = git(self.root, "archive", "--format=tar", sha, raw=True)
+            with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                tar.extractall(copy, filter="data")
+            ok, diagnostics = self.run_checks(copy)
+            if ok and self.job.kind == "repair":  # the frozen test must pass, not be skipped or expected to fail
+                code, output = self.check([*self.cfg.check_commands["tests"], *(p for p, _ in self.job.frozen_tests)], root=copy)
+                if not repair.passed_cleanly(code, output):
+                    ok, diagnostics = False, f"the regression test did not pass cleanly:\n{output[-1500:]}"
+                    self.last_checks["tests"] = "fail"
+            return ok, diagnostics
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
 
     def package(self, sha: str) -> tuple[bytes, str, str]:
         git(self.root, "update-ref", "refs/heads/forge", sha)
@@ -251,7 +281,7 @@ class Run:
     # -- the job ---------------------------------------------------------------------------------
     def go(self) -> str:
         job, cfg = self.job, self.cfg
-        reason = cfg.check_spec(job.spec, cfg.deny_names)
+        reason = cfg.check_spec(job.spec)
         if reason:  # a code only: the offending text may be a member's
             return self.finish("needs_attention", f"spec refused: {reason}")
         try:
@@ -289,29 +319,27 @@ class Run:
                 self.last_checks.update(tests="fail", lint="fail")
                 self.reset(saved)
                 continue
+            sha = self.freeze()
+            try:
+                paths = check_commit(self.root, sha, policy)
+            except GateRefused as exc:
+                gate = diagnostics = str(exc)
+                self.last_checks.update(tests="fail", lint="fail")
+                self.reset(saved)
+                continue
             self.beat("checks")
-            ok, diagnostics = self.run_checks()
-            if ok and job.kind == "repair":  # the frozen test must pass, not be skipped or expected to fail
-                code, output = self.check([*self.cfg.check_commands["tests"], *(p for p, _ in job.frozen_tests)])
-                if not repair.passed_cleanly(code, output):
-                    ok, diagnostics = False, f"the regression test did not pass cleanly:\n{output[-1500:]}"
-                    self.last_checks["tests"] = "fail"
+            ok, diagnostics = self.verify(sha)
             if ok:
                 break
+            git(self.root, "reset", "-q", "--soft", job.base_sha)  # drop the commit, keep the files for the next attempt
         else:
             return self.finish("failed", gate if gate != "not run" else "checks failed", summary)
         if not all(v == "pass" for k, v in self.last_checks.items() if k != "gate"):
             return self.finish("failed", gate if gate != "not run" else "checks failed", summary)
-        git(self.root, "add", "-A", "-f")
-        git(self.root, *IDENTITY, "commit", "-q", "-m", f"forge: {job.id}")
-        sha = git(self.root, "rev-parse", "HEAD")
-        try:
-            paths = check_commit(self.root, sha, policy)
-        except GateRefused as exc:
-            return self.finish("failed", str(exc), summary)
         bundle, digest, stat = self.package(sha)
         if len(bundle) > 5 * 1024 * 1024:
             return self.finish("needs_attention", "candidate bundle over 5 MB", summary)
+        self.beat("upload")  # a withdrawn job uploads nothing
         self.client.upload(job, bundle, digest)
         return self.finish("candidate", "pass", summary, {
             "sha": sha, "base_sha": job.base_sha, "artifact_sha256": digest, "paths": paths, "diff_stat": stat})
@@ -335,17 +363,44 @@ def run_job(job: Job, client: JobClient, cfg: ForgeConfig) -> str:
             return run.finish("needs_attention", f"forge error: {type(exc).__name__}")
         except Exception:
             return "unreported"
-    finally:
-        run.proxy.close()
-        shutil.rmtree(cfg.work_dir / job.id, ignore_errors=True)
+    finally:  # each step on its own: one failing never skips the other, and neither ends the worker
+        _quietly(job.id, "closing the proxy handle", run.proxy.close)
+        _quietly(job.id, "removing the worktree", lambda: shutil.rmtree(run.base) if run.base.exists() else None)
+
+
+def _quietly(job_id: str, what: str, call: Callable[[], object]) -> None:
+    try:
+        call()
+    except Exception as exc:  # the type only: a message could carry a path
+        log.error("job %s: %s failed: %s", job_id, what, type(exc).__name__)
+
+
+MAX_BACKOFF = 300
 
 
 def serve(client: JobClient, cfg: ForgeConfig, *, idle: float = 15, once: bool = False) -> None:
+    """Claim and run jobs. A temporary claim failure (a transport error, a 5xx, a 429) is retried with a
+    doubling wait of at most MAX_BACKOFF seconds; any other client error means the forge is misconfigured
+    and ends the worker."""
+    failures = 0
     while True:
-        job = client.claim()
-        if job is not None:
-            run_job(job, client, cfg)
-        elif once:
-            return
+        try:
+            job = client.claim()
+        except httpx.TransportError as exc:
+            reason = type(exc).__name__
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 429 and exc.response.status_code < 500:
+                raise
+            reason = f"status {exc.response.status_code}"
         else:
-            time.sleep(idle)
+            failures = 0
+            if job is not None:
+                run_job(job, client, cfg)
+            elif once:
+                return
+            else:
+                time.sleep(idle)
+            continue
+        log.warning("claim failed (%s); retrying", reason)
+        time.sleep(min(idle * 2 ** failures, MAX_BACKOFF))
+        failures = min(failures + 1, 16)

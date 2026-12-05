@@ -75,6 +75,7 @@ class Policy:
     kernel: tuple[str, ...]
     credentials: Credentials
     frozen: Mapping[str, str] = field(default_factory=dict)  # repair jobs: test path -> sha256
+    secrets: tuple[str, ...] = ()  # exact strings (the job token, the forge bearer) no candidate path or file may hold
 
     def __post_init__(self):
         for prefix in self.allowed:
@@ -96,9 +97,22 @@ def check_worktree(root: Path, policy: Policy) -> list[str]:
                    lambda name: (root / name).read_bytes())
 
 
+def _no_secrets(root: Path, sha: str, policy: Policy) -> None:
+    """Byte match, so a path or file that holds a secret in any encoding the agent can write plainly is refused.
+    The reasons name the rule, never the value."""
+    wanted = [s.encode() for s in policy.secrets if s]
+    changes = changed_in_commit(root, policy.base, sha)
+    if any(w in name.encode() for _, name in changes for w in wanted):
+        raise GateRefused("Candidate path contains a job credential")
+    for mode, name in changes:
+        if mode != "000000" and any(w in git(root, "show", f"{sha}:{name}", raw=True) for w in wanted):
+            raise GateRefused("Candidate file contains a job credential")
+
+
 def check_commit(root: Path, sha: str, policy: Policy) -> list[str]:
     """After the commit: the same rules on the committed tree and its Git modes."""
     _guard(lambda: _scope([n for _, n in changed_in_commit(root, policy.base, sha)], policy))
+    _guard(lambda: _no_secrets(root, sha, policy))
     paths = _guard(lambda: validate_commit(root, policy.base, sha, policy.allowed, policy.credentials))
     return _finish(root, policy, paths, lambda name: git(root, "show", f"{sha}:{name}", raw=True))
 

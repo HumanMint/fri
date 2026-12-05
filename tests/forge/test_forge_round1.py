@@ -10,6 +10,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import aiohttp
 import pytest
@@ -17,7 +18,6 @@ from forge_fakes import gone, job_for
 from test_forge_job import FIX, HELPER, REPAIR_FROZEN, REPAIR_TEST, finish_of
 from test_forge_proxy import BODY, MESSAGES, mint, send, upstream_calls
 
-from fri_forge import __main__ as entry
 from fri_forge import shortcuts
 from fri_forge.gitpolicy import changed_in_checkout
 from fri_forge.job import serve
@@ -45,17 +45,6 @@ def test_the_token_never_reaches_the_finish_body_through_a_path_or_a_gate_reason
     done = finish_of(w, job)
     assert done["outcome"] == "failed" and "[REDACTED]" in done["checks"]["gate"]
     assert token not in json.dumps(done)
-
-
-def test_the_token_never_reaches_a_candidates_paths_or_stat(w):
-    job = w.queue(job_for(w.sha))
-    token = job["proxy_token"]
-    name = f"src/fri/improve/{token}.py"
-    client, cfg = w.forge({"build": [{"calls": 0, "edits": {name: "X = 1\n"}, "summary": "ok"}]}, **only_checks())
-    serve(client, cfg, once=True)
-    done = finish_of(w, job)
-    assert done["outcome"] == "candidate" and token not in json.dumps(done)
-    assert done["candidate"]["paths"] == ["src/fri/improve/[REDACTED].py"]
 
 
 # --- B-2 and D3: a torn ledger tail is cut off, and a short write is finished -----------------------------
@@ -368,21 +357,10 @@ def test_the_agent_environment_turns_the_clis_telemetry_off(w, tmp_path):
     assert "DISABLE_AUTOUPDATER" not in env and finish_of(w, job)["outcome"] == "candidate"
 
 
-# --- item 11 -----------------------------------------------------------------------------------------
-
-def test_the_deny_list_is_one_name_per_line_so_a_name_can_have_spaces(tmp_path):
-    names = tmp_path / "deny.txt"
-    names.write_text("Jane Doe\n  Sam Roe  \n\nplain\n")
-    _, cfg = entry.forge_config({"FORGE_BEARER": "b", "FORGE_CORE_URL": "http://p/core", "FORGE_PROXY_URL": "http://p",
-                                 "FORGE_DENY_NAMES_FILE": str(names), "FORGE_AGENT_UID": "10002"})
-    assert cfg.deny_names == ("Jane Doe", "Sam Roe", "plain")
-    assert shortcuts.check_spec({"title": "ask jane doe"}, cfg.deny_names) is not None
-
-
 # --- item 12: concurrent requests against the caps ------------------------------------------------------
 
 def worst_of(raw):
-    return int(-(-(len(raw) * 2.5 + 100 * 10) // 1))
+    return worst_case(SimpleNamespace(prices=shortcuts.PRICES), "claude-sonnet-5-5", raw, 100)
 
 
 def fire(w, tokens, raw):
@@ -489,7 +467,8 @@ def test_a_refusal_names_the_field_and_the_class_of_its_value_never_the_text(w, 
     error = reply.json()["error"]
     assert reply.status_code in (400, 403) and error["message"] == reason and error["type"] == reason.split(":")[0]
     assert "UNIQUE-MEMBER-TEXT" not in reply.text and upstream_calls(w) == []
-    assert json.loads(send(w, "GET", "/refusals", token=mint(), body=None).text) == {"count": 1, "last": reason}
+    code, field = reason.partition(": ")[0], reason.partition(": ")[2].split("=")[0].split("[")[0].split(".")[0]
+    assert json.loads(send(w, "GET", "/refusals", token=mint(), body=None).text) == {"count": 1, "field": field, "code": code}
 
 
 def test_a_query_refusal_names_the_query_and_a_plain_refusal_records_nothing(w):
@@ -497,16 +476,16 @@ def test_a_query_refusal_names_the_query_and_a_plain_refusal_records_nothing(w):
     assert reply.status_code == 403 and reply.json()["error"]["message"] == "query_not_allowed: query beta=false,x=1"
     assert send(w, "GET", "/anthropic/v1/models", token=mint("bbbbbbbbbbbb"), body=None).status_code == 403
     assert send(w, path=MESSAGES + "?x=1", body=BODY).status_code == 403  # no token: the plain refusal
-    assert send(w, "GET", "/refusals", token=mint("bbbbbbbbbbbb"), body=None).json() == {"count": 0, "last": None}
+    assert send(w, "GET", "/refusals", token=mint("bbbbbbbbbbbb"), body=None).json() == {"count": 0, "field": None, "code": None}
     assert send(w, "GET", "/refusals", token=mint(), body=None).json()["count"] == 1
     assert send(w, "GET", "/refusals", body=None).status_code == 401
 
 
 @pytest.mark.parametrize("extra,reason", [
     ({"body_extra": {"tools": [{"type": "web_search_20250305", "name": "w"}]}},
-     "tool_not_allowed: tools[0].type=web_search_20250305"),
-    ({"query": "?x=1"}, "query_not_allowed: query x=1"),
-    ({"body_extra": {"model": "claude-fable-9"}}, "model_not_allowed: model=claude-fable-9"),
+     "tool_not_allowed: tools"),
+    ({"query": "?x=1"}, "query_not_allowed: query"),
+    ({"body_extra": {"model": "claude-fable-9"}}, "model_not_allowed: model"),
 ])
 def test_a_job_whose_cli_sends_a_refused_field_ends_on_the_first_request_with_the_reason(w, extra, reason):
     job = w.queue(job_for(w.sha))

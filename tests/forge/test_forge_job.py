@@ -176,17 +176,16 @@ def test_a_kernel_edit_is_never_a_candidate(world):
     ({"title": "see 123456789012345678", "repro": "", "acceptance": "", "notes": ""}, "snowflake"),
     ({"title": "ping <@123456>", "repro": "", "acceptance": "", "notes": ""}, "mention"),
     ({"title": "x", "repro": "https://discord.com/channels/1/2/3", "acceptance": "", "notes": ""}, "link"),
-    ({"title": "x", "repro": "", "acceptance": "", "notes": "made for Dana"}, "denied_name"),
 ])
 def test_a_job_spec_that_isnt_synthetic_is_refused_at_claim(world, spec, reason):
     w = world()
     job = w.queue(job_for(w.sha, spec=spec))
-    client, cfg = w.forge(SCRIPT, deny_names=("dana",))
+    client, cfg = w.forge(SCRIPT)
     serve(client, cfg, once=True)
     done = finish_of(w, job)
     assert done["outcome"] == "needs_attention" and done["checks"]["gate"] == f"spec refused: {reason}"
     # The offending text is never echoed back, and nothing was fetched or spent.
-    assert "Dana" not in json.dumps(done) and "1234567" not in json.dumps(done)
+    assert "1234567" not in json.dumps(done)
     assert w.upstream.requests == [] and w.ledger.totals(job["id"]).requests == 0
 
 
