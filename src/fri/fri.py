@@ -65,6 +65,7 @@ from .fri_usage import (
     usage_requested,
     window_applied,
 )
+from .loop_lag import LoopLag
 from .panels import defer_panel
 from .privacy import clean
 from .subscription import Subscription, private_json
@@ -291,6 +292,8 @@ class Fri(discord.Client):
         self.session = None
         self.agent = None
         self.capabilities = frozenset()
+        self.controller = None
+        self.lag = LoopLag()
         from .fri_watch import Watch
         self.watcher = Watch(self)
         self.watching = None
@@ -325,7 +328,12 @@ class Fri(discord.Client):
         return {'server': FIRST_PROFILE, 'conversation': FIRST_HERE}.get(saved.get('memory_scope'), FIRST_MEMORY)
 
     async def setup_hook(self):
+        self.lag.start()
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
+        from .state.embed import Controller
+        # Any failure here ends the cold start: Controller.start stops what it began, then close() runs.
+        self.controller = await Controller.start()
+        self.url = self.controller.url
         contract = await patiently(self, lambda: self.api('GET', '/fri/contract'))
         if not compatible(contract):
             raise RuntimeError('unsupported gene controller contract; fri did not start')
@@ -1780,6 +1788,7 @@ class Fri(discord.Client):
             'channel_withdrawals': self.agent.channel_withdrawals.status() if self.agent else None,
             'rejected_usage': len(list((self.data / 'usage' / 'rejected').glob('*.json'))),
             'claude_skipped': self.chat.latched(),  # After a billing or auth failover: why and until when.
+            'loop_lag': self.lag.status(),
             'guild_connected': bool(self.is_ready() and guild and not guild.unavailable),
             'jpcall_budget': budget,
             'sha': os.getenv('FRI_RELEASE_SHA', 'development'), 'guild_id': self.guild_id,
@@ -1808,6 +1817,7 @@ class Fri(discord.Client):
             if self.agent:
                 self.agent.close()
             self.health.cancel()
+            self.lag.stop()
             self.owner_reviews.cancel()
             if self.watching:
                 self.watching.cancel()
@@ -1816,6 +1826,8 @@ class Fri(discord.Client):
             await sessions(self).close_all()
             if self.session:
                 await self.session.close()
+            if self.controller:
+                await self.controller.stop()
             await super().close()
 
 
