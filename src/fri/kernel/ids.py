@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import re
+import zoneinfo
 
 
 class _Id(str):
@@ -44,3 +46,22 @@ class ConversationId(_Id):
     @property
     def channel_id(self) -> ChannelId:
         return ChannelId(self.partition(":")[2])
+
+
+@functools.cache
+def _zones() -> frozenset[str]:
+    return frozenset(zoneinfo.available_timezones())
+
+
+class ZoneKey(_Id):
+    """An IANA zone name from the installed tz database (`Europe/Paris`): one of a fixed set, so
+    it says which zone and carries no free text. A payload leaf; `kernel.zone` renders it."""
+
+    __slots__ = ()
+
+    def __new__(cls, value: str) -> ZoneKey:
+        # the exact str the buffer holds, so a str subclass can't pass on a lying __eq__
+        raw = str.__str__(value) if isinstance(value, str) else None  # exact copy, no subclass code
+        if raw is None or raw not in _zones():
+            raise ValueError("invalid ZoneKey")
+        return str.__new__(cls, raw)
