@@ -32,6 +32,7 @@ jobs:
       - run: uv sync --frozen
       - run: uv run --no-sync pytest -q
       - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync python scripts/duplicates.py --check
       - run: chmod -R go-rwx src
       - run: docker build -f ops/Dockerfile --target dependencies -t fri-dependencies:check .
       - run: docker build -f ops/Dockerfile --build-arg FRI_RELEASE_SHA=${{ github.sha }} -t fri-runtime:check .
