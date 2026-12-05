@@ -17,7 +17,9 @@ from pathlib import Path
 from fri.privacy import clean
 
 PACKAGE = Path(__file__).resolve().parent.parent
-FIELDS = ('evaluator', 'fixtures', 'responder', 'grader', 'bundle')
+FIELDS = ('evaluator', 'fixtures', 'responder', 'grader', 'bundle', 'mode', 'grader_prompt')
+# How a run was measured and graded: a comparison across a difference in any of these is refused (F-8).
+GRADING = ('mode', 'grader', 'grader_prompt')
 WINDOW, MIN_RUNS, STABLE, MAX_UNRESOLVED = 10, 5, 0.9, 0.1
 _UNSET = object()
 
@@ -158,25 +160,38 @@ def evaluator_digest():
 
 # --- key and record -------------------------------------------------------------------------------------
 
-def key(suite, responder, grader, bundle=None):
-    """The I-12 key. `bundle` None leaves the field out, so a run with no bundle keeps its old key_id."""
+def grader_prompt_digest():
+    """sha256 of everything that instructs a grader: each eval module's `GRADER` and `JUDGE`, keyed by module and
+    attribute, plus the shared wrapper every Claude analysis call prepends (`fri_agent_model.BOUNDARY`)."""
+    from importlib import import_module
+    names = sorted({'fri_eval', *(p.stem for p in PACKAGE.glob('fri_*_eval.py'))})
+    prompts = {f'{n}.{a}': getattr(module, a) for n in names for a in ('GRADER', 'JUDGE')
+               if isinstance(getattr(module := import_module('fri.' + n), a, None), str)}
+    prompts['fri_agent_model.BOUNDARY'] = import_module('fri.fri_agent_model').BOUNDARY
+    return canonical_digest(prompts)
+
+
+def key(suite, responder, grader, bundle=None, mode=None):
+    """The I-12 key. `bundle` None leaves the field out, so a run with no bundle keeps its old key_id. A dev run
+    (`mode="dev"`) also names its grader prompt's digest; a release run has neither field, so its key_id is as before."""
     if held_out_files(suite):
         fixtures(suite)  # A folder the loader rejects has no key either; the digest alone takes any bytes.
     value = {'suite': suite, 'evaluator': evaluator_digest(), 'fixtures': fixtures_digest(suite),
              'responder': responder, 'grader': grader}
-    return value | ({'bundle': bundle} if bundle is not None else {})
+    value |= {'bundle': bundle} if bundle is not None else {}
+    return value | ({'mode': mode, 'grader_prompt': grader_prompt_digest()} if mode else {})
 
 
 def key_id(value):
     return canonical_digest(value)[:16]
 
 
-def new_record(value, cases, *, fri_sha=None, metrics=None):
+def new_record(value, cases, *, fri_sha=None, metrics=None, extra=None):
     """cases: {name: {"outcome", "reason"?, "elapsed_ms", "provider", "model", "tokens", "cost_micros"}}."""
     record = {'record': 1, 'key': value, 'key_id': key_id(value), 'run_id': uuid.uuid4().hex,
               'at': datetime.now(UTC).isoformat(timespec='seconds'),
               'fri_sha': fri_sha or os.getenv('FRI_RELEASE_SHA') or 'unknown', 'cases': cases}
-    return record | ({'metrics': metrics} if metrics else {})
+    return record | ({'metrics': metrics} if metrics else {}) | (extra or {})
 
 
 # --- grading helpers for the eval modules ---------------------------------------------------------------
@@ -286,6 +301,24 @@ def near_keys(history_dir, wanted):
     return sorted(found, key=lambda k: len(k['differs']))
 
 
+def grading(key_):
+    return {f: key_.get(f, 'release' if f == 'mode' else None) for f in GRADING}
+
+
+def refuse_mixed_grading(wanted, keys, baseline=False):
+    """Records on one comparison must agree on mode, grader and grader prompt (a key with no mode is a release's)."""
+    for other in keys:
+        differs = [f for f, value in grading(other).items() if value != grading(wanted)[f]]
+        if differs:
+            raise ValueError(f'refusing to compare a candidate and a {"baseline" if baseline else "run"} that differ in '
+                             f'{", ".join(differs)}')
+
+
+def refuse_incomplete(runs):
+    if any(run.get('incomplete') for run in runs):
+        raise ValueError('refusing to compare: an incomplete run (stopped at its cap or before its last case) is no baseline')
+
+
 def compare(candidate_runs, history_dir, vary=(), baseline_bundle=_UNSET, metrics=None):
     """Verdict on candidate runs (normally three) against history on the same key.
 
@@ -296,6 +329,9 @@ def compare(candidate_runs, history_dir, vary=(), baseline_bundle=_UNSET, metric
         raise ValueError('vary=("bundle",) needs baseline_bundle: the digest, or None for no bundle')
     if 'bundle' not in vary and baseline_bundle is not _UNSET:
         raise ValueError('baseline_bundle is only used with vary=("bundle",)')
+    if candidate_runs:
+        refuse_mixed_grading(candidate_runs[0]['key'], [r['key'] for r in candidate_runs])
+    refuse_incomplete(candidate_runs)
     if not candidate_runs or len({r['key_id'] for r in candidate_runs}) != 1:
         raise ValueError('candidate runs must be non-empty and share one key')
     wanted = candidate_runs[0]['key']
@@ -308,10 +344,17 @@ def compare(candidate_runs, history_dir, vary=(), baseline_bundle=_UNSET, metric
     if 'bundle' in vary:
         result['bundles'] = {'candidate': candidate_runs[0]['key'].get('bundle'), 'baseline': baseline_bundle}
     history = load_history(history_dir, base_id)
+    refuse_mixed_grading(wanted, [r['key'] for r in history], baseline=True)
+    refuse_incomplete(history)
     if not history:
         result['verdict'] = 'no-baseline'
         result['reasons'] = [f'no history on key {base_id}']
         result['near_keys'] = near_keys(history_dir, wanted)
+        for near in result['near_keys']:  # The baseline that would match but for how it was graded.
+            if near['differs'] and set(near['differs']) <= set(GRADING) and (
+                    wanted.get('mode') == 'dev' or 'mode' in near['differs']):
+                raise ValueError(f'refusing to compare: key {near["key_id"]} differs in {", ".join(near["differs"])} '
+                                 '(dev and release runs, or runs graded differently, never compare)')
         result['reasons'] += [f'key {k["key_id"]} differs in: {", ".join(k["differs"]) or "nothing"}'
                               for k in result['near_keys']]
         return result

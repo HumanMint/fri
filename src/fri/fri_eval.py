@@ -11,6 +11,7 @@ from pathlib import Path
 import httpx
 
 from .evals import baselines
+from .evals import dev as dev_eval
 from .fri_agent_model import STRING, analyze, obj
 from .fri_chat import Chat, ChatResult, claude_key
 from .fri_image_eval import cases as image_cases
@@ -693,14 +694,25 @@ def ascii_baseline():
         module.model_json = json.dumps
 
 
-async def main(suite='voice', baseline=False, provider=None, claude_model=None, record=None, grader=None):
-    """Only controller status/settings reads and anonymous usage writes are permitted here."""
+async def main(suite='voice', baseline=False, provider=None, claude_model=None, record=None, grader=None, dev=None):
+    """Only controller status/settings reads and anonymous usage writes are permitted here.
+
+    dev (evals.dev.Options): a development run, on Claude only, against a throwaway controller, with a spend ledger."""
+    if dev is None:
+        return await run_eval(suite, baseline, provider, claude_model, record, grader)
+    grader = {**(grader or {}), 'provider': (grader or {}).get('provider') or 'claude'}
+    with dev_eval.session(dev, suite, provider=provider, grader=grader, claude_model=claude_model,
+                          record=record) as run_dev:
+        await run_eval(suite, baseline, 'claude', claude_model, record, grader, run_dev)
+
+
+async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=None):
     if baseline:
         ascii_baseline()
-    url = os.environ['GENE_CONTROLLER_URL']
-    headers = {'Authorization': 'Bearer '+os.environ['GENE_FRI_TOKEN']}
-    chat = Chat(Subscription(os.getenv('FRI_CHATGPT_AUTH', '/auth/session.json')))
-    async with httpx.AsyncClient(timeout=30, trust_env=False, headers=headers) as client:
+    url = dev.url if dev else os.environ['GENE_CONTROLLER_URL']
+    headers = dev.headers if dev else {'Authorization': 'Bearer '+os.environ['GENE_FRI_TOKEN']}
+    chat = Chat(dev.plan if dev else Subscription(os.getenv('FRI_CHATGPT_AUTH', '/auth/session.json')))
+    async with httpx.AsyncClient(timeout=30, trust_env=False, headers=headers, **(dev.client_args if dev else {})) as client:
         status = await client.get(url+'/status')
         status.raise_for_status()
         status = status.json()
@@ -709,6 +721,8 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
         chat.force_provider = provider or status.get('provider')
         chat.claude_chat_model = claude_model or status.get('claude_chat_model') or ''
         chat.claude_spend_guard = status.get('claude_spend_guard') is True
+        if dev:
+            dev.model = chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-5')
         # Unflagged runs follow the controller, which a fresh one sets to Claude: say which, so no score is misread.
         source = '--provider' if provider else "the controller's model_provider"
         if provider:
@@ -738,9 +752,13 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
                                                   TIERS.get(status['chat_model'], 'claude-opus-5-5'))}
         if provider_of == 'claude' and not claude_key():
             raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE) for the Claude grader')
+        if dev:
+            dev.require_priced(dev.model, grader['model'])
         chat.grader = grader
         entries = []
         async for case, result in evaluate(chat, status['chat_model'], status['chat_effort'], notes, suite, background=config):
+            if dev:
+                dev.check()
             if case.get('model_calls') != 0:  # A case Fri answers locally used nothing to report.
                 attempt = uuid.uuid4().hex
                 report = {'attempt_id': attempt, 'model': result.model or case.get('model', status['chat_model']),
@@ -761,14 +779,24 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
+            if dev and dev.capped:
+                break  # The guard refused the next call: the cap is reached.
+        if dev:
+            dev.check()
+            dev.finished = True  # Every case ran, or the cap stopped the loop (dev.capped).
         responder = {'provider': chat.force_provider or 'chatgpt', 'effort': status['chat_effort'],
                      'model': (chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-5'))
                      if chat.force_provider == 'claude' else status['chat_model']}
         cases = baselines.outcomes(entries, responder, grader)
         if record:
-            run = baselines.new_record(baselines.key(suite, responder, grader), cases)
-            Path(record).write_text(json.dumps(run, sort_keys=True, indent=1) + '\n')
+            made = baselines.new_record(baselines.key(suite, responder, grader, mode='dev' if dev else None), cases,
+                                        extra=dev.record_fields() if dev else None)
+            Path(record).write_text(json.dumps(made, sort_keys=True, indent=1) + '\n')
         found, stops = baselines.by_outcome(cases), []
+        if dev:
+            dev.check()
+            if dev.capped:
+                stops.append(f'Dev eval stopped at its ${dev.options.max_usd:g} cap; the run is incomplete')
         if found['fail']:
             stops.append('Evaluation failed: '+', '.join(found['fail']))
         if found['unresolved']:
@@ -781,7 +809,7 @@ def arguments(argv=None):
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument('--suite', choices=('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'continuity', 'endings', 'images', 'image-sharing', 'image-sharing-detailed', 'requests', 'loops', 'times', 'memory', 'recall', 'stills', 'sass', 'friend', 'model-text', 'skill-recap'), default='voice')
-    parser.add_argument('--baseline', action='store_true', help='ASCII-escape model input, for comparison')
+    parser.add_argument('--baseline', '--b', action='store_true', help='ASCII-escape model input, for comparison')
     parser.add_argument('--provider', choices=('claude', 'chatgpt'),
                         help="Answer replies on this provider alone (default: the controller's model_provider)")
     parser.add_argument('--claude', dest='provider', action='store_const', const='claude', help='Same as --provider claude')
@@ -791,7 +819,16 @@ def arguments(argv=None):
     parser.add_argument('--grader-provider', choices=('claude', 'chatgpt'), help='Default: the ChatGPT plan')
     parser.add_argument('--grader-model', help="Default: the controller's chat model (a Claude model with claude)")
     parser.add_argument('--grader-effort', help="Default: the controller's chat effort")
+    parser.add_argument('--dev', action='store_true', help='Development run: Claude only, a throwaway controller, a spend ledger')
+    parser.add_argument('--ledger', metavar='PATH', help='--dev: the spend ledger (or FRI_DEV_LEDGER)')
+    parser.add_argument('--max-usd', type=float, help='--dev: stop a run at this spend (default 5)')
+    parser.add_argument('--month-cap', type=float, help='--dev: refuse a run that would pass this month total (default 50)')
+    parser.add_argument('--bundle', help='--dev: the draft bundle label for the ledger line')
     args = parser.parse_args(argv)
+    if not args.dev and any(v is not None for v in (args.ledger, args.max_usd, args.month_cap, args.bundle)):
+        parser.error('--ledger, --max-usd, --month-cap and --bundle require --dev')
+    args.dev = dev_eval.Options(args.ledger, 5 if args.max_usd is None else args.max_usd,
+                                      50 if args.month_cap is None else args.month_cap, args.bundle) if args.dev else None
     if args.claude_model and args.provider != 'claude':
         parser.error('--claude-model requires --provider claude')
     return args
@@ -800,4 +837,5 @@ def arguments(argv=None):
 if __name__ == '__main__':
     args = arguments()
     asyncio.run(main(args.suite, args.baseline, args.provider, args.claude_model, args.record,
-                     {'provider': args.grader_provider, 'model': args.grader_model, 'effort': args.grader_effort}))
+                     {'provider': args.grader_provider, 'model': args.grader_model, 'effort': args.grader_effort},
+                     args.dev))
