@@ -13,7 +13,15 @@ from typing import Callable
 from fri.kernel.evidence import Fixed
 
 from . import rules
-from .core import CORE, core_for
+from .core import (
+    CORE,
+    MEME,
+    MEME_CHAT_LINE,
+    PATCH_NOTES_TASK,
+    PATCH_NOTES_VOICE,
+    PRESENCE,
+    core_for,
+)
 
 # Off: every turn gets the whole core, today's bytes. On: a tool section only when one of its tools is offered. Stays off
 # until B's per-turn offers (I-4) feed `offered` and an eval with and without the change has run.
@@ -107,3 +115,22 @@ def assemble(step: Step, ctx: LegacyTurn, recalled=None, offered=(), bundles=Non
     system = (Part(Role.system, core, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider, core)
     images = () if step is Step.tool else tuple(context.get('images') or ())
     return (*system, *history_parts(context, ctx.encode), Part(Role.user, render(ctx.data, ctx.encode), images=images))
+
+
+def side(surface: str, data: dict) -> Parts:
+    """The instruction of a surface that isn't a reply, in today's order; `data` holds only what changes the text:
+    `chat_line` (meme: judging a line of chat) or `voice_notes` (patch notes). Presence carries no voice notes."""
+    if surface == 'meme':
+        return (Part(Role.system, MEME), *((Part(Role.system, MEME_CHAT_LINE),) if data.get('chat_line') else ()))
+    if surface == 'presence':
+        return (Part(Role.system, PRESENCE),)
+    if surface == 'patch_notes':
+        notes = data.get('voice_notes')
+        return (Part(Role.system, PATCH_NOTES_VOICE), *((Part(Role.system, rules.patch_notes_voice(notes)),) if notes else ()),
+                Part(Role.system, PATCH_NOTES_TASK))
+    raise ValueError(f'unknown persona surface {surface!r}')
+
+
+def joined(parts: Parts) -> str:
+    """The parts as the one instruction string the side surfaces pass."""
+    return ''.join(map(plain, parts))

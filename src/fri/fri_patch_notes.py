@@ -40,6 +40,8 @@ from urllib.parse import urlsplit
 import discord
 
 from .fri_agent_model import STRING, obj
+from .persona import joined, side
+from .persona.core import PATCH_NOTES  # noqa: F401 (the old name stays importable from here)
 from .private_files import private_json
 
 LIMIT = 2000  # Discord's message length, in UTF-16 units.
@@ -421,24 +423,12 @@ async def send(version, text, *, token, owner_id, data, out=print, guild_id=None
 
 
 DRAFT = obj({'notes': STRING})
-PATCH_NOTES = '''
-Now you're writing a release's patch notes, which you'll post yourself in the server's #fri-chat for
-everyone there. Talk to the server, not to one person. The owner is mint, or bossman; mention them in
-the third person if at all ("mint finally shipped it"). Use only the facts given: never invent a
-feature, fix, number, date or name, and leave out anything members wouldn't notice. Plain words a
-member gets: no PR numbers, file names, or words like controller, heartbeat, pin or release script.
-It goes out as one Discord message, and a link to the release's full notes on GitHub is added below it
-automatically (don't add links yourself), so this is the short version: one version line, then the few **added** and **fixed** things members would notice most
-as short "- " lists (group small fixes into one line), then one **next** line. Under 1500 characters. Same voice as always: lowercase, deadpan, a jab or two,
-no exclamation marks, no hype, never cheerful or salesy, no em dashes, few emojis.
-Return the whole post as Discord text in `notes`.'''
 
 
 async def draft(version, facts, *, chat, model, effort, voice_notes='', **routing):
     """Fri's own wording of the maintainer's facts, as the post it would make; nothing is sent."""
     from .fri_agent_model import analyze
-    from .fri_chat import VOICE
-    instruction = VOICE + ('\nOwner voice notes:\n' + voice_notes if voice_notes else '') + PATCH_NOTES
+    instruction = joined(side('patch_notes', {'voice_notes': voice_notes}))
     result, counters, status = await analyze(chat, instruction, {'version': version, 'facts': facts},
                                              model, effort, DRAFT, **routing)
     return (result.get('notes') or '').strip(), counters, status
