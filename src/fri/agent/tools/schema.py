@@ -1,14 +1,21 @@
 """fri_chat.SCHEMA's action union, ACTION_FIELDS and WORK_ACTIONS, generated from the registry."""
 
-import copy
+from collections.abc import Mapping
 
 from . import registry
 from .legacy import BESPOKE, WIRE
 
 
+def _plain(value):
+    """A frozen property back as the plain dicts and lists the wire schema is made of."""
+    if isinstance(value, Mapping):
+        return {key: _plain(item) for key, item in value.items()}
+    return [_plain(item) for item in value] if isinstance(value, tuple) else value
+
+
 def _properties(spec):
     return {key: {name: value for name, value in prop.items() if name != 'ref'}
-            for key, prop in copy.deepcopy(dict(spec.args)).items()}
+            for key, prop in _plain(spec.args).items()}
 
 
 def action_union():
@@ -31,5 +38,6 @@ def action_fields():
 
 def work_actions():
     """The kinds whose fields parse_reply checks generically, each with its fields' types."""
-    return {spec.name: {key: int if prop['type'] == 'integer' else str for key, prop in spec.args.items()}
-            for spec in registry() if spec.name not in BESPOKE}
+    specs = {spec.name: spec for spec in registry()}
+    return {kind: {key: int if prop['type'] == 'integer' else str for key, prop in specs[kind].args.items()}
+            for group in WIRE for kind in group if kind not in BESPOKE}

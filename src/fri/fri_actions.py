@@ -332,7 +332,7 @@ class Actions:
             if 'clarify' in actions:
                 goals = [goal for goal in actions['clarify']['goals'] if goal in ('play', 'volume')]
                 if goals:
-                    from .agent.tools.specs import CLARIFY_PRIVATE
+                    from .agent.tools.text import CLARIFY_PRIVATE
                     actions['clarify'] = {**actions['clarify'], 'goals': goals, 'description': CLARIFY_PRIVATE}
                 else:
                     actions.pop('clarify')

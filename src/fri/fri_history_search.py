@@ -202,7 +202,7 @@ class HistorySearch:
         return MAX_PAGES-self.pages
 
     def descriptor(self, channels):
-        from .agent.tools.specs import HISTORY_SEARCH
+        from .agent.tools.text import HISTORY_SEARCH
         return {'channels': [{'channel_id': key, 'name': clean(value.name, 60)}
                              for key, value in channels.items()],
                 'default_channel_id': str(self.actions.channel) if self.actions.public else '',

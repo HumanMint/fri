@@ -46,10 +46,8 @@ def requested(text):
                 and re.search(r'\b(?:images?|pictures?|pics?|photos?|artwork|fanart|illustrations?)\b', text, re.I))
 
 
-
-
 def descriptor():
-    from .surface.tools.specs import IMAGE_SEARCH
+    from .surface.tools.text import IMAGE_SEARCH
     return {'description': IMAGE_SEARCH}
 
 
