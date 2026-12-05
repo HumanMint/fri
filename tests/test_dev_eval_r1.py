@@ -53,8 +53,7 @@ def test_a_ledger_held_by_another_run_refuses_before_any_call(dev_env):
 
 
 def test_a_ledger_that_cannot_be_appended_refuses_before_any_call(dev_env):
-    seed(dev_env)
-    dev_env.ledger.chmod(0o400)
+    dev_env.ledger.mkdir()  # A directory can't be opened for append by anyone, root included (a mode bit can't stop root).
     refused(dev_env)
 
 
