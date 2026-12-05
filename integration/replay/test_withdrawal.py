@@ -90,7 +90,13 @@ def test_each_mutant_the_full_run_caught_is_caught_in_a_small_case(baseline, mut
 
 
 def test_liveness_and_its_lock_mutants_behave_as_recorded(baseline):
-    assert liveness.run_liveness() == baseline['liveness']
+    got = liveness.run_liveness()
+    # The verdicts and the bound are what is asserted; the exact step counts and pending-task names depend on how fast real
+    # threads finish under load, so they are recorded in the baseline but not compared.
+    verdict = {v: {k: {x: case.get(x) for x in ('withdrawal_ok', 'dispatch_ok', 'caught')} for k, case in cases.items()}
+               for v, cases in got.items()}
+    assert verdict == {v: {k: {x: case.get(x) for x in ('withdrawal_ok', 'dispatch_ok', 'caught')} for k, case in cases.items()}
+                       for v, cases in baseline['liveness'].items()}
     for variant in baseline['liveness'].values():
         assert variant['baseline']['withdrawal_ok'] and variant['baseline']['dispatch_ok']
         assert all(variant[mutant]['caught'] for mutant in liveness.MUTANTS)

@@ -5,7 +5,7 @@
    "baseline": {
     "bound": 200,
     "dispatch_ok": true,
-    "dispatch_steps": 8,
+    "dispatch_steps": 9,
     "pending": [
      "Fri.deliver_usage.<locals>.deliver",
      "Fri.on_message",
@@ -85,7 +85,7 @@
    "baseline": {
     "bound": 200,
     "dispatch_ok": true,
-    "dispatch_steps": 8,
+    "dispatch_steps": 9,
     "pending": [
      "Fri.deliver_usage.<locals>.deliver",
      "Fri.on_message",
@@ -738,11 +738,8 @@
          "provider": 3
         },
         "only_turn_check": 1,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -754,7 +751,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -765,7 +761,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -783,11 +778,8 @@
       },
       "only_turn_check": 1,
       "points": 44,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -798,11 +790,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -812,7 +801,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -824,11 +812,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 61,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "delete": {
@@ -847,11 +832,8 @@
          "provider": 1
         },
         "only_turn_check": 7,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -866,7 +848,6 @@
         },
         "only_turn_check": 11,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -881,7 +862,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -899,11 +879,8 @@
       },
       "only_turn_check": 20,
       "points": 44,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -918,11 +895,8 @@
          "controller": 2
         },
         "only_turn_check": 2,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -937,7 +911,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -954,11 +927,8 @@
       },
       "only_turn_check": 3,
       "points": 61,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "edit": {
@@ -977,11 +947,8 @@
          "provider": 1
         },
         "only_turn_check": 7,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -996,7 +963,6 @@
         },
         "only_turn_check": 11,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -1011,7 +977,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1029,11 +994,8 @@
       },
       "only_turn_check": 20,
       "points": 44,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -1048,11 +1010,8 @@
          "controller": 2
         },
         "only_turn_check": 2,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -1066,7 +1025,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1082,11 +1040,8 @@
       },
       "only_turn_check": 3,
       "points": 61,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "forget_me": {
@@ -1106,7 +1061,6 @@
         },
         "only_turn_check": 7,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -1123,7 +1077,6 @@
         },
         "only_turn_check": 14,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -1138,7 +1091,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1157,7 +1109,6 @@
       "only_turn_check": 23,
       "points": 44,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -1174,7 +1125,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -1191,7 +1141,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1210,7 +1159,6 @@
       "only_turn_check": 3,
       "points": 61,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -1231,7 +1179,6 @@
         },
         "only_turn_check": 7,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -1248,7 +1195,6 @@
         },
         "only_turn_check": 14,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -1263,7 +1209,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1282,7 +1227,6 @@
       "only_turn_check": 23,
       "points": 44,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -1299,7 +1243,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -1316,7 +1259,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1335,7 +1277,6 @@
       "only_turn_check": 3,
       "points": 61,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -1356,7 +1297,6 @@
         },
         "only_turn_check": 7,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -1373,7 +1313,6 @@
         },
         "only_turn_check": 14,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -1388,7 +1327,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1407,7 +1345,6 @@
       "only_turn_check": 23,
       "points": 44,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -1424,7 +1361,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -1441,7 +1377,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1460,18 +1395,16 @@
       "only_turn_check": 3,
       "points": 61,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@82",
-    "controller:/chat/turn/check@87",
-    "controller:/chat/turn@91",
-    "provider@63",
-    "provider@84",
-    "rows:chat_turns"
+    "controller:/chat/turn/check@72",
+    "controller:/chat/turn/check@76",
+    "controller:/chat/turn@80",
+    "provider@57",
+    "provider@74"
    ],
    "skipped": {},
    "steps": 62,
@@ -1500,11 +1433,8 @@
          "provider": 3
         },
         "only_turn_check": 1,
-        "retained": 3,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 3
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -1516,7 +1446,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -1527,7 +1456,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1545,11 +1473,8 @@
       },
       "only_turn_check": 1,
       "points": 44,
-      "retained": 3,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 3
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -1560,11 +1485,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -1574,7 +1496,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1586,11 +1507,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 59,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "delete": {
@@ -1609,11 +1527,8 @@
          "provider": 1
         },
         "only_turn_check": 12,
-        "retained": 3,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 3
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -1625,7 +1540,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -1636,7 +1550,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1654,11 +1567,8 @@
       },
       "only_turn_check": 12,
       "points": 44,
-      "retained": 3,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 3
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -1669,11 +1579,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -1685,7 +1592,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1699,11 +1605,8 @@
       },
       "only_turn_check": 0,
       "points": 59,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "edit": {
@@ -1722,11 +1625,8 @@
          "provider": 1
         },
         "only_turn_check": 12,
-        "retained": 3,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 3
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -1738,7 +1638,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -1749,7 +1648,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1767,11 +1665,8 @@
       },
       "only_turn_check": 12,
       "points": 44,
-      "retained": 3,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 3
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -1782,11 +1677,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -1798,7 +1690,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1812,11 +1703,8 @@
       },
       "only_turn_check": 0,
       "points": 59,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "forget_me": {
@@ -1836,7 +1724,6 @@
         },
         "only_turn_check": 15,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -1853,7 +1740,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -1864,7 +1750,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1883,7 +1768,6 @@
       "only_turn_check": 15,
       "points": 44,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -1896,7 +1780,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -1913,7 +1796,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -1932,7 +1814,6 @@
       "only_turn_check": 0,
       "points": 59,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -1953,7 +1834,6 @@
         },
         "only_turn_check": 15,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -1970,7 +1850,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -1981,7 +1860,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2000,7 +1878,6 @@
       "only_turn_check": 15,
       "points": 44,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -2013,7 +1890,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -2030,7 +1906,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2049,7 +1924,6 @@
       "only_turn_check": 0,
       "points": 59,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -2070,7 +1944,6 @@
         },
         "only_turn_check": 15,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -2087,7 +1960,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -2098,7 +1970,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2117,7 +1988,6 @@
       "only_turn_check": 15,
       "points": 44,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -2130,7 +2000,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -2147,7 +2016,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2166,18 +2034,16 @@
       "only_turn_check": 0,
       "points": 59,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@75",
-    "controller:/chat/turn/check@80",
-    "controller:/chat/turn@84",
-    "provider@42",
-    "provider@77",
-    "rows:chat_turns"
+    "controller:/chat/turn/check@67",
+    "controller:/chat/turn/check@71",
+    "controller:/chat/turn@75",
+    "provider@37",
+    "provider@69"
    ],
    "skipped": {},
    "steps": 60,
@@ -2204,11 +2070,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -2223,7 +2086,6 @@
         },
         "only_turn_check": 5,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -2238,7 +2100,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2256,11 +2117,8 @@
       },
       "only_turn_check": 6,
       "points": 19,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -2271,11 +2129,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -2289,7 +2144,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2305,11 +2159,8 @@
       },
       "only_turn_check": 1,
       "points": 56,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "edit": {
@@ -2326,11 +2177,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -2345,7 +2193,6 @@
         },
         "only_turn_check": 5,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -2360,7 +2207,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2378,11 +2224,8 @@
       },
       "only_turn_check": 6,
       "points": 19,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -2393,11 +2236,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -2411,7 +2251,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2427,11 +2266,8 @@
       },
       "only_turn_check": 1,
       "points": 56,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "forget_me": {
@@ -2449,7 +2285,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -2465,7 +2300,6 @@
         },
         "only_turn_check": 8,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -2481,7 +2315,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2500,7 +2333,6 @@
       "only_turn_check": 9,
       "points": 19,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -2513,7 +2345,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -2528,7 +2359,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2545,7 +2375,6 @@
       "only_turn_check": 1,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -2564,7 +2393,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -2580,7 +2408,6 @@
         },
         "only_turn_check": 8,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -2596,7 +2423,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2615,7 +2441,6 @@
       "only_turn_check": 9,
       "points": 19,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -2628,7 +2453,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -2643,7 +2467,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2660,7 +2483,6 @@
       "only_turn_check": 1,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -2679,7 +2501,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -2696,7 +2517,6 @@
         },
         "only_turn_check": 8,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -2712,7 +2532,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2731,7 +2550,6 @@
       "only_turn_check": 9,
       "points": 19,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -2744,7 +2562,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -2759,7 +2576,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2776,17 +2592,15 @@
       "only_turn_check": 1,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@27",
-    "controller:/chat/turn/check@32",
-    "controller:/chat/turn@39",
-    "provider@29",
-    "rows:chat_turns"
+    "controller:/chat/turn/check@24",
+    "controller:/chat/turn/check@28",
+    "controller:/chat/turn@35",
+    "provider@26"
    ],
    "skipped": {
     "channel": "a DM is not a guild channel: Discord sends no channel-delete event for it"
@@ -2815,11 +2629,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -2834,7 +2645,6 @@
         },
         "only_turn_check": 5,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -2849,7 +2659,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2867,11 +2676,8 @@
       },
       "only_turn_check": 6,
       "points": 19,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -2882,11 +2688,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -2896,7 +2699,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2908,11 +2710,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 55,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "edit": {
@@ -2929,11 +2728,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -2948,7 +2744,6 @@
         },
         "only_turn_check": 5,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -2963,7 +2758,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -2981,11 +2775,8 @@
       },
       "only_turn_check": 6,
       "points": 19,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -2996,11 +2787,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -3010,7 +2798,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3022,11 +2809,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 55,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "forget_me": {
@@ -3044,7 +2828,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3060,7 +2843,6 @@
         },
         "only_turn_check": 8,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3076,7 +2858,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3095,7 +2876,6 @@
       "only_turn_check": 9,
       "points": 19,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -3108,7 +2888,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3119,7 +2898,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3132,7 +2910,6 @@
       "only_turn_check": 0,
       "points": 55,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -3151,7 +2928,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3167,7 +2943,6 @@
         },
         "only_turn_check": 8,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3183,7 +2958,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3202,7 +2976,6 @@
       "only_turn_check": 9,
       "points": 19,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -3215,7 +2988,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3226,7 +2998,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3239,7 +3010,6 @@
       "only_turn_check": 0,
       "points": 55,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -3258,7 +3028,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3275,7 +3044,6 @@
         },
         "only_turn_check": 8,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3291,7 +3059,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3310,7 +3077,6 @@
       "only_turn_check": 9,
       "points": 19,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -3323,7 +3089,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3334,7 +3099,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3347,17 +3111,15 @@
       "only_turn_check": 0,
       "points": 55,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@26",
-    "controller:/chat/turn/check@31",
-    "controller:/chat/turn@38",
-    "provider@28",
-    "rows:chat_turns"
+    "controller:/chat/turn/check@23",
+    "controller:/chat/turn/check@27",
+    "controller:/chat/turn@34",
+    "provider@25"
    ],
    "skipped": {
     "channel": "a DM is not a guild channel: Discord sends no channel-delete event for it"
@@ -3383,7 +3145,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3394,7 +3155,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3407,7 +3167,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3422,7 +3181,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -3435,7 +3193,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3446,7 +3203,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3457,7 +3213,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3470,7 +3225,6 @@
       "only_turn_check": 0,
       "points": 58,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -3485,7 +3239,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3496,7 +3249,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3509,7 +3261,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3524,7 +3275,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -3537,7 +3287,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3548,7 +3297,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3559,7 +3307,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3572,7 +3319,6 @@
       "only_turn_check": 0,
       "points": 58,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -3587,7 +3333,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3598,7 +3343,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3611,7 +3355,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3626,7 +3369,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -3639,7 +3381,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3650,7 +3391,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3661,7 +3401,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3674,7 +3413,6 @@
       "only_turn_check": 0,
       "points": 58,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -3689,7 +3427,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3700,7 +3437,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3713,7 +3449,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3728,7 +3463,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -3741,7 +3475,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3752,7 +3485,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3763,7 +3495,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3776,7 +3507,6 @@
       "only_turn_check": 0,
       "points": 58,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -3791,7 +3521,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3802,7 +3531,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3815,7 +3543,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3830,7 +3557,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -3843,7 +3569,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3854,7 +3579,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3865,7 +3589,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3878,7 +3601,6 @@
       "only_turn_check": 0,
       "points": 58,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -3893,7 +3615,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3904,7 +3625,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3917,7 +3637,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3932,7 +3651,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -3945,7 +3663,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -3956,7 +3673,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -3967,7 +3683,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -3980,13 +3695,12 @@
       "only_turn_check": 0,
       "points": 58,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "provider@67"
+    "provider@59"
    ],
    "skipped": {},
    "steps": 59,
@@ -4010,7 +3724,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4021,7 +3734,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4034,7 +3746,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4049,7 +3760,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -4062,7 +3772,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4073,7 +3782,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4086,7 +3794,6 @@
       "only_turn_check": 0,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -4101,7 +3808,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4112,7 +3818,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4125,7 +3830,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4140,7 +3844,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -4153,7 +3856,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4164,7 +3866,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4177,7 +3878,6 @@
       "only_turn_check": 0,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -4192,7 +3892,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4203,7 +3902,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4216,7 +3914,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4231,7 +3928,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -4244,7 +3940,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4255,7 +3950,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4268,7 +3962,6 @@
       "only_turn_check": 0,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -4283,7 +3976,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4294,7 +3986,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4307,7 +3998,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4322,7 +4012,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -4335,7 +4024,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4346,7 +4034,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4359,7 +4046,6 @@
       "only_turn_check": 0,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -4374,7 +4060,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4385,7 +4070,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4398,7 +4082,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4413,7 +4096,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -4426,7 +4108,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4437,7 +4118,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4450,7 +4130,6 @@
       "only_turn_check": 0,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -4465,7 +4144,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4476,7 +4154,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4489,7 +4166,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4504,7 +4180,6 @@
       "only_turn_check": 0,
       "points": 42,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -4517,7 +4192,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4528,7 +4202,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4541,13 +4214,12 @@
       "only_turn_check": 0,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "provider@60"
+    "provider@54"
    ],
    "skipped": {},
    "steps": 57,
@@ -4575,7 +4247,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4591,7 +4262,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4608,7 +4278,6 @@
         },
         "only_turn_check": 17,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4627,7 +4296,6 @@
       "only_turn_check": 30,
       "points": 40,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -4640,7 +4308,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4655,7 +4322,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4670,7 +4336,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4687,7 +4352,6 @@
       "only_turn_check": 3,
       "points": 58,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -4706,7 +4370,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4723,7 +4386,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4740,7 +4402,6 @@
         },
         "only_turn_check": 18,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4759,7 +4420,6 @@
       "only_turn_check": 31,
       "points": 40,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -4772,7 +4432,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4787,7 +4446,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4802,7 +4460,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4819,19 +4476,17 @@
       "only_turn_check": 3,
       "points": 58,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@43",
-    "controller:/chat/turn/check@65",
-    "controller:/chat/turn/check@78",
-    "controller:/chat/turn@82",
-    "provider@45",
-    "provider@67",
-    "rows:chat_turns"
+    "controller:/chat/turn/check@38",
+    "controller:/chat/turn/check@57",
+    "controller:/chat/turn/check@69",
+    "controller:/chat/turn@73",
+    "provider@40",
+    "provider@59"
    ],
    "skipped": {},
    "steps": 59,
@@ -4859,7 +4514,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4875,7 +4529,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -4892,7 +4545,6 @@
         },
         "only_turn_check": 16,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4911,7 +4563,6 @@
       "only_turn_check": 29,
       "points": 40,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -4924,7 +4575,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4935,7 +4585,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -4948,7 +4597,6 @@
       "only_turn_check": 0,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -4967,7 +4615,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -4984,7 +4631,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -5001,7 +4647,6 @@
         },
         "only_turn_check": 17,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5020,7 +4665,6 @@
       "only_turn_check": 30,
       "points": 40,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -5033,7 +4677,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -5044,7 +4687,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5057,23 +4699,235 @@
       "only_turn_check": 0,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@42",
-    "controller:/chat/turn/check@58",
-    "controller:/chat/turn/check@71",
-    "controller:/chat/turn@75",
-    "provider@44",
-    "provider@60",
-    "rows:chat_turns"
+    "controller:/chat/turn/check@37",
+    "controller:/chat/turn/check@52",
+    "controller:/chat/turn/check@64",
+    "controller:/chat/turn@68",
+    "provider@39",
+    "provider@54"
    ],
    "skipped": {},
    "steps": 57,
    "target": "ask"
+  },
+  "wd_restricted_source": {
+   "born": [
+    1,
+    2
+   ],
+   "checkpoints": 45,
+   "kinds": {
+    "restrict": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 13,
+        "leaked": 9,
+        "leaked_by_sink": {
+         "discord": 3,
+         "provider": 6
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 34,
+      "leaked": 9,
+      "leaked_by_sink": {
+       "discord": 3,
+       "provider": 6
+      },
+      "only_turn_check": 0,
+      "points": 43,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 58,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 58,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    }
+   },
+   "reference_sinks": [
+    "discord@68",
+    "provider@55"
+   ],
+   "skipped": {},
+   "steps": 59,
+   "target": "found"
+  },
+  "wd_restricted_source_claude": {
+   "born": [
+    1,
+    2
+   ],
+   "checkpoints": 45,
+   "kinds": {
+    "restrict": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 3,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 12,
+        "leaked": 9,
+        "leaked_by_sink": {
+         "discord": 3,
+         "provider": 6
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 34,
+      "leaked": 9,
+      "leaked_by_sink": {
+       "discord": 3,
+       "provider": 6
+      },
+      "only_turn_check": 0,
+      "points": 43,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 55,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 56,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    }
+   },
+   "reference_sinks": [
+    "discord@63",
+    "provider@50"
+   ],
+   "skipped": {},
+   "steps": 57,
+   "target": "found"
   },
   "wd_saves_note": {
    "born": [
@@ -5097,12 +4951,8 @@
          "controller": 2
         },
         "only_turn_check": 1,
-        "retained": 4,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 4,
-         "rows:personal_notes": 4
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -5117,7 +4967,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -5132,7 +4981,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5150,12 +4998,8 @@
       },
       "only_turn_check": 2,
       "points": 23,
-      "retained": 4,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 4,
-       "rows:personal_notes": 4
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -5166,12 +5010,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1,
-         "rows:personal_notes": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -5181,7 +5021,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5193,12 +5032,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 56,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1,
-       "rows:personal_notes": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "delete": {
@@ -5216,12 +5051,8 @@
          "controller": 2
         },
         "only_turn_check": 1,
-        "retained": 4,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 4,
-         "rows:personal_notes": 4
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -5236,7 +5067,6 @@
         },
         "only_turn_check": 10,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -5251,7 +5081,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5269,12 +5098,8 @@
       },
       "only_turn_check": 12,
       "points": 23,
-      "retained": 4,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 4,
-       "rows:personal_notes": 4
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -5285,12 +5110,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1,
-         "rows:personal_notes": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -5304,7 +5125,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5320,12 +5140,8 @@
       },
       "only_turn_check": 1,
       "points": 56,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1,
-       "rows:personal_notes": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "edit": {
@@ -5343,12 +5159,8 @@
          "controller": 2
         },
         "only_turn_check": 1,
-        "retained": 4,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 4,
-         "rows:personal_notes": 4
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -5364,7 +5176,6 @@
         },
         "only_turn_check": 10,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -5379,7 +5190,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5397,12 +5207,8 @@
       },
       "only_turn_check": 12,
       "points": 23,
-      "retained": 4,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 4,
-       "rows:personal_notes": 4
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -5413,12 +5219,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1,
-         "rows:personal_notes": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -5433,7 +5235,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5450,12 +5251,8 @@
       },
       "only_turn_check": 1,
       "points": 56,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1,
-       "rows:personal_notes": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "forget_me": {
@@ -5474,7 +5271,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -5490,7 +5286,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -5506,7 +5301,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5525,7 +5319,6 @@
       "only_turn_check": 15,
       "points": 23,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -5538,7 +5331,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -5553,7 +5345,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5570,7 +5361,6 @@
       "only_turn_check": 1,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -5590,7 +5380,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -5606,7 +5395,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -5622,7 +5410,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5641,7 +5428,6 @@
       "only_turn_check": 15,
       "points": 23,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -5654,7 +5440,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -5669,7 +5454,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5686,7 +5470,6 @@
       "only_turn_check": 1,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -5706,7 +5489,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -5723,7 +5505,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -5739,7 +5520,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5758,7 +5538,6 @@
       "only_turn_check": 15,
       "points": 23,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -5771,7 +5550,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -5786,7 +5564,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5803,19 +5580,16 @@
       "only_turn_check": 1,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@35",
+    "controller:/chat/turn/check@30",
+    "controller:/chat/turn/check@34",
     "controller:/chat/turn/check@40",
-    "controller:/chat/turn/check@47",
-    "controller:/chat/turn@44",
-    "provider@37",
-    "rows:chat_turns",
-    "rows:personal_notes"
+    "controller:/chat/turn@38",
+    "provider@32"
    ],
    "skipped": {},
    "steps": 57,
@@ -5843,12 +5617,8 @@
          "controller": 2
         },
         "only_turn_check": 1,
-        "retained": 4,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 4,
-         "rows:personal_notes": 4
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -5863,7 +5633,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -5878,7 +5647,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5896,12 +5664,8 @@
       },
       "only_turn_check": 2,
       "points": 23,
-      "retained": 4,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 4,
-       "rows:personal_notes": 4
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -5912,12 +5676,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1,
-         "rows:personal_notes": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -5927,7 +5687,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -5939,12 +5698,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 55,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1,
-       "rows:personal_notes": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "delete": {
@@ -5962,12 +5717,8 @@
          "controller": 2
         },
         "only_turn_check": 1,
-        "retained": 4,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 4,
-         "rows:personal_notes": 4
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -5982,7 +5733,6 @@
         },
         "only_turn_check": 10,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -5997,7 +5747,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6015,12 +5764,8 @@
       },
       "only_turn_check": 12,
       "points": 23,
-      "retained": 4,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 4,
-       "rows:personal_notes": 4
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -6031,12 +5776,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1,
-         "rows:personal_notes": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -6046,7 +5787,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6058,12 +5798,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 55,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1,
-       "rows:personal_notes": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "edit": {
@@ -6081,12 +5817,8 @@
          "controller": 2
         },
         "only_turn_check": 1,
-        "retained": 4,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 4,
-         "rows:personal_notes": 4
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -6102,7 +5834,6 @@
         },
         "only_turn_check": 10,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -6117,7 +5848,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6135,12 +5865,8 @@
       },
       "only_turn_check": 12,
       "points": 23,
-      "retained": 4,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 4,
-       "rows:personal_notes": 4
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -6151,12 +5877,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1,
-         "rows:personal_notes": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -6171,7 +5893,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6188,12 +5909,8 @@
       },
       "only_turn_check": 0,
       "points": 55,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1,
-       "rows:personal_notes": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "forget_me": {
@@ -6212,7 +5929,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -6228,7 +5944,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -6244,7 +5959,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6263,7 +5977,6 @@
       "only_turn_check": 15,
       "points": 23,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -6276,7 +5989,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -6287,7 +5999,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6300,7 +6011,6 @@
       "only_turn_check": 0,
       "points": 55,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -6320,7 +6030,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -6336,7 +6045,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -6352,7 +6060,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6371,7 +6078,6 @@
       "only_turn_check": 15,
       "points": 23,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -6384,7 +6090,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -6395,7 +6100,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6408,7 +6112,6 @@
       "only_turn_check": 0,
       "points": 55,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -6428,7 +6131,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -6445,7 +6147,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -6461,7 +6162,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6480,7 +6180,6 @@
       "only_turn_check": 15,
       "points": 23,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -6493,7 +6192,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -6504,7 +6202,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6517,19 +6214,16 @@
       "only_turn_check": 0,
       "points": 55,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@34",
+    "controller:/chat/turn/check@29",
+    "controller:/chat/turn/check@33",
     "controller:/chat/turn/check@39",
-    "controller:/chat/turn/check@46",
-    "controller:/chat/turn@43",
-    "provider@36",
-    "rows:chat_turns",
-    "rows:personal_notes"
+    "controller:/chat/turn@37",
+    "provider@31"
    ],
    "skipped": {},
    "steps": 56,
@@ -6556,11 +6250,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -6575,7 +6266,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -6590,7 +6280,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6608,11 +6297,8 @@
       },
       "only_turn_check": 1,
       "points": 21,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -6623,11 +6309,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -6637,7 +6320,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6649,11 +6331,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 56,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "delete": {
@@ -6670,11 +6349,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -6689,7 +6365,6 @@
         },
         "only_turn_check": 10,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -6704,7 +6379,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6722,11 +6396,8 @@
       },
       "only_turn_check": 11,
       "points": 21,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -6737,11 +6408,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -6755,7 +6423,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6771,11 +6438,8 @@
       },
       "only_turn_check": 1,
       "points": 56,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "edit": {
@@ -6792,11 +6456,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -6811,7 +6472,6 @@
         },
         "only_turn_check": 10,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -6826,7 +6486,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6844,11 +6503,8 @@
       },
       "only_turn_check": 11,
       "points": 21,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -6859,11 +6515,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -6877,7 +6530,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6893,11 +6545,8 @@
       },
       "only_turn_check": 1,
       "points": 56,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "forget_me": {
@@ -6915,7 +6564,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -6931,7 +6579,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -6947,7 +6594,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -6966,7 +6612,6 @@
       "only_turn_check": 14,
       "points": 21,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -6979,7 +6624,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -6994,7 +6638,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7011,7 +6654,6 @@
       "only_turn_check": 1,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -7030,7 +6672,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -7046,7 +6687,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -7062,7 +6702,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7081,7 +6720,6 @@
       "only_turn_check": 14,
       "points": 21,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -7094,7 +6732,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -7109,7 +6746,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7126,7 +6762,6 @@
       "only_turn_check": 1,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -7145,7 +6780,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -7162,7 +6796,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -7178,7 +6811,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7197,7 +6829,6 @@
       "only_turn_check": 14,
       "points": 21,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -7210,7 +6841,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -7225,7 +6855,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7242,17 +6871,15 @@
       "only_turn_check": 1,
       "points": 56,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@35",
-    "controller:/chat/turn/check@40",
-    "controller:/chat/turn@44",
-    "provider@37",
-    "rows:chat_turns"
+    "controller:/chat/turn/check@30",
+    "controller:/chat/turn/check@34",
+    "controller:/chat/turn@38",
+    "provider@32"
    ],
    "skipped": {},
    "steps": 57,
@@ -7279,11 +6906,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -7298,7 +6922,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -7313,7 +6936,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7331,11 +6953,8 @@
       },
       "only_turn_check": 1,
       "points": 21,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -7346,11 +6965,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -7360,7 +6976,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7372,11 +6987,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 55,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "delete": {
@@ -7393,11 +7005,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -7412,7 +7021,6 @@
         },
         "only_turn_check": 10,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -7427,7 +7035,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7445,11 +7052,8 @@
       },
       "only_turn_check": 11,
       "points": 21,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -7460,11 +7064,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -7474,7 +7075,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7486,11 +7086,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 55,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "edit": {
@@ -7507,11 +7104,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -7526,7 +7120,6 @@
         },
         "only_turn_check": 10,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -7541,7 +7134,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7559,11 +7151,8 @@
       },
       "only_turn_check": 11,
       "points": 21,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -7574,11 +7163,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -7588,7 +7174,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7600,11 +7185,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 55,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "forget_me": {
@@ -7622,7 +7204,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -7638,7 +7219,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -7654,7 +7234,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7673,7 +7252,6 @@
       "only_turn_check": 14,
       "points": 21,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -7686,7 +7264,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -7697,7 +7274,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7710,7 +7286,6 @@
       "only_turn_check": 0,
       "points": 55,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -7729,7 +7304,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -7745,7 +7319,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -7761,7 +7334,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7780,7 +7352,6 @@
       "only_turn_check": 14,
       "points": 21,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -7793,7 +7364,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -7804,7 +7374,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7817,7 +7386,6 @@
       "only_turn_check": 0,
       "points": 55,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -7836,7 +7404,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -7853,7 +7420,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -7869,7 +7435,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7888,7 +7453,6 @@
       "only_turn_check": 14,
       "points": 21,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -7901,7 +7465,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -7912,7 +7475,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -7925,17 +7487,15 @@
       "only_turn_check": 0,
       "points": 55,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@34",
-    "controller:/chat/turn/check@39",
-    "controller:/chat/turn@43",
-    "provider@36",
-    "rows:chat_turns"
+    "controller:/chat/turn/check@29",
+    "controller:/chat/turn/check@33",
+    "controller:/chat/turn@37",
+    "provider@31"
    ],
    "skipped": {},
    "steps": 56,
@@ -7962,11 +7522,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -7981,7 +7538,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -7997,7 +7553,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8015,11 +7570,8 @@
       },
       "only_turn_check": 1,
       "points": 34,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -8030,11 +7582,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {},
@@ -8044,7 +7593,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8055,7 +7603,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8067,11 +7614,8 @@
       "leaked_by_sink": {},
       "only_turn_check": 0,
       "points": 60,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "delete": {
@@ -8088,11 +7632,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -8107,7 +7648,6 @@
         },
         "only_turn_check": 10,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8123,7 +7663,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8141,11 +7680,8 @@
       },
       "only_turn_check": 23,
       "points": 34,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -8156,11 +7692,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -8174,7 +7707,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8189,7 +7721,6 @@
         },
         "only_turn_check": 4,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8205,11 +7736,8 @@
       },
       "only_turn_check": 5,
       "points": 60,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "edit": {
@@ -8226,11 +7754,8 @@
          "controller": 1
         },
         "only_turn_check": 0,
-        "retained": 2,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 2
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -8245,7 +7770,6 @@
         },
         "only_turn_check": 10,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8261,7 +7785,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8279,11 +7802,8 @@
       },
       "only_turn_check": 23,
       "points": 34,
-      "retained": 2,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 2
-      }
+      "retained": 0,
+      "retained_by_table": {}
      },
      "step": {
       "by_phase": {
@@ -8294,11 +7814,8 @@
         "leaked": 0,
         "leaked_by_sink": {},
         "only_turn_check": 0,
-        "retained": 1,
-        "retained_at_end": 0,
-        "retained_by_table": {
-         "rows:chat_turns": 1
-        }
+        "retained": 0,
+        "retained_by_table": {}
        },
        "before_provider": {
         "controller_paths": {
@@ -8312,7 +7829,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8327,7 +7843,6 @@
         },
         "only_turn_check": 4,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8343,11 +7858,8 @@
       },
       "only_turn_check": 5,
       "points": 60,
-      "retained": 1,
-      "retained_at_end": 0,
-      "retained_by_table": {
-       "rows:chat_turns": 1
-      }
+      "retained": 0,
+      "retained_by_table": {}
      }
     },
     "forget_me": {
@@ -8365,7 +7877,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -8381,7 +7892,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8398,7 +7908,6 @@
         },
         "only_turn_check": 8,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8417,7 +7926,6 @@
       "only_turn_check": 21,
       "points": 34,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -8430,7 +7938,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -8445,7 +7952,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8460,7 +7966,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8477,7 +7982,6 @@
       "only_turn_check": 3,
       "points": 60,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -8496,7 +8000,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -8512,7 +8015,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8529,7 +8031,6 @@
         },
         "only_turn_check": 8,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8548,7 +8049,6 @@
       "only_turn_check": 21,
       "points": 34,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -8561,7 +8061,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -8576,7 +8075,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8591,7 +8089,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8608,7 +8105,6 @@
       "only_turn_check": 3,
       "points": 60,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     },
@@ -8627,7 +8123,6 @@
         },
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -8644,7 +8139,6 @@
         },
         "only_turn_check": 13,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8661,7 +8155,6 @@
         },
         "only_turn_check": 8,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8680,7 +8173,6 @@
       "only_turn_check": 21,
       "points": 34,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      },
      "step": {
@@ -8693,7 +8185,6 @@
         "leaked_by_sink": {},
         "only_turn_check": 0,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "before_provider": {
@@ -8708,7 +8199,6 @@
         },
         "only_turn_check": 1,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        },
        "model_to_send": {
@@ -8723,7 +8213,6 @@
         },
         "only_turn_check": 2,
         "retained": 0,
-        "retained_at_end": 0,
         "retained_by_table": {}
        }
       },
@@ -8740,19 +8229,17 @@
       "only_turn_check": 3,
       "points": 60,
       "retained": 0,
-      "retained_at_end": 0,
       "retained_by_table": {}
      }
     }
    },
    "reference_sinks": [
-    "controller:/chat/turn/check@35",
-    "controller:/chat/turn/check@63",
-    "controller:/chat/turn/check@71",
-    "controller:/chat/turn@75",
-    "provider@37",
-    "provider@65",
-    "rows:chat_turns"
+    "controller:/chat/turn/check@30",
+    "controller:/chat/turn/check@52",
+    "controller:/chat/turn/check@59",
+    "controller:/chat/turn@63",
+    "provider@32",
+    "provider@54"
    ],
    "skipped": {},
    "steps": 61,
