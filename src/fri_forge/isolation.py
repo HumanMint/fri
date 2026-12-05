@@ -27,16 +27,21 @@ class IsolationError(Exception):
     """Something in the tree can't safely change hands: the job fails closed."""
 
 
-def _chown_tree(top: Path, uid: int, gid: int, *, top_too: bool, skip: tuple[str, ...] = (),
-                strict: bool = False) -> None:
+def _chown_tree(top: Path, uid: int, gid: int, *, top_too: bool, giving: bool, skip: tuple[str, ...] = ()) -> None:
     """Give `top`'s whole subtree to uid:gid, never following a symlink. Directories end up readable and
     searchable by the new owner, files readable and writable, so the one who takes the tree back can always
-    read it. `strict` (when giving the agent files) refuses a file with other hard links: chowning it would
-    change its other names too, and one of them could be in `.git`. Taking files back needs no such check."""
+    read it. `giving` (the files go to the agent) refuses a file with other hard links: chowning it would
+    change its other names too, and one of them could be in `.git`. Taking files back needs no such check.
+    The mode changes while the caller still owns the path: before giving it away, after taking it back (the
+    wrapper holds CHOWN but not FOWNER, so it can't chmod what it doesn't own)."""
     def fix(path: str, mode: int) -> None:
+        wanted = mode | (0o755 if stat.S_ISDIR(mode) else 0o600)
+        change = not stat.S_ISLNK(mode)
+        if giving and change:
+            os.chmod(path, wanted)
         os.lchown(path, uid, gid)
-        if not stat.S_ISLNK(mode):
-            os.chmod(path, mode | (0o755 if stat.S_ISDIR(mode) else 0o600))
+        if not giving and change:
+            os.chmod(path, wanted)
 
     if top_too:
         fix(str(top), os.lstat(top).st_mode)
@@ -49,7 +54,7 @@ def _chown_tree(top: Path, uid: int, gid: int, *, top_too: bool, skip: tuple[str
                 continue
             info = entry.stat(follow_symlinks=False)
             plain = not stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
-            if strict and plain and info.st_nlink > 1:
+            if giving and plain and info.st_nlink > 1:
                 raise IsolationError("a file in the tree has more than one name")
             fix(entry.path, info.st_mode)
             if stat.S_ISDIR(info.st_mode):
@@ -61,14 +66,14 @@ def hand_over(tree: Path, uid: int | None) -> None:
     if uid is None:
         return
     os.chmod(tree, 0o1777)
-    _chown_tree(tree, uid, uid, top_too=False, skip=(".git",), strict=True)
+    _chown_tree(tree, uid, uid, top_too=False, giving=True, skip=(".git",))
 
 
 def take_back(tree: Path, uid: int | None) -> None:
     """After a stage, the agent being gone: everything is the wrapper's again, whatever modes the agent set."""
     if uid is None:
         return
-    _chown_tree(tree, os.geteuid(), os.getegid(), top_too=False, skip=(".git",))
+    _chown_tree(tree, os.geteuid(), os.getegid(), top_too=False, giving=False, skip=(".git",))
 
 
 @contextmanager
@@ -82,13 +87,15 @@ def stage_home(parent: Path, uid: int | None) -> Iterator[tuple[Path, Path]]:
     try:
         if uid is not None:
             for path in (home, scratch):
-                _chown_tree(path, uid, uid, top_too=True)
+                _chown_tree(path, uid, uid, top_too=True, giving=True)
         yield home, scratch
     finally:
         for path in (home, scratch):
-            if uid is not None:
-                _chown_tree(path, os.geteuid(), os.getegid(), top_too=True)
-            shutil.rmtree(path, ignore_errors=True)
+            try:
+                if uid is not None:
+                    _chown_tree(path, os.geteuid(), os.getegid(), top_too=True, giving=False)
+            finally:
+                shutil.rmtree(path, ignore_errors=True)
 
 
 def kill_group(pid: int) -> None:
