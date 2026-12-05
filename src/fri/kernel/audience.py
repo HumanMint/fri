@@ -20,6 +20,10 @@ class Kind(enum.Enum):
     # Text drafted from several channels everyone can read (lore, a server bundle, a channel
     # summary): not bound to one conversation or member.
     SERVER = "server"
+    # A fail-closed label for evidence whose readers can't be worked out (an origin that can't be
+    # read, a user id that can't be typed): it allows nothing and nothing allows it. The only
+    # mistake it can make is hiding something.
+    NOWHERE = "nowhere"
 
 
 @dataclass(frozen=True)
@@ -43,7 +47,7 @@ class Audience:
                 raise TypeError(f"{name} must be a {kind.__name__}")
         if type(self.everyone_can_read) is not bool:
             raise TypeError("everyone_can_read must be a bool")
-        need_member = self.kind not in (Kind.CHANNEL, Kind.SERVER)
+        need_member = self.kind not in (Kind.CHANNEL, Kind.SERVER, Kind.NOWHERE)
         need_conversation = self.kind in (Kind.DM, Kind.CHANNEL)
         if (self.addressed_to is not None) != (self.kind is Kind.MEMBER_TO_OWNER):
             raise ValueError(f"{self.kind.name} audience owner binding")
@@ -83,11 +87,18 @@ class Audience:
         return cls(Kind.SERVER)
 
     @classmethod
+    def nowhere(cls) -> Audience:
+        """Allows no target and is allowed by none, itself included (see `Kind.NOWHERE`)."""
+        return cls(Kind.NOWHERE)
+
+    @classmethod
     def shared(cls, member: UserId) -> Audience:
         return cls(Kind.SHARED, member=member)
 
     def allows(self, target: Audience) -> bool:
         """True only when every reader of `target` may read content bound to `self`."""
+        if Kind.NOWHERE in (self.kind, target.kind):
+            return False
         if self.kind is Kind.OWN:
             return target == self or (
                 target.kind in (Kind.DM, Kind.OWNER) and target.member == self.member

@@ -44,6 +44,10 @@ SOURCE_KINDS = frozenset(
         "summary_generation",
         "channel",
         "member",
+        "server_memory",  # this server's stored memory as a whole; id = the guild (D-017)
+        # this conversation's stored context as a whole; id = the conversation id the store keys rows by
+        # (`public:N`, `private:N`), memory-only (D-021)
+        "conversation_memory",
         "synthetic",
     }
 )
