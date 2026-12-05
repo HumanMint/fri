@@ -1,0 +1,24 @@
+# The keyless forge: git, the locked dependencies (dev group included, because a candidate's checks run
+# pytest and ruff) and the package. No key, login, token or Docker socket is ever baked in or mounted.
+# The Claude Code CLI the agent stage runs is added by the release tool when the forge is enabled; it is
+# not part of this offline build.
+FROM python:3.11-slim-bookworm AS dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir uv==0.11.30
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-install-project --no-cache
+
+FROM dependencies AS runtime
+COPY src ./src
+RUN chmod -R a+rX /app/src
+RUN uv sync --frozen --no-cache
+RUN useradd --uid 10001 --create-home forge && mkdir /work && chown 10001:10001 /work
+# A candidate's checks never reach a package index.
+ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_OFFLINE=1 \
+    FORGE_WORK_DIR=/work
+ARG FRI_RELEASE_SHA
+LABEL org.opencontainers.image.revision=$FRI_RELEASE_SHA
+USER 10001:10001
+CMD ["python", "-m", "fri_forge", "forge"]
