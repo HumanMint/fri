@@ -73,9 +73,14 @@ def test_channel():
     assert open_c.allows(open_c) and closed.allows(closed)
     assert open_c.allows(Audience.channel(C2, everyone_can_read=True))
     assert not open_c.allows(Audience.channel(C2, everyone_can_read=False))
-    for target in (Audience.dm(U1, DM1), Audience.own(U1), Audience.shared(U1)):
+    for target in (
+        Audience.dm(U1, DM1),
+        Audience.own(U1),
+        Audience.shared(U1),
+        Audience.owner(U1),  # the owner can read any channel everyone can read
+        Audience.member_to_owner(U1, U2),
+    ):
         assert open_c.allows(target) and not closed.allows(target)
-    assert not open_c.allows(Audience.owner(U1))
 
 
 def test_shared_and_owner():
@@ -103,4 +108,38 @@ def test_not_symmetric():
     assert own.allows(dm) and not dm.allows(own)
     open_c = Audience.channel(C1, everyone_can_read=True)
     assert open_c.allows(dm) and not dm.allows(open_c)
-    assert Audience.shared(U1).allows(open_c) and not open_c.allows(Audience.owner())
+    assert Audience.shared(U1).allows(open_c)
+    assert open_c.allows(Audience.owner(U1)) and not Audience.owner(U1).allows(open_c)
+
+
+def test_member_to_owner_binding():
+    a = Audience.member_to_owner(U1, U2)
+    assert a.member == U1 and a.addressed_to == U2
+    with pytest.raises(ValueError):
+        Audience(Kind.MEMBER_TO_OWNER, member=U1)  # no owner
+    with pytest.raises(ValueError):
+        Audience(Kind.OWN, member=U1, addressed_to=U2)  # only this kind sets addressed_to
+    with pytest.raises(ValueError):
+        Audience(Kind.MEMBER_TO_OWNER, addressed_to=U2)  # no sender
+
+
+def test_member_to_owner_allows():
+    a = Audience.member_to_owner(U1, U2)
+    assert a.allows(a) and a.allows(Audience.own(U1)) and a.allows(Audience.dm(U1, DM1))
+    assert a.allows(Audience.owner(U2))
+    assert not a.allows(Audience.channel(C1, everyone_can_read=True))
+    assert not a.allows(Audience.dm(U2, DM2))  # another member's DM, even the owner's
+    assert not a.allows(Audience.own(U2))
+    assert not a.allows(Audience.owner(U1))  # a different owner
+    assert not a.allows(Audience.shared(U1))
+    assert not a.allows(Audience.member_to_owner(U1, U1))
+    assert not a.allows(Audience.member_to_owner(U2, U2))
+
+
+def test_member_to_owner_as_a_target():
+    a = Audience.member_to_owner(U1, U2)
+    assert Audience.shared(U1).allows(a)
+    assert not Audience.dm(U1, DM1).allows(a)  # the owner can't read a member's DM
+    assert not Audience.own(U1).allows(a)
+    assert not Audience.owner(U2).allows(a)
+    assert not Audience.channel(C1, everyone_can_read=False).allows(a)

@@ -14,6 +14,9 @@ class Kind(enum.Enum):
     CHANNEL = "channel"
     OWNER = "owner"
     SHARED = "shared"  # consented server-wide
+    # A row a member addressed to the owner themselves (a request, report or support intake). Only
+    # those intake paths create it, as a fact about the row. Memory rows (I-5) never carry it.
+    MEMBER_TO_OWNER = "member_to_owner"
 
 
 @dataclass(frozen=True)
@@ -22,10 +25,13 @@ class Audience:
     member: UserId | None = None
     conversation: ConversationId | None = None
     everyone_can_read: bool = False
+    addressed_to: UserId | None = None  # only MEMBER_TO_OWNER: the owner it was addressed to
 
     def __post_init__(self) -> None:
         need_member = self.kind is not Kind.CHANNEL
         need_conversation = self.kind in (Kind.DM, Kind.CHANNEL)
+        if (self.addressed_to is not None) != (self.kind is Kind.MEMBER_TO_OWNER):
+            raise ValueError(f"{self.kind.name} audience owner binding")
         if need_member != (self.member is not None):
             raise ValueError(f"{self.kind.name} audience member binding")
         if need_conversation != (self.conversation is not None):
@@ -54,6 +60,10 @@ class Audience:
         return cls(Kind.OWNER, member=member)
 
     @classmethod
+    def member_to_owner(cls, member: UserId, owner: UserId) -> Audience:
+        return cls(Kind.MEMBER_TO_OWNER, member=member, addressed_to=owner)
+
+    @classmethod
     def shared(cls, member: UserId) -> Audience:
         return cls(Kind.SHARED, member=member)
 
@@ -70,9 +80,19 @@ class Audience:
                 return True
             if not self.everyone_can_read:
                 return False
-            return target.kind in (Kind.DM, Kind.OWN, Kind.SHARED) or (
-                target.kind is Kind.CHANNEL and target.everyone_can_read
-            )
+            return target.kind in (
+                Kind.DM,
+                Kind.OWN,
+                Kind.SHARED,
+                Kind.OWNER,
+                Kind.MEMBER_TO_OWNER,
+            ) or (target.kind is Kind.CHANNEL and target.everyone_can_read)
         if self.kind is Kind.SHARED:
             return target.kind is not Kind.OWNER
-        return target == self or (target.kind is Kind.DM and target.member == self.member)
+        if self.kind is Kind.OWNER:
+            return target == self or (target.kind is Kind.DM and target.member == self.member)
+        return (  # MEMBER_TO_OWNER: the sender's own, or the owner it was addressed to
+            target == self
+            or (target.kind in (Kind.OWN, Kind.DM) and target.member == self.member)
+            or (target.kind is Kind.OWNER and target.member == self.addressed_to)
+        )

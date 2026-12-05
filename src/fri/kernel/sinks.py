@@ -17,7 +17,7 @@ import asyncio
 import threading
 from typing import Any, Callable
 
-from . import epochs
+from . import epochs, policy
 from .evidence import Authorized, Mutation, ReadSet
 from .requests import ProviderRequest
 
@@ -38,6 +38,10 @@ def install(*, dispatch_transport=None, discord_transport=None, writer=None) -> 
 
 def check_before_dispatch(read_set: ReadSet) -> None:
     epochs.validate(read_set)
+
+
+def check_audience(effect: Authorized) -> None:
+    policy.check_reach(effect.read_set, effect.audience)
 
 
 def check_before_send(read_set: ReadSet) -> None:
@@ -66,6 +70,7 @@ async def send(effect: Authorized):
     if not isinstance(effect, Authorized):
         raise TypeError("send takes an Authorized effect")
     transport = _installed("send")
+    check_audience(effect)
     check_before_send(effect.read_set)
     return await transport(effect, lambda: check_before_send(effect.read_set))
 

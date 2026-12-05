@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from .audience import Audience
 
@@ -25,15 +25,24 @@ class SourceRef:
 
 @dataclass(frozen=True)
 class ReadSet:
-    """The `(SourceRef, epoch)` pairs a turn has read."""
+    """What a turn has read: the `(SourceRef, epoch)` pairs, and the audience of each `Readable`."""
 
     pairs: frozenset[tuple[SourceRef, int]] = frozenset()
+    audiences: frozenset[Audience] = frozenset()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "pairs", frozenset(self.pairs))
+        object.__setattr__(self, "audiences", frozenset(self.audiences))
 
     def __or__(self, other: ReadSet) -> ReadSet:
-        return ReadSet(self.pairs | other.pairs)
+        return ReadSet(self.pairs | other.pairs, self.audiences | other.audiences)
+
+    @classmethod
+    def of(cls, readables: Iterable[Readable]) -> ReadSet:
+        merged = cls()
+        for readable in readables:
+            merged |= readable.read_set
+        return merged
 
     @property
     def refs(self) -> frozenset[SourceRef]:
@@ -63,6 +72,9 @@ class Readable:
     def __post_init__(self) -> None:
         object.__setattr__(self, "value", freeze(self.value))
         object.__setattr__(self, "sources", frozenset(self.sources))
+        # Its own audience, not its sources' lineage: a SHARED note keeps SHARED.
+        own = ReadSet(audiences=frozenset({self.audience}))
+        object.__setattr__(self, "read_set", self.read_set | own)
 
 
 @dataclass(frozen=True)

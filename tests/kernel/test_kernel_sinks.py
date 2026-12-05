@@ -1,4 +1,6 @@
 import asyncio
+import threading
+import time
 
 import pytest
 
@@ -6,6 +8,7 @@ from fri.kernel import epochs, sinks
 from fri.kernel.audience import Audience
 from fri.kernel.evidence import Authorized, Fixed, Mutation, Readable, ReadSet, SourceRef
 from fri.kernel.ids import ConversationId, UserId
+from fri.kernel.policy import Refused
 from fri.kernel.requests import ProviderRequest, assemble
 
 U1, U2 = UserId("1"), UserId("2")
@@ -154,6 +157,20 @@ def test_assemble_unions_read_sets_and_checks_audience():
         assemble(target, ["raw text"])
 
 
+def test_send_refuses_evidence_that_may_not_reach_the_target(world, monkeypatch):
+    source, seen = world
+    dm = Audience.dm(U1, DM1)
+    chan = Audience.channel(ConversationId("public:7"), everyone_can_read=True)
+    bypass = Authorized("fri", "reply", chan, {}, ReadSet(audiences={dm}), "e1")  # built by hand
+    with pytest.raises(Refused):
+        asyncio.run(sinks.send(bypass))
+    assert not seen["send"]
+    ok = Authorized("fri", "reply", dm, {}, ReadSet(audiences={dm}), "e2")
+    assert asyncio.run(sinks.send(ok)) == "receipt"
+    monkeypatch.setattr(sinks, "check_audience", lambda effect: None)  # the mutant
+    assert asyncio.run(sinks.send(bypass)) == "receipt"
+
+
 def test_commit_check_reads_live_epochs_from_the_writer_thread(world):
     source, _ = world
     rs = fresh(source)
@@ -188,3 +205,28 @@ def test_commit_check_on_the_loop_thread_with_a_loop_writer(world):
     source.bump([REF])
     with pytest.raises(epochs.Stale):
         asyncio.run(sinks.commit(mutation(rs)))
+
+
+def test_commit_completes_while_the_loop_is_busy(world):
+    source, _ = world
+    rs = fresh(source)
+    hopping = threading.Event()
+
+    async def writer(mutation, in_transaction):
+        def transaction():
+            hopping.set()
+            in_transaction()  # blocks this thread until the loop is free
+
+        await asyncio.to_thread(transaction)
+        return "committed"
+
+    sinks._transport["commit"] = writer
+
+    async def go():
+        task = asyncio.ensure_future(sinks.commit(mutation(rs)))
+        while not hopping.is_set():
+            await asyncio.sleep(0.005)
+        time.sleep(0.2)  # the loop is blocked in a sync call; the writer thread is waiting on it
+        return await asyncio.wait_for(task, 5)
+
+    assert asyncio.run(go()) == "committed"

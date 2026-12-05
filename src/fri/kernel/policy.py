@@ -58,6 +58,12 @@ def payload_digest(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(_canonical(payload).encode()).hexdigest()
 
 
+def check_reach(read_set: ReadSet, audience: Audience) -> None:
+    """Every audience the read set carries must allow `audience`; an empty read set passes."""
+    if not all(a.allows(audience) for a in read_set.audiences):
+        raise Refused("the evidence may not reach that audience")
+
+
 def authorize(
     actor: str,
     action: str,
@@ -67,19 +73,17 @@ def authorize(
     *,
     offered: frozenset[str],
     effect_id: str,
-    basis: Audience,
     handles: tuple = (),
     required: frozenset[str] = frozenset(),
     permissions: Permissions | None = None,
     confirmation: Confirmation | None = None,
 ) -> Authorized:
-    """Refuse (raise `Refused`) an action not offered this turn; one whose evidence may not reach
-    `audience` (`basis` is the audience of what the payload was built from); one whose required
-    permissions Fri or the asker lacks; or one needing the actor's confirmation of this payload."""
+    """Refuse (raise `Refused`) an action not offered this turn; one built from a `Readable` whose
+    audience does not allow `audience`; one whose required permissions Fri or the asker lacks; or
+    one needing the actor's confirmation of this payload."""
     if action not in offered:
         raise Refused(f"{action} was not offered this turn")
-    if not basis.allows(audience):
-        raise Refused("the payload's evidence may not reach that audience")
+    check_reach(read_set, audience)
     if required:
         if permissions is None:
             raise Refused("permissions are required and none were given")

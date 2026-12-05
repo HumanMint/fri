@@ -4,8 +4,9 @@ import pytest
 
 from fri.kernel import budget, policy
 from fri.kernel.audience import Audience
-from fri.kernel.evidence import Authorized, ReadSet
+from fri.kernel.evidence import Authorized, Fixed, Readable, ReadSet, SourceRef
 from fri.kernel.ids import ConversationId, UserId
+from fri.kernel.requests import assemble
 
 ME, OTHER = UserId("1"), UserId("2")
 AUD = Audience.own(ME)
@@ -14,7 +15,6 @@ PAYLOAD = {"text": "hi", "tags": ["a", "b"]}
 
 def call(action="reply", offered=frozenset({"reply"}), **kw):
     kw.setdefault("effect_id", "e1")
-    kw.setdefault("basis", AUD)
     return policy.authorize("1", action, AUD, PAYLOAD, ReadSet(), offered=offered, **kw)
 
 
@@ -24,25 +24,37 @@ def test_authorize_returns_the_effect():
     assert a.handles == ()
 
 
-def test_basis_must_reach_the_audience():
+def authorize_to(audience, read_set):
+    return policy.authorize(
+        "1", "reply", audience, {}, read_set, offered=frozenset({"reply"}), effect_id="e"
+    )
+
+
+def test_reply_built_from_a_dm_cannot_be_authorized_for_a_channel():
     dm = Audience.dm(ME, ConversationId("private:1"))
     chan = Audience.channel(ConversationId("public:7"), everyone_can_read=True)
-    other_chan = Audience.channel(ConversationId("public:8"), everyone_can_read=True)
-    closed = Audience.channel(ConversationId("public:7"), everyone_can_read=False)
-
-    def to(audience, basis):
-        return policy.authorize(
-            "1", "reply", audience, {}, ReadSet(), offered=frozenset({"reply"}),
-            effect_id="e", basis=basis,
-        )  # fmt: skip
-
+    evidence = Readable("what they said", {SourceRef("turn", "1")}, dm, ReadSet())
+    request = assemble(dm, [Fixed("persona"), evidence])  # a DM request is fine
+    assert authorize_to(dm, request.read_set).audience == dm
     with pytest.raises(policy.Refused, match="evidence"):
-        to(chan, dm)  # a reply built from DM evidence, sent to a public channel
-    assert to(closed, closed).audience == closed  # same channel
-    assert to(chan, chan).audience == chan
-    assert to(dm, chan).audience == dm
+        authorize_to(chan, request.read_set)  # nothing the caller sets decides this
+
+
+def test_reach_rules():
+    chan = Audience.channel(ConversationId("public:7"), everyone_can_read=True)
+    closed = Audience.channel(ConversationId("public:7"), everyone_can_read=False)
+    other = Audience.channel(ConversationId("public:8"), everyone_can_read=True)
+    assert authorize_to(chan, ReadSet()).audience == chan  # a fixed notice carries no audience
+    assert authorize_to(closed, ReadSet(audiences={closed})).audience == closed
     with pytest.raises(policy.Refused):
-        to(other_chan, closed)
+        authorize_to(other, ReadSet(audiences={closed}))
+    with pytest.raises(policy.Refused):  # one bad audience among good ones
+        authorize_to(
+            chan, ReadSet(audiences={chan, Audience.own(ME)}) | ReadSet(audiences={closed})
+        )
+    # a SHARED note keeps SHARED, wherever it was learned
+    note = Readable("note", {SourceRef("note", "1")}, Audience.shared(ME), ReadSet())
+    assert authorize_to(chan, ReadSet.of([note])).audience == chan
 
 
 def test_handles_pass_through():
