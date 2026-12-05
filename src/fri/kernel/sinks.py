@@ -2,19 +2,25 @@
 methods and the writable DB handle. Each checks its argument and its read set, then hands off to
 the transport installed at startup.
 
+`send` first verifies the stamp only `authorize()` makes (an effect changed or built any other way
+is refused before any transport), and `dispatch` recomputes the read set from the request's parts
+instead of trusting its field.
+
 No lock is held across a transport: a withdrawal moves its epochs synchronously before its first
 await, so the check and the hand-off (no `await` between them) see it. Transports are called as
 `transport(argument, recheck)`; one that waits internally (rate-limit bucket, auth refresh,
 retry) must call `recheck` again immediately before its final write, and it raises `Stale` if a
 source has moved since. `dispatch`'s is `recheck()`. `send`'s is `recheck(destination)`: the
 transport computes `destination` (an `Audience`) from the live Discord target it is about to
-write to, and `Refused` is raised unless it equals the audience the effect was granted for.
+write to, and `Refused` is raised unless it equals the audience the effect was granted for; a
+transport that returns without calling it is a `RuntimeError`.
 
 A `writer` is called as `writer(mutation, in_transaction)` and must call `in_transaction()`
 inside its transaction before it writes. It checks that the mutation's evidence may reach its
 audience, then reads live epochs on the loop (hopping there from the writer thread, with a
 timeout, and raising `Stale` or `CheckTimeout` so the transaction rolls back). The single writer
-orders any withdrawal's transaction after this one."""
+orders any withdrawal's transaction after this one. The writer and the `on_commit` hooks run as
+one task the caller cannot cancel."""
 
 from __future__ import annotations
 
@@ -25,7 +31,7 @@ from typing import Any, Callable
 from . import epochs, policy
 from .audience import Audience
 from .epochs import Stale
-from .evidence import Authorized, Mutation, Readable, ReadSet
+from .evidence import Authorized, Fixed, Mutation, Readable, ReadSet
 from .requests import ProviderRequest
 
 # Seconds the writer thread waits for the loop's epoch read before it aborts the transaction.
@@ -50,8 +56,12 @@ def install(*, dispatch_transport=None, discord_transport=None, writer=None) -> 
     _transport.update(given)
 
 
-def check_dispatch_audience(request: ProviderRequest) -> None:
-    policy.check_reach(request.read_set, request.audience)
+def check_dispatch_audience(audience: Audience, read_set: ReadSet) -> None:
+    policy.check_reach(read_set, audience)
+
+
+def check_stamp(effect: Authorized) -> None:
+    policy.verify(effect)
 
 
 def check_before_dispatch(read_set: ReadSet) -> None:
@@ -90,24 +100,35 @@ async def dispatch(request: ProviderRequest) -> Readable:
     if not isinstance(request, ProviderRequest):
         raise TypeError("dispatch takes a ProviderRequest")
     transport = _installed("dispatch")
-    check_dispatch_audience(request)
-    check_before_dispatch(request.read_set)
-    output = await transport(request, lambda: check_before_dispatch(request.read_set))
-    return Readable(output, request.read_set.refs, request.audience, request.read_set)
+    if not all(isinstance(p, (Readable, Fixed)) for p in request.parts):
+        raise TypeError("parts must be Readable or Fixed")
+    # recomputed here: the request's own read_set field is never trusted
+    read_set = ReadSet.of(p for p in request.parts if isinstance(p, Readable))
+    check_dispatch_audience(request.audience, read_set)
+    check_before_dispatch(read_set)
+    output = await transport(request, lambda: check_before_dispatch(read_set))
+    return Readable(output, read_set.refs, request.audience, read_set)
 
 
 async def send(effect: Authorized):
     if not isinstance(effect, Authorized):
         raise TypeError("send takes an Authorized effect")
     transport = _installed("send")
+    check_stamp(effect)
     check_audience(effect)
     check_before_send(effect.read_set)
+    rechecked = False
 
     def recheck(destination: Audience) -> None:
+        nonlocal rechecked
         check_destination(effect, destination)
         check_before_send(effect.read_set)
+        rechecked = True
 
-    return await transport(effect, recheck)
+    receipt = await transport(effect, recheck)
+    if not rechecked:
+        raise RuntimeError("the transport returned without calling recheck(destination)")
+    return receipt
 
 
 async def commit(mutation: Mutation):
@@ -122,6 +143,7 @@ async def commit(mutation: Mutation):
 
     def in_transaction() -> None:
         nonlocal checked
+        checked = False
         check_commit_audience(mutation)
         if threading.get_ident() == loop_thread:
             check_in_commit(mutation.read_set)
@@ -134,9 +156,13 @@ async def commit(mutation: Mutation):
                 raise CheckTimeout(mutation.read_set.refs) from None
         checked = True
 
-    receipt = await writer(mutation, in_transaction)
-    if not checked:
-        raise RuntimeError("the writer returned without running in_transaction()")
-    for hook in on_commit:
-        hook(mutation, receipt)
-    return receipt
+    async def run():
+        receipt = await writer(mutation, in_transaction)
+        if not checked:
+            raise RuntimeError("the writer returned without running in_transaction()")
+        for hook in on_commit:
+            hook(mutation, receipt)
+        return receipt
+
+    # the writer and its hooks are one task: cancelling the caller can't drop a committed row
+    return await asyncio.shield(asyncio.ensure_future(run()))

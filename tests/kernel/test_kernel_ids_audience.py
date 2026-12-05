@@ -75,13 +75,15 @@ def test_channel():
     closed = Audience.channel(C1, everyone_can_read=False)
     assert open_c.allows(open_c) and closed.allows(closed)
     assert open_c.allows(Audience.channel(C2, everyone_can_read=True))
-    assert not open_c.allows(Audience.channel(C2, everyone_can_read=False))
+    assert open_c.allows(Audience.channel(C2, everyone_can_read=False))  # any channel of the server
+    assert not Audience.channel(C2, everyone_can_read=False).allows(open_c)
     for target in (
         Audience.dm(U1, DM1),
         Audience.own(U1),
         Audience.shared(U1),
         Audience.owner(U1),  # the owner can read any channel everyone can read
         Audience.member_to_owner(U1, U2),
+        Audience.server(),
     ):
         assert open_c.allows(target) and not closed.allows(target)
 
@@ -146,3 +148,45 @@ def test_member_to_owner_as_a_target():
     assert not Audience.own(U1).allows(a)
     assert not Audience.owner(U2).allows(a)
     assert not Audience.channel(C1, everyone_can_read=False).allows(a)
+
+
+def test_server_audience():
+    server = Audience.server()
+    assert server.member is None and server.conversation is None and not server.everyone_can_read
+    for bad in (
+        dict(member=U1),
+        dict(conversation=C1),
+        dict(everyone_can_read=True),
+        dict(addressed_to=U1),
+    ):
+        with pytest.raises(ValueError):
+            Audience(Kind.SERVER, **bad)
+
+
+ALL = {
+    "own": Audience.own(U1),
+    "dm": Audience.dm(U1, DM1),
+    "open": Audience.channel(C1, everyone_can_read=True),
+    "closed": Audience.channel(C1, everyone_can_read=False),
+    "owner": Audience.owner(U1),
+    "shared": Audience.shared(U1),
+    "m2o": Audience.member_to_owner(U2, U1),  # member 2 wrote to owner 1
+    "server": Audience.server(),
+}
+EVERYWHERE = set(ALL)
+REACHES = {  # source -> every target kind it may reach
+    "own": {"own", "dm", "owner"},
+    "dm": {"dm", "owner"},
+    "open": EVERYWHERE,
+    "closed": {"closed"},
+    "owner": {"owner", "dm"},
+    "shared": EVERYWHERE,
+    "m2o": {"m2o", "owner"},
+    "server": EVERYWHERE,
+}
+
+
+@pytest.mark.parametrize("source", ALL)
+def test_the_whole_matrix(source):
+    for name, target in ALL.items():
+        assert ALL[source].allows(target) == (name in REACHES[source]), (source, name)

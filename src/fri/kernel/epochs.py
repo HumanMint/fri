@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from dataclasses import dataclass
 from typing import Iterable, Protocol
 
 from .evidence import ReadSet, SourceRef
@@ -21,6 +22,18 @@ class Stale(Exception):
     def __init__(self, refs: frozenset[SourceRef]):
         super().__init__(f"{len(refs)} source(s) moved")
         self.refs = refs
+
+
+class FenceMoved(Stale):
+    """A fenced counter moved between the fence and the wrap."""
+
+
+@dataclass(frozen=True)
+class Fence:
+    """A counter's value taken before an await; see `from_message`. Never part of a read set."""
+
+    key: SourceRef | tuple[str, str]
+    counter: int
 
 
 class EpochSource(Protocol):
@@ -62,6 +75,10 @@ class MemoryEpochs:
 
 _source: EpochSource = MemoryEpochs()
 
+# One in-memory counter per channel, moved by `channel_changed`: what a scan of the channel fences.
+# It is not the `channel` SourceRef, which means the channel itself changed (removed or restricted).
+_channel_changes: dict[str, int] = {}
+
 # Serializes withdrawal entry points with each other. The sinks do not take it: a withdrawal moves
 # its epochs synchronously before its first await, so a sink's check sees them without a lock.
 admission = asyncio.Lock()
@@ -76,6 +93,39 @@ def install(source: EpochSource) -> None:
 def current(ref: SourceRef) -> int:
     _assert_loop_thread()
     return _source.current(ref)
+
+
+def fence(ref: SourceRef) -> Fence:
+    """Record a ref's counter. Synchronous, on the loop, taken before the await of a fetch by ID
+    (`ref` is the message's `SourceRef("message", id)`). A read from the gateway cache has no
+    await, so its fence is taken at wrap time."""
+    return Fence(ref, current(ref))
+
+
+def fence_scan(channel_id: ChannelId) -> Fence:
+    """Record a channel's change counter, before the await of a scan (history, search)."""
+    _assert_loop_thread()
+    return Fence(("scan", str(channel_id)), _channel_changes.get(str(channel_id), 0))
+
+
+def channel_changed(channel_id: ChannelId) -> None:
+    """An edit or delete was seen in the channel. `withdraw_message` (M2) calls it together with
+    moving the message's epoch; which updates count as a change is decided there."""
+    _assert_loop_thread()
+    _channel_changes[str(channel_id)] = _channel_changes.get(str(channel_id), 0) + 1
+
+
+def check_fence(fence: Fence) -> None:
+    """Raise `FenceMoved` if the fenced counter moved since."""
+    if isinstance(fence.key, SourceRef):
+        now = current(fence.key)
+    else:
+        _assert_loop_thread()
+        now = _channel_changes.get(fence.key[1], 0)
+    if now != fence.counter:
+        raise FenceMoved(
+            frozenset({fence.key}) if isinstance(fence.key, SourceRef) else frozenset()
+        )
 
 
 def validate(read_set: ReadSet) -> None:
@@ -143,13 +193,19 @@ async def pause() -> None:
 
 async def withdraw_message(message_id: MessageId) -> None:
     """A raw Discord edit, delete or bulk delete. Moves the message's epoch even when it is
-    in no saved turn yet, because an in-flight turn may hold it in its read set."""
+    in no saved turn yet, because an in-flight turn may hold it in its read set, and calls
+    `channel_changed` for its channel."""
+    raise NotImplementedError("M2")
+
+
+async def clear_member_growth(user: UserId, ref: SourceRef) -> None:
+    """Clear what Fri learned about `user` from `ref`."""
     raise NotImplementedError("M2")
 
 
 for _entry in (
     withdraw_turn, withdraw_saved, withdraw_channel, erase_member, memory_off, remove_note,
-    clear_summary, narrow_consent, pause, withdraw_message,
+    clear_summary, narrow_consent, pause, withdraw_message, clear_member_growth,
 ):  # fmt: skip
     _entry.__doc__ += _ENTRY_RULES
 

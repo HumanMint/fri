@@ -33,6 +33,7 @@ def test_entry_points_are_declared_for_m2():
             ("narrow_consent", ("1", "here")),
             ("pause", ()),
             ("withdraw_message", ("1",)),
+            ("clear_member_growth", ("1", M1)),
         ]:
             with pytest.raises(NotImplementedError):
                 await getattr(epochs, name)(*args)

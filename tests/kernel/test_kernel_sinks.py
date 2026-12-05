@@ -1,13 +1,19 @@
 import asyncio
+import copy
+import dataclasses
+import os
+import subprocess
+import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from fri.kernel import epochs, policy, sinks
 from fri.kernel.audience import Audience
+from fri.kernel.evidence import Authorized as AliasedAuthorized
 from fri.kernel.evidence import (
-    Authorized,
     Fixed,
     Mutation,
     Readable,
@@ -54,6 +60,7 @@ def seen():
         return "response"
 
     async def discord_transport(effect, recheck):
+        recheck(effect.audience)  # a send transport rechecks its live destination
         seen["send"].append(effect)
         return "receipt"
 
@@ -121,10 +128,11 @@ def test_wrong_types_are_refused(source, seen):
             asyncio.run(sink("text"))
 
 
-def test_not_installed_and_install_per_sink():
+def test_not_installed_and_install_per_sink(source):
+    effect = build_effect(readable(source))
     for coro in (
         sinks.dispatch(ProviderRequest(OWN, (Fixed("x"),))),
-        sinks.send(Authorized("fri", "reply", DM1, {}, ReadSet(), "e")),
+        sinks.send(effect),
         sinks.commit(Mutation("k", OWN)),
     ):
         with pytest.raises(RuntimeError):
@@ -133,8 +141,11 @@ def test_not_installed_and_install_per_sink():
     async def noop(*args):
         return "ok"
 
-    sinks.install(discord_transport=noop)  # one sink at a time
-    effect = Authorized("fri", "reply", DM1, {}, ReadSet(), "e")
+    async def send_transport(effect, recheck):
+        recheck(effect.audience)
+        return "ok"
+
+    sinks.install(discord_transport=send_transport)  # one sink at a time
     assert asyncio.run(sinks.send(effect)) == "ok"
     with pytest.raises(RuntimeError):
         asyncio.run(sinks.dispatch(ProviderRequest(OWN, (Fixed("x"),))))
@@ -159,7 +170,7 @@ def test_dispatch_refuses_a_hand_built_request_with_evidence_that_may_not_reach(
     with pytest.raises(Refused):
         asyncio.run(sinks.dispatch(forged))
     assert not seen["dispatch"]
-    monkeypatch.setattr(sinks, "check_dispatch_audience", lambda request: None)  # the mutant
+    monkeypatch.setattr(sinks, "check_dispatch_audience", lambda *args: None)  # the mutant
     asyncio.run(sinks.dispatch(forged))
     assert len(seen["dispatch"]) == 1
 
@@ -182,7 +193,7 @@ def test_from_message_evidence_goes_stale_when_the_message_is_withdrawn(source, 
     mid = MessageId("77")
 
     async def go():
-        evidence = from_message("hello", mid, OWN)
+        evidence = from_message("hello", mid, OWN, epochs.fence(SourceRef("message", mid)))
         request = assemble(OWN, [evidence])
         source.bump([SourceRef("message", mid)])  # an edit or delete lands before dispatch
         with pytest.raises(epochs.Stale):
@@ -195,15 +206,56 @@ def test_from_message_evidence_goes_stale_when_the_message_is_withdrawn(source, 
 # ---- send: reach and destination
 
 
+def effect_without_the_reach_check(monkeypatch, audience, read_set_of):
+    """A stamped effect whose evidence may not reach its audience: authorize() with its reach
+    check off, to test the sink's own."""
+    with monkeypatch.context() as m:
+        m.setattr(policy, "check_reach", lambda *args: None)
+        return policy.authorize(
+            U1,
+            "reply",
+            audience,
+            {"text": read_set_of},
+            offered=frozenset({"reply"}),
+            effect_id="e",
+        )
+
+
 def test_send_refuses_evidence_that_may_not_reach_the_target(source, seen, monkeypatch):
-    bypass = Authorized("fri", "reply", PUB, {}, ReadSet(audiences={DM1}), "e1")  # built by hand
+    dm_evidence = readable(source, DM1)
+    bypass = effect_without_the_reach_check(monkeypatch, PUB, dm_evidence)
     with pytest.raises(Refused):
         asyncio.run(sinks.send(bypass))
     assert not seen["send"]
-    ok = Authorized("fri", "reply", DM1, {}, ReadSet(audiences={DM1}), "e2")
+    ok = build_effect(dm_evidence)
     assert asyncio.run(sinks.send(ok)) == "receipt"
     monkeypatch.setattr(sinks, "check_audience", lambda effect: None)  # the mutant
     assert asyncio.run(sinks.send(bypass)) == "receipt"
+
+
+def test_send_refuses_an_effect_authorize_did_not_stamp(source, seen, monkeypatch):
+    good = build_effect(readable(source))
+    other = policy.authorize(U1, "pin", DM1, {"n": 1}, offered=frozenset({"pin"}), effect_id="e9")
+    copied = copy.copy(good)
+    object.__setattr__(copied, "payload", other.payload)
+    in_place = copy.copy(good)
+    object.__setattr__(in_place, "audience", PUB)
+    forged = [
+        dataclasses.replace(good, payload={"text": "other words"}),  # replace keeps the stamp
+        dataclasses.replace(good, audience=PUB),
+        dataclasses.replace(good, effect_id="e2"),
+        copied,
+        in_place,
+        AliasedAuthorized(U1, "reply", DM1, {}, ReadSet(), "e1"),  # built by hand
+        AliasedAuthorized(U1, "reply", DM1, {}, ReadSet(), "e1", stamp=good.stamp),
+    ]
+    for effect in forged:
+        with pytest.raises(Refused, match="authorize"):
+            asyncio.run(sinks.send(effect))
+    assert not seen["send"]
+    assert asyncio.run(sinks.send(good)) == "receipt"  # the real one still goes
+    monkeypatch.setattr(sinks, "check_stamp", lambda effect: None)  # the mutant: only this check
+    assert asyncio.run(sinks.send(forged[-1])) == "receipt"
 
 
 def test_recheck_refuses_a_destination_other_than_the_grant(source, monkeypatch):
@@ -218,13 +270,26 @@ def test_recheck_refuses_a_destination_other_than_the_grant(source, monkeypatch)
                 outcomes.append("refused")
 
     sinks.install(discord_transport=transport)
-    effect = Authorized("fri", "reply", DM1, {}, ReadSet(), "e1")
+    effect = build_effect(readable(source))
     asyncio.run(sinks.send(effect))
     assert outcomes == ["ok", "refused", "refused"]
     monkeypatch.setattr(sinks, "check_destination", lambda effect, destination: None)
     outcomes.clear()
     asyncio.run(sinks.send(effect))
     assert outcomes == ["ok", "ok", "ok"]
+
+
+def test_send_refuses_a_transport_that_never_rechecked(source):
+    async def careless(effect, recheck):
+        return "wrote to wherever"
+
+    async def wrong_destination(effect, recheck):
+        recheck(PUB)
+
+    for transport in (careless, wrong_destination):
+        sinks._transport["send"] = transport
+        with pytest.raises((RuntimeError, Refused)):
+            asyncio.run(sinks.send(build_effect(readable(source))))
 
 
 def test_recheck_also_revalidates_epochs(source):
@@ -294,8 +359,9 @@ def test_writer_thread_hops_to_the_loop_for_a_fresh_epoch_read(source):
         entered.clear(), checked.clear()
         sinks._transport["commit"] = writer
         task = asyncio.ensure_future(sinks.commit(Mutation("note", OWN, {"a": 1}, rs)))
-        await asyncio.sleep(0)  # commit() was called and the writer entered; no check yet
-        assert entered and not checked
+        while not entered:  # commit() was called and the writer entered; no check yet
+            await asyncio.sleep(0)
+        assert not checked
         if bump:
             source.bump([REF])
         gate.set()
@@ -316,13 +382,22 @@ def test_commit_on_the_loop_thread_with_a_writer_on_the_loop(source, seen):
         asyncio.run(sinks.commit(build_mutation(rs)))
 
 
-def test_commit_completes_while_the_loop_is_busy(source):
+def test_commit_completes_while_the_loop_is_busy(source, monkeypatch):
     rs = readable(source).read_set
-    hopping = threading.Event()
+    hopping, loop_blocked = threading.Event(), threading.Event()
+    checks = []
+    real = sinks.check_in_commit
+
+    def timed_check(read_set):
+        checks.append(time.monotonic())  # runs on the loop
+        real(read_set)
+
+    monkeypatch.setattr(sinks, "check_in_commit", timed_check)
 
     async def writer(mutation, in_transaction):
         def transaction():
             hopping.set()
+            loop_blocked.wait(5)  # the hop happens only after the loop is blocked
             in_transaction()  # blocks this thread until the loop is free
 
         await asyncio.to_thread(transaction)
@@ -334,36 +409,123 @@ def test_commit_completes_while_the_loop_is_busy(source):
         task = asyncio.ensure_future(sinks.commit(Mutation("note", OWN, {}, rs)))
         while not hopping.is_set():
             await asyncio.sleep(0.005)
-        time.sleep(0.2)  # the loop is blocked in a sync call; the writer thread is waiting on it
-        return await asyncio.wait_for(task, 5)
+        loop_blocked.set()
+        time.sleep(0.2)  # the loop is blocked in a sync call; the writer thread waits on it
+        freed = time.monotonic()
+        result = await asyncio.wait_for(task, 5)
+        return result, freed
 
-    assert asyncio.run(go()) == "committed"
+    result, freed = asyncio.run(go())
+    assert result == "committed" and len(checks) == 1
+    assert checks[0] >= freed  # the check only ran once the loop was free
 
 
-def test_commit_aborts_when_the_epoch_read_depends_on_a_lock_the_writer_holds(source, monkeypatch):
-    monkeypatch.setattr(sinks, "COMMIT_CHECK_TIMEOUT", 0.3)
-    mutex = threading.Lock()
-    original = source.current
-
-    def locking_current(ref):
-        with mutex:  # an EpochSource that breaks the "never blocks" rule
-            return original(ref)
-
-    monkeypatch.setattr(source, "current", locking_current)
-    rs = ReadSet({(REF, 0)})
-    wrote = []
+def test_cancelling_the_caller_does_not_drop_the_commit_hook(source):
+    rs = readable(source).read_set
+    gate, passed = None, threading.Event()
+    hooked = []
 
     async def writer(mutation, in_transaction):
-        def transaction():
-            with mutex:  # the writer holds it across its transaction
-                in_transaction()
-                wrote.append(mutation)
-
-        return await asyncio.to_thread(transaction)
+        in_transaction()  # the check passed
+        passed.set()
+        await gate.wait()  # ...and the write is still going
+        return "committed"
 
     sinks.install(writer=writer)
-    started = time.monotonic()
-    with pytest.raises(sinks.CheckTimeout) as e:
-        asyncio.run(sinks.commit(Mutation("note", OWN, {}, rs)))
-    assert time.monotonic() - started < 10
-    assert e.value.refs == {REF} and isinstance(e.value, epochs.Stale) and not wrote
+    sinks.on_commit.append(lambda m, receipt: hooked.append(receipt))
+
+    async def go():
+        nonlocal gate
+        gate = asyncio.Event()
+        caller = asyncio.ensure_future(sinks.commit(Mutation("note", OWN, {}, rs)))
+        while not passed.is_set():
+            await asyncio.sleep(0)
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+        gate.set()  # the writer finishes after its caller is gone
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    asyncio.run(go())
+    assert hooked == ["committed"]
+
+
+def test_checked_is_reset_for_each_transaction_attempt(source):
+    async def retrying_writer(mutation, in_transaction):
+        in_transaction()
+        source.bump([REF])  # a withdrawal lands; the second attempt must not count the first
+        in_transaction()
+        return "committed"
+
+    sinks.install(writer=retrying_writer)
+    with pytest.raises(epochs.Stale):
+        asyncio.run(sinks.commit(Mutation("note", OWN, {}, readable(source).read_set)))
+
+
+DEADLOCK = """
+import asyncio, threading, time
+from fri.kernel import epochs, sinks
+from fri.kernel.audience import Audience
+from fri.kernel.evidence import Mutation, ReadSet, SourceRef
+from fri.kernel.ids import UserId
+
+REF = SourceRef("message", "9")
+sinks.COMMIT_CHECK_TIMEOUT = 0.3
+mutex = threading.Lock()
+
+class LockingEpochs(epochs.MemoryEpochs):
+    def current(self, ref):
+        with mutex:  # an EpochSource that breaks the "never blocks" rule
+            return super().current(ref)
+
+async def writer(mutation, in_transaction):
+    def transaction():
+        with mutex:  # the writer holds it across its transaction
+            in_transaction()
+    return await asyncio.to_thread(transaction)
+
+async def main():
+    epochs.install(LockingEpochs())
+    sinks.install(writer=writer)
+    mutation = Mutation("note", Audience.own(UserId("1")), {}, ReadSet({(REF, 0)}))
+    try:
+        await sinks.commit(mutation)
+    except sinks.CheckTimeout as e:
+        print("aborted", sorted(r.id for r in e.refs))
+
+started = time.monotonic()
+asyncio.run(main())
+print("seconds", round(time.monotonic() - started, 1))
+"""
+
+
+def test_commit_aborts_when_the_epoch_read_depends_on_a_lock_the_writer_holds():
+    # a subprocess with a hard timeout, so a regression fails instead of hanging CI
+    src = Path(__file__).resolve().parents[2] / "src"
+    out = subprocess.run(
+        [sys.executable, "-c", DEADLOCK],
+        env={**os.environ, "PYTHONPATH": str(src)},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert out.returncode == 0, out.stderr
+    assert "aborted ['9']" in out.stdout and float(out.stdout.split()[-1]) < 10
+
+
+def test_dispatch_never_trusts_the_requests_read_set_field(source, seen, monkeypatch):
+    dm_evidence = readable(source, DM1)
+    forged = ProviderRequest(PUB, (dm_evidence,))
+    object.__setattr__(forged, "read_set", ReadSet())  # emptied after construction
+    with pytest.raises(Refused):
+        asyncio.run(sinks.dispatch(forged))
+    stale = ProviderRequest(OWN, (readable(source),))
+    object.__setattr__(stale, "read_set", ReadSet())
+    source.bump([REF])
+    with pytest.raises(epochs.Stale):
+        asyncio.run(sinks.dispatch(stale))
+    assert not seen["dispatch"]
+    object.__setattr__(stale, "parts", ("raw text",))
+    with pytest.raises(TypeError):
+        asyncio.run(sinks.dispatch(stale))

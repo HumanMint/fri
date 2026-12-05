@@ -17,6 +17,9 @@ class Kind(enum.Enum):
     # A row a member addressed to the owner themselves (a request, report or support intake). Only
     # those intake paths create it, as a fact about the row. Memory rows (I-5) never carry it.
     MEMBER_TO_OWNER = "member_to_owner"
+    # Text drafted from several channels everyone can read (lore, a server bundle, a channel
+    # summary): not bound to one conversation or member.
+    SERVER = "server"
 
 
 @dataclass(frozen=True)
@@ -28,7 +31,7 @@ class Audience:
     addressed_to: UserId | None = None  # only MEMBER_TO_OWNER: the owner it was addressed to
 
     def __post_init__(self) -> None:
-        need_member = self.kind is not Kind.CHANNEL
+        need_member = self.kind not in (Kind.CHANNEL, Kind.SERVER)
         need_conversation = self.kind in (Kind.DM, Kind.CHANNEL)
         if (self.addressed_to is not None) != (self.kind is Kind.MEMBER_TO_OWNER):
             raise ValueError(f"{self.kind.name} audience owner binding")
@@ -64,6 +67,10 @@ class Audience:
         return cls(Kind.MEMBER_TO_OWNER, member=member, addressed_to=owner)
 
     @classmethod
+    def server(cls) -> Audience:
+        return cls(Kind.SERVER)
+
+    @classmethod
     def shared(cls, member: UserId) -> Audience:
         return cls(Kind.SHARED, member=member)
 
@@ -79,16 +86,9 @@ class Audience:
             if target.kind is Kind.CHANNEL and target.conversation == self.conversation:
                 # the same channel opened to everyone is wider than a restricted one
                 return self.everyone_can_read or not target.everyone_can_read
-            if not self.everyone_can_read:
-                return False
-            return target.kind in (
-                Kind.DM,
-                Kind.OWN,
-                Kind.SHARED,
-                Kind.OWNER,
-                Kind.MEMBER_TO_OWNER,
-            ) or (target.kind is Kind.CHANNEL and target.everyone_can_read)
-        if self.kind is Kind.SHARED:  # consented server-wide: everyone, the owner included
+            # what everyone can read reaches everywhere in the server, restricted channels included
+            return self.everyone_can_read
+        if self.kind in (Kind.SHARED, Kind.SERVER):  # consented or public: everyone, the owner too
             return True
         if self.kind is Kind.OWNER:
             return target == self or (target.kind is Kind.DM and target.member == self.member)

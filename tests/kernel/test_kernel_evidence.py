@@ -5,7 +5,7 @@ from types import MappingProxyType
 
 import pytest
 
-from fri.kernel import join, map_n
+from fri.kernel import epochs, join, map_n
 from fri.kernel.audience import Audience
 from fri.kernel.evidence import (
     Authorized,
@@ -19,7 +19,7 @@ from fri.kernel.evidence import (
     seal,
     synthetic,
 )
-from fri.kernel.ids import ConversationId, MessageId, UserId
+from fri.kernel.ids import ChannelId, ConversationId, MessageId, UserId
 
 U1, U2 = UserId("1"), UserId("2")
 AUD = Audience.own(U1)
@@ -179,12 +179,12 @@ def test_map_n_unions_provenance_and_passes_values_only():
     assert out.sources == {M1, M2} and out.read_set.pairs == {(M1, 2), (M2, 5)}
     assert out.read_set.audiences == {AUD, DM2}  # every parent's audience stays in the read set
     assert out.audience == AUD  # the first Readable's
-    only_fixed = map_n(lambda *v: "".join(v), Fixed("a"), Fixed("b"))
-    assert only_fixed == Fixed("ab")
+    with pytest.raises(ValueError, match="at least one Readable"):
+        map_n(lambda *v: "".join(v), Fixed("a"), Fixed("b"))  # no Fixed minted from anywhere
     with pytest.raises(TypeError):
-        map_n(lambda v: v, "plain")
+        map_n(lambda v, w: v, rd("x"), "plain")
     with pytest.raises(TypeError):
-        map_n(lambda v: 3, Fixed("a"))  # Fixed holds text
+        Fixed(3)  # Fixed holds text or bytes
 
 
 def test_bytes_leaves():
@@ -201,6 +201,7 @@ def test_bytes_leaves():
 
 
 def test_join():
+    assert join(Fixed("a"), 1) == Fixed("a1")  # the all-Fixed path stays in the kernel
     out = join(Fixed("hi "), rd("sam", M1), Fixed(" #"), 3, U2)
     assert out.value == "hi sam #32" and out.read_set.refs == {M1}
     assert join(Fixed("a"), 1, Color.RED, None) == Fixed("a1redNone")
@@ -220,9 +221,9 @@ def test_from_message_reads_its_own_epoch(source):
     ref = SourceRef("message", mid)
 
     async def go():
-        before = from_message("hi", mid, AUD)
+        before = from_message("hi", mid, AUD, epochs.fence(ref))
         source.bump([ref])
-        after = from_message("hi", mid, AUD)
+        after = from_message("hi", mid, AUD, epochs.fence(ref))
         return before, after
 
     before, after = asyncio.run(go())
@@ -232,7 +233,109 @@ def test_from_message_reads_its_own_epoch(source):
 
 def test_from_message_off_the_loop_thread_raises():
     async def go():
+        fence = epochs.fence(SourceRef("message", "55"))
         with pytest.raises(RuntimeError, match="off the event-loop thread"):
-            await asyncio.to_thread(from_message, "hi", MessageId("55"), AUD)
+            await asyncio.to_thread(from_message, "hi", MessageId("55"), AUD, fence)
 
     asyncio.run(go())
+
+
+def test_a_fetch_by_id_with_an_edit_in_between_is_refused_at_wrap(source):
+    mid = MessageId("55")
+    ref = SourceRef("message", mid)
+
+    async def go():
+        fence = epochs.fence(ref)  # before the await
+        await asyncio.sleep(0)  # the fetch is in flight
+        source.bump([ref])  # the edit event lands
+        with pytest.raises(epochs.FenceMoved) as e:
+            from_message("old content", mid, AUD, fence)
+        assert isinstance(e.value, epochs.Stale) and e.value.refs == {ref}
+        retry = from_message("new content", mid, AUD, epochs.fence(ref))  # the caller retries
+        assert retry.read_set.pairs == {(ref, 1)}
+        with pytest.raises(ValueError):
+            from_message("x", MessageId("56"), AUD, fence)  # a fence for another message
+
+    asyncio.run(go())
+
+
+def test_a_scan_is_fenced_by_the_channels_change_counter(source):
+    chan = ChannelId("10")
+    m1, m2 = MessageId("1"), MessageId("2")
+    r1, r2 = SourceRef("message", m1), SourceRef("message", m2)
+
+    async def go():
+        held = epochs.fence_scan(chan)
+        epochs.channel_changed(chan)  # an unrelated edit while the scan was in flight
+        with pytest.raises(epochs.FenceMoved):
+            from_message("a", m1, AUD, held)
+        assert epochs.fence_scan(ChannelId("11")) == epochs.fence_scan(ChannelId("11"))
+        # a scan that completes cleanly: only the messages' own pairs are carried
+        held = epochs.fence_scan(chan)
+        wrapped = [from_message("a", m1, AUD, held), from_message("b", m2, AUD, held)]
+        assert [w.read_set.pairs for w in wrapped] == [{(r1, 0)}, {(r2, 0)}]
+        assert all(len(w.read_set.refs) == 1 for w in wrapped)
+        # an unrelated edit after the scan does not touch it
+        epochs.channel_changed(chan)
+        epochs.validate(wrapped[0].read_set)
+        # an edit of a scanned message after the scan is stale
+        source.bump([r2])
+        epochs.validate(wrapped[0].read_set)
+        with pytest.raises(epochs.Stale):
+            epochs.validate(wrapped[1].read_set)
+
+    asyncio.run(go())
+
+
+def test_fence_functions_need_the_loop_thread(source):
+    async def go():
+        for call in (
+            lambda: epochs.fence(SourceRef("message", "1")),
+            lambda: epochs.fence_scan(ChannelId("1")),
+            lambda: epochs.channel_changed(ChannelId("1")),
+        ):
+            with pytest.raises(RuntimeError, match="off the event-loop thread"):
+                await asyncio.to_thread(call)
+
+    asyncio.run(go())
+
+
+def test_scalars_must_be_exact_types():
+    class Str(str):
+        pass
+
+    class Int(int):
+        pass
+
+    for bad in (Str("x"), Int(1), {"a": Str("x")}, [Int(1)]):
+        with pytest.raises(TypeError):
+            freeze(bad)
+    assert freeze(UserId("1")) == "1"  # IDs are the one allowed subclass
+
+
+def test_enum_values_must_be_scalars():
+    class Good(enum.Enum):
+        A = 1
+
+    class Bad(enum.Enum):
+        A = [1]
+
+    assert freeze(Good.A) is Good.A
+    for bad in (Bad.A, enum.Enum("Dyn", {"X": ["mutable"]}).X):
+        with pytest.raises(TypeError):
+            freeze(bad)
+        with pytest.raises(TypeError):
+            seal({"c": bad})
+
+
+def test_payload_keys_are_short_identifiers_or_ids():
+    r = rd("x")
+    seal({"text": r, UserId("123"): Fixed("v"), "a_1": 1})
+    for bad in ("Text", "1a", "has space", "x" * 41, "", "ünï", "a-b"):
+        with pytest.raises(TypeError):
+            seal({bad: Fixed("v")})
+    seal({"x" * 40: Fixed("v")})  # the longest allowed
+    # a dynamic key is a value: a list of pairs
+    seal({"pairs": [{"key": r, "value": Fixed("v")}]})
+    # keys inside a Readable's value are that Readable's business
+    assert seal({"t": rd({"Any Key": 1})})[0]["t"]["Any Key"] == 1

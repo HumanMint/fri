@@ -4,6 +4,8 @@ allowlist and a self-test that it catches what it should."""
 import ast
 from pathlib import Path
 
+from kernel_astutil import import_map, package_of
+
 REPO = Path(__file__).resolve().parents[2]
 SRC = REPO / "src" / "fri"
 KERNEL = "src/fri/kernel/"
@@ -26,51 +28,72 @@ def fixed_sites() -> frozenset[str]:
     return frozenset(line.strip() for line in lines if line.strip() and not line.startswith("#"))
 
 
-def called(node: ast.AST) -> str | None:
-    if isinstance(node, ast.Call):
-        return getattr(node.func, "attr", getattr(node.func, "id", None))
+def leaf(func: ast.AST, imap: dict[str, str]) -> str | None:
+    """The name a call really calls, through an import alias (`Fixed as F`)."""
+    if isinstance(func, ast.Name):
+        return imap.get(func.id, func.id).rsplit(".", 1)[-1]
+    if isinstance(func, ast.Attribute):
+        return func.attr
     return None
 
 
-def authorized(tree: ast.AST):
-    return [n for n in ast.walk(tree) if called(n) == "Authorized"]
+def qualified(node: ast.AST, imap: dict[str, str]) -> str | None:
+    if isinstance(node, ast.Name):
+        return imap.get(node.id)
+    if isinstance(node, ast.Attribute):
+        base = qualified(node.value, imap)
+        return f"{base}.{node.attr}" if base else None
+    return None
 
 
-def readable(tree: ast.AST):
-    return [n for n in ast.walk(tree) if called(n) == "Readable"]
+def calls(name: str):
+    def find(tree, imap):
+        return [n for n in ast.walk(tree) if isinstance(n, ast.Call) and leaf(n.func, imap) == name]
+
+    return find
 
 
-def fixed_non_literal(tree: ast.AST):
+def kernel_derive(tree, imap):
+    """Only `fri.kernel`'s derive, resolved through imports: another object's `.derive()` isn't."""
+    return [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call)
+        and (q := qualified(n.func, imap))
+        and q.startswith("fri.kernel")
+        and q.endswith(".derive")
+    ]
+
+
+def fixed_not_a_string_literal(tree, imap):
+    """A str literal is fine anywhere; bytes (literal or not) and anything computed are listed."""
     out = []
-    for n in ast.walk(tree):
-        if called(n) == "Fixed":
-            arg = n.args[0] if n.args else next((k.value for k in n.keywords), None)
-            if not (isinstance(arg, ast.Constant) and isinstance(arg.value, (str, bytes))):
-                out.append(n)
+    for n in calls("Fixed")(tree, imap):
+        arg = n.args[0] if n.args else next((k.value for k in n.keywords), None)
+        if not (isinstance(arg, ast.Constant) and isinstance(arg.value, str)):
+            out.append(n)
     return out
-
-
-def calls_of(name: str):
-    return lambda tree: [n for n in ast.walk(tree) if called(n) == name]
 
 
 MTO = {"MEMBER_TO_OWNER", "member_to_owner"}
 
 
-def member_to_owner(tree: ast.AST):
-    """Construction, not inspection: a comparison with the kind is neither."""
-    compared = set()
+def member_to_owner(tree, imap):
+    """Construction, not inspection: a comparison or a `case` pattern with the kind is neither."""
+    inspected = set()
     for n in ast.walk(tree):
         if isinstance(n, ast.Compare):
             for operand in (n.left, *n.comparators):
-                compared.add(id(operand))
+                inspected.add(id(operand))
                 if isinstance(operand, (ast.Tuple, ast.List, ast.Set)):
-                    compared |= {id(e) for e in operand.elts}
+                    inspected |= {id(e) for e in operand.elts}
+        elif isinstance(n, ast.MatchValue):
+            inspected.add(id(n.value))
     out = []
     for n in ast.walk(tree):
-        if called(n) == "member_to_owner":
+        if isinstance(n, ast.Call) and leaf(n.func, imap) == "member_to_owner":
             out.append(n)
-        elif id(n) in compared:
+        elif id(n) in inspected:
             continue
         elif (
             (isinstance(n, ast.Attribute) and n.attr in MTO)
@@ -84,13 +107,16 @@ def member_to_owner(tree: ast.AST):
 
 # rule name -> (finder, is this relative path allowed to have a hit?)
 RULES = {
-    "Authorized( only in kernel/policy.py": (authorized, lambda r: r == KERNEL + "policy.py"),
+    "Authorized( only in kernel/policy.py": (
+        calls("Authorized"),
+        lambda r: r == KERNEL + "policy.py",
+    ),
     "Readable( only in state and kernel": (
-        readable,
+        calls("Readable"),
         lambda r: r.startswith(("src/fri/state/", KERNEL)),
     ),
-    "Fixed( with a non-literal only at listed sites": (
-        fixed_non_literal,
+    "Fixed( with bytes or a non-literal only at listed sites": (
+        fixed_not_a_string_literal,
         lambda r: r.startswith(KERNEL) or r in fixed_sites(),
     ),
     "MEMBER_TO_OWNER only at listed sites": (
@@ -98,33 +124,34 @@ RULES = {
         lambda r: r == KERNEL + "audience.py" or r in MEMBER_TO_OWNER_SITES,
     ),
     "derive( only at listed sites": (
-        calls_of("derive"),
+        kernel_derive,
         lambda r: r.startswith(KERNEL) or r in DERIVE_SITES,
     ),
     "from_message( only in the kernel": (
-        calls_of("from_message"),
+        calls("from_message"),
         lambda r: r.startswith(KERNEL) or r in FROM_MESSAGE_SITES,
     ),
     "synthetic( only in evals": (
-        calls_of("synthetic"),
+        calls("synthetic"),
         lambda r: r.startswith(("src/fri/evals/", KERNEL)),
     ),
 }
 
 
-def hits(rule: str, source: str, rel: str) -> int:
+def find(rule: str, source: str, rel: str) -> list[ast.AST]:
     finder, allowed = RULES[rule]
-    return 0 if allowed(rel) else len(finder(ast.parse(source)))
+    if allowed(rel):
+        return []
+    tree = ast.parse(source)
+    return finder(tree, import_map(tree, package_of(rel)))
 
 
 def test_the_rules_hold_over_the_source():
     bad = []
     for path in sorted(SRC.rglob("*.py")):
         rel = path.relative_to(REPO).as_posix()
-        tree = ast.parse(path.read_text())
-        for rule, (finder, allowed) in RULES.items():
-            if not allowed(rel) and finder(tree):
-                bad.append(f"{rel}: {rule}")
+        text = path.read_text()
+        bad += [f"{rel}: {rule}" for rule in RULES if find(rule, text, rel)]
     assert bad == []
 
 
@@ -136,23 +163,42 @@ def test_the_allowlists_start_empty():
 OUT = "src/fri/surface/x.py"
 
 
+def hits(rule, source, rel=OUT):
+    return len(find(rule, source, rel))
+
+
 def test_authorized_and_readable_rules_catch():
-    assert hits("Authorized( only in kernel/policy.py", "a = Authorized(1)", OUT) == 1
-    assert hits("Authorized( only in kernel/policy.py", "m.Authorized(1)", OUT) == 1
-    assert hits("Authorized( only in kernel/policy.py", "Authorized(1)", KERNEL + "policy.py") == 0
-    assert hits("Authorized( only in kernel/policy.py", "Authorized(1)", KERNEL + "sinks.py") == 1
-    assert hits("Readable( only in state and kernel", "Readable(1)", OUT) == 1
-    assert hits("Readable( only in state and kernel", "Readable(1)", "src/fri/state/x.py") == 0
-    assert hits("Readable( only in state and kernel", "Readable(1)", KERNEL + "evidence.py") == 0
-    assert hits("Readable( only in state and kernel", "x = Readable", OUT) == 0  # a mention
+    rule = "Authorized( only in kernel/policy.py"
+    assert hits(rule, "a = Authorized(1)") == 1
+    assert hits(rule, "m.Authorized(1)") == 1
+    assert hits(rule, "from fri.kernel.evidence import Authorized as A\nA(1)") == 1
+    assert hits(rule, "import fri.kernel.evidence as ev\nev.Authorized(1)") == 1
+    assert hits(rule, "Authorized(1)", KERNEL + "policy.py") == 0
+    assert hits(rule, "Authorized(1)", KERNEL + "sinks.py") == 1
+    rule = "Readable( only in state and kernel"
+    assert hits(rule, "Readable(1)") == 1
+    assert hits(rule, "from fri.kernel.evidence import Readable as R\nR(1)") == 1
+    assert hits(rule, "Readable(1)", "src/fri/state/x.py") == 0
+    assert hits(rule, "Readable(1)", KERNEL + "evidence.py") == 0
+    assert hits(rule, "x = Readable") == 0  # a mention
 
 
 def test_fixed_rule_catches():
-    rule = "Fixed( with a non-literal only at listed sites"
-    for fine in ('Fixed("a")', 'Fixed(b"a")', 'Fixed(text="a")'):
-        assert hits(rule, fine, OUT) == 0
-    for bad in ("Fixed(name)", 'Fixed(f"a{x}")', "Fixed(text=name)", 'Fixed("a" + b)', "Fixed()"):
-        assert hits(rule, bad, OUT) == 1, bad
+    rule = "Fixed( with bytes or a non-literal only at listed sites"
+    for fine in ('Fixed("a")', 'Fixed(text="a")'):
+        assert hits(rule, fine) == 0
+    for bad in (
+        "Fixed(name)",
+        'Fixed(f"a{x}")',
+        "Fixed(text=name)",
+        'Fixed("a" + b)',
+        "Fixed()",
+        'Fixed(b"png")',  # bytes only at listed sites, literal or not
+        "from fri.kernel.evidence import Fixed as F\nF(name)",
+        "from fri.kernel import evidence\nevidence.Fixed(name)",
+        "import fri.kernel.evidence as ev\nev.Fixed(b'x')",
+    ):
+        assert hits(rule, bad) == 1, bad
     assert hits(rule, "Fixed(name)", KERNEL + "evidence.py") == 0
 
 
@@ -169,25 +215,50 @@ def test_member_to_owner_rule_catches_construction_not_inspection():
         "kinds = [Kind.MEMBER_TO_OWNER]",
         'import_module("fri.kernel.audience").Audience.member_to_owner(a, b)',
     ):
-        assert hits(rule, bad, OUT) >= 1, bad
+        assert hits(rule, bad) >= 1, bad
     for fine in (
         "if a.kind == Kind.MEMBER_TO_OWNER: pass",
         "if a.kind is not Kind.MEMBER_TO_OWNER: pass",
         "if a.kind in (Kind.MEMBER_TO_OWNER, Kind.OWN): pass",
+        "match a.kind:\n    case Kind.MEMBER_TO_OWNER:\n        pass\n    case _:\n        pass",
         "x = 1",
     ):
-        assert hits(rule, fine, OUT) == 0, fine
+        assert hits(rule, fine) == 0, fine
     assert hits(rule, "member_to_owner(a, b)", KERNEL + "audience.py") == 0
     assert hits(rule, "member_to_owner(a, b)", KERNEL + "sinks.py") >= 1
 
 
+def test_derive_rule_resolves_the_kernels_derive_only():
+    rule = "derive( only at listed sites"
+    for bad in (
+        "from fri.kernel import derive\nderive(a, b, c)",
+        "from fri.kernel import derive as d\nd(a, b, c)",
+        "from fri.kernel.policy import derive\nderive(a, b, c)",
+        "from fri import kernel\nkernel.derive(a, b, c)",
+        "import fri.kernel as k\nk.derive(a, b, c)",
+        "import fri.kernel\nfri.kernel.derive(a, b, c)",
+        "from fri.kernel import policy\npolicy.derive(a, b, c)",
+        "from ..kernel import derive\nderive(a, b, c)",
+    ):
+        assert hits(rule, bad) == 1, bad
+    for fine in (  # another object's derive is not the kernel's
+        "key.derive(a)",
+        "def derive(x): return x\nderive(1)",
+        "from cryptography import derive\nderive(1)",
+        "import hashlib\nhashlib.derive(1)",
+        "x = derive",
+    ):
+        assert hits(rule, fine) == 0, fine
+    assert hits(rule, "from fri.kernel import derive\nderive(1)", KERNEL + "policy.py") == 0
+
+
 def test_call_rules_catch():
     for rule, name, ok in (
-        ("derive( only at listed sites", "derive", KERNEL + "policy.py"),
         ("from_message( only in the kernel", "from_message", KERNEL + "discord_transport.py"),
         ("synthetic( only in evals", "synthetic", "src/fri/evals/x.py"),
     ):
-        assert hits(rule, f"{name}(a, b)", OUT) == 1
-        assert hits(rule, f"kernel.{name}(a, b)", OUT) == 1
+        assert hits(rule, f"{name}(a, b)") == 1
+        assert hits(rule, f"kernel.{name}(a, b)") == 1
+        assert hits(rule, f"from fri.kernel.evidence import {name} as f\nf(a)") == 1
         assert hits(rule, f"{name}(a, b)", ok) == 0
-        assert hits(rule, f"x = {name}", OUT) == 0
+        assert hits(rule, f"x = {name}") == 0

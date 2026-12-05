@@ -1,3 +1,8 @@
+import copy
+import dataclasses
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -15,6 +20,7 @@ from fri.kernel.evidence import (
 from fri.kernel.ids import ConversationId, UserId
 from fri.kernel.requests import assemble
 
+SRC = Path(__file__).resolve().parents[2] / "src"
 ME, OTHER = UserId("1"), UserId("2")
 AUD = Audience.own(ME)
 DM = Audience.dm(ME, ConversationId("private:1"))
@@ -95,6 +101,35 @@ def test_derive():
         derive("x", [rd("d", DM)], CHAN)
 
 
+def test_actor_is_a_user_id():
+    with pytest.raises(TypeError):
+        policy.authorize("1", "reply", AUD, {}, offered=frozenset({"reply"}), effect_id="e")
+
+
+def test_the_stamp_verifies_and_covers_every_field():
+    effect = call(payload={"text": rd("hi", AUD)})
+    policy.verify(effect)  # does not raise
+    assert effect.stamp and "stamp" not in repr(effect)
+    for field, other in (
+        ("payload", {"text": "other"}),
+        ("audience", DM),
+        ("action", "pin"),
+        ("effect_id", "e2"),
+        ("actor", OTHER),
+        ("read_set", ReadSet()),
+    ):
+        changed = copy.copy(effect)
+        object.__setattr__(changed, field, other)
+        with pytest.raises(policy.Refused):
+            policy.verify(changed)
+    unstamped = Authorized(ME, "reply", AUD, {}, ReadSet(), "e")
+    with pytest.raises(policy.Refused):
+        policy.verify(unstamped)
+    other_process_stamp = dataclasses.replace(effect, stamp=b"x" * 32)
+    with pytest.raises(policy.Refused):
+        policy.verify(other_process_stamp)
+
+
 def test_handles_pass_through():
     live = object()
     assert call(handles=(live,)).handles == (live,)
@@ -113,6 +148,27 @@ def test_effect_id_is_derived():
         "t", "\0x", {}
     )  # no separator trick
     policy.effect_id("t", "send", {"a": "\ud800"})  # a lone surrogate can't raise
+
+
+def test_digest_tags_bytes_and_orders_sets_without_the_hash_seed():
+    assert policy.payload_digest("x", AUD, {"a": b"AB"}) != policy.payload_digest(
+        "x", AUD, {"a": "4142"}
+    )
+    assert policy.effect_id("t", "x", {"a": b"AB"}) != policy.effect_id("t", "x", {"a": "4142"})
+    script = (
+        "from fri.kernel import policy\n"
+        "print(policy.effect_id('t', 'x', {'s': frozenset({'b', 'a', 'zz', 'm', 'q', 'k', 'é'}),"
+        " 'n': frozenset({3, 1, 2, 10, 7})}))"
+    )
+    ids = set()
+    for seed in ("1", "2", "3"):
+        env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": str(SRC)}
+        out = subprocess.run(
+            [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=60
+        )
+        assert out.returncode == 0, out.stderr
+        ids.add(out.stdout.strip())
+    assert len(ids) == 1
 
 
 def test_payload_digest_covers_action_audience_and_payload():

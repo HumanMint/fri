@@ -2,6 +2,8 @@ import ast
 import sys
 from pathlib import Path
 
+from kernel_astutil import resolve_from
+
 SRC = Path(__file__).resolve().parents[2] / "src"
 KERNEL = "fri.kernel"
 # E-4a's Discord module: the one kernel file that may import the third-party discord library.
@@ -16,15 +18,10 @@ def imports(path: Path, src: Path) -> list[tuple[int, str]]:
         if isinstance(node, ast.Import):
             found += [(node.lineno, a.name) for a in node.names]
         elif isinstance(node, ast.ImportFrom):
-            if node.level:
-                keep = len(package) - (node.level - 1)
-                if keep < 1:
-                    found.append((node.lineno, "<beyond the top-level package>"))
-                    continue
-                module = ".".join(package[:keep] + ([node.module] if node.module else []))
-            else:
-                module = node.module or ""
-            if node.module is None or module == "fri":  # `from . import x`: x is the module
+            module = resolve_from(package, node.level, node.module)
+            if module is None:
+                found.append((node.lineno, "<beyond the top-level package>"))
+            elif node.module is None or module == "fri":  # `from . import x`: x is the module
                 found += [(node.lineno, f"{module}.{a.name}") for a in node.names]
             else:
                 found.append((node.lineno, module))

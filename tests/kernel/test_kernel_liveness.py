@@ -2,9 +2,9 @@ import asyncio
 
 import pytest
 
-from fri.kernel import epochs, sinks
+from fri.kernel import epochs, policy, sinks
 from fri.kernel.audience import Audience
-from fri.kernel.evidence import Authorized, Fixed, Readable, ReadSet, SourceRef
+from fri.kernel.evidence import Fixed, Readable, ReadSet, SourceRef
 from fri.kernel.ids import ConversationId, UserId
 from fri.kernel.requests import ProviderRequest
 
@@ -18,8 +18,9 @@ def request(text="ok", evidence=None):
     return ProviderRequest(OWN, (Fixed(text), *([evidence] if evidence else [])))
 
 
-def effect(read_set=ReadSet()):
-    return Authorized("fri", "reply", DM, {}, read_set, "e1")
+def effect(evidence=None):
+    payload = {"text": evidence} if evidence else {"n": 1}
+    return policy.authorize(U1, "reply", DM, payload, offered=frozenset({"reply"}), effect_id="e1")
 
 
 def test_two_sends_overlap():
@@ -30,6 +31,7 @@ def test_two_sends_overlap():
         running += 1
         peak = max(peak, running)
         await asyncio.sleep(0.01)
+        recheck(effect.audience)
         running -= 1
 
     sinks.install(discord_transport=transport)
@@ -61,7 +63,7 @@ def test_recheck_catches_a_withdrawal_during_the_transports_wait(source, which):
         coro = (
             sinks.dispatch(request(evidence=evidence))
             if which == "dispatch"
-            else sinks.send(effect(evidence.read_set))
+            else sinks.send(effect(evidence))
         )
         task = asyncio.ensure_future(coro)
         await asyncio.sleep(0)
@@ -83,6 +85,7 @@ def test_a_hung_transport_blocks_nothing_else(source):
     sent = []
 
     async def discord_transport(effect, recheck):
+        recheck(effect.audience)
         sent.append(effect)
 
     sinks.install(dispatch_transport=dispatch_transport, discord_transport=discord_transport)
