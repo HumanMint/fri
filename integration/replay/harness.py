@@ -19,6 +19,7 @@ import tempfile
 import threading
 import time
 import types
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -37,12 +38,18 @@ from fri.fri_actions import Actions
 from fri.fri_chat import Chat
 from fri.fri_protocol import compatible
 
+from .sched import Scheduler
+from .sinks import canary_token, dump_files, dump_rows, find, plain
+
 GUILD, OWNER, FRI = 123, 10, 99
 WORKSHOP, CONFIGURED, GAMING, OUTSIDE = 456, 1, 2, 8
 TOKEN = 'fri-' + 'x' * 32
 BASE = 'http://controller.replay'
 ADMISSION = ('/agent/admit', '/chat/mentions/admit', '/chat/operations/admit')
 NAMES = {OWNER: 'owner', 20: 'bo', 30: 'ash', 40: 'kit'}
+# A fixed virtual start keeps prompts (timestamps, float digits) byte-identical from run to run.
+START = dt.datetime(2026, 6, 15, 12, tzinfo=dt.timezone.utc).timestamp()
+CHANNELS = {WORKSHOP: 'workshop', CONFIGURED: 'general', GAMING: 'gaming', OUTSIDE: 'memes'}
 # Exact neutral placeholders stored instead of a reply (fri.py:237, :342-346, :393; Gene's mention
 # breadcrumb). Full matches only: a changed wording fails loudly rather than passing as neutral.
 PLACEHOLDERS = (
@@ -150,6 +157,10 @@ class Step:
     model: list = field(default_factory=list)
     deliveries: list = field(default_factory=list)
     actions: list = field(default_factory=list)  # Executed tools, including early-return ones.
+    t: float = 0.0  # Virtual seconds since the run started.
+    text: str = ''
+    reply_to: str = ''
+    checkpoints: Counter = field(default_factory=Counter)  # I/O boundaries crossed, by kind.
 
     def conversation(self):
         return [m for m in self.model if m['kind'] == 'conversation']
@@ -318,13 +329,18 @@ def _stream(output, payload):
 class ModelTransport(httpx.AsyncBaseTransport):
     """Records every provider request; answers from a script or forwards to a live transport."""
 
+    replay = None  # Set by Replay; receives checkpoints and the request-body sink.
+
     def __init__(self, steps, script=None, live=None, max_calls=None):
         self.steps, self.live, self.max_calls = steps, live, max_calls
         self.script = {kind: list(rows) for kind, rows in (script or {}).items()}
         self.calls = 0
 
     async def handle_async_request(self, request):
-        payload = json.loads(await request.aread() or b'{}')
+        self.replay.checkpoint('provider')
+        body = await request.aread()
+        self.replay.record('provider', body)
+        payload = json.loads(body or b'{}')
         kind = classify(request, payload)
         if self.max_calls is not None and self.calls >= self.max_calls:
             raise BudgetExhausted('replay model budget exhausted', request=request)
@@ -365,12 +381,13 @@ class _Response:
 class ControllerSession:
     """aiohttp-shaped adapter: Fri.api's real headers and error mapping run unchanged."""
 
-    def __init__(self, client, steps):
-        self.client, self.steps = client, steps
+    def __init__(self, client, steps, replay):
+        self.client, self.steps, self.replay = client, steps, replay
 
     @contextlib.asynccontextmanager
     async def _exchange(self, method, url, payload, headers):
         path = url.removeprefix(BASE)
+        self.replay.checkpoint('controller')
         response = self.client.request(method, path, json=payload, headers=headers)
         call = Call(method, path, response.status_code, sorted(payload or {}))
         body = response.json() if response.headers.get('content-type', '').startswith('application/json') else {}
@@ -419,23 +436,32 @@ class Overwrites:
 class World:
     """Fake Discord guild, channels, members and messages with virtual-clock snowflakes."""
 
-    def __init__(self, fri, clock, steps):
-        self.fri, self.clock, self.steps = fri, clock, steps
+    def __init__(self, fri, clock, steps, replay, names=NAMES, channels=CHANNELS):
+        self.fri, self.clock, self.steps, self.replay, self.names = fri, clock, steps, replay, names
         self.rows, self.labels, self.channels, self.denied = {}, {}, {}, set()
         self.fail_next_delivery = False
         self.last_id = 0
         self.guild = SimpleNamespace(id=GUILD, me=fri.user, unavailable=False, filesize_limit=8 << 20)
         self.guild.default_role = SimpleNamespace(id=GUILD)  # Deny(channel, GUILD) restricts a channel.
-        self.guild.fetch_channel = AsyncMock(side_effect=lambda cid: self.channels[cid])
+        self.guild.fetch_channel = AsyncMock(side_effect=self.fetch_channel)
         self.guild.fetch_member = AsyncMock(side_effect=self.member)
-        self.guild.fetch_roles = AsyncMock(return_value=[])
-        for cid, name in ((WORKSHOP, 'workshop'), (CONFIGURED, 'general'), (GAMING, 'gaming'), (OUTSIDE, 'memes')):
+        self.guild.fetch_roles = AsyncMock(side_effect=self.fetch_roles)
+        for cid, name in channels.items():
             self.add_channel(cid, name)
         fri.get_channel = lambda cid: self.channels.get(cid)
         fri.get_guild = lambda gid: self.guild if gid == GUILD else None
 
+    async def fetch_channel(self, cid):
+        self.replay.checkpoint('discord.fetch')
+        return self.channels[cid]
+
+    async def fetch_roles(self):
+        self.replay.checkpoint('discord.fetch')
+        return []
+
     async def member(self, user):
-        return SimpleNamespace(id=user, bot=user == FRI, roles=[], display_name=NAMES.get(user, f'member {user}'))
+        self.replay.checkpoint('discord.fetch')
+        return SimpleNamespace(id=user, bot=user == FRI, roles=[], display_name=self.names.get(user, f'member {user}'))
 
     def add_channel(self, cid, name):
         world = self
@@ -445,6 +471,7 @@ class World:
             yield
 
         async def history(*, limit=100, before=None, after=None, oldest_first=None, around=None):
+            world.replay.checkpoint('discord.fetch')
             items = [m for m in world.rows.values() if m.channel.id == cid]
             if before is not None:
                 items = [m for m in items if m.id < getattr(before, 'id', before)]
@@ -457,6 +484,7 @@ class World:
                 yield item
 
         async def fetch_message(mid):
+            world.replay.checkpoint('discord.fetch')
             if mid not in world.rows or world.rows[mid].channel.id != cid:
                 raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'Unknown Message')
             return world.rows[mid]
@@ -480,8 +508,8 @@ class World:
         mid = discord.utils.time_snowflake(dt.datetime.fromtimestamp(self.clock.now, dt.timezone.utc))
         mid = max(mid, self.last_id+1)
         self.last_id = mid
-        author = SimpleNamespace(id=user, display_name=NAMES.get(user, f'member {user}'), bot=user == FRI,
-                                 name=NAMES.get(user, str(user)))
+        author = SimpleNamespace(id=user, display_name=self.names.get(user, f'member {user}'), bot=user == FRI,
+                                 name=self.names.get(user, str(user)))
         if reference and reference.startswith('@'):  # '@step' targets Fri's reply delivered in that step.
             step = next(s for s in self.steps if s.label == reference[1:])
             target = self.rows.get(next(d.message_id for d in step.deliveries if d.kind == 'reply' and not d.failed))
@@ -501,7 +529,12 @@ class World:
             return await self._reacted(item, emoji)
 
         item.reply = AsyncMock(side_effect=respond)
+        async def edit(**kwargs):
+            self.replay.checkpoint('discord.edit')
+            self.replay.record('discord', json.dumps({'edit': mid, **kwargs}, default=plain, sort_keys=True))
+
         item.add_reaction = AsyncMock(side_effect=reaction)
+        item.edit = AsyncMock(side_effect=edit)
         item.delete = AsyncMock()
         self.rows[mid] = item
         if label:
@@ -509,6 +542,10 @@ class World:
         return item
 
     async def _sent(self, target, channel, content, kwargs):
+        self.replay.checkpoint('discord.send')
+        self.replay.record('discord', json.dumps(
+            {'send': channel.id, 'reply_to': target.id if target else None, 'content': content, **kwargs},
+            default=plain, sort_keys=True))
         delivery = Delivery('reply', channel.id, target.id if target else 0, content or '',
                             view=kwargs.get('view') is not None)
         self.steps[-1].deliveries.append(delivery)
@@ -520,6 +557,8 @@ class World:
         return sent
 
     async def _reacted(self, target, emoji):
+        self.replay.checkpoint('discord.reaction')
+        self.replay.record('discord', json.dumps({'react': target.id, 'emoji': emoji}, sort_keys=True))
         self.steps[-1].deliveries.append(Delivery('reaction', target.channel.id, target.id, emoji))
         target.reactions.append(SimpleNamespace(emoji=emoji, me=True))
 
@@ -531,6 +570,7 @@ class Say:
     channel: int = CONFIGURED
     label: str = ''
     reply_to: str = ''
+    canary: bool = False  # Append a unique invented token, tracked by Replay.canaries and leaks().
 
 
 @dataclass
@@ -573,12 +613,15 @@ class Scenario:
     script: dict = field(default_factory=dict)
     checks: list = field(default_factory=list)
     expected_rejections: list = field(default_factory=list)  # Controller paths allowed to return 4xx.
+    names: dict | None = None  # {actor id: invented display name}; default NAMES.
+    channels: dict | None = None  # {channel id: name}; default CHANNELS.
 
 
 class Replay:
     """One scenario run. Exposes the trace plus the synthetic controller store for checks."""
 
-    def __init__(self, scenario, root, *, live=None, subscription=None, max_calls=None, chat_model=None):
+    def __init__(self, scenario, root, *, live=None, subscription=None, max_calls=None, chat_model=None,
+                 injector=None, start=START):
         """live: a transport instance, or a zero-argument factory (e.g. httpx.AsyncHTTPTransport).
 
         A factory's transport is created and closed inside this run's event loop, so pooled
@@ -591,6 +634,33 @@ class Replay:
         self.subscription = subscription or SimpleNamespace(access_token=lambda: 'synthetic-plan-token')
         self.mode = 'live' if live else 'scripted'
         self.inspections = {}
+        self.start = start
+        self.sched = Scheduler(self, injector)
+        self.canaries = {}  # step label -> token appended by Say(canary=True)
+        self.streams = {'provider': [], 'discord': []}
+        self.final = None  # rows and files as they stood when the run ended
+
+    def checkpoint(self, kind):
+        """Called by every fake I/O boundary; a pending Injector fires here."""
+        if self.sched.checkpoint(kind):
+            self.steps[-1].checkpoints[kind] += 1
+
+    def record(self, sink, data):
+        if not self.sched.paused:  # Anything an injected action does is not part of the run.
+            self.streams[sink].append((len(self.sched.sequence), data))
+
+    def snapshot(self):
+        position, db = len(self.sched.sequence), self.root/'controller.sqlite3'
+        return {'rows': [(position, dump_rows(db))] if db.exists() else [],
+                'files': [(position, dump_files(self.root/'data'))]}
+
+    def sinks(self):
+        """Bytes that crossed each sink as (position, data); position = scheduler steps resumed so far."""
+        return {**self.streams, **(self.final or self.snapshot())}
+
+    def leaks(self, canaries, after=None):
+        """[(sink, position)] for each item holding a canary; after=k keeps positions > k (steps k and later)."""
+        return find(self.sinks(), canaries, after)
 
     def step(self, label):
         return next(step for step in self.steps if step.label == label)
@@ -606,7 +676,7 @@ class Replay:
 
     def run(self):
         real_time = time.time
-        clock = Clock(real_time())
+        clock = Clock(self.start)
         thread = threading.get_ident()
         real_sleep = asyncio.sleep
         # Subscription expiry and refresh bookkeeping persist to disk: keep them on real time.
@@ -617,6 +687,7 @@ class Replay:
 
         async def sleep(delay, result=None):
             if threading.get_ident() == thread:
+                self.checkpoint('sleep')
                 clock.advance(delay)
                 return await real_sleep(0, result)
             return await real_sleep(delay, result)
@@ -635,7 +706,11 @@ class Replay:
             stack.enter_context(patch.object(Actions, 'execute', self._spy(Actions.execute)))
             for item in clock_patches(clock):
                 stack.enter_context(item)
-            asyncio.run(self._run(clock))
+            with asyncio.Runner() as runner:
+                self.sched.install(runner.get_loop())  # Before the main task exists, so it is counted too.
+                runner.run(self._run(clock))
+            self.sched.reraise()
+            self.final = self.snapshot()
             self.results = self.evaluate()  # Store reads purge by TTL, so judge on the virtual clock.
         return self
 
@@ -669,11 +744,12 @@ class Replay:
             self.store.select_chat_model(model, effort, str(OWNER))
         self.fri = fri = Fri()
         fri._connection.user = SimpleNamespace(id=FRI, display_name='Fri', bot=True, name='fri')
-        fri.session = ControllerSession(self.client, self.steps)
+        fri.session = ControllerSession(self.client, self.steps, self)
         owned = callable(self.live) and not isinstance(self.live, httpx.AsyncBaseTransport)
         self.transport.live = self.live() if owned else self.live
         fri.chat = Chat(self.subscription, self.transport)
-        self.world = World(fri, clock, self.steps)
+        self.world = World(fri, clock, self.steps, self, NAMES if self.scenario.names is None else self.scenario.names,
+                           CHANNELS if self.scenario.channels is None else self.scenario.channels)
         try:
             contract = await fri.api('GET', '/fri/contract')
             if not compatible(contract):
@@ -691,13 +767,20 @@ class Replay:
                 elif isinstance(action, Inspect):
                     self.inspections[action.label] = action.fn(self)
                 else:
-                    self.steps.append(Step(index, action.label or f'step-{index}', action.actor, action.channel))
-                    event = self.world.message(action.actor, action.text, action.channel,
+                    label = action.label or f'step-{index}'
+                    text = action.text
+                    if action.canary:
+                        self.canaries[label] = canary = canary_token(self.scenario.name, label)
+                        text = f'{text} {canary}'
+                    self.steps.append(Step(index, label, action.actor, action.channel,
+                                           t=round(clock.now-self.start, 3), text=text, reply_to=action.reply_to))
+                    event = self.world.message(action.actor, text, action.channel,
                                                reference=action.reply_to, label=action.label)
                     await fri.on_message(event)
                     await asyncio.gather(*fri.usage_deliveries)  # Sent off the reply's path: count it with its step.
                     clock.advance(1)
         finally:
+            self.sched.stop()
             await fri.close()
             if owned:
                 await self.transport.live.aclose()
@@ -744,9 +827,17 @@ def failures(reports):
             [f'unused scripted {kind} responses: {count}' for kind, count in report['unused_script'].items()]]
 
 
-def run(scenario, root=None, **kwargs):
-    """Run one scenario and return its JSON-serializable report (checks evaluated in place)."""
+def run(scenario, root=None, *, after=None, **kwargs):
+    """Run one scenario and return its JSON-serializable report (checks evaluated in place).
+
+    after(replay) is called once the run ends, while its temporary directory still exists.
+    """
+    def finish(directory):
+        replay = Replay(scenario, directory, **kwargs).run()
+        if after:
+            after(replay)
+        return replay.report()
     if root is not None:
-        return Replay(scenario, root, **kwargs).run().report()
+        return finish(root)
     with tempfile.TemporaryDirectory(prefix='fri-replay-') as directory:
-        return Replay(scenario, directory, **kwargs).run().report()
+        return finish(directory)
