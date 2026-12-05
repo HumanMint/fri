@@ -31,7 +31,9 @@ def test_binding_is_validated():
     with pytest.raises(ValueError):
         Audience(Kind.OWN)
     with pytest.raises(ValueError):
-        Audience(Kind.OWNER, member=U1)
+        Audience(Kind.OWNER)
+    with pytest.raises(ValueError):
+        Audience(Kind.OWNER, member=U1, conversation=DM1)
     with pytest.raises(ValueError):
         Audience.dm(U1, C1)  # a DM needs a private conversation
     with pytest.raises(ValueError):
@@ -55,7 +57,7 @@ def test_own():
     assert not own.allows(Audience.dm(U2, DM2))
     assert not own.allows(Audience.own(U2))
     assert not own.allows(Audience.channel(C1, everyone_can_read=True))
-    assert not own.allows(Audience.owner())
+    assert not own.allows(Audience.owner(U2))
 
 
 def test_dm():
@@ -73,17 +75,27 @@ def test_channel():
     assert not open_c.allows(Audience.channel(C2, everyone_can_read=False))
     for target in (Audience.dm(U1, DM1), Audience.own(U1), Audience.shared(U1)):
         assert open_c.allows(target) and not closed.allows(target)
-    assert not open_c.allows(Audience.owner())
+    assert not open_c.allows(Audience.owner(U1))
 
 
 def test_shared_and_owner():
     shared = Audience.shared(U1)
     assert shared.allows(Audience.channel(C1, everyone_can_read=False))
     assert shared.allows(Audience.dm(U2, DM2)) and shared.allows(Audience.own(U2))
-    assert not shared.allows(Audience.owner())
-    owner = Audience.owner()
-    assert owner.allows(owner)
-    assert not owner.allows(Audience.dm(U1, DM1)) and not owner.allows(shared)
+    assert not shared.allows(Audience.owner(U1))
+
+
+def test_owner_is_bound_to_the_owner():
+    owner = Audience.owner(U1)
+    assert owner.allows(owner) and owner.allows(Audience.dm(U1, DM1))
+    assert not owner.allows(Audience.dm(U2, DM2))  # another member's DM
+    assert not owner.allows(Audience.owner(U2))
+    assert not owner.allows(Audience.channel(C1, everyone_can_read=True))
+    assert not owner.allows(Audience.own(U1)) and not owner.allows(Audience.shared(U1))
+    # the owner's own words may go into an OWNER request, and not another owner's
+    assert Audience.dm(U1, DM1).allows(owner) and Audience.own(U1).allows(owner)
+    assert not Audience.dm(U2, DM2).allows(owner) and not Audience.own(U2).allows(owner)
+    assert not Audience.dm(U1, DM1).allows(Audience.owner(U2))
 
 
 def test_not_symmetric():

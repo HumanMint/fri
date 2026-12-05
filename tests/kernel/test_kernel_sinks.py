@@ -154,25 +154,37 @@ def test_assemble_unions_read_sets_and_checks_audience():
         assemble(target, ["raw text"])
 
 
-def test_commit_check_uses_the_snapshot_taken_at_enqueue(world):
+def test_commit_check_reads_live_epochs_from_the_writer_thread(world):
     source, _ = world
     rs = fresh(source)
     gate = None
 
     async def writer(mutation, in_transaction):
-        await gate.wait()  # the writer thread is busy; the loop moves on
-        in_transaction()
+        await gate.wait()
+        await asyncio.to_thread(in_transaction)  # the writer thread's transaction
         return "committed"
 
-    sinks._transport["commit"] = writer
-
-    async def go():
+    async def go(bump):
         nonlocal gate
         gate = asyncio.Event()
+        sinks._transport["commit"] = writer
         task = asyncio.ensure_future(sinks.commit(mutation(rs)))
-        await asyncio.sleep(0)  # enqueued: the snapshot is taken
-        source.bump([REF])
+        await asyncio.sleep(0)  # commit() was called; the transaction has not run yet
+        if bump:
+            source.bump([REF])
         gate.set()
         return await task
 
-    assert asyncio.run(go()) == "committed"
+    assert asyncio.run(go(bump=False)) == "committed"
+    with pytest.raises(epochs.Stale) as e:
+        asyncio.run(go(bump=True))
+    assert e.value.refs == {REF}
+
+
+def test_commit_check_on_the_loop_thread_with_a_loop_writer(world):
+    source, _ = world
+    rs = fresh(source)
+    assert asyncio.run(sinks.commit(mutation(rs))) == "committed"
+    source.bump([REF])
+    with pytest.raises(epochs.Stale):
+        asyncio.run(sinks.commit(mutation(rs)))

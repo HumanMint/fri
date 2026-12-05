@@ -8,14 +8,17 @@ transports are called as `transport(argument, recheck)`; a transport that waits 
 (rate-limit bucket, auth refresh, retry) must call `recheck()` again immediately before its
 final write, and `recheck` raises `Stale` if a source has moved since. A `writer` is called as
 `writer(mutation, in_transaction)` and must call `in_transaction()` inside its transaction
-before it writes."""
+before it writes; from the writer thread it hops to the loop for a fresh read and raises `Stale`
+there, and the single writer then orders any withdrawal's transaction after this one."""
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from typing import Any, Callable
 
 from . import epochs
-from .evidence import Authorized, Mutation, ReadSet, SourceRef
+from .evidence import Authorized, Mutation, ReadSet
 from .requests import ProviderRequest
 
 _transport: dict[str, Any] = {"dispatch": None, "send": None, "commit": None}
@@ -41,9 +44,8 @@ def check_before_send(read_set: ReadSet) -> None:
     epochs.validate(read_set)
 
 
-def check_in_commit(read_set: ReadSet, snapshot: dict[SourceRef, int]) -> None:
-    """Runs on the writer thread, against the epochs the loop snapshotted at enqueue."""
-    epochs.validate(read_set, snapshot)
+def check_in_commit(read_set: ReadSet) -> None:
+    epochs.validate(read_set)
 
 
 def _installed(name: str):
@@ -72,8 +74,18 @@ async def commit(mutation: Mutation):
     if not isinstance(mutation, Mutation):
         raise TypeError("commit takes a Mutation")
     writer = _installed("commit")
-    snapshot = epochs.snapshot(mutation.read_set.refs)
-    receipt = await writer(mutation, lambda: check_in_commit(mutation.read_set, snapshot))
+    loop, loop_thread = asyncio.get_running_loop(), threading.get_ident()
+
+    async def on_loop() -> None:
+        check_in_commit(mutation.read_set)
+
+    def in_transaction() -> None:
+        if threading.get_ident() == loop_thread:
+            check_in_commit(mutation.read_set)
+        else:  # the writer thread: epochs are read on the loop only; re-raises Stale here
+            asyncio.run_coroutine_threadsafe(on_loop(), loop).result()
+
+    receipt = await writer(mutation, in_transaction)
     for hook in on_commit:
         hook(mutation, receipt)
     return receipt

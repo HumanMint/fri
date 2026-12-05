@@ -67,14 +67,19 @@ def authorize(
     *,
     offered: frozenset[str],
     effect_id: str,
+    basis: Audience,
+    handles: tuple = (),
     required: frozenset[str] = frozenset(),
     permissions: Permissions | None = None,
     confirmation: Confirmation | None = None,
 ) -> Authorized:
-    """Refuse (raise `Refused`) an action not offered this turn, one whose required permissions
-    Fri or the asker lacks, or one that needs a confirmation of this exact payload by the actor."""
+    """Refuse (raise `Refused`) an action not offered this turn; one whose evidence may not reach
+    `audience` (`basis` is the audience of what the payload was built from); one whose required
+    permissions Fri or the asker lacks; or one needing the actor's confirmation of this payload."""
     if action not in offered:
         raise Refused(f"{action} was not offered this turn")
+    if not basis.allows(audience):
+        raise Refused("the payload's evidence may not reach that audience")
     if required:
         if permissions is None:
             raise Refused("permissions are required and none were given")
@@ -88,4 +93,4 @@ def authorize(
         and confirmation.payload_digest == payload_digest(payload)
     ):
         raise Refused(f"{action} needs the actor's confirmation of this payload")
-    return Authorized(actor, action, audience, payload, read_set, effect_id)
+    return Authorized(actor, action, audience, payload, read_set, effect_id, handles)

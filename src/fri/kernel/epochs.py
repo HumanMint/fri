@@ -4,15 +4,14 @@ Epochs live on one thread, the event loop's: `install()` (or the first use insid
 records it, and `current`, `validate` and `MemoryEpochs.bump` raise off it. A withdrawal that
 arrives on another thread (the controller's sync handlers, Red's `/privacy/erase`) hops to the
 loop with `loop.call_soon_threadsafe` or `asyncio.run_coroutine_threadsafe` before it moves
-anything. `check_in_commit` is the one reader off the loop: it runs on the writer thread against a
-`snapshot()` the loop took when the commit was enqueued.
+anything. The writer thread's in-transaction check hops to the loop the same way (see `sinks`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import threading
-from typing import Iterable, Mapping, Protocol
+from typing import Iterable, Protocol
 
 from .evidence import ReadSet, SourceRef
 from .ids import ChannelId, MessageId, UserId
@@ -76,15 +75,9 @@ def current(ref: SourceRef) -> int:
     return _source.current(ref)
 
 
-def snapshot(refs: Iterable[SourceRef]) -> dict[SourceRef, int]:
-    """Current epochs of `refs`, taken on the loop to hand to the writer thread."""
-    return {ref: current(ref) for ref in refs}
-
-
-def validate(read_set: ReadSet, snapshot: Mapping[SourceRef, int] | None = None) -> None:
-    """Raise `Stale` naming every moved ref, against the live epochs or a `snapshot()`."""
-    lookup = current if snapshot is None else snapshot.__getitem__
-    moved = frozenset(ref for ref, epoch in read_set.pairs if lookup(ref) != epoch)
+def validate(read_set: ReadSet) -> None:
+    """Raise `Stale` naming every moved ref."""
+    moved = frozenset(ref for ref, epoch in read_set.pairs if current(ref) != epoch)
     if moved:
         raise Stale(moved)
 

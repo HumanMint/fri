@@ -24,7 +24,7 @@ class Audience:
     everyone_can_read: bool = False
 
     def __post_init__(self) -> None:
-        need_member = self.kind in (Kind.OWN, Kind.DM, Kind.SHARED)
+        need_member = self.kind is not Kind.CHANNEL
         need_conversation = self.kind in (Kind.DM, Kind.CHANNEL)
         if need_member != (self.member is not None):
             raise ValueError(f"{self.kind.name} audience member binding")
@@ -50,8 +50,8 @@ class Audience:
         return cls(Kind.CHANNEL, conversation=conversation, everyone_can_read=everyone_can_read)
 
     @classmethod
-    def owner(cls) -> Audience:
-        return cls(Kind.OWNER)
+    def owner(cls, member: UserId) -> Audience:
+        return cls(Kind.OWNER, member=member)
 
     @classmethod
     def shared(cls, member: UserId) -> Audience:
@@ -60,9 +60,11 @@ class Audience:
     def allows(self, target: Audience) -> bool:
         """True only when every reader of `target` may read content bound to `self`."""
         if self.kind is Kind.OWN:
-            return target == self or (target.kind is Kind.DM and target.member == self.member)
+            return target == self or (
+                target.kind in (Kind.DM, Kind.OWNER) and target.member == self.member
+            )
         if self.kind is Kind.DM:
-            return target == self
+            return target == self or (target.kind is Kind.OWNER and target.member == self.member)
         if self.kind is Kind.CHANNEL:
             if target.kind is Kind.CHANNEL and target.conversation == self.conversation:
                 return True
@@ -73,4 +75,4 @@ class Audience:
             )
         if self.kind is Kind.SHARED:
             return target.kind is not Kind.OWNER
-        return target.kind is Kind.OWNER
+        return target == self or (target.kind is Kind.DM and target.member == self.member)

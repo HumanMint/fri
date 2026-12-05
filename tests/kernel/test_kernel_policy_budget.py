@@ -5,7 +5,7 @@ import pytest
 from fri.kernel import budget, policy
 from fri.kernel.audience import Audience
 from fri.kernel.evidence import Authorized, ReadSet
-from fri.kernel.ids import UserId
+from fri.kernel.ids import ConversationId, UserId
 
 ME, OTHER = UserId("1"), UserId("2")
 AUD = Audience.own(ME)
@@ -14,6 +14,7 @@ PAYLOAD = {"text": "hi", "tags": ["a", "b"]}
 
 def call(action="reply", offered=frozenset({"reply"}), **kw):
     kw.setdefault("effect_id", "e1")
+    kw.setdefault("basis", AUD)
     return policy.authorize("1", action, AUD, PAYLOAD, ReadSet(), offered=offered, **kw)
 
 
@@ -21,6 +22,32 @@ def test_authorize_returns_the_effect():
     a = call()
     assert isinstance(a, Authorized) and a.action == "reply" and a.effect_id == "e1"
     assert a.handles == ()
+
+
+def test_basis_must_reach_the_audience():
+    dm = Audience.dm(ME, ConversationId("private:1"))
+    chan = Audience.channel(ConversationId("public:7"), everyone_can_read=True)
+    other_chan = Audience.channel(ConversationId("public:8"), everyone_can_read=True)
+    closed = Audience.channel(ConversationId("public:7"), everyone_can_read=False)
+
+    def to(audience, basis):
+        return policy.authorize(
+            "1", "reply", audience, {}, ReadSet(), offered=frozenset({"reply"}),
+            effect_id="e", basis=basis,
+        )  # fmt: skip
+
+    with pytest.raises(policy.Refused, match="evidence"):
+        to(chan, dm)  # a reply built from DM evidence, sent to a public channel
+    assert to(closed, closed).audience == closed  # same channel
+    assert to(chan, chan).audience == chan
+    assert to(dm, chan).audience == dm
+    with pytest.raises(policy.Refused):
+        to(other_chan, closed)
+
+
+def test_handles_pass_through():
+    live = object()
+    assert call(handles=(live,)).handles == (live,)
 
 
 def test_effect_id_is_derived():
