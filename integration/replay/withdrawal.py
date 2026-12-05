@@ -515,78 +515,153 @@ def fri_sha():
         return 'unknown'
 
 
-def matrix(names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS, mutant_scenarios=('wd_single_reply', 'wd_single_reply_claude', 'wd_saves_note', 'wd_web_two_step')):
-    """Everything a run reports for the chosen slice: {scenario: {...}} and the mutant verdicts."""
-    result, plain = {}, {}
+MUTANT_SCENARIOS = ('wd_single_reply', 'wd_single_reply_claude', 'wd_saves_note', 'wd_web_two_step')
+
+
+def fresh(sha, commit):
+    return {'fri_sha': sha, 'controller_commit': commit, 'settle': SETTLE, 'scenarios': {}, 'mutant_runs': {},
+            'liveness': {}, 'seconds': {}, 'runtime_seconds': 0}
+
+
+def load(path, sha, commit):
+    """What an earlier invocation left in `path`, or an empty state when it was written by other code, so evidence
+    never mixes two versions. An unknown SHA never resumes."""
+    state = fresh(sha, commit)
+    try:
+        old = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return state
+    if sha == 'unknown' or (old.get('fri_sha'), old.get('controller_commit'), old.get('settle')) != (sha, commit, SETTLE):
+        print(f'{path} was written at {old.get("fri_sha")} / {old.get("controller_commit")}, this run is {sha} / {commit}: '
+              'starting empty', file=sys.stderr)
+        return state
+    return {**state, **old}
+
+
+def save(path, state):
+    """Atomic: a temporary file beside it, then a rename, so an interrupted write never leaves a torn file."""
+    out = Path(path)
+    with tempfile.NamedTemporaryFile('w', dir=out.parent, prefix=out.name+'.', suffix='.tmp', delete=False) as handle:
+        json.dump(output(state), handle, indent=1, sort_keys=True)
+        handle.write('\n')
+    os.replace(handle.name, out)
+
+
+def output(state):
+    """What `--out` holds: the state plus what is derived from it (mutant verdicts, must-hold totals, skipped scenarios)."""
+    scenarios = dict(state['scenarios'])
     for base, why in NOT_ON_CLAUDE.items():
-        if not names or base in names:
-            result[base+'_claude'] = {'skipped_scenario': why}
-    for sim in sims(names):
-        counted = count(sim)
-        entry = result[sim.scenario.name] = {
-            'target': sim.label, 'steps': counted['steps'], 'checkpoints': counted['checkpoints'], 'born': counted['born'],
-            'reference_sinks': counted['reference'], 'kinds': {}, 'skipped': dict(sim.skipped)}
-        for kind in sim.kinds:
-            if kinds and kind not in kinds:
-                continue
-            entry['kinds'][kind] = {}
-            for family in families:
-                records = enumerate_points(sim, kind, family, counted, None, pool)
-                plain[sim.scenario.name, kind, family] = records
-                entry['kinds'][kind][family] = {'summary': summarize(records), 'points': records,
-                                                'must_hold': slices(sim, kind, family, counted, records)}
-    verdicts = {}
-    for mutant in mutants:
-        verdicts[mutant] = {}
-        for sim in sims(names):
-            if sim.scenario.name not in mutant_scenarios:
-                continue
-            counted = count(sim)
-            for kind in sim.kinds:
-                if kinds and kind not in kinds:
-                    continue
-                for family in families:
-                    records = enumerate_points(sim, kind, family, counted, mutant, pool)
-                    hits = caught(plain.get((sim.scenario.name, kind, family)) or enumerate_points(sim, kind, family, counted, None, pool), records)
-                    if hits:
-                        verdicts[mutant].setdefault(sim.scenario.name, {}).setdefault(kind, {})[family] = hits
-    return result, verdicts
+        if base in scenarios:
+            scenarios[base+'_claude'] = {'skipped_scenario': why}
+    verdicts = {mutant: {name: {kind: {family: hits for family, hits in families.items() if hits}
+                                for kind, families in kinds.items() if any(families.values())}
+                         for name, kinds in runs.items() if any(any(f.values()) for f in kinds.values())}
+                for mutant, runs in state['mutant_runs'].items()}
+    return {**state, 'scenarios': scenarios, 'mutants': verdicts, 'must_hold': must_hold(scenarios)}
 
 
-def baseline(output):
-    """The checked-in comparison file: per scenario x kind x family counts, mutant and liveness verdicts. No shas,
-    times or paths, so a rerun on unchanged code gives the same bytes."""
+class Progress:
+    """One line on stderr per finished unit: done/total and the seconds since the invocation began."""
+
+    def __init__(self, total):
+        self.done, self.total, self.began = 0, total, time.time()
+
+    def step(self, label):
+        self.done += 1
+        print(f'{self.done}/{self.total} {label} {time.time()-self.began:.0f}s', file=sys.stderr, flush=True)
+
+
+def run(state, path, names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS, liveness=False):
+    """Run every (scenario, kind, family), mutant and liveness unit the state does not hold yet, saving after each."""
+    chosen = sims(names)
+    units = [(sim, kind, family) for sim in chosen for kind in sim.kinds if not kinds or kind in kinds for family in families]
+    mutated_units = [(mutant, sim, kind, family) for mutant in mutants for sim, kind, family in units
+                     if sim.scenario.name in MUTANT_SCENARIOS]
+    progress, counts = Progress(len(units)+len(mutated_units)+bool(liveness)), {}
+
+    def counted(sim):
+        counts.setdefault(sim.scenario.name, count(sim))
+        return counts[sim.scenario.name]
+
+    def plain(sim, kind, family):
+        """The unmutated points of one unit: from the state, else run (and kept)."""
+        name = sim.scenario.name
+        if name not in state['scenarios']:
+            c = counted(sim)
+            state['scenarios'][name] = {'target': sim.label, 'steps': c['steps'], 'checkpoints': c['checkpoints'],
+                                        'born': c['born'], 'reference_sinks': c['reference'], 'kinds': {},
+                                        'skipped': dict(sim.skipped)}
+        entry_kinds = state['scenarios'][name]['kinds'].setdefault(kind, {})
+        if family not in entry_kinds:
+            began = time.time()
+            c = counted(sim)
+            records = enumerate_points(sim, kind, family, c, None, pool)
+            entry_kinds[family] = {'summary': summarize(records), 'points': records,
+                                   'must_hold': slices(sim, kind, family, c, records)}
+            state['seconds'][f'{name}/{kind}/{family}'] = round(time.time()-began, 1)
+            return entry_kinds[family]['points'], True
+        return entry_kinds[family]['points'], False
+
+    for sim, kind, family in units:
+        _, ran = plain(sim, kind, family)
+        if ran:
+            save(path, state)
+        progress.step(f'{sim.scenario.name}/{kind}/{family}' + ('' if ran else ' (kept)'))
+    for mutant, sim, kind, family in mutated_units:
+        runs = state['mutant_runs'].setdefault(mutant, {}).setdefault(sim.scenario.name, {}).setdefault(kind, {})
+        ran = family not in runs
+        if ran:
+            began, records = time.time(), plain(sim, kind, family)[0]
+            c = counted(sim)
+            runs[family] = caught(records, enumerate_points(sim, kind, family, c, mutant, pool))
+            state['seconds'][f'{mutant}/{sim.scenario.name}/{kind}/{family}'] = round(time.time()-began, 1)
+            save(path, state)
+        progress.step(f'{mutant}/{sim.scenario.name}/{kind}/{family}' + ('' if ran else ' (kept)'))
+    if liveness:
+        ran = not state['liveness']
+        if ran:
+            from .liveness import run_liveness
+            began = time.time()
+            state['liveness'] = run_liveness()
+            state['seconds']['liveness'] = round(time.time()-began, 1)
+            save(path, state)
+        progress.step('liveness' + ('' if ran else ' (kept)'))
+    state['runtime_seconds'] = round(state['runtime_seconds']+time.time()-progress.began, 1)
+    save(path, state)
+
+
+def baseline(out):
+    """The checked-in comparison file: per scenario x kind x family counts, must-hold, mutant and liveness verdicts. No
+    times or paths, so a rerun on the same code gives the same bytes."""
     scenarios = {name: entry if 'skipped_scenario' in entry else
                  {key: entry[key] for key in ('target', 'steps', 'checkpoints', 'born', 'reference_sinks', 'skipped')} |
                  {'kinds': {kind: {family: body['summary'] for family, body in families.items()}
                             for kind, families in entry['kinds'].items()}}
-                 for name, entry in output['scenarios'].items()}
-    return {'controller_commit': output['controller_commit'], 'settle': output['settle'], 'scenarios': scenarios,
-            'must_hold': output['must_hold'], 'mutants': output['mutants'], 'liveness': output['liveness']}
+                 for name, entry in out['scenarios'].items()}
+    return {'fri_sha': out['fri_sha'], 'controller_commit': out['controller_commit'], 'settle': out['settle'],
+            'scenarios': scenarios, 'must_hold': out['must_hold'], 'mutants': out['mutants'], 'liveness': out['liveness']}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='python -m replay.withdrawal')
-    parser.add_argument('--out', required=True, help='write the full JSON result here')
+    parser.add_argument('--out', required=True, help='the full JSON result; written after every unit and resumed from')
     parser.add_argument('--scenario', action='append', choices=[sim.scenario.name for sim in SIMS])
     parser.add_argument('--kind', action='append', choices=tuple(ACTIONS))
     parser.add_argument('--family', choices=('step', 'checkpoint', 'both'), default='both')
     parser.add_argument('--summary', help='also write the deterministic comparison summary here')
     parser.add_argument('--jobs', type=int, default=1, help='worker processes')
+    parser.add_argument('--mutant', action='append', choices=MUTANTS, help='only these mutants (default: all)')
     parser.add_argument('--no-mutants', action='store_true')
+    parser.add_argument('--liveness', action='store_true', help='also the liveness case (default only with no --scenario/--kind)')
     args = parser.parse_args(argv)
-    started = time.time()
     os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp(prefix='fri-wd-config-'))
     families = FAMILIES if args.family == 'both' else (args.family,)
+    state = load(args.out, fri_sha(), controller_commit())
     pool = ProcessPoolExecutor(args.jobs) if args.jobs > 1 else None
-    result, verdicts = matrix(args.scenario, args.kind, families, pool, () if args.no_mutants else MUTANTS)
-    from .liveness import run_liveness
-    liveness = run_liveness() if not args.scenario and not args.kind else {}
-    output = {'fri_sha': fri_sha(), 'controller_commit': controller_commit(), 'settle': SETTLE, 'scenarios': result,
-              'must_hold': must_hold(result), 'mutants': verdicts, 'liveness': liveness, 'runtime_seconds': round(time.time()-started, 1)}
-    Path(args.out).write_text(json.dumps(output, indent=1, sort_keys=True)+'\n')
+    run(state, args.out, args.scenario, args.kind, families, pool, () if args.no_mutants else tuple(args.mutant or MUTANTS),
+        args.liveness or not args.scenario and not args.kind)
     if args.summary:
-        Path(args.summary).write_text(json.dumps(baseline(output), indent=1, sort_keys=True)+'\n')
+        Path(args.summary).write_text(json.dumps(baseline(output(state)), indent=1, sort_keys=True)+'\n')
     return 0
 
 

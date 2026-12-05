@@ -88,6 +88,27 @@ def test_each_must_hold_window_is_found_by_rule_and_reproduces_the_baseline(base
                 r['window'] == row['window']] == [row]
 
 
+def test_a_resumed_run_keeps_what_finished_and_other_code_starts_empty(tmp_path, monkeypatch, capsys):
+    runs = []
+    monkeypatch.setattr(w, 'count', lambda sim: {'steps': 1, 'checkpoints': 1, 'born': (0, 0), 'reference': []})
+    monkeypatch.setattr(w, 'slices', lambda *args: [])
+    monkeypatch.setattr(w, 'enumerate_points', lambda *args: runs.append(args[1:3]) or [{'k': 0, 'outcome': 'held', 'phase': 'x'}])
+    out = tmp_path/'out.json'
+
+    def go(sha):
+        state = w.load(out, sha, 'c1')
+        w.run(state, out, ['wd_single_reply'], ['delete'], ('step',), mutants=())
+        return state
+    go('a1')
+    assert runs == [('delete', 'step')] and 'starting empty' not in capsys.readouterr().err
+    assert go('a1')['scenarios']['wd_single_reply']['kinds']['delete']['step']['summary']['held'] == 1
+    assert runs == [('delete', 'step')]  # kept, not rerun
+    assert '1/1 wd_single_reply/delete/step (kept)' in capsys.readouterr().err
+    go('b2')
+    assert 'starting empty' in capsys.readouterr().err and len(runs) == 2
+    assert json.loads(out.read_text())['fri_sha'] == 'b2' and [f.name for f in tmp_path.iterdir()] == ['out.json']
+
+
 def test_count_run_is_deterministic():
     sim = w.sims([SCENARIO])[0]
     assert w.count(sim) == w.count(sim)
