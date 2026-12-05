@@ -53,7 +53,7 @@ LIFTED = {
 # Left the list (each was edited by A-3b PR 1, and the change goes to Gene's copy with D-002 step 3):
 #   api.py: A-3b: actor, chat_scope and the /chat/context body (chat_context) are module-level; the route calls the pure read
 #   fri_mentions.py: A-3b: the mention read (context) moved to context_read
-#   fri_pending.py: A-3b: read is split into current (no write) and the TTL delete and clear that stay in read
+#   fri_pending.py: A-3b: read is split into standing (no write) and the TTL delete and clear that stay in read
 #   store.py: A-3b: chat_context and its helpers moved to context_read; the notes' and chat retention are _prune_personal and _prune_chat; the spend-guard audit row is written where cost is recorded
 
 
