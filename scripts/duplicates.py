@@ -3,6 +3,9 @@
 
 Three kinds of group: exact (same normalized AST), near (similar function bodies) and same-name (one top-level
 name defined in several modules). `--check` fails only on groups the baseline file does not already tolerate.
+
+Limits: only module- and class-level definitions are scanned (not ones under `if`/`try`, nor nested functions);
+CI scans `src` only; the near check compares groups, so a new similar pair inside an already tolerated group passes.
 """
 
 import argparse
@@ -12,7 +15,7 @@ import hashlib
 import json
 import re
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,7 +75,7 @@ def normalize(node):
 
 
 def module_name(path, root):
-    base = root if root.name == 'src' or root.is_file() else root.parent
+    base = root.parent if root.is_file() else root if root.name == 'src' else root.parent
     return '.'.join(path.relative_to(base).with_suffix('').parts)
 
 
@@ -156,17 +159,18 @@ def find_groups(roots):
 
 
 def keys(g):
-    return {m.rsplit(':', 1)[0] for m in g['members']}
+    """Member keys without line numbers; a key appears once per definition, so a second copy counts."""
+    return sorted(m.rsplit(':', 1)[0] for m in g['members'])
 
 
 def compare(groups, baseline):
     """(new or grown groups, baseline ids that are resolved)."""
-    known = {i: set(m) for i, m in baseline.items()}
-    new = [g for g in groups if g['id'] not in known and not any(
-        i.split(':')[0] == g['kind'] and keys(g) <= m for i, m in known.items())]
+    known = {i: Counter(m) for i, m in baseline.items()}
+    new = [g for g in groups if not any(
+        i.split(':')[0] == g['kind'] and not Counter(keys(g)) - m for i, m in known.items())]
     live = {g['id'] for g in groups}
     resolved = [i for i, m in known.items() if i not in live and not any(
-        g['kind'] == i.split(':')[0] and keys(g) & m for g in groups)]
+        g['kind'] == i.split(':')[0] and set(keys(g)) & set(m) for g in groups)]
     return new, sorted(resolved)
 
 
@@ -218,6 +222,8 @@ def main(argv=None):
     ap.add_argument('--registry', type=Path, help='local Markdown registry to compare module files against')
     args = ap.parse_args(argv)
     roots = args.root or [ROOT/'src']
+    if missing := [str(r) for r in roots if not r.exists()]:
+        ap.error('no such root: ' + ', '.join(missing))
     groups = find_groups(roots)
     if args.update:
         data = {g['id']: sorted(keys(g)) for g in groups}

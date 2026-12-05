@@ -2,14 +2,27 @@
 
 import asyncio
 import json
+import os
 import re
+import sqlite3
 
 import pytest
 
-from replay.harness import FRI, Replay, Say, Scenario, Wait, reply, run
+from replay.harness import (
+    CONFIGURED,
+    FRI,
+    Inspect,
+    Replay,
+    Say,
+    Scenario,
+    UnscriptedCall,
+    Wait,
+    reply,
+    run,
+)
 from replay.scenarios import BO, CLOSING, OPEN_QUESTION, SCENARIOS
 from replay.sched import Injector
-from replay.sinks import canary_token
+from replay.sinks import canary_token, plain
 from replay.transcript import TranscriptError, lines
 
 STEP_KEYS = ['step', 'label', 't', 'actor', 'channel', 'in', 'reply_to', 'route', 'outcome', 'out', 'stored',
@@ -21,7 +34,7 @@ ASK = Scenario('canary_ask', 'one answered question', [Say(BO, 'fri what is the 
 def transcripts(scenario_list):
     out = {}
     for scenario in scenario_list:
-        run(scenario, after=lambda replay: out.__setitem__(replay.scenario.name, lines(replay, 'sha')))
+        run(scenario, after=lambda replay: out.__setitem__(replay.scenario.name, lines(replay, 'abcdef1')))
     return out
 
 
@@ -114,12 +127,14 @@ def test_canary_reaches_provider_and_rows_and_unsent_one_nowhere(tmp_path):
     canary = replay.canaries['ask']
     assert canary == canary_token('canary_ask', 'ask') and canary in replay.step('ask').text
     sinks = replay.sinks()
-    assert {'provider', 'discord', 'rows', 'files'} == set(sinks)
+    assert {'provider', 'controller', 'discord', 'rows', 'files'} == set(sinks)
     assert any(canary.encode() in body for _, body in sinks['provider'])
     leaks = replay.leaks([canary])
-    assert any(sink == 'provider' for sink, _ in leaks)
-    assert ('rows', len(replay.sched.sequence)) in leaks
-    assert replay.leaks([canary], after=len(replay.sched.sequence)) == []  # Strictly after the last step.
+    assert {'provider', 'controller'} <= {sink for sink, _ in leaks}
+    assert ('rows', replay.sched.events) in leaks  # The final snapshot.
+    assert replay.leaks([canary], after=replay.sched.events) == []  # Strictly after the last event.
+    with pytest.raises(RuntimeError, match='no injection'):
+        replay.leaks([canary], after='injection')
     assert replay.leaks([canary_token('canary_ask', 'never-sent')]) == []
     assert replay.leaks([canary_token('canary_ask', 'never-sent')], after=0) == []
 
@@ -128,8 +143,112 @@ def test_sinks_callable_mid_run_and_canary_text_is_in_discord_sink(tmp_path):
     seen = []
     scenario = Scenario('mid', '', [Say(BO, 'fri hi', label='one'), Wait(5)], {'conversation': [reply('hi')]})
     counted(scenario, tmp_path, injector=Injector(('step', 3), lambda replay: seen.append(replay.sinks())))
-    assert seen and seen[0]['rows'][0][0] == 3
+    assert seen and seen[0]['rows'][-1][0] <= seen[0]['files'][-1][0]  # The snapshot is the newest item.
     echo = Scenario('echo', '', [Say(BO, 'fri say it', label='one', canary=True)],
                     {'conversation': [reply('echo')]})
     replay = counted(echo, tmp_path/'echo')
     assert replay.leaks([replay.canaries['one']], after=0)
+
+
+def test_scripted_run_has_no_claude_key(tmp_path):
+    seen = []
+    counted(CLOSING, tmp_path, injector=Injector(('step', 0), lambda replay: seen.append(
+        os.environ['FRI_ANTHROPIC_KEY_FILE'])))
+    assert seen and seen[0].startswith(str(tmp_path)) and not os.path.exists(seen[0])
+
+
+def test_files_and_views_are_recorded_as_bytes(tmp_path):
+    import io
+
+    import discord
+    view = discord.ui.View()
+    view.add_item(discord.ui.Button(label='ok', custom_id='ok'))
+    out = json.loads(json.dumps({'file': discord.File(io.BytesIO(b'abc'), filename='a.txt'), 'view': view}, default=plain))
+    assert out['file'] == {'file': 'a.txt', 'data': 'abc'}
+    assert 'ok' in json.dumps(out['view'])
+
+
+def test_rows_and_controller_bodies_are_recorded_over_time(tmp_path):
+    replay = counted(ASK, tmp_path)
+    sinks, canary = replay.sinks(), replay.canaries['ask']
+    assert len(sinks['rows']) > 2  # Recorded as the DB changed, not only at the end.
+    first_row = min(p for s, p in replay.leaks([canary]) if s == 'rows')
+    assert first_row < replay.sched.events
+    assert any(canary in body for _, body in sinks['controller'])
+
+
+def test_a_purged_row_is_still_seen(tmp_path):
+    """observe('rows') keeps a canary row that is gone again by the final snapshot."""
+    replay = counted(ASK, tmp_path)
+    token = canary_token('probe', 'x')
+    replay.sched.stopped = False  # Stands in for run work, which is recorded.
+    db = replay.root/'controller.sqlite3'
+    with sqlite3.connect(db) as conn:
+        conn.execute('create table sim_probe (v text)')
+        conn.execute('insert into sim_probe values (?)', (token,))
+    replay.observe('rows')
+    with sqlite3.connect(db) as conn:
+        conn.execute('delete from sim_probe')
+    assert 'rows' in {sink for sink, _ in replay.leaks([token])} and token not in replay.snapshot()['rows'][0][1]
+
+
+def test_checkpoint_injection_cutoff_drops_earlier_items(tmp_path):
+    base = counted(ASK, tmp_path/'a')
+    k = len(base.sched.kinds) - 1
+    replay = counted(ASK, tmp_path/'b', injector=Injector(('checkpoint', k), lambda replay: None))
+    assert replay.sched.injected_at is not None
+    canary = replay.canaries['ask']
+    later = replay.leaks([canary], after='injection')
+    assert all(p > replay.sched.injected_at for _, p in later)
+    assert len(later) < len(replay.leaks([canary]))
+
+
+def test_injector_that_never_fires_raises(tmp_path):
+    with pytest.raises(RuntimeError, match='never reached'):
+        counted(CLOSING, tmp_path, injector=Injector(('step', 10**6), lambda replay: None))
+
+
+def test_send_finishing_during_shutdown_is_recorded(tmp_path):
+    token = canary_token('late', 'x')
+    late = Inspect('late', lambda r: asyncio.ensure_future(r.world.channels[CONFIGURED].send(token)))
+    replay = counted(Scenario('late', '', [Say(BO, 'fri hi'), late], {'conversation': [reply('hi')]}), tmp_path)
+    assert [sink for sink, _ in replay.leaks([token])] == ['discord']
+
+
+def test_canaries_may_be_a_one_shot_iterator(tmp_path):
+    replay = counted(Scenario('two', '', [Say(BO, 'fri one'), Wait(60), Say(BO, 'fri two', label='two', canary=True)],
+                              {'conversation': [reply('a'), reply('b')]}), tmp_path)
+    assert replay.leaks(iter(replay.canaries.values())) == replay.leaks(list(replay.canaries.values())) != []
+
+
+def test_transcript_rejects_ids_in_any_field_and_a_bad_sha(tmp_path):
+    replay = Replay(CLOSING, tmp_path).run()
+    with pytest.raises(TranscriptError, match='sha'):
+        lines(replay, 'not a sha')
+    replay.steps[0].label = 'label-1234567890123456789'  # Every field is scanned, not only message text.
+    with pytest.raises(TranscriptError, match='ID-sized'):
+        lines(replay, 'abcdef1')
+
+
+def test_rows_dump_works_under_a_question_mark_root(tmp_path):
+    root = tmp_path/'odd?dir'
+    replay = Replay(CLOSING, root).run()
+    assert replay.sinks()['rows']
+
+
+CLAUDE_ASK = Scenario('claude_ask', 'one question answered by Claude', [Say(BO, 'fri what is the plan', label='ask',
+                      canary=True)], {'conversation': [reply('no plan')]}, claude=True)
+
+
+def test_claude_turn_goes_through_the_recorder(tmp_path):
+    replay = counted(CLAUDE_ASK, tmp_path)
+    step, canary = replay.step('ask'), replay.canaries['ask']
+    assert [m.get('provider') for m in step.model] == ['claude'] and step.deliveries[0].text == 'no plan'
+    provider = [body for _, body in replay.sinks()['provider']]
+    assert len(provider) == 1 and canary.encode() in provider[0] and b'"output_config"' in provider[0]
+
+
+def test_scripted_mode_refuses_a_backend_without_a_script(tmp_path):
+    for name, script in (('claude_bare', {}), ('claude_web', {'web': [{'answer': 'a', 'url': 'https://example.test'}]})):
+        with pytest.raises(UnscriptedCall, match='unscripted conversation'):
+            counted(Scenario(name, '', [Say(BO, 'fri hi')], script, claude=True), tmp_path/name)

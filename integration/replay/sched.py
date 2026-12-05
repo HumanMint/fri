@@ -2,6 +2,9 @@
 
 A step is one resumption (send or throw) of any `async def` task on the replay's loop. A checkpoint is one fake I/O
 boundary. Loop callbacks that are not task resumptions (timers, future callbacks) are not steps.
+
+Every step, checkpoint, sink write and the injection itself is appended to one ordered list, `Scheduler.log`. A sink
+item's position is its index there, and "after the withdrawal" means after the injection's own index.
 """
 
 import asyncio
@@ -18,7 +21,7 @@ class Injector:
 
     def __init__(self, at, action):
         family, k = at
-        if family not in ('step', 'checkpoint') or not isinstance(k, int) or k < 0:
+        if family not in ('step', 'checkpoint') or not isinstance(k, int) or isinstance(k, bool) or k < 0:
             raise ValueError(f'bad injection point {at!r}')
         self.at, self.action, self.fired = (family, k), action, 0
 
@@ -43,6 +46,8 @@ class _Counted(collections.abc.Coroutine):
     def __init__(self, coro, sched):
         self._coro, self._sched = coro, sched
         self.__qualname__ = getattr(coro, '__qualname__', type(coro).__name__)
+        if sched.paused and not sched.stopped:  # Created by an injected action: the withdrawal's own queued work.
+            self.__qualname__ = 'injected:' + self.__qualname__
         # Async-generator finalizers (aclose) run whenever the interpreter drops the generator: not repeatable.
         self._counted = isinstance(coro, types.CoroutineType)
 
@@ -68,20 +73,37 @@ class Scheduler:
         self.replay, self.injector, self.error = replay, injector, None
         self.sequence = []  # (coroutine name, 'send' | 'throw') per step: deterministic, unlike task names
         self.kinds = []  # checkpoint kind per checkpoint
-        self.paused = False  # True inside an injected action and after the run: nothing is counted
+        self.paused = False  # True inside an injected action and after the run: no step or checkpoint is counted
+        self.stopped = False  # After the run: nothing is recorded either
+        self.log = []  # ('step', name, kind) | ('checkpoint', kind) | ('sink', sink) | ('injection', family, k)
+        self.injected_at = None  # The injection's own index in log
 
     def install(self, loop):
         loop.set_task_factory(lambda loop, coro, **kwargs: asyncio.Task(_Counted(coro, self), loop=loop, **kwargs))
 
+    @property
+    def events(self):
+        return len(self.log)
+
     def stop(self):
-        self.paused = True
+        self.paused = self.stopped = True
+
+    def sink(self, sink):
+        """Log a sink write and return its position, or None after the run."""
+        if self.stopped:
+            return None
+        self.log.append(('sink', sink))
+        return len(self.log) - 1
 
     def reraise(self):
         if self.error:
             raise self.error
+        if self.injector and not self.injector.fired:
+            raise RuntimeError(f'injection point {self.injector.at!r} was never reached')
 
     def step(self, name, kind):
         if not self.paused:
+            self.replay.observe('files')  # What the previous step wrote, logged before this one (and any injection).
             self._count('step', self.sequence, (name, kind))
 
     def checkpoint(self, kind):
@@ -95,6 +117,8 @@ class Scheduler:
         injector = self.injector
         if injector and not injector.fired and injector.at == (family, len(log)):
             injector.fired += 1
+            self.injected_at = len(self.log)
+            self.log.append(('injection', family, len(log)))
             self.paused = True
             try:
                 drive(injector.action(self.replay))
@@ -104,3 +128,4 @@ class Scheduler:
             finally:
                 self.paused = False
         log.append(entry)
+        self.log.append((family, *entry) if family == 'step' else (family, entry))
