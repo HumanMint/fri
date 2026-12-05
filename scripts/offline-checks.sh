@@ -22,8 +22,8 @@ CACHE_ROOT=${FRI_OFFLINE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/fri-offline}
 GENE_REPO=${GENE_REPO:-$FRI/../gene}
 FRI_VENV=${FRI_VENV:-$FRI/.venv}
 # Deny outbound IP, and the system resolver's socket: macOS resolves names through mDNSResponder,
-# which an IP-only rule does not cover. The localhost allow comes last: after the resolver deny it would lose to it
-# and block real loopback connects (the embedded controller's tests).
+# which an IP-only rule does not cover. The localhost allow comes last: the last matching rule wins, so an
+# allow before the resolver deny blocked real loopback connects (the embedded controller's tests).
 PROFILE='(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(deny network-outbound (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))(allow network-outbound (remote ip "localhost:*"))'
 
 die() { echo "offline-checks: $*" >&2; exit 1; }
