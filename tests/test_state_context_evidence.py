@@ -4,6 +4,8 @@ per-part sources and the audiences. Synthetic data, C's ids (tests/state_world.p
 import asyncio
 import itertools
 import json
+import logging
+import sqlite3
 import threading
 import time
 from types import MappingProxyType
@@ -30,7 +32,7 @@ from fri.kernel.epochs import Stale
 from fri.kernel.evidence import ReadSet, SourceRef
 from fri.kernel.ids import ChannelId, ConversationId, UserId
 from fri.state.context_evidence import PLAIN
-from fri.state.errors import ContextRefused
+from fri.state.errors import ContextRefused, ContextUnavailable
 from fri.state.facade import Chat, State
 
 PUBLIC = Audience.channel(ConversationId(CONVERSATION), everyone_can_read=True)
@@ -173,13 +175,15 @@ def test_a_dm_read_is_refused_for_a_public_channel(tmp_path):
 
 
 def test_a_note_moved_in_by_share_stays_shared_and_an_unknown_origin_stays_own():
-    from fri.state.context_evidence import _origin_audience
+    from fri.state.context_evidence import _note_audience, _origin
     me = UserId(USER)
     note = {'scope': 'server'}
-    assert _origin_audience(note, 'private:9', me, PUBLIC, everyone) == Audience.shared(me)  # Share: not asked of Discord
-    assert _origin_audience(note, None, me, PUBLIC, everyone) == Audience.own(me)
-    assert _origin_audience(note, 'public:x', me, PUBLIC, everyone) == Audience.own(me)
-    assert _origin_audience({'scope': 'here'}, None, me, PUBLIC, everyone) == PUBLIC
+    audience = lambda origin, note=note, user=me: _note_audience(note, _origin(origin), user, PUBLIC, everyone)  # noqa: E731
+    assert audience('private:9') == Audience.shared(me)  # Share: not asked of Discord
+    assert audience(None) == Audience.own(me)
+    assert audience('public:x') == Audience.own(me)
+    assert _note_audience({'scope': 'here'}, None, me, PUBLIC, everyone) == PUBLIC
+    assert _note_audience(note, _origin('private:9'), None, PUBLIC, everyone) == PUBLIC  # no Discord user id: the selection's
 
 
 # --- D-019: audience_of --------------------------------------------------------------------------------------------
@@ -188,24 +192,44 @@ def narrow(channel):
     return Audience.channel(ConversationId(f'public:{channel}'), everyone_can_read=False)
 
 
+def said_in(world, channel):
+    """Move the profile note's origin to `channel`, as saved from there; restores on exit."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def moved():
+        store = world[2]
+        with store.connection() as db:
+            db.execute("UPDATE personal_notes SET origin=? WHERE evidence='i like jazz'", (f'public:{channel}',))
+        try:
+            yield
+        finally:
+            with store.connection() as db:
+                db.execute("UPDATE personal_notes SET origin=? WHERE evidence='i like jazz'", (CONVERSATION,))
+
+    return moved()
+
+
 def test_a_channel_restricted_since_it_was_saved_gives_its_rows_the_restricted_audience(world):
-    restricted = lambda channel: narrow(channel) if channel == OTHER_CHANNEL else everyone(channel)  # noqa: E731
-    ev = read(world, audience_of=restricted, **ALL)
+    # E-4a's real `audience_of` answers a restricted audience for a channel it can't use, never None
+    with said_in(world, OTHER_CHANNEL):
+        ev = read(world, audience_of=narrowed(OTHER_CHANNEL), **ALL)
     assert ev.elsewhere and all(r.audience == narrow(OTHER_CHANNEL) for r in ev.elsewhere)
     assert all(SourceRef('channel', OTHER_CHANNEL) in r.sources for r in ev.elsewhere)
     assert not ev.elsewhere[0].audience.allows(PUBLIC)  # B-6 drops it for another channel
-    restricted = lambda channel: narrow(channel)  # noqa: E731
-    notes = {n.value['evidence']: n for n in read(world, audience_of=restricted, **ALL).personal_memory_notes}
-    assert notes['i like jazz'].audience == narrow(CHANNEL)  # a profile note said in a channel since restricted
-    assert SourceRef('channel', CHANNEL) in notes['i like jazz'].sources
+    notes = {n.value['evidence']: n for n in ev.personal_memory_notes}
+    assert notes['i like jazz'].audience == narrow(OTHER_CHANNEL)  # a profile note said in a channel since restricted
+    assert SourceRef('channel', OTHER_CHANNEL) in notes['i like jazz'].sources
     assert notes['i love chess'].audience == PUBLIC  # a conversation note keeps the selection's
 
 
-def test_an_unresolved_channel_gets_the_narrowest_audience(world):
-    ev = read(world, audience_of=lambda channel: None, **ALL)
+def test_an_unresolved_channel_gets_the_narrowest_audience_even_from_a_guard_that_answers_none(world):
+    unknown = lambda channel: everyone(channel) if channel == CHANNEL else None  # noqa: E731
+    with said_in(world, OTHER_CHANNEL):
+        ev = read(world, audience_of=unknown, **ALL)
     assert all(r.audience == narrow(OTHER_CHANNEL) for r in ev.elsewhere)
     notes = {n.value['evidence']: n for n in ev.personal_memory_notes}
-    assert notes['i like jazz'].audience == narrow(CHANNEL)
+    assert notes['i like jazz'].audience == narrow(OTHER_CHANNEL)
     assert narrow(CHANNEL).allows(narrow(CHANNEL)) and not narrow(CHANNEL).allows(PUBLIC)  # only that same channel
 
 
@@ -215,13 +239,13 @@ def test_a_confirmed_share_is_not_asked_of_discord(world):
     with store.connection() as db:  # the member moved a note in from a private chat: origin `private:`
         db.execute("UPDATE personal_notes SET origin='private:900' WHERE evidence='i like jazz'")
     try:
-        ev = read(world, audience_of=lambda channel: asked.append(channel) or None, **ALL)
+        ev = read(world, audience_of=lambda channel: asked.append(channel) or everyone(channel), **ALL)
     finally:
         with store.connection() as db:
             db.execute("UPDATE personal_notes SET origin=? WHERE evidence='i like jazz'", (CONVERSATION,))
     notes = {n.value['evidence']: n for n in ev.personal_memory_notes}
     assert notes['i like jazz'].audience == Audience.shared(UserId(USER))
-    assert CHANNEL not in asked  # only the elsewhere row's channel was asked
+    assert '900' not in asked
 
 
 def test_audience_of_runs_on_the_loop_while_the_rows_are_wrapped(world, monkeypatch):
@@ -318,7 +342,7 @@ def test_a_read_that_keeps_being_overtaken_raises_stale(world, monkeypatch):
     monkeypatch.setattr(Chat, '_route', moving)
     with pytest.raises(Stale) as caught:
         asyncio.run(State(controller).chat.context_evidence(body(), PUBLIC, everyone))
-    assert len(calls) == 3 and SourceRef('server_memory', GUILD) in caught.value.refs
+    assert len(calls) == 3 and caught.value.refs == frozenset()  # no describe ran (SF1)
 
 
 # --- acceptance 1: coverage, one test per (part, entry point) ----------------------------------------------------
@@ -411,3 +435,152 @@ def test_an_unrelated_member_does_nothing_to_a_part(world, loop_epochs, part):
     loop_epochs.bump([SourceRef('member', '303'), SourceRef('message', '1'), SourceRef('channel', '1'),
                       SourceRef('summary_generation', '303'), SourceRef('saved_answer', 'x')])  # an unrelated member's turn
     epochs.validate(rs)  # a turn is no withdrawal: nothing the speaker's parts carry moved
+
+
+# --- D-021: the floor, and the in-slice fixes ---------------------------------------------------------------------
+
+OTHER_CONV = 'public:' + OTHER_CHANNEL
+THREAD = '999'
+
+
+def test_every_part_carries_the_floor_and_the_conversations_its_rows_came_from(world):
+    ev = read(world, **ALL)
+    floor = {SourceRef('member', USER), SourceRef('server_memory', GUILD)}
+    for r in readables(ev):
+        assert floor <= r.sources and any(s.kind == 'conversation_memory' for s in r.sources), r
+    memory = lambda r: {s.id for s in r.sources if s.kind == 'conversation_memory'}  # noqa: E731
+    assert all(memory(r) == {OTHER_CONV} for r in ev.elsewhere)
+    assert memory(ev.pending) == memory(ev.turns[0]) == memory(ev.facts) == {CONVERSATION}
+    assert memory(ev.member_summary) == {CONVERSATION}  # its origin
+    notes = {n.value['evidence']: n for n in ev.personal_memory_notes}
+    assert memory(notes['i like jazz']) == {CONVERSATION} and memory(notes['i love chess']) == {CONVERSATION}
+
+
+def narrowed(*channels):
+    def audience_of(channel):
+        return Audience.channel(ConversationId(f'public:{channel}'), everyone_can_read=channel not in channels)
+
+    return audience_of
+
+
+def held_first_route(monkeypatch, then):
+    """The first route call waits; `then()` runs while it does (on the loop), and the call is released after."""
+    started, release, calls = asyncio.Event(), asyncio.Event(), []
+    real = Chat._route
+
+    async def held(self, path, req):
+        calls.append(1)
+        if len(calls) == 1:
+            started.set()
+            await release.wait()
+        return await real(self, path, req)
+
+    monkeypatch.setattr(Chat, '_route', held)
+    return started, release, calls
+
+
+def test_B1_a_selection_restricted_during_the_read_is_stale_never_relabelled(world, monkeypatch):
+    controller = world[0]
+    live = {'audience_of': narrowed()}
+    started, release, calls = held_first_route(monkeypatch, None)
+
+    async def go():
+        task = asyncio.create_task(State(controller).chat.context_evidence(
+            body(), PUBLIC, lambda channel: live['audience_of'](channel)))
+        await started.wait()
+        live['audience_of'] = narrowed(CHANNEL)  # the selected channel is restricted meanwhile
+        await epochs.channel_scope_changed(ChannelId(CHANNEL))
+        release.set()
+        return await task
+
+    with pytest.raises(Stale) as caught:
+        asyncio.run(go())
+    assert SourceRef('channel', CHANNEL) in caught.value.refs
+
+
+def test_B1_an_unresolved_selection_is_stale_and_a_dm_selection_is_unchanged(world):
+    for unresolved in (narrowed(CHANNEL), lambda channel: None):  # E-4a's restricted answer, and the None guard
+        with pytest.raises(Stale) as caught:
+            read(world, audience_of=unresolved)
+        assert caught.value.refs == {SourceRef('channel', CHANNEL)}
+    dm = Audience.dm(UserId(USER), ConversationId('private:900'))
+    read(world, dm, audience_of=lambda channel: None, conversation_id='private:900')  # not compared
+
+
+def test_B1_compares_the_conversation_not_the_channel_id(world):
+    """In a thread, `channel_id` is the parent and `conversation_id` is `public:<thread>`."""
+    audience = Audience.channel(ConversationId('public:' + THREAD), everyone_can_read=True)
+    parent_restricted = narrowed(CHANNEL)
+    read(world, audience, audience_of=parent_restricted, conversation_id='public:' + THREAD)  # no Stale
+    with pytest.raises(Stale) as caught:
+        read(world, audience, audience_of=narrowed(THREAD), conversation_id='public:' + THREAD)
+    assert caught.value.refs == {SourceRef('channel', THREAD)}
+
+
+def test_B2_a_summary_from_a_restricted_origin_is_not_allowed_in_another_open_channel(world):
+    elsewhere = Audience.channel(ConversationId(OTHER_CONV), everyone_can_read=True)
+    ev = read(world, elsewhere, audience_of=narrowed(CHANNEL), conversation_id=OTHER_CONV, channel_id=OTHER_CHANNEL, **ALL)
+    summary = ev.member_summary
+    assert summary.audience == Audience.channel(ConversationId(CONVERSATION), everyone_can_read=False)
+    assert not summary.audience.allows(elsewhere)
+    assert SourceRef('channel', CHANNEL) in summary.sources and SourceRef('conversation_memory', CONVERSATION) in summary.sources
+    # open origin: the selection's audience
+    assert read(world, elsewhere, conversation_id=OTHER_CONV, channel_id=OTHER_CHANNEL, **ALL).member_summary.audience == elsewhere
+
+
+def test_B2_restricting_the_origin_after_the_read_makes_the_summary_stale(world):
+    ev = read(world, **ALL)
+    epochs.validate(ReadSet.of([ev.member_summary]))
+    asyncio.run(epochs.channel_scope_changed(ChannelId(CHANNEL)))
+    with pytest.raises(Stale):
+        epochs.validate(ReadSet.of([ev.member_summary]))
+
+
+def test_B6_the_evidence_is_bound_to_the_request_the_route_validated(world, monkeypatch):
+    request = body(**ALL)
+    real = Chat._route
+
+    async def mutating(self, path, req):
+        out = await real(self, path, req)
+        request.user_id = FRIEND  # the caller changes its own object after the route returns
+        return out
+
+    monkeypatch.setattr(Chat, '_route', mutating)
+    ev = asyncio.run(State(world[0]).chat.context_evidence(request, PUBLIC, everyone))
+    assert all(SourceRef('member', USER) in r.sources for r in readables(ev))
+    assert SourceRef('member', FRIEND) not in ev.revision.sources
+
+
+def test_B7_accepts_the_user_ids_the_route_accepts(world):
+    ev = read(world, user_id='not-a-snowflake')  # the route answers 200
+    assert raw(world[1], user_id='not-a-snowflake').status_code == 200
+    assert all(SourceRef('member', 'not-a-snowflake') in r.sources for r in readables(ev))
+
+
+def test_B7_an_unparseable_public_origin_is_the_unknown_case(world):
+    store = world[2]
+    with store.connection() as db:
+        db.execute("UPDATE personal_notes SET origin='public:x' WHERE evidence='i like jazz'")
+    try:
+        assert raw(world[1], **ALL).status_code == 200
+        ev = read(world, **ALL)
+    finally:
+        with store.connection() as db:
+            db.execute("UPDATE personal_notes SET origin=? WHERE evidence='i like jazz'", (CONVERSATION,))
+    note = next(n for n in ev.personal_memory_notes if n.value['evidence'] == 'i like jazz')
+    assert note.audience == Audience.own(UserId(USER))
+    assert SourceRef('conversation_memory', CONVERSATION) in note.sources  # the selected conversation's floor
+    assert not any(s.kind == 'channel' and s.id == 'x' for s in note.sources)
+
+
+def test_B8_a_controller_fault_is_a_domain_error_and_is_logged_without_its_message(world, monkeypatch, caplog):
+    store = world[2]
+
+    def broken(*a, **k):
+        raise sqlite3.OperationalError('database is locked: a secret detail')
+
+    monkeypatch.setattr(store, 'chat_context', broken)
+    with caplog.at_level(logging.WARNING), pytest.raises(ContextUnavailable):
+        read(world)
+    assert any('500' in r.getMessage() for r in caplog.records)
+    assert not any('secret detail' in r.getMessage() for r in caplog.records)

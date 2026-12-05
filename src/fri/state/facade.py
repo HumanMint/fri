@@ -3,6 +3,7 @@ exist so far: `chat.context_evidence`. The rest arrive with the controller lift,
 
 from __future__ import annotations
 
+import logging
 from typing import Callable
 
 import httpx
@@ -14,6 +15,8 @@ from .api import ContextRequest
 from .context_evidence import ContextEvidence, rebuild_context, split_context
 from .errors import ContextRefused, ContextUnavailable
 from .fri_protocol import PROTOCOL
+
+LOG = logging.getLogger(__name__)
 
 
 class Chat:
@@ -32,7 +35,8 @@ class Chat:
         headers = {"Authorization": "Bearer " + self._controller.settings.fri_token, "X-Fri-Contract": PROTOCOL}
         try:
             async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=self._controller.app), base_url="http://controller"
+                transport=httpx.ASGITransport(app=self._controller.app, raise_app_exceptions=False),
+                base_url="http://controller",
             ) as client:
                 response = await client.post(path, json=body.model_dump(mode="json"), headers=headers)
         except httpx.HTTPError:
@@ -46,6 +50,8 @@ class Chat:
                 "Controller rejected this request")
             if response.status_code < 500:
                 raise ContextRefused(detail, response.status_code)
+            # in process nothing else logs an unhandled fault (uvicorn does when serving): the status, never its message
+            LOG.warning("controller %s answered %s", path, response.status_code)
             raise ContextUnavailable(f'the route answered {response.status_code}')
         return response.json()
 
@@ -57,6 +63,7 @@ class Chat:
         fetching, `None` for a channel it can't resolve. It is called on the loop while the rows are wrapped, for
         every label derived from a channel's visibility (a profile note's origin, an `elsewhere` row)."""
 
+        body = body.model_copy(deep=True)  # one snapshot, for the route and for the wrapping
         slots = []
 
         def describe(response):

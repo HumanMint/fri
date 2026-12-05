@@ -4,10 +4,10 @@ Pure code only: `split_context` turns the route's JSON into `(slot, value, sourc
 hands the last three to the kernel's `fenced_store_read`, which wraps them. Nothing here builds a
 `Readable`, takes a fence or touches the store.
 
-Sources are coarse (no store change): the response names no ids for `facts`, `pending`, `loops`,
-`web_research`, `requests`, notes or turn rows, so each part carries `("server_memory", guild)`,
-which every entry point that can remove a row from any of them moves, and `member` / `channel`
-where those are known before the read. Rows add what they name: message ids, a saved answer's id,
+Sources are coarse (no store change). Every part carries a floor (D-021): the speaker's `member`,
+`("server_memory", guild)` and a `("conversation_memory", conversation)` for each conversation its rows
+came from (over-approximated to the selected conversation for facts, requests, loops, research and
+the revision), so a withdrawal the response has no ids for still reaches it. Rows add what they name: message ids, a saved answer's id,
 provenance members, an origin channel. A turn row has no id of its own in the response, so it has no
 `turn` ref (its source and burst messages stand in).
 
@@ -20,8 +20,9 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from ..kernel.audience import Audience
+from ..kernel.epochs import Stale
 from ..kernel.evidence import Readable, SourceRef
-from ..kernel.ids import ChannelId, ConversationId, GuildId, UserId
+from ..kernel.ids import ChannelId, ConversationId, UserId
 
 # settings: plain values
 PLAIN = ("model", "effort", "provider", "model_provider", "claude_chat_model", "claude_spend_guard")
@@ -65,38 +66,62 @@ def _members(provenance) -> set[SourceRef]:
     return {SourceRef("member", str(item["user_id"])) for item in provenance or ()}
 
 
+def _origin(origin: Any) -> ConversationId | None:
+    """Where a note or summary says it was said, parsed once for the audience, the channel ref and the floor. Anything
+    that isn't a conversation id is the unknown case."""
+    try:
+        return ConversationId(origin) if isinstance(origin, str) else None
+    except ValueError:
+        return None
+
+
 def _channel_audience(audience_of: Callable[[ChannelId], Audience | None], conversation: ConversationId) -> Audience:
     """What the channel's readers are now, from what is already known (E-4a's `audience_of`: sync, never fetches).
     A channel it can't resolve gets the narrowest audience, which allows only that same restricted channel."""
     return audience_of(conversation.channel_id) or Audience.channel(conversation, everyone_can_read=False)
 
 
-def _origin_audience(note: dict, origin: Any, user: UserId, audience: Audience, audience_of) -> Audience:
-    """The note's own audience. A conversation note takes the selection's. A profile note moved in by the
-    member's Share from a private chat (origin `private:`) is theirs to share. One said in a public channel
-    gets that channel's audience now, not as saved. An unknown origin stays the member's own."""
+def _typed(user: str) -> UserId | None:
+    """The route takes any string as a user id; an audience needs a Discord one. A string that isn't one has none."""
+    try:
+        return UserId(user)
+    except ValueError:
+        return None
+
+
+def _note_audience(note: dict, origin: ConversationId | None, user: UserId | None, audience: Audience, audience_of) -> Audience:
+    """The note's own audience. A conversation note takes the selection's. A profile note moved in by the member's Share
+    from a private chat (origin `private:`) is theirs to share. One said in a public channel gets that channel's
+    audience now, not as saved. An unknown origin stays the member's own. A user id that isn't a Discord one has no
+    typed audience, so the selection's stands."""
     if note.get("scope") != "server":
         return audience
-    try:
-        if str(origin).startswith("private:"):
-            return Audience.shared(user)
-        if str(origin).startswith("public:"):
-            return _channel_audience(audience_of, ConversationId(str(origin)))
-    except ValueError:
-        pass
+    if user is None:
+        return audience
+    if origin is not None and origin.private:
+        return Audience.shared(user)
+    if origin is not None:
+        return _channel_audience(audience_of, origin)
     return Audience.own(user)
 
 
 def split_context(response: dict, body, audience: Audience, audience_of):
-    """`(slot, value, sources, audience)` for every part, in the response's order. A slot is
-    `(field, index)`, the index `None` for a part that is one `Readable`. Pure, except that it calls
-    `audience_of`, which is synchronous and answers from what is known, so it must run on the loop."""
-    guild, user = GuildId(body.guild_id), UserId(body.user_id)
+    """`(slot, value, sources, audience)` for every part, in the response's order. A slot is `(field, index)`, the
+    index `None` for a part that is one `Readable`. Pure, except that it calls `audience_of`, which is synchronous and
+    answers from what is known, so it must run on the loop.
+
+    Every part carries the floor (D-021): the speaker's `member`, `server_memory` for the guild, and a
+    `conversation_memory` for each conversation its rows came from. Ids from the response only add to it.
+    A selection that moved since the caller computed `audience` raises `Stale` (D-021)."""
+    guild, user = str(body.guild_id), str(body.user_id)  # the route's own strings
+    speaker = _typed(user)
     conversation = ConversationId(body.conversation_id)
-    me = SourceRef("member", user)
+    if not conversation.private and audience_of(conversation.channel_id) != audience:  # None counts as a difference
+        raise Stale(frozenset({SourceRef("channel", conversation.channel_id)}))
+    me, memory = SourceRef("member", user), SourceRef("server_memory", guild)
     here = SourceRef("channel", conversation.channel_id)
-    memory = SourceRef("server_memory", guild)
-    base = {me, here, memory}
+    chat = SourceRef("conversation_memory", str(conversation))
+    base = {me, memory, chat}
     out = []
 
     def one(key, value, sources, audience_=audience):
@@ -107,26 +132,33 @@ def split_context(response: dict, body, audience: Audience, audience_of):
 
     for key, value in response.items():
         if key == "pending":
-            sources = set(base) | _members((value or {}).get("provenance"))
+            sources = base | {here} | _members((value or {}).get("provenance"))
             asked = ((value or {}).get("source") or {}).get("id")
-            sources |= {SourceRef("message", i) for i in _ids([asked])}
-            one(key, value, sources)
+            one(key, value, sources | {SourceRef("message", i) for i in _ids([asked])})
         elif key == "facts":
-            one(key, value, {memory}, Audience.server())
-        elif key == "revision":
-            one(key, value, {me})
-        elif key == "requests":
-            one(key, value, {me, memory})
-        elif key in ("loops", "web_research"):
+            one(key, value, base, Audience.server())
+        elif key in ("revision", "requests"):
             one(key, value, base)
+        elif key in ("loops", "web_research"):
+            one(key, value, base | {here})
         elif key == "member_summary":
             # shortcut: the summary_generation id is the member's, as clear_summary(user) has only that; the
             # store's counter is per guild and member, so settle the id space with M2's body
-            one(key, value, {me, SourceRef("summary_generation", user)})
+            sources, label = base | {SourceRef("summary_generation", user)}, audience
+            for origin in map(_origin, (value or {}).get("origins") or ()):
+                if origin is None:
+                    continue
+                sources.add(SourceRef("conversation_memory", str(origin)))
+                if not origin.private:
+                    sources.add(SourceRef("channel", origin.channel_id))
+                    live = _channel_audience(audience_of, origin)
+                    if label == audience and not live.allows(audience):
+                        label = live  # B-6 drops what a restricted origin's readers alone may see
+            one(key, value, sources, label)
         elif key == "turns":
             for i, turn in enumerate(value):
                 burst = [(b.get("source") or {}).get("id") for b in turn.get("burst") or ()]
-                sources = set(base) | _members(turn.get("provenance"))
+                sources = base | {here} | _members(turn.get("provenance"))
                 sources |= {SourceRef("message", m) for m in _ids([(turn.get("source") or {}).get("id"), *burst])}
                 if turn.get("answer_id"):
                     sources.add(SourceRef("saved_answer", str(turn["answer_id"])))
@@ -134,28 +166,30 @@ def split_context(response: dict, body, audience: Audience, audience_of):
                 row(key, i, turn, sources)
         elif key == "elsewhere":
             for i, turn in enumerate(value):
-                sources = {me, memory, SourceRef("channel", ConversationId(turn["conversation_id"]).channel_id)}
+                where = ConversationId(turn["conversation_id"])
+                sources = {me, memory, SourceRef("conversation_memory", str(where)), SourceRef("channel", where.channel_id)}
                 sources |= _members(turn.get("provenance"))
                 sources |= {SourceRef("message", m) for m in _ids(turn.get("messages"))}
                 # every such row was kept because its channel was readable by everyone: no Share path writes one
-                row(key, i, turn, sources, _channel_audience(audience_of, ConversationId(turn["conversation_id"])))
+                row(key, i, turn, sources, _channel_audience(audience_of, where))
         elif key == "personal_memory":
             notes = value.get("notes", [])
             rest = {k: v for k, v in value.items() if k != "notes"}
             origins = response.get("profile_origins") or [None] * len(notes)
             learned = response.get("note_sources") or [None] * len(notes)
-            one(key, rest, {me})
-            for i, (note, origin, ids) in enumerate(zip(notes, origins, learned, strict=True)):
-                sources = {me, memory} | _members(note.get("provenance"))
-                sources |= {SourceRef("message", m) for m in _ids(ids)}
+            one(key, rest, base)
+            for i, (note, said, ids) in enumerate(zip(notes, origins, learned, strict=True)):
+                origin = _origin(said) if note.get("scope") == "server" else None
+                sources = {me, memory, SourceRef("conversation_memory", str(origin or conversation))}
+                sources |= _members(note.get("provenance")) | {SourceRef("message", m) for m in _ids(ids)}
                 if note.get("scope") != "server":
                     sources.add(here)
-                elif str(origin).startswith("public:"):
-                    sources.add(SourceRef("channel", ConversationId(str(origin)).channel_id))
-                own = _origin_audience(note, origin, user, audience, audience_of)
+                elif origin is not None and not origin.private:
+                    sources.add(SourceRef("channel", origin.channel_id))
+                own = _note_audience(note, origin, speaker, audience, audience_of)
                 row("personal_memory_notes", i, note, sources, own)
                 if "profile_origins" in response:
-                    row("profile_origins", i, origin, sources, own)
+                    row("profile_origins", i, said, sources, own)
                 if "note_sources" in response:
                     row("note_sources", i, ids, sources, own)
         elif key not in ("profile_origins", "note_sources", *PLAIN):
