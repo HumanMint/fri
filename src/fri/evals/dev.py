@@ -23,6 +23,7 @@ from unittest.mock import patch
 
 import httpx
 
+from .. import fri_agent_model
 from ..fri_chat import claude_key
 from ..fri_provider import PRICES, cost_micros
 from ..subscription import SubscriptionError
@@ -37,6 +38,7 @@ ANTHROPIC_HOST, CONTROLLER_HOST = 'api.anthropic.com', 'controller.dev'  # The o
 DEFAULT_CASE_MICROS = 200_000  # A reply plus its grader on Claude Opus, rounded up, until a ledger has history.
 UNKNOWN_CASES = 30  # A suite built inside evaluate() has no countable fixtures; assume this many.
 LEDGER_ENV = 'FRI_DEV_LEDGER'
+MAX_LIMIT_USD = 1e9  # Far above any real budget, and small enough to convert to micro-dollars exactly.
 TRANSPORT = None  # Tests only: an httpx2 transport under the guard, in place of the SDK's real network.
 # Every suite but `continuity`, which reaches Claude's server-side search (a per-search fee this ledger doesn't meter).
 DEV_SUITES = ('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'endings', 'images',
@@ -68,22 +70,29 @@ def whole(value, minimum):
 
 
 def parse_ledger(data):
-    """The ledger's rows, or a refusal: a row that is wrong in any way could hide spend, so none is skipped."""
+    """The ledger's rows, or a refusal: a row that is wrong in any way could hide spend, so none is skipped.
+    A run is a `reserve` row (its cap, written before its first call) and, once it could be priced, a `settle` row."""
     try:
         text = data.decode('utf-8')
     except UnicodeDecodeError:
         raise SystemExit('Dev ledger is not readable text; fix or move it') from None
-    rows = []
+    rows, reserved, settled = [], set(), set()
     for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             continue
         try:
             row = json.loads(line)
-            at = datetime.fromisoformat(row['at'])
-            if at.tzinfo is None or not whole(row['total_micros'], 0) or ('cases' in row and not whole(row['cases'], 1)):
+            at, run_id, kind = datetime.fromisoformat(row['at']), row['run_id'], row['kind']
+            if at.tzinfo is None or not isinstance(run_id, str) or kind not in ('reserve', 'settle'):
+                raise ValueError
+            if kind == 'reserve' and (not whole(row['reserved_micros'], 0) or run_id in reserved):
+                raise ValueError
+            if kind == 'settle' and (not whole(row['total_micros'], 0) or ('cases' in row and not whole(row['cases'], 1))
+                                     or run_id not in reserved or run_id in settled):
                 raise ValueError
         except (ValueError, KeyError, TypeError):
             raise SystemExit(f'Dev ledger line {number} is unreadable or invalid; fix or move the ledger') from None
+        (reserved if kind == 'reserve' else settled).add(run_id)
         rows.append({**row, 'at': at})
     return rows
 
@@ -95,21 +104,23 @@ def case_count(suite):
 
 def estimate(suite, cases, rows):
     """Cases × the median cost per case of this suite's complete runs that made a call, else a fixed default."""
-    per_case = [row['total_micros'] / row['cases'] for row in rows if row.get('suite') == suite and
+    per_case = [row['total_micros'] / row['cases'] for row in rows if row['kind'] == 'settle' and row.get('suite') == suite and
                 row.get('complete') is True and whole(row.get('calls'), 1) and row.get('cases')]
     return round(cases * (statistics.median(per_case) if per_case else DEFAULT_CASE_MICROS))
 
 
 def month_total(rows, now):
-    return sum(row['total_micros'] for row in rows if (row['at'].year, row['at'].month) == (now.year, now.month)
-               and row['at'].astimezone(UTC).month == now.month)
+    """This UTC month's spend: each run at its settled cost, or at its reserved cap while it has no settling row."""
+    settled = {row['run_id']: row['total_micros'] for row in rows if row['kind'] == 'settle'}
+    return sum(settled.get(row['run_id'], row['reserved_micros']) for row in rows if row['kind'] == 'reserve'
+               and (row['at'].astimezone(UTC).year, row['at'].astimezone(UTC).month) == (now.year, now.month))
 
 
 def preflight(suite, options, rows, now):
     for name in ('max_usd', 'month_cap'):
         if not (isinstance(getattr(options, name), (int, float)) and math.isfinite(getattr(options, name))
-                and getattr(options, name) > 0):
-            raise SystemExit(f'--{name.replace("_", "-")} must be a finite number above 0')
+                and 0 < getattr(options, name) <= MAX_LIMIT_USD):
+            raise SystemExit(f'--{name.replace("_", "-")} must be a number above 0 and at most {MAX_LIMIT_USD:g}')
     cases = case_count(suite)
     guess, cap = estimate(suite, cases, rows), round(options.max_usd * 1_000_000)
     if guess > cap:
@@ -149,7 +160,7 @@ class Dev:
     def __init__(self, options, suite, inner=None):
         self.options, self.suite, self.inner, self.run_id = options, suite, inner, uuid.uuid4().hex
         self.cases, self.cap, self.total, self.calls, self.model = None, math.inf, 0, 0, None
-        self.violations, self.capped, self.finished = [], False, False
+        self.violations, self.capped, self.finished, self.unpriced, self.degraded = [], False, False, False, False
         self.url, self.client_args, self.controller = 'http://' + CONTROLLER_HOST, {}, None
         self.handle, self.tail = None, b''
 
@@ -158,18 +169,23 @@ class Dev:
             if not model or priced(model) is None:
                 raise SystemExit(f'Dev eval refused: no price is known for model {model or "(none)"}')
 
+    def lose(self, reason):
+        """A call whose cost can't be established: stop the run before its next call, and leave the reservation standing."""
+        self.violations.append(reason)
+        self.unpriced = True
+
     def settle(self, model, usage, final):
         """One response's cost, once: whatever usage its stream showed, even if the stream then failed."""
         self.calls += 1
         known = priced(model) if model else None
         if known is None:
-            self.violations.append('a response used a model with no known price' if model else
-                                   'a response showed no usage, so its cost could not be established')
+            self.lose('a response used a model with no known price' if model else
+                      'a response showed no usage, so its cost could not be established')
             return
         self.total += cost_micros(known, usage.get('fresh', 0), usage.get('output', 0), usage.get('read', 0),
                                   usage.get('written', 0)) or 0
         if not final:
-            self.violations.append('a response stream ended before its end, so its cost may be incomplete')
+            self.lose('a response stream ended before its end, so its cost may be incomplete')
 
     def check(self):
         if self.violations:
@@ -182,16 +198,36 @@ class Dev:
     def record_fields(self):
         return {'run_id': self.run_id, 'mode': 'dev', **({'incomplete': True} if self.capped or not self.finished else {})}
 
-    def finish(self):
-        """The run's line, appended under the lock taken at the start. Complete only if every case ran."""
-        line = {'at': datetime.now(UTC).isoformat(timespec='seconds'), 'suite': self.suite,
-                'bundle': self.options.bundle, 'run_id': self.run_id, 'total_micros': self.total,
-                'calls': self.calls, 'model': self.model, 'cases': self.cases,
-                'complete': self.finished and not self.capped and not self.violations and self.calls > 0}
+    def write(self, row):
+        """One ledger row, fsynced; a valid last row with no final newline gets one first."""
         prefix = b'\n' if self.tail and not self.tail.endswith(b'\n') else b''
-        self.handle.write(prefix + json.dumps(line, sort_keys=True).encode() + b'\n')
+        self.handle.write(prefix + json.dumps(row, sort_keys=True).encode() + b'\n')
         self.handle.flush()
         os.fsync(self.handle.fileno())
+        self.tail = b'\n'
+
+    def reserve(self):
+        """No durable row, no spend: the run's cap is on disk before its first call."""
+        try:
+            self.write({'at': datetime.now(UTC).isoformat(timespec='seconds'), 'kind': 'reserve', 'run_id': self.run_id,
+                        'suite': self.suite, 'bundle': self.options.bundle, 'reserved_micros': self.cap})
+        except OSError:
+            raise SystemExit('--dev cannot write its reservation row to the spend ledger; nothing was sent') from None
+
+    def finish(self):
+        """The settling row, only when every call was priced and the write succeeds; otherwise the reservation stands."""
+        if self.unpriced:
+            print('dev eval: a call could not be priced; its reservation stays counted this month', file=sys.stderr, flush=True)
+            return
+        try:
+            self.write({'at': datetime.now(UTC).isoformat(timespec='seconds'), 'kind': 'settle', 'suite': self.suite,
+                        'bundle': self.options.bundle, 'run_id': self.run_id, 'total_micros': self.total,
+                        'calls': self.calls, 'model': self.model, 'cases': self.cases,
+                        'complete': self.finished and not self.capped and not self.violations and not self.degraded
+                        and self.calls > 0})
+        except OSError:
+            print('dev eval: the settling row could not be written; its reservation stays counted this month',
+                  file=sys.stderr, flush=True)
 
 
 def guard_for(library, dev):
@@ -255,11 +291,22 @@ def guard_for(library, dev):
             if not api and not (host == CONTROLLER_HOST and self.inner is dev.controller):
                 dev.violations.append(f'a request to {host or "an unknown host"} was refused')
                 raise Blocked('dev eval refuses this host', request=request)
-            response = await self.inner.handle_async_request(request)
+            if api:
+                request.headers['accept-encoding'] = 'identity'  # The meter reads the wire bytes: they must be plain SSE.
+            try:
+                response = await self.inner.handle_async_request(request)
+            except BaseException:  # Cancelled, terminated or cut off after sending: it may have been billed unseen.
+                if api:
+                    dev.lose('a request ended without a response, so its cost could not be established')
+                raise
+            if api and response.status_code != 200:
+                dev.degraded = True
             if api and response.status_code == 200:
                 if hasattr(response, '_content'):  # Already read: its stream can't be metered.
-                    dev.violations.append('a response arrived unmetered, so its cost could not be established')
+                    dev.lose('a response arrived unmetered, so its cost could not be established')
                     raise Blocked('dev eval cannot meter this response', request=request)
+                if response.headers.get('content-encoding', 'identity').lower() != 'identity':
+                    dev.lose('a response arrived compressed, so its cost could not be established')
                 response.stream = Metered(response.stream)
             return response
 
@@ -325,8 +372,11 @@ def session(options, suite, *, provider, grader, claude_model=None, record=None)
     ledger = options.ledger or os.environ.get(LEDGER_ENV)
     if not ledger:
         raise SystemExit(f'--dev needs a spend ledger: pass --ledger PATH or set {LEDGER_ENV}')
-    if 'FRI_ANTHROPIC_KEY_FILE' not in os.environ or not claude_key():
+    key = claude_key() if 'FRI_ANTHROPIC_KEY_FILE' in os.environ else None
+    if not key:
         raise SystemExit('--dev needs a Claude key file: set FRI_ANTHROPIC_KEY_FILE to a non-empty file')
+    if any(ch.isspace() or not ch.isprintable() for ch in key):  # It would end up in an HTTP header error, and so the SDK's log.
+        raise SystemExit('--dev refuses a Claude key file whose text holds whitespace or control characters')
     if record and Path(record).resolve() == Path(ledger).resolve():
         raise SystemExit('--record and the spend ledger are the same file')
     dev = Dev(options, suite, TRANSPORT)
@@ -344,6 +394,8 @@ def session(options, suite, *, provider, grader, claude_model=None, record=None)
                 stack.enter_context(patch.object(library.AsyncClient, '__init__',
                                                  guarded(library, library.AsyncClient.__init__, inner)))
         stack.enter_context(patch.dict(os.environ, {'FRI_DATA': str(Path(root) / 'data')}))
+        if httpx2 is not None:  # The grader catches the SDK's own transport errors in dev runs only.
+            stack.enter_context(patch.object(fri_agent_model, 'EXTRA_HTTP_ERRORS', (httpx2.HTTPError,)))
         dev.controller, token = start_controller(root)  # Before the ledger exists: a failed start leaves nothing.
         dev.client_args['transport'] = dev.controller
         dev.headers, dev.plan = {'Authorization': 'Bearer ' + token}, NoPlan(dev)
@@ -353,6 +405,7 @@ def session(options, suite, *, provider, grader, claude_model=None, record=None)
             raise SystemExit('--record and the spend ledger are the same file')
         dev.tail = data[-1:]
         dev.cases, guess, dev.cap = preflight(suite, options, parse_ledger(data), datetime.now(UTC))
+        dev.reserve()
         try:
             stack.callback(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, terminated))
         except ValueError:  # Not the main thread: no handler to install.

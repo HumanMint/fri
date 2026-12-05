@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import re
+import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -207,11 +208,17 @@ def ledger_lines(env):
     return [json.loads(line) for line in env.ledger.read_text().splitlines()] if env.ledger.exists() else []
 
 
-def seed(env, **line):
-    row = {'at': datetime.now(UTC).isoformat(timespec='seconds'), 'suite': 'pronouns', 'total_micros': 0,
-           'cases': 3, 'calls': 1, 'complete': True, **line}
+def seed(env, settled=True, reserved_micros=None, **line):
+    """One earlier run: its reservation row, and its settling row unless `settled` is False."""
+    at = line.get('at') or datetime.now(UTC).isoformat(timespec='seconds')
+    run_id = uuid.uuid4().hex
+    settle = {'at': at, 'kind': 'settle', 'run_id': run_id, 'suite': 'pronouns', 'total_micros': 0, 'cases': 3,
+              'calls': 1, 'complete': True, **line}
+    reserve = {'at': at, 'kind': 'reserve', 'run_id': run_id, 'suite': settle['suite'],
+               'reserved_micros': settle['total_micros'] if reserved_micros is None else reserved_micros}
     with open(env.ledger, 'a') as out:
-        out.write(json.dumps(row) + '\n')
+        for row in (reserve, settle) if settled else (reserve,):
+            out.write(json.dumps(row) + '\n')
 
 
 @pytest.mark.parametrize('name', ['GENE_CONTROLLER_URL', 'GENE_FRI_TOKEN'])
@@ -230,7 +237,7 @@ def test_dev_refuses_without_a_ledger(dev_env):
 def test_the_environment_can_name_the_ledger(dev_env, monkeypatch):
     monkeypatch.setenv('FRI_DEV_LEDGER', str(dev_env.ledger))
     asyncio.run(fri_eval.main('pronouns', dev=dev_eval.Options()))
-    assert len(ledger_lines(dev_env)) == 1
+    assert len(ledger_lines(dev_env)) == 2  # Its reservation and its settling row.
 
 
 def test_dev_refuses_without_a_key_file(dev_env, monkeypatch):
@@ -265,7 +272,7 @@ def test_the_estimate_uses_the_median_cost_per_case_in_the_ledger(dev_env):
     seed(dev_env, total_micros=6_000, cases=3)
     assert dev_eval.estimate('pronouns', 3, dev_eval.parse_ledger(dev_env.ledger.read_bytes())) == 6_000
     dev_run(dev_env, max_usd=0.01)  # Refused at the default estimate (0.60), allowed at the ledger's.
-    assert len(ledger_lines(dev_env)) == 4
+    assert len(ledger_lines(dev_env)) == 8
 
 
 def test_the_monthly_cap_refuses(dev_env):
@@ -284,7 +291,7 @@ def test_the_run_stops_before_the_next_call_once_the_cap_is_reached(dev_env, cap
         dev_run(dev_env, max_usd=REPLY_COST * 1.5 / 1e6, record=str(dev_env.tmp / 'run.json'))
     assert len(dev_env.fake.requests) == 2  # The third case was never sent.
     line = ledger_lines(dev_env)[-1]
-    assert (line['calls'], line['total_micros'], line['complete']) == (2, 2 * REPLY_COST, False)
+    assert (line['kind'], line['calls'], line['total_micros'], line['complete']) == ('settle', 2, 2 * REPLY_COST, False)
     assert json.loads((dev_env.tmp / 'run.json').read_text())['incomplete'] is True
 
 
@@ -412,4 +419,4 @@ def test_dev_refuses_to_start_with_an_openai_credential_configured(dev_env, monk
 def test_other_openai_looking_variables_do_not_stop_a_dev_run(dev_env, monkeypatch):
     monkeypatch.setenv('OPENAI_ORG_NAME', 'fictional')  # No key, token, secret, file or path in the name.
     dev_run(dev_env)
-    assert len(ledger_lines(dev_env)) == 1
+    assert len(ledger_lines(dev_env)) == 2

@@ -49,7 +49,7 @@ def test_a_ledger_held_by_another_run_refuses_before_any_call(dev_env):
         fcntl.flock(other, fcntl.LOCK_EX)
         refused(dev_env)
     dev_run(dev_env)  # Released: the next run goes ahead.
-    assert len(ledger_lines(dev_env)) == 2
+    assert len(ledger_lines(dev_env)) == 4
 
 
 def test_a_ledger_that_cannot_be_appended_refuses_before_any_call(dev_env):
@@ -61,7 +61,7 @@ def test_an_unterminated_last_row_stays_parseable(dev_env):
     seed(dev_env, total_micros=9000)
     dev_env.ledger.write_bytes(dev_env.ledger.read_bytes().rstrip(b'\n'))
     dev_run(dev_env)
-    assert [row['total_micros'] for row in ledger_lines(dev_env)] == [9000, 3 * REPLY_COST]
+    assert [row['total_micros'] for row in ledger_lines(dev_env) if row['kind'] == 'settle'] == [9000, 3 * REPLY_COST]
 
 
 def test_no_empty_ledger_is_left_when_the_controller_cannot_start(dev_env, monkeypatch):
@@ -164,16 +164,10 @@ def test_usage_seen_before_a_stream_failure_is_counted_once(dev_env, monkeypatch
     try:
         dev_run(dev_env, 'sass' if which == 'grader' else 'pronouns')
     except SystemExit:
-        pass  # The run may stop here; what matters is what it recorded.
-    row = ledger_lines(dev_env)[-1]
-    cut = [r for r in dev_env.fake.requests
-           if ('verdict' in json.loads(r.content)['output_config']['format']['schema']['properties']) == (which == 'grader')]
-    cost = GRADE_COST if which == 'grader' else REPLY_COST
-    assert row['calls'] == len(dev_env.fake.requests) and row['total_micros'] >= len(cut) * cost
-    assert row['total_micros'] == sum(
-        GRADE_COST if 'verdict' in json.loads(r.content)['output_config']['format']['schema']['properties']
-        else REPLY_COST for r in dev_env.fake.requests)
-    assert row['complete'] is False
+        pass  # The run stops here; what matters is that nothing more is sent and the reservation stands.
+    last = json.loads(dev_env.fake.requests[-1].content)['output_config']['format']['schema']['properties']
+    assert ('verdict' in last) == (which == 'grader')  # The cut call was the last one sent.
+    assert [row['kind'] for row in ledger_lines(dev_env)] == ['reserve']  # Its cost can't be settled: the cap counts.
 
 
 def test_a_response_with_no_usage_stops_the_run(dev_env, monkeypatch):
@@ -183,11 +177,12 @@ def test_a_response_with_no_usage_stops_the_run(dev_env, monkeypatch):
     monkeypatch.setattr(dev_env.fake, 'handle_async_request', silent)
     with pytest.raises(SystemExit, match='usage'):
         dev_run(dev_env)
-    assert len(dev_env.fake.requests) == 1 and ledger_lines(dev_env)[-1]['complete'] is False
+    assert len(dev_env.fake.requests) == 1 and [row['kind'] for row in ledger_lines(dev_env)] == ['reserve']
 
 
 def test_the_sdk_grader_survives_an_interrupted_wire_stream(tmp_path, monkeypatch):
     import anthropic
+    monkeypatch.setattr(fri_agent_model, 'EXTRA_HTTP_ERRORS', (httpx2.HTTPError,))  # What a dev session sets.
     key = tmp_path / 'fake-key'
     key.write_text('fixture-only-claude-key')
     monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
@@ -228,7 +223,7 @@ def test_a_dated_snapshot_of_a_priced_model_is_priced_and_an_unknown_model_refus
     refused(dev_env, 'sass', grader={'model': 'claude-unpriced-9'})
 
 
-def test_sigterm_settles_the_run_as_incomplete_and_keeps_measured_usage(dev_env, monkeypatch):
+def test_sigterm_in_flight_leaves_the_reservation_standing(dev_env, monkeypatch):
     real = dev_env.fake.handle_async_request
 
     async def terminate_on_second(request):
@@ -239,8 +234,7 @@ def test_sigterm_settles_the_run_as_incomplete_and_keeps_measured_usage(dev_env,
     monkeypatch.setattr(dev_env.fake, 'handle_async_request', terminate_on_second)
     with pytest.raises(SystemExit):
         dev_run(dev_env)
-    row = ledger_lines(dev_env)[-1]
-    assert row['total_micros'] == REPLY_COST and row['complete'] is False
+    assert [row['kind'] for row in ledger_lines(dev_env)] == ['reserve']  # The second call may have been billed unseen.
 
 
 # --- 5. month headroom ----------------------------------------------------------------------------------
