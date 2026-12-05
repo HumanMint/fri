@@ -1,2 +1,4 @@
 # Files that may call Fixed(...) with bytes or a computed argument. A str or number literal is fine
 # anywhere; Fri's own arithmetic uses kernel.compute and kernel.now, which need no listing.
+src/fri/persona/core.py
+src/fri/persona/rules.py
