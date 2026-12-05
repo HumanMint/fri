@@ -91,6 +91,11 @@ def register(spec: ToolSpec, run: Callable):
     _TOOLS[spec.name] = (spec, run)
 
 
+def register_legacy(name, description, args, scope, effect, verify, offer, **flags):
+    """Register a spec whose body still runs through Actions.execute."""
+    register(ToolSpec(name, description, args, scope, effect, verify, offer, **flags), legacy_run)
+
+
 def _load():
     for module in ('fri.agent.tools.specs', 'fri.surface.tools.specs'):
         importlib.import_module(module)

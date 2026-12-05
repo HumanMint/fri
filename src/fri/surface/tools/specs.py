@@ -3,7 +3,8 @@ Actions.execute. No spec carries a 'ref' mark yet: E-5 adds them with the receip
 
 import discord
 
-from ...agent.tools import Effect, Scope, ToolSpec, Verify, legacy_run, register
+from ...agent.tools import Effect, Scope, Verify
+from ...agent.tools import register_legacy as tool
 from ...fri_image_request import MAX_REQUEST
 from ...privacy import clean
 from .text import (
@@ -83,10 +84,6 @@ def of(group, kind):
             offering.memo[group] = (fri_workspace if group == 'work' else fri_social).available(actions)
         return offering.memo[group].get(kind)
     return offer
-
-
-def tool(name, description, args, scope, effect, verify, offer, **flags):
-    register(ToolSpec(name, description, args, scope, effect, verify, offer, **flags), legacy_run)
 
 
 R, S = Effect.READ, Verify.NONE

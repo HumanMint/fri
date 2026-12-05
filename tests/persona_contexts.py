@@ -188,7 +188,6 @@ def tool_follow_up():
 
 
 SUMMARY = {'text': 'talked about synths and a half-built modular rack'}
-HERE = source(60)  # The turn's own message, as inspected_images and image_provenance name it.
 
 CONTEXTS = {
     'casual': {'text': 'yo fri what u up to', 'context': base(), 'variants': ALL + ('claude_haiku',)},
