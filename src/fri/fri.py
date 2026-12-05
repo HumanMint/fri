@@ -17,6 +17,7 @@ from discord import app_commands
 from discord.ext import tasks
 
 from . import feedback as commands
+from .agent.tools.records import rendered
 from .fri_actions import Actions
 from .fri_chat import Chat, ChatResult, submittable
 from .fri_context import discord_source
@@ -65,6 +66,7 @@ from .fri_usage import (
     usage_requested,
     window_applied,
 )
+from .loop_lag import LoopLag
 from .panels import defer_panel
 from .privacy import clean
 from .subscription import Subscription, private_json
@@ -255,6 +257,8 @@ def persistent_buttons():
 
 
 class Fri(discord.Client):
+    controller = lag = None  # Set by setup_hook: the embedded controller, and the loop-lag ticker.
+
     def __init__(self):
         self.jpcall_engine = self.jpcall_calls = None
         try:
@@ -325,7 +329,13 @@ class Fri(discord.Client):
         return {'server': FIRST_PROFILE, 'conversation': FIRST_HERE}.get(saved.get('memory_scope'), FIRST_MEMORY)
 
     async def setup_hook(self):
+        self.lag = LoopLag()
+        self.lag.start()
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
+        from .state.embed import Controller
+        # Any failure here ends the cold start: Controller.start stops what it began, then close() runs.
+        self.controller = await Controller.start()
+        self.url = self.controller.url
         contract = await patiently(self, lambda: self.api('GET', '/fri/contract'))
         if not compatible(contract):
             raise RuntimeError('unsupported gene controller contract; fri did not start')
@@ -457,6 +467,7 @@ class Fri(discord.Client):
         LOG.warning('Usage receipt set aside in usage/rejected: %s', cause)
 
     async def chat_once(self, text, context):
+        rendered(context)
         attempt_messages = set()
         prepared = False
 
@@ -504,10 +515,14 @@ class Fri(discord.Client):
             # retires one once that summary goes (fri #187). First, so nothing waits between the checks below and
             # the request. Reading the context didn't ask (see Agent.extra_context): this does, with the turn's
             # budget (fri #193).
+            retired = set()
             if self.agent and context.get('recent'):
                 retired = await self.agent.retired(context['recent'], ((fence or {}).get('turn') or {}).get('guild_id'),
                                                    turn=self.agent.rechecks(fence))
                 context['recent'] = [row for row in context['recent'] if row.get('id') not in retired]
+            if fence is not None:  # The tool loop's interim read set (see fri_runner), until B-6's.
+                # shortcut: drops only rows retired above; the later access and edit checks can still withhold more, B-6's set replaces this
+                fence.setdefault('read_ids', set()).update(str(mid) for mid in carried if str(mid) not in retired)
             # The delivery check, run before the request too: the words of anyone in view who erased or
             # changed their privacy since they were read never reach the model. An outside @mention has
             # its invitation's own check instead, as before it replies.
@@ -1780,6 +1795,7 @@ class Fri(discord.Client):
             'channel_withdrawals': self.agent.channel_withdrawals.status() if self.agent else None,
             'rejected_usage': len(list((self.data / 'usage' / 'rejected').glob('*.json'))),
             'claude_skipped': self.chat.latched(),  # After a billing or auth failover: why and until when.
+            'loop_lag': self.lag.status() if self.lag else None,
             'guild_connected': bool(self.is_ready() and guild and not guild.unavailable),
             'jpcall_budget': budget,
             'sha': os.getenv('FRI_RELEASE_SHA', 'development'), 'guild_id': self.guild_id,
@@ -1808,6 +1824,8 @@ class Fri(discord.Client):
             if self.agent:
                 self.agent.close()
             self.health.cancel()
+            if self.lag:
+                self.lag.stop()
             self.owner_reviews.cancel()
             if self.watching:
                 self.watching.cancel()
@@ -1816,7 +1834,11 @@ class Fri(discord.Client):
             await sessions(self).close_all()
             if self.session:
                 await self.session.close()
-            await super().close()
+            try:
+                await super().close()  # The gateway first, so no event handler calls a stopped controller.
+            finally:
+                if self.controller:
+                    await self.controller.stop()
 
 
 def main():

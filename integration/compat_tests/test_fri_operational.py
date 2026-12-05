@@ -7,9 +7,8 @@ from unittest.mock import AsyncMock, patch
 
 import discord
 import pytest
-from gene.fri_operation_store import LIMIT, admit, command
-from gene.store import Store
 
+from compat_tests.red import red
 from compat_tests.test_api import headers
 from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_continuity import arm, origin
@@ -18,6 +17,8 @@ from compat_tests.test_fri_runtime import event
 from compat_tests.test_gene_controls import control_body, controls_api  # noqa: F401
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
+from fri.state.fri_operation_store import LIMIT, admit, command
+from fri.state.store import Store
 
 
 def body(text='fri queue', **changes):
@@ -58,7 +59,7 @@ def test_allowance_is_bounded_persistent_atomic_and_contains_no_message_text(con
         rows = [dict(row) for row in db.execute('SELECT * FROM fri_operation_admissions')]
         assert len(rows) == LIMIT and all('input' not in row and 'source' not in row for row in rows)
         assert 'fri queue' not in str(rows)
-    with patch('gene.fri_operation_store.time.time', return_value=time.time()+1801):
+    with patch('fri.state.fri_operation_store.time.time', return_value=time.time()+1801):
         fresh = copy.deepcopy(request)
         fresh['source']['id'] = str(discord.utils.time_snowflake(dt.datetime.now(dt.timezone.utc)+dt.timedelta(seconds=1801)))
         assert admit(restarted, fresh, fresh['source'], 0, fresh['input'], False)['allowed']
@@ -159,9 +160,10 @@ def test_inference_free_closing_does_not_charge_social_allowance(monkeypatch, tm
     asyncio.run(scenario())
 
 
+@red
 @pytest.mark.parametrize('voice_allowed', [True, False])
 def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_checks(monkeypatch, tmp_path, controls_api, voice_allowed):  # noqa: F811
-    from compat_tests.test_runtime_controls import runtime
+    from compat_tests.red import runtime
     async def scenario():
         client, controls = controls_api
         pending = arm(controls.store)
@@ -310,7 +312,7 @@ def test_ambiguous_shorthand_needs_current_music_context(text):
 
 
 def test_controller_requires_real_scoped_recent_music_receipt_for_shorthand(controls_api):  # noqa: F811
-    from gene.control_store import Controls
+    from fri.state.control_store import Controls
     client, controls = controls_api
     value = body('stop')
     endpoint = '/chat/operations/admit'

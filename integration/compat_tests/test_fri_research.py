@@ -3,13 +3,13 @@ import time
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from gene.fri_research import ResearchReceipt
-from gene.store import Conflict, Store
 
 from compat_tests.test_fri_actions import harness
 from compat_tests.test_gene_controls import control_body
 from fri.fri_actions import Actions
 from fri.fri_web import cite_reply
+from fri.state.fri_research import ResearchReceipt
+from fri.state.store import Conflict, Store
 
 RECEIPT = {'query': 'Python release', 'answer': 'Public facts only.',
            'sources': ['https://www.python.org/downloads/'], 'checked_at': '2026-10-19T20:00:00+00:00'}
@@ -114,14 +114,14 @@ def test_database_research_validation_has_no_model_or_auth_dependencies(tmp_path
     import sys
     from pathlib import Path
 
-    import gene
-    root = Path(gene.__file__).resolve().parents[2]
+    import fri
+    root = Path(fri.__file__).resolve().parents[2]
     code = '''
 import sys
 from pathlib import Path
-for module in ('jwt', 'gene.subscription', 'gene.fri_chat', 'gene.fri_web'):
+for module in ('jwt', 'fri.subscription', 'fri.fri_chat', 'fri.fri_web'):
     sys.modules[module] = None
-from gene.store import Store
+from fri.state.store import Store
 store = Store(Path(sys.argv[1]))
 receipt = {'query':'Python release', 'answer':'Public facts', 'sources':['https://www.python.org/'],
            'checked_at':'2026-10-19T20:00:00+00:00'}

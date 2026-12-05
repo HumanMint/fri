@@ -4,7 +4,6 @@ from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
-from gene.store import Store
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_actions import harness
@@ -17,6 +16,7 @@ from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
 from fri.fri_outcomes import fallback, receipt
 from fri.fri_runner import run
+from fri.state.store import Store
 
 
 @pytest.mark.parametrize('value,outcome', [
@@ -42,7 +42,7 @@ def test_outcomes_distinguish_known_refusal_failure_and_uncertainty(value, outco
 @pytest.mark.parametrize('failure', ['rejected', 'transport', 'model', 'deadline', 'active_deadline', 'repeat'])
 def test_confirmed_tool_result_survives_followup_failure_without_reexecution(failure):
     async def scenario():
-        action = {'kind': 'work_save', 'body': 'milk'}
+        action = {'kind': 'work_save', 'work_id': '', 'version': 0, 'title': 'groceries', 'body': 'milk', 'state': 'open'}
         execute = AsyncMock(return_value={'id': 'a'*32, 'version': 2, 'state': 'open'})
         if failure == 'rejected':
             execute.side_effect = ControllerRejected('Saved work changed. Read its latest version.')
@@ -107,7 +107,7 @@ def test_saved_work_remains_persisted_after_reply_or_recording_failure_and_resta
                 assert result.reply == 'saved your work at version 1 (open).'
                 await fri.record_turn(result)  # The delivered reply is saved afterwards.
             restarted = Store(controls.store.path)
-            from gene.fri_workspace_store import Workspace
+            from fri.state.fri_workspace_store import Workspace
             scope = {'guild_id': '123', 'user_id': '20', 'conversation_id': 'public:1'}
             work = Workspace(restarted).read(scope)['items']
             assert len(work) == 1
@@ -153,7 +153,7 @@ def test_rejected_chat_record_does_not_publish_retrieved_private_read_results(mo
             return {'ok': True}
         fri.api = api
         fri.chat.respond = AsyncMock(side_effect=[
-            ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1'}),
+            ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'}),
             ChatResult(status='completed', reply=private_detail)])
         try:
             actual = event(user=20, channel=1, content='read recent chat')
@@ -168,7 +168,7 @@ def test_rejected_chat_record_does_not_publish_retrieved_private_read_results(mo
 
 @pytest.mark.parametrize('failure', ['model', 'recording', 'access'])
 def test_reminder_cancel_retains_confirmed_outcome_across_combined_turn_failures(social_api, monkeypatch, tmp_path, failure):  # noqa: F811
-    from gene.fri_social_store import Social
+    from fri.state.fri_social_store import Social
 
     async def scenario():
         client, call = social_api

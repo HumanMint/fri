@@ -14,14 +14,14 @@ uv run --no-sync ruff check .
 
 ## The integration pin
 
-Fri can't be tested alone: most of its behavior is a conversation with Gene's controller. So the
-integration suites run against one exact Gene commit, recorded in
-[`docs/integration-pair.json`](integration-pair.json):
+Fri's controller (`fri.state`) is in this repository, so the unit, state, integration and replay suites need no
+Gene checkout. Only what needs Red (the tests marked `red`, run as the `red` leg) uses one exact Gene commit,
+recorded in [`docs/integration-pair.json`](integration-pair.json):
 
 | Field | Meaning |
 | --- | --- |
 | `contract` | The wire contract, `gene-fri/1` ([architecture](architecture.md#the-contract)). |
-| `verified_controller_commit` | The Gene commit the integration suites run against. The offline checks read it, and a release needs it to be an ancestor of the Gene being released. |
+| `verified_controller_commit` | The Gene commit the red leg runs against. The offline checks read it, and a release needs it to be an ancestor of the Gene being released. |
 | `minimum_controller_commit` | The oldest Gene this Fri needs. Usually the same commit. |
 | `baseline_fixture_commit` | The Gene commit Fri was extracted from ([extraction.json](extraction.json)). It doesn't change. |
 
@@ -43,7 +43,7 @@ A Fri change that doesn't touch the contract leaves the pin alone.
 ```sh
 git clone https://github.com/HumanMint/gene.git ../gene     # once; any checkout that has the pinned commit
 scripts/offline-checks.sh setup    # once per pinned Gene commit; the only step that uses the network
-scripts/offline-checks.sh check    # tests, integration suites and ruff, network denied
+scripts/offline-checks.sh check    # every leg, network denied; `check unit state integration ruff` needs no Gene
 ```
 
 - `setup` syncs Fri's `.venv`, then extracts the pinned Gene commit with `git archive` from `GENE_REPO`
@@ -51,8 +51,9 @@ scripts/offline-checks.sh check    # tests, integration suites and ruff, network
   commit's `uv.lock`. Your Gene checkout's branch and venv are never used. If the commit is missing,
   `git -C ../gene fetch origin` first.
 - `check` clears the environment (no tokens, a temporary home), proves the network is denied with
-  canaries, then runs `tests/`, `integration/compat_tests/` and `integration/replay/` against the real
-  controller code, and `ruff`. Network denial comes from `sandbox-exec` on macOS or `unshare -rn` on
+  canaries, then runs the legs: `unit` (`tests/`), `state` (Gene's controller tests, ported
+  to `integration/state`), `integration` (`integration/compat_tests/`, `integration/replay/`), `red` (only the tests marked
+  `red`, in the Gene venv, with the controller still coming from `fri.state`) and `ruff`. Each test runs in one leg. Network denial comes from `sandbox-exec` on macOS or `unshare -rn` on
   Linux, plus a Python socket guard.
 - Expect several minutes: the integration suites are a few thousand tests.
 
@@ -63,11 +64,12 @@ overrides (`GENE_SHA`, `GENE_REPO`, `FRI_VENV`, `FRI_OFFLINE_CACHE`, `OFFLINE_IS
 
 ## CI
 
-GitHub Actions ([`checks.yml`](../.github/workflows/checks.yml)) runs two jobs and skips Markdown-only
+GitHub Actions ([`checks.yml`](../.github/workflows/checks.yml)) runs three jobs and skips Markdown-only
 changes. `runtime` runs the unit tests and ruff, then builds the runtime image and imports every module
 in it as UID 10001 with no network, checking that neither Gene nor Red is inside. `integration` runs the
-offline checks above: it fetches the Gene commit pinned in `docs/integration-pair.json` (Gene is public,
-so no credentials are needed), and only setup uses the network.
+offline checks above except `state`: it fetches the Gene commit pinned in `docs/integration-pair.json` for the
+red leg (Gene is public, so no credentials are needed), and only setup uses the network. `state` runs the
+ported controller tests with no Gene checkout.
 
 ## Live model checks
 

@@ -11,6 +11,8 @@ from redbot.core.bot import Red
 
 from compat_tests.test_gene_controls import control_body
 
+pytestmark = pytest.mark.red
+
 
 class OfflineRed(discord_commands.Bot):
     """Use installed Red's additive hook dispatcher, not discord.py's single hook."""

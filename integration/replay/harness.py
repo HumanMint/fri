@@ -35,15 +35,15 @@ import aiohttp
 import discord
 import httpx
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_agent_store import AgentStore
-from gene.fri_mentions import BREADCRUMB_REPLY
 
 from fri import fri_agent_model, fri_chat, fri_panel
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
 from fri.fri_protocol import compatible
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_agent_store import AgentStore
+from fri.state.fri_mentions import BREADCRUMB_REPLY
 
 from . import claude
 from .sched import Scheduler

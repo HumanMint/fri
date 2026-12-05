@@ -15,6 +15,7 @@ import discord
 from discord.state import ConnectionState
 
 from fri import fri_images
+from fri.agent.tools.records import rendered
 from fri.fri_chat import ChatResult
 from fri.fri_context import ChatSource
 from fri.fri_runner import run
@@ -169,7 +170,7 @@ def tool_follow_up():
 
     class Fri:  # The model call is the only thing stubbed: it records what the runner sends it.
         async def chat_once(self, text, sent):
-            heard.append(sent)
+            heard.append(rendered(sent))  # Fri.chat_once renders the transcript into the request's keys.
             return ChatResult(reply='nothing is playing', status='completed')
 
     class Actions:  # Stands in for Actions.execute, which needs a live Discord and controller.
@@ -182,7 +183,7 @@ def tool_follow_up():
             return {'kind': 'gene_command', 'action': action['action'], 'done': True, 'output': 'Nothing is playing.'}
 
     asyncio.run(run(Fri(), Actions(), 'did it work', context,
-                    ChatResult(action={'kind': 'gene_command', 'action': 'queue'})))
+                    ChatResult(action={'kind': 'gene_command', 'action': 'queue', 'argument': ''})))
     return heard[0]
 
 

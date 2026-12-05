@@ -18,7 +18,7 @@ from compat_tests.test_fri_panel_and_learning_fences import batch
 
 def gives_back():
     """Whether the controller under test reads the flag (gene #264), as its finish says."""
-    from gene.fri_agent_api import Finish
+    from fri.state.fri_agent_api import Finish
     return 'before_model' in Finish.model_fields
 
 

@@ -17,7 +17,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_generation_consumers import read_by, sources_kept
@@ -26,6 +25,7 @@ from compat_tests.test_fri_panel_and_learning_fences import batch
 from compat_tests.test_fri_reports import complete, event
 from fri.fri_agent import Agent
 from fri.fri_reports import ReportButton, report_message, summary
+from fri.state.api import create_app
 
 
 def delivering(learning, owner, *, final=None):  # noqa: F811

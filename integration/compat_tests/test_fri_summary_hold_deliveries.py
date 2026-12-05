@@ -15,8 +15,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
 
 from compat_tests.test_fri_member_profiles import GENERAL, model, run, world
 from compat_tests.test_fri_member_summaries import CONTINUATION
@@ -25,6 +23,8 @@ from compat_tests.test_fri_summary_generations import summarized_from
 from compat_tests.test_fri_workspace import discord_harness
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
+from fri.state.api import create_app
+from fri.state.config import Settings
 
 
 @pytest.fixture

@@ -5,13 +5,13 @@ import time
 import discord
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.control_store import Controls
-from gene.store import Store
 
 from compat_tests.test_api import headers
 from fri.gene_controls import COMMANDS, arguments, requested
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.control_store import Controls
+from fri.state.store import Store
 
 
 def control_body(**changes):
