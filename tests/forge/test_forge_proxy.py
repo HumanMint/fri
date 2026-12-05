@@ -208,14 +208,15 @@ def test_a_response_with_no_usage_keeps_the_worst_case(w):
         assert w.ledger.totals(job).spent == worst_of(raw)
 
 
-def test_an_upstream_error_costs_nothing_and_a_hang_settles_as_zero(w):
+def test_an_upstream_error_costs_nothing_and_a_hang_keeps_its_reservation(w):
     w.upstream.mode = "error"
     assert send(w, token=mint()).status_code == 529
     assert w.ledger.totals("aaaaaaaaaaaa").spent == 0
     w.upstream.mode = "hang"
     reply = send(w, token=mint("bbbbbbbbbbbb"))
     assert reply.status_code == 502 and reply.json()["error"]["type"] == "upstream"
-    assert w.ledger.totals("bbbbbbbbbbbb").spent == 0 and w.ledger._open == {}
+    # The request may have reached the provider, so its charge is unknown: the hold stays (see round 3).
+    assert w.ledger.totals("bbbbbbbbbbbb").spent > 0 and w.ledger._open == {}
 
 
 def test_count_tokens_needs_a_token_and_costs_nothing(w):

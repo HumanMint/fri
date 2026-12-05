@@ -87,10 +87,13 @@ class ProxyHandle:
             return None
 
     def close(self) -> None:
+        """Ends the job at the proxy. An unconfirmed close is logged (type or status only); it never raises."""
         try:
-            self._http.post("/close")
-        except httpx.HTTPError:
-            pass
+            reply = self._http.post("/close")
+            if reply.is_error:
+                log.warning("the proxy did not confirm the close: status %d", reply.status_code)
+        except httpx.HTTPError as exc:
+            log.warning("the proxy did not confirm the close: %s", type(exc).__name__)
         self._http.close()
 
 
@@ -192,22 +195,33 @@ class Run:
             raise RuntimeError(f"the agent exited with status {code}")
         return out
 
-    def check(self, argv: Sequence[str], *, root: Path | None = None, stage: str = "checks") -> tuple[int, str]:
+    def check(self, argv: Sequence[str], *, sha: str | None = None, stage: str = "checks") -> tuple[int, str]:
         """One check, as the agent uid with an empty environment but PATH: no token, no bearer. It beats like
-        the agent stage does, so a long check keeps the lease and a withdrawal ends it."""
+        the agent stage does, so a long check keeps the lease and a withdrawal ends it. Given a commit, it
+        runs in its own fresh copy of that commit, removed afterwards: nothing it writes reaches another check
+        or what ships."""
         env = {"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+        copy = self.base / "checked"
+        shutil.rmtree(copy, ignore_errors=True)
         try:
+            if sha:
+                copy.mkdir()
+                data = git(self.root, "archive", "--format=tar", sha, raw=True)
+                with tarfile.open(fileobj=io.BytesIO(data)) as tar:
+                    tar.extractall(copy, filter="data")
             code, out = self.stage(list(argv), env, deadline=time.monotonic() + self.cfg.check_timeout,
-                                   merge_stderr=True, root=root, tick=lambda: self.beat(stage))
+                                   merge_stderr=True, root=copy if sha else None, tick=lambda: self.beat(stage))
         except TimeoutError:
             return 124, "timed out"
+        finally:
+            shutil.rmtree(copy, ignore_errors=True)
         return code, out[-3000:]
 
-    def run_checks(self, root: Path | None = None, stage: str = "checks") -> tuple[bool, str]:
+    def run_checks(self, sha: str | None = None, stage: str = "checks") -> tuple[bool, str]:
         """pytest and ruff, each in its own stage."""
         notes = []
         for name, argv in self.cfg.check_commands.items():
-            code, tail = self.check(argv, root=root, stage=stage)
+            code, tail = self.check(argv, sha=sha, stage=stage)
             self.last_checks[name] = "pass" if code == 0 else "fail"
             if code:
                 notes.append(f"{name} failed:\n{tail}")
@@ -251,24 +265,14 @@ class Run:
         return git(self.root, "rev-parse", "HEAD")
 
     def verify(self, sha: str) -> tuple[bool, str]:
-        """The checks, on a fresh copy of the commit that belongs to the agent uid. Whatever a check writes
-        stays in the copy, so what is packaged is what was tested."""
-        copy = self.base / "checked"
-        shutil.rmtree(copy, ignore_errors=True)
-        copy.mkdir()
-        try:
-            data = git(self.root, "archive", "--format=tar", sha, raw=True)
-            with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-                tar.extractall(copy, filter="data")
-            ok, diagnostics = self.run_checks(copy)
-            if ok and self.job.kind == "repair":  # the frozen test must pass, not be skipped or expected to fail
-                code, output = self.check([*self.cfg.check_commands["tests"], *(p for p, _ in self.job.frozen_tests)], root=copy)
-                if not repair.passed_cleanly(code, output):
-                    ok, diagnostics = False, f"the regression test did not pass cleanly:\n{output[-1500:]}"
-                    self.last_checks["tests"] = "fail"
-            return ok, diagnostics
-        finally:
-            shutil.rmtree(copy, ignore_errors=True)
+        """The checks, each on its own fresh copy of the commit, so what is packaged is what every check read."""
+        ok, diagnostics = self.run_checks(sha)
+        if ok and self.job.kind == "repair":  # the frozen test must pass, not be skipped or expected to fail
+            code, output = self.check([*self.cfg.check_commands["tests"], *(p for p, _ in self.job.frozen_tests)], sha=sha)
+            if not repair.passed_cleanly(code, output):
+                ok, diagnostics = False, f"the regression test did not pass cleanly:\n{output[-1500:]}"
+                self.last_checks["tests"] = "fail"
+        return ok, diagnostics
 
     def package(self, sha: str) -> tuple[bytes, str, str]:
         git(self.root, "update-ref", "refs/heads/forge", sha)
@@ -379,7 +383,7 @@ MAX_BACKOFF = 300
 
 
 def serve(client: JobClient, cfg: ForgeConfig, *, idle: float = 15, once: bool = False) -> None:
-    """Claim and run jobs. A temporary claim failure (a transport error, a 5xx, a 429) is retried with a
+    """Claim and run jobs. A temporary claim failure (a transport error, a 5xx, a 429, a malformed reply) is retried with a
     doubling wait of at most MAX_BACKOFF seconds; any other client error means the forge is misconfigured
     and ends the worker."""
     failures = 0
@@ -392,6 +396,8 @@ def serve(client: JobClient, cfg: ForgeConfig, *, idle: float = 15, once: bool =
             if exc.response.status_code != 429 and exc.response.status_code < 500:
                 raise
             reason = f"status {exc.response.status_code}"
+        except ValueError as exc:  # a 200 whose body doesn't decode, or isn't a job or an empty claim
+            reason = type(exc).__name__
         else:
             failures = 0
             if job is not None:

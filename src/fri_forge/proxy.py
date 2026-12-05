@@ -339,10 +339,15 @@ class Proxy:
             return refuse(401, "token_expired", "token refused")
         return None
 
+    def _job_refused(self, name: str, job: str) -> bool:
+        if not self.ledger.totals(job).policy_refusals:
+            return False
+        self._log(name, job, 403)
+        return True
+
     async def _model(self, request: web.Request, name: str, url: str, claims: tokens.Claims):
         cfg, job = self.cfg, claims.job
-        if self.ledger.totals(job).policy_refusals:  # the wrapper ends the job on the first; nothing more is forwarded
-            self._log(name, job, 403)
+        if self._job_refused(name, job):  # the wrapper ends the job on the first; nothing more is forwarded
             return refuse(403, "job_refused", "an earlier request was refused")
         raw = await request.read()
         if ended := self._ended(name, claims):
@@ -365,15 +370,22 @@ class Proxy:
             return refuse(402, capped, "spending cap")
         if ended := self._ended(name, claims):  # the clock moved while this was parsed and priced
             return ended
+        if self._job_refused(name, job):  # another request was refused while this one's body was arriving
+            return refuse(403, "job_refused", "an earlier request was refused")
         rid = self.ledger.reserve(job, month, worst, int(cfg.clock()))
         out, status = None, 502
         try:
             up = await self._send(request, url, raw, key=True)
-        except (aiohttp.ClientError, asyncio.TimeoutError):
-            self.ledger.settle(rid, 0, int(cfg.clock()))  # nothing came back, nothing billed
-            self._log(name, job, 502, 0)
+        except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+            if isinstance(exc, aiohttp.ClientConnectorError):  # the connection was never made: nothing left, nothing billed
+                self.ledger.settle(rid, 0, int(cfg.clock()))
+                self._log(name, job, 502, 0)
+            else:  # the request may have reached the provider: the hold stays at the reserved amount
+                self.ledger.settle(rid, worst, int(cfg.clock()))
+                log.warning("route=%s job=%s billing_uncertain reserved=%d", name, job, worst)
+                self._log(name, job, 502, worst)
             return refuse(502, "upstream", "upstream unavailable")
-        cost = worst
+        cost, uncertain = worst, False
         try:
             async with up:
                 status = up.status
@@ -390,8 +402,12 @@ class Proxy:
                     cost = actual_cost(cfg, tap.model if tap.model in cfg.prices else model, tap.usage)
                     if cost > worst:  # the byte bound was wrong: record the truth, so a later request is capped by it
                         log.warning("route=%s job=%s bound_exceeded worst=%d actual=%d", name, job, worst, cost)
+                else:
+                    uncertain = True  # a complete response with no usage in it
         except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionResetError):
-            tap = None  # a broken stream keeps the worst case unless the error status says it wasn't billed
+            tap, uncertain = None, True  # a broken stream keeps the worst case unless the error status says it wasn't billed
+        if uncertain and worst:
+            log.warning("route=%s job=%s billing_uncertain reserved=%d", name, job, worst)
         try:
             self.ledger.settle(rid, 0 if name == "count" else cost, int(cfg.clock()))
         except LedgerError:  # the reservation is already durable and counts as spent on reload
