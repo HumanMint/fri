@@ -45,23 +45,29 @@ def test_a_fetch_by_id_with_an_edit_in_between_is_retried(source):
 @pytest.mark.parametrize(
     "ref", [A1, C], ids=["forget-me or memory-off: the author", "channel restricted: the channel"]
 )
-def test_a_withdrawal_of_the_author_or_channel_in_flight_leaves_no_stale_readable(source, ref):
+def test_a_member_or_channel_moving_during_a_fetch_gives_no_readable_and_no_retry(source, ref):
     calls, fetch = fetching(source, [ref])
-    got = asyncio.run(fenced.fenced_fetch(M1, CHAN, lambda: PUB, fetch))
-    assert len(calls) == 2 and got.value == "new content"  # never "old content"
-    assert got.read_set.pairs >= {(ref, 1)}  # the retry read the moved epoch
+    assert asyncio.run(fenced.fenced_fetch(M1, CHAN, lambda: PUB, fetch)) is None
+    assert len(calls) == 1  # no re-wrap at the new epoch
 
-    async def always():
-        source.bump([ref])
-        return "x", U1
 
-    assert asyncio.run(fenced.fenced_fetch(M1, CHAN, lambda: PUB, always)) is None
+async def _edit_and_forget(source, calls):
+    calls.append(1)
+    source.bump([R1, A1])  # an edit and a forget-me together: the member ref decides
+    return "x", U1
+
+
+def test_an_edit_together_with_a_member_bump_gives_none(source):
+    calls = []
+    got = asyncio.run(
+        fenced.fenced_fetch(M1, CHAN, lambda: PUB, lambda: _edit_and_forget(source, calls))
+    )
+    assert got is None and len(calls) == 1
 
 
 def test_the_author_is_covered_though_it_is_unknown_before_the_fetch(source):
     calls, fetch = fetching(source, [A2], author=U2)  # the fetch finds out it is U2's message
-    got = asyncio.run(fenced.fenced_fetch(M1, CHAN, lambda: PUB, fetch))
-    assert len(calls) == 2 and A2 in got.sources
+    assert asyncio.run(fenced.fenced_fetch(M1, CHAN, lambda: PUB, fetch)) is None  # not stale
 
 
 def test_an_unrelated_bump_forces_no_retry(source):
@@ -108,13 +114,19 @@ def scanning(source, bump):
     return calls, scan
 
 
-@pytest.mark.parametrize("ref", [R2, A2, C], ids=["a message", "an author", "the channel"])
-def test_a_scan_with_a_scanned_source_moving_is_retried(source, ref):
-    calls, scan = scanning(source, [ref])
+def test_a_scan_with_a_scanned_message_edited_is_retried(source):
+    calls, scan = scanning(source, [R2])
     got = asyncio.run(fenced.fenced_scan(CHAN, lambda: PUB, scan))
     assert len(calls) == 2 and [g.value for g in got] == ["a", "b"]
     assert [g.sources for g in got] == [{R1, A1, C}, {R2, A2, C}]  # three each, never the fence
     assert all(len(g.read_set.pairs) == 3 for g in got)
+
+
+@pytest.mark.parametrize("ref", [A2, C], ids=["an author", "the channel"])
+def test_a_scanned_author_or_channel_moving_gives_none_and_no_retry(source, ref):
+    calls, scan = scanning(source, [ref])
+    assert asyncio.run(fenced.fenced_scan(CHAN, lambda: PUB, scan)) is None
+    assert len(calls) == 1
 
 
 def test_a_scan_with_an_unrelated_edit_is_not_retried(source):
@@ -128,7 +140,7 @@ def test_a_scan_that_keeps_moving_gives_up(source):
 
     async def scan():
         calls.append(1)
-        source.bump([C])
+        source.bump([R1])
         return [(M1, U1, "a")]
 
     assert asyncio.run(fenced.fenced_scan(CHAN, lambda: PUB, scan)) is None
@@ -226,7 +238,7 @@ def test_a_channel_restricted_before_the_fetch_gives_the_restricted_audience(sou
         public_send(got)
 
 
-def test_a_restriction_during_a_fetch_retries_with_the_restricted_audience(source):
+def test_a_restriction_during_a_fetch_gives_no_readable(source):
     live, seen = {"aud": OPEN}, []
 
     async def fetch():
@@ -236,14 +248,28 @@ def test_a_restriction_during_a_fetch_retries_with_the_restricted_audience(sourc
             restrict(source, live)  # lands while the first attempt is in flight
         return "words", U1
 
+    assert asyncio.run(fenced.fenced_fetch(M1, CHAN, lambda: live["aud"], fetch)) is None
+    assert seen == [OPEN]  # no retry, so nothing wider than the restriction survives
+
+
+def test_a_retry_after_an_edit_asks_for_the_audience_again(source):
+    live, seen = {"aud": OPEN}, []
+
+    async def fetch():
+        seen.append(live["aud"])
+        await asyncio.sleep(0)
+        if len(seen) == 1:
+            live["aud"] = CLOSED
+            source.bump([R1])
+        return "words", U1
+
     got = asyncio.run(fenced.fenced_fetch(M1, CHAN, lambda: live["aud"], fetch))
-    assert seen == [OPEN, CLOSED]  # the retry asked again
-    assert got.audience == CLOSED and got.read_set.audiences == {CLOSED}
+    assert seen == [OPEN, CLOSED] and got.audience == CLOSED
     with pytest.raises(Refused):
         public_send(got)
 
 
-def test_a_restriction_during_a_scan_retries_with_the_restricted_audience(source):
+def test_a_restriction_during_a_scan_gives_none(source):
     live, seen = {"aud": OPEN}, []
 
     async def scan():
@@ -253,8 +279,20 @@ def test_a_restriction_during_a_scan_retries_with_the_restricted_audience(source
             restrict(source, live)
         return [(M1, U1, "a"), (M2, U2, "b")]
 
-    got = asyncio.run(fenced.fenced_scan(CHAN, lambda: live["aud"], scan))
-    assert seen == [OPEN, CLOSED] and {g.audience for g in got} == {CLOSED}
+    assert asyncio.run(fenced.fenced_scan(CHAN, lambda: live["aud"], scan)) is None
+    assert seen == [OPEN]
+
+
+def test_channel_scope_changed_during_a_fetch_gives_none(source):
+    calls = []
+
+    async def fetch():
+        calls.append(1)
+        await epochs.channel_scope_changed(CHAN)  # the real entry point moves the channel
+        return "x", U1
+
+    assert asyncio.run(fenced.fenced_fetch(M1, CHAN, lambda: PUB, fetch)) is None
+    assert len(calls) == 1
 
 
 def test_the_audience_is_read_after_the_fence_with_no_await_between(source, monkeypatch):

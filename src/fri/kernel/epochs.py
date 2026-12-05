@@ -47,6 +47,9 @@ class EpochSource(Protocol):
     def last_bump(self, ref: SourceRef) -> int:
         """The `sequence()` value at the ref's latest bump; 0 if it never moved."""
 
+    def bump(self, refs: Iterable[SourceRef]) -> None:
+        """Move each ref's epoch and the sequence by one bump. Same rules as `current`."""
+
 
 _thread: int | None = None
 
@@ -159,8 +162,27 @@ async def withdraw_channel(channel: ChannelId) -> None:
 
 
 async def erase_member(user: UserId, cutoff: int) -> None:
-    """Forget me: everything from `user` up to `cutoff`."""
+    """Forget me: everything from `user` up to `cutoff`.
+
+    It moves the `("member", user)` epoch, so a cached display name and any in-flight read of
+    that member's messages go stale (the fenced helpers return no `Readable` for it).
+
+    For M2, with its body: a message created at or before its author's erase cutoff is never
+    wrapped, whenever it is fetched. Today `fri_memory.before_erasure` does this in front of the
+    reads."""
     raise NotImplementedError("M2")
+
+
+async def channel_scope_changed(channel_id: ChannelId) -> None:
+    """Who may read a channel narrowed: a permission overwrite, a category move, the default
+    role's permissions, an age restriction, or the channel's deletion. It moves the channel's
+    epoch, so a read of it in flight yields no `Readable` and one taken earlier goes stale.
+    `withdraw_channel` is a different event: the channel's history is withdrawn.
+
+    Nothing to persist, so unlike the other entries it is real today: it bumps and returns
+    (an `EpochSource` keeps the counter)."""
+    _assert_loop_thread()
+    _source.bump([SourceRef("channel", channel_id)])
 
 
 async def memory_off(user: UserId, scope: str) -> None:
@@ -200,8 +222,8 @@ async def clear_member_growth(user: UserId, ref: SourceRef) -> None:
 
 
 for _entry in (
-    withdraw_turn, withdraw_saved, withdraw_channel, erase_member, memory_off, remove_note,
-    clear_summary, narrow_consent, pause, withdraw_message, clear_member_growth,
+    withdraw_turn, withdraw_saved, withdraw_channel, erase_member, channel_scope_changed,
+    memory_off, remove_note, clear_summary, narrow_consent, pause, withdraw_message, clear_member_growth,
 ):  # fmt: skip
     _entry.__doc__ += _ENTRY_RULES
 

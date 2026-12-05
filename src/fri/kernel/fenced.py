@@ -1,9 +1,11 @@
 """Discord reads, fenced (I-1): the kernel takes the fence before the await, so a caller can't
 pass a late one. Only E-4a's `discord_transport.py` calls these (an AST rule lists it).
 
-The fence is the registry's bump sequence. A result is refused, and the fetch repeated at most
-`RETRIES` times, if the message, its author or its channel was bumped after the fence was taken;
-an author unknown before a fetch by ID is covered, and an unrelated edit forces no retry.
+The fence is the registry's bump sequence. If the message, its author or its channel was bumped
+after the fence was taken, the result is refused. Only an edit (a `message` ref) is repeated, at
+most `RETRIES` times; a moved `member` or `channel` ref (forget-me, memory-off, a narrowed channel)
+returns `None` at once with no retry, so no `Readable` from that author or channel survives the
+read. An author unknown before a fetch by ID is covered, and an unrelated edit forces no retry.
 
 `audience` is a zero-argument callable that reads live state (E's `audience_of(channel)`). Each
 attempt calls it right after taking the fence, with no await between them: a restriction that lands
@@ -23,6 +25,10 @@ from .ids import ChannelId, MessageId, UserId
 RETRIES = 2  # after the first try: the fetch is repeated, never the turn
 
 
+def _only_edits(moved: FenceMoved) -> bool:
+    return all(ref.kind == "message" for ref in moved.refs)
+
+
 async def fenced_fetch(
     message_id: MessageId,
     channel_id: ChannelId,
@@ -30,16 +36,18 @@ async def fenced_fetch(
     fetch: Callable[[], Awaitable[tuple[object, UserId]]],
 ) -> Readable | None:
     """Fence, await `fetch()` (the value and its author), wrap the result. If one of the three
-    sources moved meanwhile the fetch is repeated, at most `RETRIES` times; then the evidence is
-    absent (`None`)."""
+    sources moved meanwhile: a message (an edit) repeats the fetch, at most `RETRIES` times, then
+    the evidence is absent (`None`); a member or channel is absent at once."""
     for _ in range(1 + RETRIES):
         fence = epochs.fence()
         wrap_audience = audience()  # right after the fence: no await between
         value, author_id = await fetch()
         try:
             return from_message(value, message_id, author_id, channel_id, wrap_audience, fence)
-        except FenceMoved:
-            continue
+        except FenceMoved as moved:
+            if _only_edits(moved):
+                continue
+            return None
     return None
 
 
@@ -49,8 +57,9 @@ async def fenced_scan(
     scan: Callable[[], Awaitable[Iterable[tuple[MessageId, UserId, object]]]],
 ) -> tuple[Readable, ...] | None:
     """Fence, await `scan()` (triples of message ID, author and value), wrap each. A bump to the
-    channel or to any scanned message or author meanwhile repeats the scan, at most `RETRIES`
-    times; then the result is absent (`None`). The fence is never carried in a read set."""
+    scanned message meanwhile repeats the scan, at most `RETRIES` times, then the result is absent
+    (`None`); a bump to the channel or to a scanned author makes it absent at once. The fence is
+    never carried in a read set."""
     for _ in range(1 + RETRIES):
         fence = epochs.fence()
         wrap_audience = audience()  # right after the fence: no await between
@@ -60,8 +69,10 @@ async def fenced_scan(
                 from_message(value, mid, author, channel_id, wrap_audience, fence)
                 for mid, author, value in triples
             )
-        except FenceMoved:
-            continue
+        except FenceMoved as moved:
+            if _only_edits(moved):
+                continue
+            return None
     return None
 
 
