@@ -5,6 +5,7 @@ import pytest
 
 from fri.kernel import epochs
 from fri.kernel.evidence import ReadSet, SourceRef
+from fri.kernel.ids import UserId
 
 M1, M2, M3 = (SourceRef("message", str(i)) for i in (1, 2, 3))
 
@@ -77,5 +78,34 @@ def test_every_reader_asserts_the_thread_at_entry(source):
         ):
             with pytest.raises(RuntimeError, match="off the event-loop thread"):
                 await asyncio.to_thread(call)
+
+    asyncio.run(go())
+
+
+def test_channel_scope_changed_moves_the_channel_epoch_synchronously(source):
+    from fri.kernel.ids import ChannelId
+
+    chan = SourceRef("channel", "11")
+    other = SourceRef("channel", "12")
+    assert epochs.channel_scope_changed.__doc__.count("Rules for every withdrawal entry point") == 1
+
+    async def go():
+        coro = epochs.channel_scope_changed(ChannelId("11"))
+        assert epochs.current(chan) == 0  # nothing runs until it is awaited...
+        await coro
+        assert (epochs.current(chan), epochs.current(other)) == (1, 0)  # ...and no await inside
+        epochs.validate(ReadSet({(other, 0)}))
+        with pytest.raises(epochs.Stale):
+            epochs.validate(ReadSet({(chan, 0)}))
+
+    asyncio.run(go())
+
+
+def test_channel_scope_changed_refuses_a_non_channel_id(source):
+    async def go():
+        for bad in (11, "11", UserId("11")):
+            with pytest.raises(TypeError):
+                await epochs.channel_scope_changed(bad)
+        assert epochs.current(SourceRef("channel", "11")) == 0
 
     asyncio.run(go())

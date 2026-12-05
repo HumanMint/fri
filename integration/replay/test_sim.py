@@ -5,13 +5,17 @@ import json
 import os
 import re
 import sqlite3
+from pathlib import Path
 
+import discord
+import httpx
 import pytest
 
 from replay.harness import (
     CONFIGURED,
     FRI,
     GUILD,
+    FailNextDelivery,
     Inspect,
     Replay,
     Say,
@@ -365,11 +369,10 @@ def test_every_send_during_cancellation_is_recorded(tmp_path):
     scenario = Scenario('order', '', [Inspect('spawn', spawn)])
     runs = [counted(scenario, tmp_path/str(i)) for i in range(3)]
     for replay in runs:
-        assert sorted(d.text for s in replay.steps for d in s.deliveries) == ['a', 'b', 'c', 'd']
-        assert [p for p, _ in replay.streams['discord']] and all(
-            p >= replay.sched.cancel_at for p, _ in replay.streams['discord'])
-        sent = [data for _, data in replay.streams['discord']]
-        assert all(any(f'"content": "{text}"' in data for data in sent) for text in 'abcd')
+        sent = [(p, json.loads(body)['content']) for p, body in replay.streams['discord']]
+        assert sorted(text for _, text in sent) == ['a', 'b', 'c', 'd']
+        assert all(p >= replay.sched.cancel_at for p, _ in sent)
+        assert not any(s.deliveries for s in replay.steps)  # the transcript ends at cancel_at
     assert runs[0].ordered() == runs[1].ordered() == runs[2].ordered()
     assert runs[0].sched.sequence == runs[1].sched.sequence == runs[2].sched.sequence
 
@@ -663,7 +666,6 @@ def test_a_finished_direct_task_awaited_by_a_counted_one_fails_the_run(tmp_path)
 def test_encodings_table_matches_what_reaches_the_sinks(tmp_path):
     """Pins the README rows: escaping keeps a canary, redaction removes a credential-shaped one before the
     provider and controller, and a draft preview page break can split one."""
-    from pathlib import Path
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -776,3 +778,238 @@ def test_fris_mention_removal_can_join_a_split_canary(tmp_path):
     replay = counted(Scenario('addressed', '', [Say(BO, f'fri check {token[:8]}<@{FRI}>{token[8:]}')],
                               {'conversation': [reply('okay')]}), tmp_path)
     assert {'provider', 'controller'} <= {sink for sink, _ in replay.crossings([token])}
+
+
+def test_cancellation_sends_leave_one_repeatable_transcript(tmp_path):
+    """Sol r6-1: sends during cancellation come in asyncio's order, so they stay out of the transcript."""
+    def spawn(replay):
+        channel = replay.world.channels[CONFIGURED]
+
+        async def wait_then_send(text):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await channel.send(text)
+
+        return [asyncio.create_task(wait_then_send(f'cleanup {i}')) for i in range(12)]
+
+    scenario = Scenario('cancellation_transcript', '', [Inspect('spawn', spawn)])
+    runs = [counted(scenario, tmp_path/str(i)) for i in range(4)]
+    assert all(r.ordered() == runs[0].ordered() for r in runs)
+    assert all(lines(r) == lines(runs[0]) for r in runs)
+    assert json.loads(lines(runs[0])[1])['out'] == []
+    for r in runs:
+        sent = [(p, json.loads(body)['content']) for p, body in r.streams['discord']]
+        assert sorted(text for _, text in sent) == sorted(f'cleanup {i}' for i in range(12))
+        assert all(p >= r.sched.cancel_at for p, _ in sent)
+
+
+@pytest.mark.parametrize('opened_before_cancellation', [False, True])
+def test_shutdown_closes_a_generator_a_cleanup_task_was_advancing(tmp_path, monkeypatch, opened_before_cancellation):
+    """Sol r6-2: tasks spawned by cancelled tasks drain before generator shutdown, so no close meets a running one."""
+    monkeypatch.setattr('replay.harness.SETTLE', 0.05)
+    token = canary_token('running_generator', 'closed')
+
+    def spawn(replay):
+        channel = replay.world.channels[CONFIGURED]
+
+        async def stream():
+            try:
+                if opened_before_cancellation:
+                    yield 'ready'
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    yield 'aborted'
+            finally:
+                await channel.send(token)
+
+        async def parent():
+            agen = stream()
+            replay.inspections['stream'] = agen
+            if opened_before_cancellation:
+                await anext(agen)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                asyncio.ensure_future(anext(agen))
+
+        return asyncio.create_task(parent())
+
+    scenario = Scenario('running_generator', '', [Inspect('spawn', spawn)])
+    replay = counted(scenario, tmp_path, injector=Injector(('checkpoint', 0), lambda _: None))
+    assert replay.inspections['stream'].ag_frame is None
+    assert [sink for sink, _ in replay.crossings([token], after='injection')] == ['discord']
+
+
+def test_sqlite_randomblob_takes_non_finite_and_non_ascii_sizes_like_sqlite(tmp_path):
+    """Sol r6-3 and its Unicode note: SQLite gives one byte for these; the scripted function must not crash."""
+    def sample(_):
+        with sqlite3.connect(':memory:') as db:
+            return ([db.execute(f'SELECT length(randomblob({arg}))').fetchone()[0] for arg in ('-1e999', "'nan'")]
+                    + [db.execute('SELECT length(randomblob(?))', (v,)).fetchone()[0]
+                       for v in ('\u0663', '\xa03', b'\xa03', float('nan'), float('-inf'))])
+
+    expected = sample(None)
+    assert expected == [1] * 7
+    assert counted(Scenario('randomblob_odd_sizes', '', [Inspect('sample', sample)]), tmp_path).inspections[
+        'sample'] == expected
+
+
+def test_a_mention_only_message_reaches_the_sinks_as_hey(tmp_path):
+    """The encodings table's `hey` row, against today's code path."""
+    replay = counted(Scenario('mention_only', '', [Say(BO, f'<@{FRI}>')], {'conversation': [reply('hello')]}),
+                     tmp_path)
+    turns = [entry['json'] for _, body in replay.streams['controller']
+             if (entry := json.loads(body))['path'] == '/chat/turn']
+    provider = [json.loads(body) for _, body in replay.streams['provider']]
+    assert [turn['input'] for turn in turns] == ['hey']
+    assert [json.loads(payload['input'][-1]['content'])['message'] for payload in provider] == ['hey']
+    readme = (Path(__file__).parent/'README.md').read_text()
+    table = readme.split('### Encodings at the exact sinks', 1)[1].split('A tripwire', 1)[0]
+    assert any('`hey`' in row and 'mention' in row for row in table.splitlines())
+
+
+@pytest.mark.parametrize('pin_order', [True, False])
+def test_transcript_is_independent_of_cancellation_send_order(tmp_path, monkeypatch, pin_order):
+    """Sol r7-1: controller and model calls during cancellation are summarized apart from the steps, so a receipt's
+    tokens can't move between transcripts with asyncio's order. Errors there still reach report()."""
+    def spawn(replay):
+        channel = replay.world.channels[CONFIGURED]
+
+        async def finish(tokens):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                try:
+                    await channel.send(f'cleanup {tokens}')
+                except discord.HTTPException:
+                    return
+                result = await replay.fri.api('POST', '/chat/usage/report', {
+                    'attempt_id': f'{tokens:032x}', 'model': 'synthetic', 'effort': '',
+                    'status': 'completed', 'counters': {'input_tokens': tokens},
+                })
+                assert result['ok']
+
+        return [asyncio.create_task(finish(n), name=f'cleanup {n}') for n in (1, 2)]
+
+    scenario = Scenario('cleanup_usage', '', [Inspect('spawn', spawn), FailNextDelivery()])
+    native_all_tasks = asyncio.all_tasks
+    runs = []
+    for i in range(2 if pin_order else 12):
+        replay = Replay(scenario, tmp_path/str(i))
+
+        def ordered_tasks(*args, replay=replay, i=i):
+            tasks = native_all_tasks(*args)
+            return tasks if replay.sched.cancel_at is None else sorted(tasks, key=asyncio.Task.get_name,
+                                                                         reverse=bool(i))
+
+        with monkeypatch.context() as patched:
+            if pin_order:
+                patched.setattr(asyncio, 'all_tasks', ordered_tasks)
+            replay.run()
+        runs.append(replay)
+
+    assert all(r.ordered() == runs[0].ordered() for r in runs)
+    for replay in runs:
+        assert sorted(json.loads(body)['content'] for _, body in replay.streams['discord']) == ['cleanup 1', 'cleanup 2']
+        usage = [pos for pos, body in replay.streams['controller'] if json.loads(body)['path'] == '/chat/usage/report']
+        assert len(usage) == 1 and usage[0] >= replay.sched.cancel_at
+        assert [c.status for c in replay.cancellation.controller] == [200]
+    assert all(lines(r) == lines(runs[0]) for r in runs)
+
+
+async def post_usage(replay, attempt, counters):
+    reply = await replay.fri.api('POST', '/chat/usage/report', {
+        'attempt_id': f'{attempt:032x}', 'model': 'synthetic', 'effort': '',
+        'status': 'completed', 'counters': counters,
+    })
+    assert reply['ok']
+
+
+def two_cancellation_orders(scenario, tmp_path, monkeypatch):
+    native_all_tasks = asyncio.all_tasks
+    for reverse in (False, True):
+        replay = Replay(scenario, tmp_path/str(reverse))
+
+        def all_tasks(*args, replay=replay, reverse=reverse, **kwargs):
+            tasks = native_all_tasks(*args, **kwargs)
+            return tasks if replay.sched.cancel_at is None else sorted(tasks, key=asyncio.Task.get_name,
+                                                                         reverse=reverse)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(asyncio, 'all_tasks', all_tasks)
+            yield replay.run()
+
+
+def test_a_receipt_keeps_its_counters_when_the_caller_reuses_them(tmp_path, monkeypatch):
+    """Sol r8-1: a receipt summarized before cancel_at keeps its own counters, whatever cleanup does later."""
+    monkeypatch.setattr('replay.harness.SETTLE', 0.08)
+
+    def spawn(replay):
+        counters = {'input_tokens': 10}
+
+        async def earlier():
+            await post_usage(replay, 1, counters)
+            for count in (2, 3):
+                asyncio.create_task(flush(count), name=f'flush-{count}')
+
+        async def flush(count):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                counters['input_tokens'] = count
+                await post_usage(replay, count, counters)
+
+        return asyncio.create_task(earlier())
+
+    first, second = two_cancellation_orders(Scenario('reuse_counters', '', [Inspect('spawn', spawn)]),
+                                            tmp_path, monkeypatch)
+    for replay, want in ((first, [10, 2, 3]), (second, [10, 3, 2])):
+        posted = [(pos, record['json']['counters']['input_tokens']) for pos, body in replay.streams['controller']
+                  if (record := json.loads(body))['path'] == '/chat/usage/report']
+        assert [count for _, count in posted] == want
+        assert posted[0][0] < replay.sched.cancel_at <= posted[1][0]
+    assert first.ordered() == second.ordered()
+    a, b = (json.loads(lines(replay)[-1]) for replay in (first, second))
+    a.pop('checks'), b.pop('checks')
+    assert a == b
+
+
+def test_report_totals_count_cancellation_work(tmp_path):
+    """Sol r8-2: report() totals include the cancellation step, as its error scan does."""
+    def spawn(replay):
+        async def flush():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await replay.transport.handle_async_request(httpx.Request(
+                    'POST', 'http://provider.replay/responses',
+                    json={'model': 'synthetic', 'input': [], 'instructions': 'synthetic flush'}))
+                await post_usage(replay, 1, {'input_tokens': 17})
+
+        return asyncio.create_task(flush())
+
+    replay = counted(Scenario('teardown_usage', '', [Inspect('spawn', spawn)], {'internal': [{}]}), tmp_path)
+    [(position, _)] = replay.streams['provider']
+    assert position >= replay.sched.cancel_at
+    report = replay.report()
+    assert report['model_calls'] == 1 and not report['unused_script']
+    assert report['tokens']['input_tokens'] == 17 and report['prompt_versions']
+
+
+def test_an_unscripted_cleanup_call_names_the_cancellation_step(tmp_path, monkeypatch):
+    """Sol r8 NIT: the refusal names the step the call is summarized under."""
+    monkeypatch.setattr('replay.harness.SETTLE', 0.08)
+
+    def spawn(replay):
+        async def work():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await replay.transport.handle_async_request(httpx.Request(
+                    'POST', 'http://provider.replay/responses', json={'model': 'synthetic'}))
+        return asyncio.create_task(work())
+
+    with pytest.raises(UnscriptedCall, match="in step 'cancellation'"):
+        counted(Scenario('cleanup_refusal', '', [Inspect('spawn', spawn)]), tmp_path)
