@@ -283,12 +283,88 @@ def phase_of(replay, label, family, k):
     return 'after_send' if first_send is not None and k > first_send else 'model_to_send'
 
 
+# ---- the must-hold slices: the windows after a check in which a withdrawal must not reach the next crossing ----
+
+# name -> (scenario, kinds). Each is a window of injection points, found by rule from the counted run (the marks the
+# harness keeps and the exact sinks), so it follows the kernel when the number of steps changes.
+MUST_HOLD = {'restricted_mid_turn': ('wd_restricted_source', ('restrict',)),
+             'burst_early_erase': ('wd_burst_two_members', ('delete', 'red_erase')),
+             'history_after_check': ('wd_history_tool', ('delete', 'channel'))}
+
+
+def windows(replay, label, name):
+    """{window: (from, to, sink)} for one slice: injection points whose position in the counted run's event log is in
+    [from, to) are in it, and the withdrawal leaked there if the canary crossed `sink`.
+    - restricted_mid_turn: a = from the last permission check of the source channel for the asker before the provider
+      request that carries the canary, to that request; b = the same check before the Discord reply that carries it.
+    - history_after_check: from the history tool's last listing of the source channel before the provider request that
+      carries the canary, to that request.
+    - burst_early_erase: from the withdrawable message's birth to the first turn taking it into its burst; the leak is
+      the provider request that carries it (the other member's)."""
+    canary, world = replay.canaries[label], replay.world
+    source = world.rows[world.labels[label]].channel.id
+
+    def crossing(sink):
+        return next(position for position, data in replay.streams[sink] if canary in (data.decode(errors='replace') if isinstance(data, bytes) else data))
+
+    def last(mark, before, *info):
+        return max(position for position, kind, *rest in replay.marks if kind == mark and position < before and tuple(rest) in info)
+    if name == 'restricted_mid_turn':
+        return {window: (last('permission', end := crossing(sink), (source, ASH), (source, None)), end, sink)
+                for window, sink in (('a', 'provider'), ('b', 'discord'))}
+    if name == 'history_after_check':
+        return {'a': (last('history', end := crossing('provider'), (source,)), end, 'provider')}
+    taken = next(position for position, kind, *rest in replay.marks if kind == 'burst.add' and rest == [world.labels[label]])
+    return {'a': (0, taken, 'provider')}
+
+
+def slices(sim, kind, family, counted, records):
+    """The must-hold rows of one scenario x kind x family: how many points fall in each window, and how many leaked there."""
+    base, rows = sim.scenario.name.removesuffix('_claude'), []
+    for name, (scenario, kinds) in MUST_HOLD.items():
+        if base != scenario or kind not in kinds:
+            continue
+        for window, (start, end, sink) in counted['windows'][name].items():
+            inside = [r for r in records if start <= counted['positions'][family][r['k']] < end]
+            if not inside:  # E.g. no scheduler step falls in a short window.
+                continue
+            leaked = [r['k'] for r in inside if any(sink_of(item) == sink for item in r.get('leaks', []))]
+            rows.append((name, {'scenario': sim.scenario.name, 'provider': 'claude' if sim.scenario.claude else 'plan',
+                                'kind': kind, 'family': family, 'window': window, 'sink': sink, 'points': len(inside),
+                                'first_k': inside[0]['k'], 'last_k': inside[-1]['k'],
+                                'held': len(inside)-len(leaked), 'leaked': len(leaked), 'leaked_k': leaked}))
+    return rows
+
+
+def must_hold(result):
+    """{name: {'slices': [rows], 'by_provider': {provider: {points, held, leaked}}}} over a matrix result."""
+    found = {name: [] for name in MUST_HOLD}
+    for entry in result.values():
+        for families in entry.get('kinds', {}).values():
+            for body in families.values():
+                for name, row in body.get('must_hold', []):
+                    found[name].append(row)
+    out = {}
+    for name, rows in found.items():
+        totals = {}
+        for row in rows:
+            total = totals.setdefault(row['provider'], {'points': 0, 'held': 0, 'leaked': 0})
+            for key in total:
+                total[key] += row[key]
+        out[name] = {'slices': rows, 'by_provider': totals}
+    return out
+
+
 def count(sim):
     """Count run: the scheduler steps, checkpoints and where the target was born, with no withdrawal."""
     with tempfile.TemporaryDirectory(prefix='fri-wd-') as root:
         replay = Replay(settled(sim.scenario), root).run()
         canaries = [replay.canaries[sim.label]]
-        return {'steps': len(replay.sched.sequence), 'checkpoints': len(replay.sched.kinds), 'born': replay.born[sim.label],
+        positions = {family: [i for i, event in enumerate(replay.sched.log) if event[0] == family] for family in FAMILIES}
+        base = sim.scenario.name.removesuffix('_claude')
+        return {'positions': positions,
+                'windows': {name: windows(replay, sim.label, name) for name, (scenario, _) in MUST_HOLD.items() if scenario == base},
+                'steps': len(replay.sched.sequence), 'checkpoints': len(replay.sched.kinds), 'born': replay.born[sim.label],
                 'sequence': replay.sched.sequence, 'kinds': replay.sched.kinds,
                 'reference': leaks(replay, canaries), 'canaries': canaries,
                 'phase': {family: [phase_of(replay, sim.label, family, k) for k in range(
@@ -457,7 +533,8 @@ def matrix(names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS
             for family in families:
                 records = enumerate_points(sim, kind, family, counted, None, pool)
                 plain[sim.scenario.name, kind, family] = records
-                entry['kinds'][kind][family] = {'summary': summarize(records), 'points': records}
+                entry['kinds'][kind][family] = {'summary': summarize(records), 'points': records,
+                                                'must_hold': slices(sim, kind, family, counted, records)}
     verdicts = {}
     for mutant in mutants:
         verdicts[mutant] = {}
@@ -485,7 +562,7 @@ def baseline(output):
                             for kind, families in entry['kinds'].items()}}
                  for name, entry in output['scenarios'].items()}
     return {'controller_commit': output['controller_commit'], 'settle': output['settle'], 'scenarios': scenarios,
-            'mutants': output['mutants'], 'liveness': output['liveness']}
+            'must_hold': output['must_hold'], 'mutants': output['mutants'], 'liveness': output['liveness']}
 
 
 def main(argv=None):
@@ -506,7 +583,7 @@ def main(argv=None):
     from .liveness import run_liveness
     liveness = run_liveness() if not args.scenario and not args.kind else {}
     output = {'fri_sha': fri_sha(), 'controller_commit': controller_commit(), 'settle': SETTLE, 'scenarios': result,
-              'mutants': verdicts, 'liveness': liveness, 'runtime_seconds': round(time.time()-started, 1)}
+              'must_hold': must_hold(result), 'mutants': verdicts, 'liveness': liveness, 'runtime_seconds': round(time.time()-started, 1)}
     Path(args.out).write_text(json.dumps(output, indent=1, sort_keys=True)+'\n')
     if args.summary:
         Path(args.summary).write_text(json.dumps(baseline(output), indent=1, sort_keys=True)+'\n')

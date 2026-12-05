@@ -44,6 +44,7 @@ from gene.fri_mentions import BREADCRUMB_REPLY
 from fri import fri_agent_model, fri_chat, fri_panel
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
+from fri.fri_conversation import Bursts
 from fri.fri_protocol import compatible
 
 from . import claude
@@ -463,6 +464,7 @@ class Overwrites:
         self.world, self.cid = world, cid
 
     def values(self):
+        self.world.replay.mark('permission', self.cid, None)
         return [discord.PermissionOverwrite(view_channel=False, read_message_history=False)
                 for cid, _ in self.world.denied if cid == self.cid]
 
@@ -508,6 +510,7 @@ class World:
 
         async def history(*, limit=100, before=None, after=None, oldest_first=None, around=None):
             world.replay.checkpoint('discord.fetch')
+            world.replay.mark('history', cid)  # The listing below is the snapshot a later check compares with.
             items = [m for m in world.rows.values() if m.channel.id == cid]
             if before is not None:
                 items = [m for m in items if m.id < getattr(before, 'id', before)]
@@ -526,6 +529,7 @@ class World:
             return world.rows[mid]
 
         def permissions_for(member):
+            world.replay.mark('permission', cid, getattr(member, 'id', None))
             denied = (cid, getattr(member, 'id', None)) in world.denied
             return discord.Permissions.none() if denied else discord.Permissions.all()
 
@@ -719,6 +723,7 @@ class Replay:
         self.canaries = {}  # step label -> token appended by Say(canary=True)
         self.streams = {'provider': [], 'controller': [], 'discord': []}  # The exact sinks.
         self.born = {}  # step label -> (scheduler steps, checkpoints) when its message first existed
+        self.marks = []  # (log position, name, *info) of the counted run: see mark()
         self.turns = []  # Tasks of Say(wait=False) dispatches
         self.final = None  # rows and files as they stood when the run ended
 
@@ -795,6 +800,12 @@ class Replay:
         cut = len(self.sched.log) if self.sched.cancel_at is None else self.sched.cancel_at
         return self.sched.log[:cut], {sink: [item for item in items if item[0] < cut]
                                       for sink, items in self.streams.items()}
+
+    def mark(self, name, *info):
+        """A named point of the counted run, kept as its place in the event log (what a later event's position is compared
+        with): the checks the withdrawal windows are measured from. Nothing is logged, so no position moves."""
+        if not self.sched.paused and self.sched.cancel_at is None:
+            self.marks.append((len(self.sched.log), name, *info))
 
     def checkpoint(self, kind):
         """Called by every fake I/O boundary; a pending Injector fires here."""
@@ -945,6 +956,7 @@ class Replay:
             stack.enter_context(patch.object(asyncio, 'sleep', sleep))
             stack.enter_context(patch.object(fri.subscription, 'time', subscription_time))
             stack.enter_context(patch.object(Actions, 'execute', self._spy(Actions.execute)))
+            stack.enter_context(patch.object(Bursts, 'add', self._marking(Bursts.add)))
             for item in clock_patches(clock):
                 stack.enter_context(item)
             with asyncio.Runner() as runner:
@@ -957,6 +969,12 @@ class Replay:
             self.results = self.evaluate()  # Store reads purge by TTL, so judge on the virtual clock.
             self.sched.reraise()  # A check that wrote to a sink after capture ended.
         return self
+
+    def _marking(self, add):
+        def registering(bursts, message, *args, **kwargs):  # The turn takes the message into its burst.
+            self.mark('burst.add', message.id)
+            return add(bursts, message, *args, **kwargs)
+        return registering
 
     def _spy(self, execute):
         async def spy(actions, action):

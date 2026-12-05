@@ -60,6 +60,34 @@ def test_narrowing_the_source_channel_holds_before_the_read_and_leaks_after_its_
     assert late['outcome'] == 'leaked' and any(label.startswith('provider@') for label in late['leaks'])
 
 
+def test_each_must_hold_slice_is_named_and_non_empty_on_the_baseline(baseline):
+    assert set(baseline['must_hold']) == set(w.MUST_HOLD)
+    for name, entry in baseline['must_hold'].items():
+        assert {row['provider'] for row in entry['slices']} == {'plan', 'claude'}, name
+        assert all(row['points'] and row['held']+row['leaked'] == row['points'] for row in entry['slices']), name
+        assert all(total['points'] for total in entry['by_provider'].values()), name
+
+
+@pytest.mark.parametrize('name', w.MUST_HOLD)
+def test_each_must_hold_window_is_found_by_rule_and_reproduces_the_baseline(baseline, name):
+    """The windows come from the counted run's checks and sinks, not point numbers; rerun only the points inside them
+    (plan answering) and compare with the checked-in held and leaked counts."""
+    scenario, _ = w.MUST_HOLD[name]
+    sim = w.sims([scenario])[0]
+    counted = w.count(sim)
+    assert counted['windows'][name] and all(start < end for start, end, _ in counted['windows'][name].values())
+    recorded = [row for row in baseline['must_hold'][name]['slices'] if row['scenario'] == scenario]
+    assert recorded
+    for row in recorded:
+        first = counted['born'][row['family'] == 'checkpoint']
+        names = [r[0] for r in counted['sequence']] if row['family'] == 'step' else counted['kinds']
+        records = [w.run_point((scenario, row['kind'], row['family'], k, None, 'x', names[k]))
+                   for k in range(row['first_k'], row['last_k']+1)]
+        assert first <= row['first_k']
+        assert [r for _, r in w.slices(sim, row['kind'], row['family'], counted, records) if
+                r['window'] == row['window']] == [row]
+
+
 def test_count_run_is_deterministic():
     sim = w.sims([SCENARIO])[0]
     assert w.count(sim) == w.count(sim)
