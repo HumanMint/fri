@@ -1,4 +1,8 @@
 {
+ "exact:45f630a8dd": [
+  "fri.kernel.policy:Refused",
+  "fri_forge.token:TokenError"
+ ],
  "exact:b778a2a052": [
   "fri.kernel.requests:Role",
   "fri.persona.assemble:Role"
@@ -24,6 +28,10 @@
   "fri.fri_meme_media:link_previews",
   "fri.fri_meme_media:video_previews"
  ],
+ "same-name:02b5e24333": [
+  "fri.fri_mentions:digest",
+  "fri_forge.repair:digest"
+ ],
  "same-name:03be9501ff": [
   "fri.fri_history_search:snowflake",
   "fri.fri_patch_notes:snowflake",
@@ -37,6 +45,10 @@
   "fri.fri_social:deliver_one",
   "fri.fri_workspace:deliver_one"
  ],
+ "same-name:100306d566": [
+  "fri.kernel.policy:_mac",
+  "fri_forge.token:_mac"
+ ],
  "same-name:1e38843a90": [
   "fri.fri_chat:Refused",
   "fri.kernel.policy:Refused"
@@ -49,10 +61,18 @@
   "fri.fri_member_summary:usable",
   "fri.subscription:usable"
  ],
+ "same-name:2487637b80": [
+  "fri.kernel.policy:_canonical",
+  "fri_forge.token:_canonical"
+ ],
  "same-name:2a8ca9e1c6": [
   "fri.fri_eval:source",
   "fri.fri_request_eval:source",
   "fri.fri_times_eval:source"
+ ],
+ "same-name:387737868e": [
+  "fri.kernel.policy:verify",
+  "fri_forge.token:verify"
  ],
  "same-name:39d9e47180": [
   "fri.kernel.epochs:install",
@@ -61,6 +81,11 @@
  "same-name:3c2bf0dd14": [
   "fri.fri_buttons:live",
   "fri.fri_fixes:live"
+ ],
+ "same-name:3d7cdb5a4f": [
+  "fri.fri_ledger:describe",
+  "fri.fri_reply_checks:describe",
+  "fri_forge.proxy:describe"
  ],
  "same-name:47fc68323a": [
   "fri.fri_social:execute",
@@ -87,6 +112,11 @@
   "fri.fri_history_search:requested",
   "fri.fri_image_share:requested",
   "fri.gene_controls:requested"
+ ],
+ "same-name:6746c26973": [
+  "fri.fri_provider:route",
+  "fri.fri_stills_eval:route",
+  "fri_forge.proxy:route"
  ],
  "same-name:6c13469e9d": [
   "fri.fri_agent:Agent",
@@ -125,10 +155,6 @@
  "same-name:81e902ea08": [
   "fri.fri_fixes:taken_back",
   "fri.fri_workspace:taken_back"
- ],
- "same-name:82ff5d0f47": [
-  "fri.fri_ledger:describe",
-  "fri.fri_reply_checks:describe"
  ],
  "same-name:8801f686cc": [
   "fri.fri_agent:unchanged",
@@ -176,10 +202,6 @@
   "fri.fri_times:render",
   "fri.persona.assemble:render"
  ],
- "same-name:be9523e5c3": [
-  "fri.fri_provider:route",
-  "fri.fri_stills_eval:route"
- ],
  "same-name:bfb9cbce3d": [
   "fri.fri_fixes:check",
   "fri.fri_reply_checks:check"
@@ -200,9 +222,17 @@
   "fri.fri_social:available",
   "fri.fri_workspace:available"
  ],
+ "same-name:cd82da2c85": [
+  "fri.privacy:clean",
+  "fri_forge.shortcuts:clean"
+ ],
  "same-name:cda6f05485": [
   "fri.fri_member_summary:sources",
   "fri.fri_meme_media:sources"
+ ],
+ "same-name:cf16573430": [
+  "fri.fri_ledger:Ledger",
+  "fri_forge.ledger:Ledger"
  ],
  "same-name:da97e2fcd1": [
   "fri.jpcall.config:load_config",

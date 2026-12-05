@@ -1,0 +1,65 @@
+# The forge and its egress proxy. Nothing here is deployed by this repository: enabling the forge, its
+# key, its bearer and its spending limits are the owner's decisions. The forge's only peer is the proxy, on
+# a network with no route out; the proxy relays the four job-API routes to fri-core and forwards the
+# allowlisted model and git requests. The forge wrapper is root with four capabilities and nothing else, so
+# it can start the agent and every check as another uid (the image's FORGE_AGENT_UID); that uid can't read
+# the wrapper's or PID 1's environment, where the bearer is, or write outside its tree and HOME.
+name: fri-forge
+services:
+  proxy:
+    build:
+      context: ../..
+      dockerfile: ops/forge/Dockerfile.proxy
+    image: fri-forge-proxy:local
+    environment:
+      PROXY_KEY_FILE: /run/secrets/coding_key
+      PROXY_SECRET_FILE: /run/secrets/hmac_secret
+      PROXY_LEDGER: /ledger/spend.jsonl
+      PROXY_MONTHLY_CAP_MICROS: "${PROXY_MONTHLY_CAP_MICROS:?Set the monthly self-improvement sub-cap in micro-dollars}"
+      PROXY_CORE_URL: "${FORGE_CORE_URL:?Set fri-core's outside listener}"
+    secrets: [coding_key, hmac_secret]
+    volumes: ["ledger:/ledger"]
+    networks: [forge-internal, egress]
+    restart: unless-stopped
+    init: true
+    user: "10001:10001"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 1.0
+  forge:
+    build:
+      context: ../..
+      dockerfile: ops/forge/Dockerfile.forge
+    image: fri-forge:local
+    environment:
+      FORGE_BEARER: "${FORGE_BEARER:?Set the forge bearer}"
+      FORGE_CORE_URL: http://proxy:8080/core
+      FORGE_PROXY_URL: http://proxy:8080
+    depends_on: [proxy]
+    networks: [forge-internal]
+    restart: unless-stopped
+    init: true
+    user: "0:0"
+    read_only: true
+    tmpfs: ["/tmp:rw,nosuid,mode=0755,size=64m", "/work:rw,nosuid,mode=0755,size=2g"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, KILL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 2g
+    cpus: 1.5
+networks:
+  forge-internal:
+    internal: true
+  egress: {}
+volumes:
+  ledger: {}
+secrets:
+  coding_key:
+    file: "${CODING_KEY_FILE:?Set the coding key file}"
+  hmac_secret:
+    file: "${HMAC_SECRET_FILE:?Set the shared HMAC secret file}"
