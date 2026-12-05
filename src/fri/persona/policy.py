@@ -226,6 +226,8 @@ def people(item, replaced=(), *, sensitive=None, deny_names=frozenset(), fri_id=
             return "note_rules_unavailable"  # the first-person note rules live in the controller
         if _no_fri(fri_id):  # without it Fri's own reply would count as another member
             return "fri_id_missing"
+        if any(s.ref.kind == "message" and s.author is None for s in item.sources):
+            return "other_author"  # an unattributed message may be someone else's
         authors = _authors(item.sources, fri_id=fri_id)  # a bit's sources include Fri's own reply
         subject = _uid(item.subject)
         if authors - {subject}:
@@ -270,8 +272,8 @@ def self_model(item, replaced=(), *, sensitive=None, deny_names=frozenset(),
 def register(policy, *, sensitive: Callable[[str], bool] | None = None,
              deny_names: Callable[[], Collection[str]] = frozenset, fri_id=None) -> None:
     """Register the three layer checks. `deny_names()` returns the member names to keep out,
-    read at each write. `fri_id` is Fri's own user id: Fri's `member` ref on a bit or lore row is
-    not an author. Without `sensitive`, every row is refused (`denylist_unavailable`)."""
+    read at each write. `fri_id` is Fri's own user id: Fri's own messages on a bit or lore row
+    are not a member's. Without `sensitive`, every row is refused (`denylist_unavailable`)."""
     for layer, check in (("people", people), ("lore", lore), ("self", self_model)):
         policy.register(layer, lambda item, replaced, check=check: check(
             item, replaced, sensitive=sensitive, deny_names=deny_names(), fri_id=fri_id))

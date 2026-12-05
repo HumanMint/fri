@@ -361,3 +361,9 @@ def test_the_span_comes_from_member_messages_only():
 def test_a_merge_adds_no_source():
     extra = frozenset({Src(SourceRef("message", str(77 << 22)), KEV, PUB)})
     assert run(replace(MERGED, sources=MERGED.sources | extra), (PART_1, PART_2)) == "merge_sources"
+
+
+def test_an_unattributed_message_blocks_a_people_row():
+    unknown = frozenset({Src(SourceRef("message", str(2000 << 22)), None, PUB)})
+    assert run(people(sources=srcs(JO) | unknown)) == "other_author"
+    assert run(lore(sources=srcs(JO, KEV, ASH, spread=True) | unknown)) is None
