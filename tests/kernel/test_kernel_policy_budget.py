@@ -1,0 +1,233 @@
+import copy
+import dataclasses
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from fri.kernel import budget, derive, policy
+from fri.kernel.audience import Audience
+from fri.kernel.evidence import (
+    Authorized,
+    Fixed,
+    Readable,
+    ReadSet,
+    SourceRef,
+    seal,
+)
+from fri.kernel.ids import ConversationId, UserId
+from fri.kernel.requests import assemble
+
+SRC = Path(__file__).resolve().parents[2] / "src"
+ME, OTHER = UserId("1"), UserId("2")
+AUD = Audience.own(ME)
+DM = Audience.dm(ME, ConversationId("private:1"))
+CHAN = Audience.channel(ConversationId("public:7"), everyone_can_read=True)
+CLOSED = Audience.channel(ConversationId("public:7"), everyone_can_read=False)
+OTHER_CHAN = Audience.channel(ConversationId("public:8"), everyone_can_read=True)
+REF = SourceRef("turn", "1")
+
+
+def rd(value, audience, ref=REF):
+    return Readable(value, {ref}, audience, ReadSet({(ref, 0)}))
+
+
+def call(action="reply", offered=frozenset({"reply"}), audience=AUD, payload=None, **kw):
+    kw.setdefault("effect_id", "e1")
+    payload = {"text": Fixed("hi"), "n": 1} if payload is None else payload
+    return policy.authorize(ME, action, audience, payload, offered=offered, **kw)
+
+
+def test_authorize_returns_the_sealed_effect():
+    r = rd("what they said", AUD)
+    a = call(payload={"text": r, "tag": Fixed("x")})
+    assert isinstance(a, Authorized) and a.action == "reply" and a.effect_id == "e1"
+    assert a.payload["text"] == "what they said" and a.payload["tag"] == "x"
+    assert a.read_set == r.read_set and a.handles == ()
+    assert call(payload={"n": 1}).read_set == ReadSet()
+
+
+def test_bytes_need_provenance_too():
+    assert call(payload={"file": rd(b"\x89PNG", AUD)}).payload["file"] == b"\x89PNG"
+    assert call(payload={"file": Fixed(b"\x00")}).payload["file"] == b"\x00"
+    with pytest.raises(TypeError):
+        call(payload={"file": b"raw bytes"})
+
+
+def test_payload_without_provenance_is_refused():
+    with pytest.raises(TypeError):
+        call(payload={"text": "plain member text"})
+
+
+def test_a_reply_built_from_a_dm_cannot_be_authorized_for_a_channel():
+    evidence = rd("what they said", DM)
+    request = assemble(DM, [Fixed("persona"), evidence])  # a DM request is fine
+    assert request.read_set.audiences == {DM}
+    # the caller supplies no read set and no basis: the evidence carries its own audience
+    assert call(audience=DM, payload={"text": evidence}).audience == DM
+    with pytest.raises(policy.Refused, match="evidence"):
+        call(audience=CHAN, payload={"text": evidence})
+    with pytest.raises(policy.Refused):
+        call(audience=CHAN, payload={"a": [{"b": evidence}]})  # however deep
+
+
+def test_reach_rules():
+    assert call(audience=CHAN).audience == CHAN  # a fixed notice carries no audience
+    closed = rd("c", CLOSED)
+    assert call(audience=CLOSED, payload={"t": closed}).audience == CLOSED
+    with pytest.raises(policy.Refused):
+        call(audience=OTHER_CHAN, payload={"t": closed})
+    with pytest.raises(policy.Refused):
+        call(audience=CHAN, payload={"t": closed})  # the same channel, opened to everyone
+    note = rd("note", Audience.shared(ME))  # a SHARED note keeps SHARED, wherever it was learned
+    assert call(audience=CHAN, payload={"t": note}).audience == CHAN
+
+
+def test_derive():
+    a, b = (
+        rd("a", AUD, SourceRef("turn", "1")),
+        rd("b", Audience.shared(ME), SourceRef("note", "2")),
+    )
+    out = derive("summary", [a, b], DM)
+    assert isinstance(out, Readable) and out.value == "summary" and out.audience == DM
+    assert out.sources == a.sources | b.sources
+    assert out.read_set.pairs == a.read_set.pairs | b.read_set.pairs
+    assert {AUD, Audience.shared(ME)} <= out.read_set.audiences
+    with pytest.raises(ValueError):
+        derive("x", [], DM)
+    with pytest.raises(policy.Refused):
+        derive("x", [rd("d", DM)], CHAN)
+
+
+def test_actor_is_a_user_id():
+    with pytest.raises(TypeError):
+        policy.authorize("1", "reply", AUD, {}, offered=frozenset({"reply"}), effect_id="e")
+
+
+def test_the_stamp_verifies_and_covers_every_field():
+    effect = call(payload={"text": rd("hi", AUD)})
+    policy.verify(effect)  # does not raise
+    assert effect.stamp and "stamp" not in repr(effect)
+    for field, other in (
+        ("payload", {"text": "other"}),
+        ("audience", DM),
+        ("action", "pin"),
+        ("effect_id", "e2"),
+        ("actor", OTHER),
+        ("read_set", ReadSet()),
+    ):
+        changed = copy.copy(effect)
+        object.__setattr__(changed, field, other)
+        with pytest.raises(policy.Refused):
+            policy.verify(changed)
+    unstamped = Authorized(ME, "reply", AUD, {}, ReadSet(), "e")
+    with pytest.raises(policy.Refused):
+        policy.verify(unstamped)
+    other_process_stamp = dataclasses.replace(effect, stamp=b"x" * 32)
+    with pytest.raises(policy.Refused):
+        policy.verify(other_process_stamp)
+
+
+def test_handles_pass_through():
+    live = object()
+    assert call(handles=(live,)).handles == (live,)
+
+
+def test_effect_id_is_derived():
+    one = policy.effect_id("t1", "send", {"a": 1, "b": [1, 2], "c": "é"})
+    assert one == policy.effect_id("t1", "send", {"c": "é", "b": [1, 2], "a": 1})
+    assert len(one) == 16 and int(one, 16) >= 0
+    assert one != policy.effect_id("t2", "send", {"a": 1, "b": [1, 2], "c": "é"})
+    assert one != policy.effect_id("t1", "react", {"a": 1, "b": [1, 2], "c": "é"})
+    assert one != policy.effect_id("t1", "send", {"a": 2, "b": [1, 2], "c": "é"})
+    frozen = seal({"a": 1, "b": [1, 2], "c": Fixed("é")})[0]
+    assert one == policy.effect_id("t1", "send", frozen)
+    assert policy.effect_id("t\0", "x", {}) != policy.effect_id(
+        "t", "\0x", {}
+    )  # no separator trick
+    policy.effect_id("t", "send", {"a": "\ud800"})  # a lone surrogate can't raise
+
+
+def test_digest_tags_bytes_and_orders_sets_without_the_hash_seed():
+    assert policy.payload_digest("x", AUD, {"a": b"AB"}) != policy.payload_digest(
+        "x", AUD, {"a": "4142"}
+    )
+    assert policy.effect_id("t", "x", {"a": b"AB"}) != policy.effect_id("t", "x", {"a": "4142"})
+    script = (
+        "from fri.kernel import policy\n"
+        "print(policy.effect_id('t', 'x', {'s': frozenset({'b', 'a', 'zz', 'm', 'q', 'k', 'é'}),"
+        " 'n': frozenset({3, 1, 2, 10, 7})}))"
+    )
+    ids = set()
+    for seed in ("1", "2", "3"):
+        env = {**os.environ, "PYTHONHASHSEED": seed, "PYTHONPATH": str(SRC)}
+        out = subprocess.run(
+            [sys.executable, "-c", script], env=env, capture_output=True, text=True, timeout=60
+        )
+        assert out.returncode == 0, out.stderr
+        ids.add(out.stdout.strip())
+    assert len(ids) == 1
+
+
+def test_payload_digest_covers_action_audience_and_payload():
+    p = {"a": 1, "b": 2}
+    d = policy.payload_digest("pin", AUD, p)
+    assert d == policy.payload_digest("pin", AUD, {"b": 2, "a": 1}) and len(d) == 64
+    assert d != policy.payload_digest("unpin", AUD, p)
+    assert d != policy.payload_digest("pin", DM, p)
+    assert d != policy.payload_digest("pin", AUD, {"a": 1, "b": 3})
+
+
+def test_not_offered_is_refused():
+    with pytest.raises(policy.Refused, match="not offered"):
+        call(action="delete_channel")
+
+
+def test_required_permissions():
+    need = frozenset({"manage"})
+    both = policy.Permissions(fri=need, asker=need)
+    assert call(required=need, permissions=both).action == "reply"
+    for perms in (
+        None,
+        policy.Permissions(fri=frozenset(), asker=need),
+        policy.Permissions(fri=need, asker=frozenset()),
+    ):
+        with pytest.raises(policy.Refused):
+            call(required=need, permissions=perms)
+    assert call(permissions=None).action == "reply"  # nothing required
+
+
+def test_confirmation(monkeypatch):
+    monkeypatch.setattr(policy, "NEEDS_CONFIRMATION", frozenset({"pin"}))
+    offered = frozenset({"pin", "reply"})
+    payload = {"text": Fixed("hi")}
+    digest = policy.payload_digest("pin", AUD, seal(payload)[0])
+    good = policy.Confirmation(ME, digest)
+    assert call("pin", offered, payload=payload, confirmation=good).action == "pin"
+    assert call("reply", offered, payload=payload).action == "reply"
+    for bad in (
+        None,
+        policy.Confirmation(OTHER, digest),  # someone else's yes
+        policy.Confirmation(ME, policy.payload_digest("pin", AUD, {"text": "other"})),
+        policy.Confirmation(ME, policy.payload_digest("unpin", AUD, seal(payload)[0])),
+        policy.Confirmation(ME, policy.payload_digest("pin", DM, seal(payload)[0])),
+    ):
+        with pytest.raises(policy.Refused):
+            call("pin", offered, payload=payload, confirmation=bad)
+
+
+def test_budget_is_declared_for_m2():
+    with pytest.raises(NotImplementedError):
+        budget.reserve(1, "reply")
+    with pytest.raises(NotImplementedError):
+        budget.Reservation().settle(1)
+    with pytest.raises(NotImplementedError):
+        budget.Reservation().release()
+    assert issubclass(budget.OverBudget, Exception)
+
+
+def test_kernel_paths_manifest():
+    lines = (Path(budget.__file__).parent / "KERNEL_PATHS").read_text().splitlines()
+    assert "src/fri/kernel/**" in lines and "tests/kernel/**" in lines
