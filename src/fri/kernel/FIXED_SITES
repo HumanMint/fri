@@ -1,0 +1,1 @@
+# Files that may call Fixed(...) with a non-literal argument. A literal string is fine anywhere.

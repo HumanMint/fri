@@ -47,6 +47,9 @@ def test_denials_from_the_amendment():
     assert not Audience.dm(U1, DM1).allows(Audience.channel(C1, everyone_can_read=True))
     restricted = Audience.channel(C1, everyone_can_read=False)
     assert not restricted.allows(Audience.channel(C2, everyone_can_read=True))  # to a wider one
+    # the same channel opened to everyone is wider too; the reverse narrows
+    assert not restricted.allows(Audience.channel(C1, everyone_can_read=True))
+    assert Audience.channel(C1, everyone_can_read=True).allows(restricted)
     assert not restricted.allows(Audience.dm(U1, DM1))
     assert not restricted.allows(Audience.own(U1))
 
@@ -87,7 +90,7 @@ def test_shared_and_owner():
     shared = Audience.shared(U1)
     assert shared.allows(Audience.channel(C1, everyone_can_read=False))
     assert shared.allows(Audience.dm(U2, DM2)) and shared.allows(Audience.own(U2))
-    assert not shared.allows(Audience.owner(U1))
+    assert shared.allows(Audience.owner(U1)) and shared.allows(Audience.owner(U2))
 
 
 def test_owner_is_bound_to_the_owner():

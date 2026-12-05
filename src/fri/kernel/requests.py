@@ -6,23 +6,27 @@ from dataclasses import dataclass
 
 from .audience import Audience
 from .evidence import Fixed, Readable, ReadSet
+from .policy import check_reach
 
 
 @dataclass(frozen=True)
 class ProviderRequest:
     audience: Audience
     parts: tuple[Readable | Fixed, ...]
-    read_set: ReadSet
+    read_set: ReadSet = ReadSet()  # ignored: always derived from the parts
+
+    def __post_init__(self) -> None:
+        parts = tuple(self.parts)
+        if not all(isinstance(p, (Readable, Fixed)) for p in parts):
+            raise TypeError("parts must be Readable or Fixed")
+        object.__setattr__(self, "parts", parts)
+        object.__setattr__(
+            self, "read_set", ReadSet.of(p for p in parts if isinstance(p, Readable))
+        )
 
 
 def assemble(audience: Audience, parts) -> ProviderRequest:
-    parts = tuple(parts)
-    read_set = ReadSet()
-    for part in parts:
-        if isinstance(part, Readable):
-            if not part.audience.allows(audience):
-                raise ValueError("a part's audience does not cover the request's audience")
-            read_set |= part.read_set
-        elif not isinstance(part, Fixed):
-            raise TypeError("parts must be Readable or Fixed")
-    return ProviderRequest(audience, parts, read_set)
+    """Refuses (`Refused`) a part whose audience doesn't allow the request's audience."""
+    request = ProviderRequest(audience, parts)
+    check_reach(request.read_set, audience)
+    return request

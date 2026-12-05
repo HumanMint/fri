@@ -1,4 +1,5 @@
 import asyncio
+import threading
 
 import pytest
 
@@ -8,19 +9,10 @@ from fri.kernel.evidence import ReadSet, SourceRef
 M1, M2, M3 = (SourceRef("message", str(i)) for i in (1, 2, 3))
 
 
-@pytest.fixture(autouse=True)
-def memory():
-    original = epochs._source
-    source = epochs.MemoryEpochs()
-    epochs.install(source)
-    yield source
-    epochs.install(original)
-
-
-def test_validate_names_every_moved_ref(memory):
+def test_validate_names_every_moved_ref(source):
     rs = ReadSet({(M1, 0), (M2, 0), (M3, 0)})
     epochs.validate(rs)
-    memory.bump([M1, M3])
+    source.bump([M1, M3])
     with pytest.raises(epochs.Stale) as e:
         epochs.validate(rs)
     assert e.value.refs == {M1, M3}
@@ -52,3 +44,37 @@ def test_entry_points_are_declared_for_m2():
 
 def test_admission_is_one_lock():
     assert isinstance(epochs.admission, asyncio.Lock)
+
+
+def test_thread_ownership_must_exist_before_any_read(monkeypatch):
+    monkeypatch.setattr(epochs, "_thread", None)
+    with pytest.raises(RuntimeError, match="no event-loop thread"):
+        epochs.current(M1)
+    with pytest.raises(RuntimeError, match="no event-loop thread"):
+        epochs.validate(ReadSet())  # an empty read set doesn't skip the check
+    with pytest.raises(RuntimeError, match="no event-loop thread"):
+        epochs.MemoryEpochs().bump([M1])
+
+
+def test_first_use_on_a_running_loop_records_the_thread(monkeypatch):
+    monkeypatch.setattr(epochs, "_thread", None)
+
+    async def go():
+        epochs.current(M1)
+        assert epochs._thread == threading.get_ident()
+
+    asyncio.run(go())
+
+
+def test_every_reader_asserts_the_thread_at_entry(source):
+    async def go():
+        for call in (
+            lambda: epochs.validate(ReadSet()),
+            lambda: source.current(M1),
+            lambda: epochs.current(M1),
+            lambda: source.bump([M1]),
+        ):
+            with pytest.raises(RuntimeError, match="off the event-loop thread"):
+                await asyncio.to_thread(call)
+
+    asyncio.run(go())

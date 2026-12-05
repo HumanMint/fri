@@ -77,7 +77,8 @@ class Audience:
             return target == self or (target.kind is Kind.OWNER and target.member == self.member)
         if self.kind is Kind.CHANNEL:
             if target.kind is Kind.CHANNEL and target.conversation == self.conversation:
-                return True
+                # the same channel opened to everyone is wider than a restricted one
+                return self.everyone_can_read or not target.everyone_can_read
             if not self.everyone_can_read:
                 return False
             return target.kind in (
@@ -87,8 +88,8 @@ class Audience:
                 Kind.OWNER,
                 Kind.MEMBER_TO_OWNER,
             ) or (target.kind is Kind.CHANNEL and target.everyone_can_read)
-        if self.kind is Kind.SHARED:
-            return target.kind is not Kind.OWNER
+        if self.kind is Kind.SHARED:  # consented server-wide: everyone, the owner included
+            return True
         if self.kind is Kind.OWNER:
             return target == self or (target.kind is Kind.DM and target.member == self.member)
         return (  # MEMBER_TO_OWNER: the sender's own, or the owner it was addressed to

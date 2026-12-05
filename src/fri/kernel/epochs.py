@@ -24,7 +24,9 @@ class Stale(Exception):
 
 
 class EpochSource(Protocol):
-    def current(self, ref: SourceRef) -> int: ...
+    def current(self, ref: SourceRef) -> int:
+        """Must never block or take a lock a writer can hold: it runs on the loop while the
+        writer thread waits for it inside a transaction."""
 
 
 _thread: int | None = None
@@ -32,11 +34,11 @@ _thread: int | None = None
 
 def _assert_loop_thread() -> None:
     global _thread
-    if _thread is None:
+    if _thread is None:  # ownership is established by install() or the first use on a loop
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            return
+            raise RuntimeError("epochs: no event-loop thread yet") from None
         _thread = threading.get_ident()
     elif _thread != threading.get_ident():
         raise RuntimeError("epochs: off the event-loop thread")
@@ -49,6 +51,7 @@ class MemoryEpochs:
         self._epochs: dict[SourceRef, int] = {}
 
     def current(self, ref: SourceRef) -> int:
+        _assert_loop_thread()
         return self._epochs.get(ref, 0)
 
     def bump(self, refs: Iterable[SourceRef]) -> None:
@@ -77,6 +80,7 @@ def current(ref: SourceRef) -> int:
 
 def validate(read_set: ReadSet) -> None:
     """Raise `Stale` naming every moved ref."""
+    _assert_loop_thread()
     moved = frozenset(ref for ref, epoch in read_set.pairs if current(ref) != epoch)
     if moved:
         raise Stale(moved)
