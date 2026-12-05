@@ -1,14 +1,19 @@
 """The fake Discord's navigation writes (pin, edit, delete, reactions, threads), permissions and ambiguous failures."""
 
+import datetime as dt
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import discord
 import pytest
 
+from fri.fri_actions import Actions, carried
+from fri.fri_errors import message_gone
 from replay.harness import (
     CONFIGURED,
     FRI,
+    GAMING,
     Delete,
     Edit,
     FailNextWrite,
@@ -25,8 +30,9 @@ from replay.sched import Injector
 from replay.transcript import lines
 
 FLAGS = ('view_channel', 'read_message_history', 'send_messages', 'send_messages_in_threads', 'add_reactions',
-         'manage_messages', 'pin_messages', 'create_public_threads')
+         'manage_messages', 'pin_messages', 'create_public_threads', 'create_private_threads')
 NONE = {flag: False for flag in FLAGS}
+VIEW = {**NONE, 'view_channel': True}
 
 
 def go(tmp_path, body, *steps, injector=None):
@@ -90,7 +96,7 @@ def test_every_new_method_checkpoints_then_records_its_payload(tmp_path):
         assert pins == [other.id] and json.loads(r.streams['discord'][-1][1]) == {'limit': 5, 'pins': CONFIGURED}
         await other.add_reaction('👍')
         users = [u.id async for u in other.reactions[0].users()]
-        assert users == [FRI] and json.loads(r.streams['discord'][-1][1]) == {'reactors': '👍'}
+        assert users == [FRI] and json.loads(r.streams['discord'][-1][1]) == {'emoji': '👍', 'reactors': other.id}
         # 'discord.fetch' for both reads
         assert r.sched.kinds.count('discord.fetch') >= 2
     go(tmp_path, body)
@@ -185,23 +191,25 @@ def test_each_write_without_its_permission_is_forbidden_and_changes_nothing(tmp_
             assert isinstance(error, discord.Forbidden) and error.status == 403, call
         assert (other.pinned, own.pinned, other.reactions, other.content) == (False, False, [], 'bo words')
         assert other.id in w.rows and w.threads == {other.id: other.id} and len(w.rows) == 2
-        assert await raised(own.delete()) is None and own.id not in w.rows  # an author may always delete their own
-        for flag in ('pin_messages', 'manage_messages'):  # either one allows a pin
-            perms(r, {**NONE, flag: True})
-            assert await raised(other.pin()) is None and other.pinned
-            assert await raised(other.unpin()) is None and not other.pinned
-        perms(r, {**NONE, 'manage_messages': True})  # another's message: delete, never edit
+        perms(r, VIEW)
+        assert await raised(own.delete()) is None and own.id not in w.rows  # an author may delete their own message
+        perms(r, {**VIEW, 'manage_messages': True})  # manage_messages alone doesn't pin
+        assert isinstance(await raised(other.pin()), discord.Forbidden)
+        perms(r, {**VIEW, 'pin_messages': True})
+        assert await raised(other.pin()) is None and other.pinned
+        assert await raised(other.unpin()) is None and not other.pinned
+        perms(r, {**VIEW, 'manage_messages': True})  # another's message: delete, never edit
         assert await raised(other.edit(content='x')) is not None  # nobody edits another's message
         assert await raised(other.delete()) is None
-        perms(r, {**NONE, 'add_reactions': True})
+        perms(r, {**VIEW, 'add_reactions': True, 'read_message_history': True})
         assert await raised(msg(r).add_reaction('🔥')) is None
-        perms(r, {**NONE, 'send_messages_in_threads': True})
+        perms(r, {**VIEW, 'send_messages_in_threads': True})
         assert await raised(thread.send('in thread')) is None
         assert isinstance(await raised(ch.send('in channel')), discord.Forbidden)
-        perms(r, {**NONE, 'send_messages': True})
+        perms(r, {**VIEW, 'send_messages': True})
         assert await raised(ch.send('in channel')) is None
         assert isinstance(await raised(thread.send('in thread')), discord.Forbidden)
-        perms(r, {**NONE, 'create_public_threads': True})
+        perms(r, {**VIEW, 'create_public_threads': True})
         assert (await ch.create_thread(name='ok')).parent_id == CONFIGURED
         # a thread follows its parent's overrides until it has its own
         assert w.permissions(thread.id, FRI).create_public_threads and not w.permissions(thread.id, FRI).send_messages
@@ -212,9 +220,9 @@ def test_a_member_without_the_permission_is_refused_and_the_scenario_goes_on(tmp
     async def body(r):
         w = r.world
         mine, theirs = msg(r, BO, 'bo words', label='mine'), msg(r, ASH, 'ash words', label='theirs')
-        steps = [SetPermission(CONFIGURED, BO, NONE), Pin(BO, 'theirs'), React(BO, 'theirs', '👍'),
+        steps = [SetPermission(CONFIGURED, BO, VIEW), Pin(BO, 'theirs'), React(BO, 'theirs', '👍'),
                  Edit(BO, 'theirs', 'x'), Delete(BO, 'theirs'), Edit(BO, 'mine', 'bo words v2'), Delete(ASH, 'mine'),
-                 SetPermission(CONFIGURED, BO, {'add_reactions': True, 'pin_messages': True}),
+                 SetPermission(CONFIGURED, BO, {'add_reactions': True, 'pin_messages': True, 'read_message_history': True}),
                  React(BO, 'theirs', '👍'), Pin(BO, 'theirs'), React(BO, 'theirs', '👍', remove=True),
                  SetPermission(CONFIGURED, ASH, {'manage_messages': False}), Delete(ASH, 'mine')]
         for step in steps:
@@ -249,8 +257,8 @@ def test_reads_show_the_current_state(tmp_path):
         fetched = await ch.fetch_message(a.id)
         assert fetched.content == 'item 0, edited' and fetched.edited_at and fetched.pinned
         assert [(x.emoji, x.me, x.count) for x in fetched.reactions] == [('🔥', True, 3)]
-        assert [u.id async for u in fetched.reactions[0].users()] == [FRI, ASH, BO]
-        assert [u.id async for u in fetched.reactions[0].users(limit=2)] == [FRI, ASH]
+        assert [u.id async for u in fetched.reactions[0].users()] == [BO, ASH, FRI]  # by user id, as Discord lists them
+        assert [u.id async for u in fetched.reactions[0].users(limit=2)] == [BO, ASH]
         await a.remove_reaction('🔥', ch.guild.me)
         assert [(x.me, x.count) for x in (await ch.fetch_message(a.id)).reactions] == [(False, 2)]
         w.act(Delete(BO, 'm2'))
@@ -267,10 +275,10 @@ def test_reads_show_the_current_state(tmp_path):
 
 def test_limits_and_refusals_match_discord(tmp_path):
     async def body(r):
-        items = [msg(r, BO, f'item {i}') for i in range(51)]
-        for item in items[:50]:
+        items = [msg(r, BO, f'item {i}') for i in range(251)]
+        for item in items[:250]:
             await item.pin()
-        assert (await raised(items[50].pin())).status == 400  # a full pin list
+        assert (await raised(items[250].pin())).status == 400  # a full pin list
         await items[0].pin()  # already pinned: fine
         assert (await raised(items[0].create_thread(name=''))).status == 400
         assert (await raised(items[0].create_thread(name='x'*101))).status == 400
@@ -291,3 +299,232 @@ def test_the_navigation_scenario_passes_and_two_runs_are_byte_identical(tmp_path
     kinds = {kind for step in steps for kind in step['checkpoints']}
     assert {'discord.pin', 'discord.unpin', 'discord.edit', 'discord.delete', 'discord.reaction',
             'discord.thread'} <= kinds
+
+
+# ---- Round 1 corrections (E-11 r1) ----
+
+def pinned_ids(replay, **kwargs):
+    return [m.id async for m in replay.world.channels[CONFIGURED].pins(**kwargs)]
+
+
+@pytest.mark.parametrize('flags', [{'view_channel': False}, {'read_message_history': False}], ids=['view', 'history'])
+def test_r1_reads_are_forbidden_without_access_and_a_pin_read_notices(flags, tmp_path):
+    async def body(r):
+        w = r.world
+        target = msg(r, BO, 'pinned words')
+        ch = target.channel
+        await target.pin()
+        await target.add_reaction('🔥')
+        thread = await msg(r, BO, 'thread starter').create_thread(name='side')
+        shown = {m.id: (m.author.id, m.content, m.edited_at, carried(m)) async for m in ch.pins(limit=10)}
+        asked = SimpleNamespace(reads=[{'shown': shown, 'channel': ch, 'pins': 10}], agent=SimpleNamespace(deleted=AsyncMock()),
+                                guild=None)
+        assert await Actions.reads_unchanged(asked) is True
+        reaction = (await ch.fetch_message(target.id)).reactions[0]
+        perms(r, {**{flag: True for flag in FLAGS}, **flags})  # access revoked after Fri read the pin
+        reads = {'fetch': lambda: ch.fetch_message(target.id), 'history': lambda: _drain(ch.history()),
+                 'pins': lambda: _drain(ch.pins()), 'users': lambda: _drain(reaction.users()),
+                 'thread history': lambda: _drain(thread.history())}  # a thread reads through its parent's access
+        for name, read in reads.items():
+            assert isinstance(await raised(read()), discord.Forbidden), name
+        assert await Actions.reads_unchanged(asked) is False
+    go(tmp_path, body)
+
+
+async def _drain(iterator):
+    return [item async for item in iterator]
+
+
+def test_r1_a_reaction_read_names_its_message_and_finds_it_gone_at_its_checkpoint(tmp_path):
+    seen = {}
+
+    async def body(r):
+        target = r.world.message(BO, 'bo words', CONFIGURED, label='target')
+        await target.add_reaction('🔥')
+        seen['error'] = await raised(_drain(target.reactions[0].users()))
+        seen['sink'] = json.loads(r.streams['discord'][-1][1])
+        seen['id'] = target.id
+    count = go(tmp_path/'count', body)[0]
+    assert seen['sink'] == {'emoji': '🔥', 'reactors': seen['id']}
+    k = count.sched.kinds.index('discord.fetch')
+    go(tmp_path/'run', body, injector=Injector(('checkpoint', k), lambda r: r.world.delete(BO, r.world.labels['target'])))
+    assert isinstance(seen['error'], discord.NotFound) and seen['error'].code == 10008
+
+
+def test_r1_pins_and_reaction_users_honour_their_cursors(tmp_path):
+    async def body(r):
+        w, ch = r.world, r.world.channels[CONFIGURED]
+        first, second, third = (msg(r, BO, f'item {i}') for i in range(3))
+        for item in (first, second, third):
+            w.clock.advance(10)
+            await item.pin()
+        cut = dt.datetime.fromtimestamp(w.clock.now-15, dt.timezone.utc)  # between the second and third pins
+        marker = discord.Object(id=discord.utils.time_snowflake(cut))
+        assert await _ids(ch.pins()) == [third.id, second.id, first.id]
+        assert await _ids(ch.pins(before=cut)) == [second.id, first.id]
+        assert await _ids(ch.pins(before=marker)) == [second.id, first.id]
+        assert await _ids(ch.pins(before=cut, oldest_first=True)) == [first.id, second.id]
+        assert await _ids(ch.pins(limit=1)) == [third.id] and await _ids(ch.pins(limit=None)) == [third.id, second.id, first.id]
+        for user in (FRI, ASH, BO):
+            w.react(user, first.id, '🔥')
+        users = (await ch.fetch_message(first.id)).reactions[0].users
+        assert await _ids(users()) == [BO, ASH, FRI]
+        assert await _ids(users(after=discord.Object(id=ASH))) == [FRI]
+        assert await _ids(users(after=discord.Object(id=BO), limit=1)) == [ASH] and await _ids(users(limit=0)) == []
+    go(tmp_path, body)
+
+
+async def _ids(iterator):
+    return [getattr(item, 'id') async for item in iterator]
+
+
+def rule_cases():
+    """(id, flags on top of view-only, the call, allowed). The rest of the model is in discord.py 2.7.1's docs."""
+    return [
+        ('view-first-send', {'view_channel': False, 'send_messages': True}, lambda c: c.ch.send('x'), False),
+        ('view-first-thread-send', {'view_channel': False, 'send_messages_in_threads': True}, lambda c: c.thread.send('x'), False),
+        ('view-first-react', {'view_channel': False, 'add_reactions': True, 'read_message_history': True},
+         lambda c: c.other.add_reaction('🔥'), False),
+        ('view-first-pin', {'view_channel': False, 'pin_messages': True}, lambda c: c.other.pin(), False),
+        ('view-first-own-delete', {'view_channel': False}, lambda c: c.own.delete(), False),
+        ('view-first-own-edit', {'view_channel': False}, lambda c: c.own.edit(content='x'), False),
+        ('view-first-thread', {'view_channel': False, 'create_public_threads': True}, lambda c: c.fresh.create_thread(name='t'), False),
+        ('send', {'send_messages': True}, lambda c: c.ch.send('x'), True),
+        ('send-needs-send', {'send_messages_in_threads': True}, lambda c: c.ch.send('x'), False),
+        ('thread-send', {'send_messages_in_threads': True}, lambda c: c.thread.send('x'), True),
+        ('thread-send-needs-its-flag', {'send_messages': True}, lambda c: c.thread.send('x'), False),
+        ('reply-needs-history', {'send_messages': True}, lambda c: c.other.reply('x'), False),
+        ('reply', {'send_messages': True, 'read_message_history': True}, lambda c: c.other.reply('x'), True),
+        ('react-needs-history', {'add_reactions': True}, lambda c: c.other.add_reaction('🔥'), False),
+        ('react-needs-add', {'read_message_history': True}, lambda c: c.other.add_reaction('🔥'), False),
+        ('react', {'add_reactions': True, 'read_message_history': True}, lambda c: c.other.add_reaction('🔥'), True),
+        ('pin-needs-pin-messages', {'manage_messages': True}, lambda c: c.other.pin(), False),
+        ('pin', {'pin_messages': True}, lambda c: c.other.pin(), True),
+        ('unpin-needs-pin-messages', {'manage_messages': True}, lambda c: c.pinned.unpin(), False),
+        ('unpin', {'pin_messages': True}, lambda c: c.pinned.unpin(), True),
+        ('delete-other-needs-manage', {}, lambda c: c.other.delete(), False),
+        ('delete-other', {'manage_messages': True}, lambda c: c.other.delete(), True),
+        ('delete-own', {}, lambda c: c.own.delete(), True),
+        ('edit-own', {}, lambda c: c.own.edit(content='x'), True),
+        ('edit-other-never', {'manage_messages': True}, lambda c: c.other.edit(content='x'), False),
+        ('thread-from-message', {'create_public_threads': True}, lambda c: c.fresh.create_thread(name='t'), True),
+        ('thread-from-message-needs-public', {'create_private_threads': True}, lambda c: c.fresh.create_thread(name='t'), False),
+        ('loose-thread-needs-private', {'create_public_threads': True}, lambda c: c.ch.create_thread(name='t'), False),
+        ('loose-thread', {'create_private_threads': True}, lambda c: c.ch.create_thread(name='t'), True),
+    ]
+
+
+@pytest.mark.parametrize('flags,call,allowed', [c[1:] for c in rule_cases()], ids=[c[0] for c in rule_cases()])
+def test_r1_one_permission_model(flags, call, allowed, tmp_path):
+    async def body(r):
+        w = r.world
+        ctx = SimpleNamespace(own=msg(r, FRI, 'own words'), other=msg(r, BO, 'bo words'), fresh=msg(r, BO, 'fresh'),
+                  pinned=msg(r, BO, 'pinned'))
+        ctx.ch = ctx.other.channel
+        w.pin(BO, ctx.pinned.id)
+        ctx.thread = await ctx.other.create_thread(name='t')
+        perms(r, {**VIEW, **flags})
+        error = await raised(call(ctx))
+        assert (error is None) if allowed else isinstance(error, discord.Forbidden)
+    go(tmp_path, body)
+
+
+def test_r1_a_thread_has_no_permission_overwrites_of_its_own(tmp_path):
+    async def body(r):
+        thread = await msg(r).create_thread(name='t')
+        with pytest.raises(ValueError, match='thread'):
+            r.world.act(SetPermission(thread.id, FRI, {'send_messages_in_threads': True}))
+        perms(r, {**VIEW, 'send_messages_in_threads': True})
+        assert await raised(thread.send('ok')) is None
+        perms(r, {'view_channel': False})  # the parent's denial is the thread's
+        assert isinstance(await raised(thread.send('no')), discord.Forbidden)
+    go(tmp_path, body)
+
+
+def test_r1_thread_creation_rules_and_labels(tmp_path):
+    async def body(r):
+        w, ch = r.world, r.world.channels[CONFIGURED]
+        elsewhere = w.message(BO, 'in another channel', GAMING)
+        assert isinstance(await raised(ch.create_thread(name='t', message=elsewhere)), discord.NotFound)
+        starter = msg(r, BO, 'starter')
+        thread = await starter.create_thread(name='side')
+        assert thread.type is discord.ChannelType.public_thread
+        inside = await thread.send('inside')
+        error = await raised(inside.create_thread(name='nested'))
+        assert error is not None and error.status == 400 and inside.id not in w.threads
+        loose = await ch.create_thread(name='loose')  # no message and no type: private, as discord.py 2.7.1 does
+        assert loose.type is discord.ChannelType.private_thread
+        public = await ch.create_thread(name='open', type=discord.ChannelType.public_thread)
+        assert public.type is discord.ChannelType.public_thread
+        assert ch.threads == [thread, loose, public]
+        await loose.send('hello')
+    replay, _ = go(tmp_path, body)
+    rows = [json.loads(row) for row in lines(replay, 'abcdef1')]
+    assert {out['channel'] for row in rows[1:] for out in row['out']} == {'general/thread1', 'general/thread2'}
+    assert {'general/thread1', 'general/thread2', 'general/thread3'} <= set(rows[0]['channels'])
+
+
+def test_r1_a_reference_finds_a_delivery_that_applied_but_was_marked_failed(tmp_path):
+    async def body(r):
+        w = r.world
+        w.act(FailNextWrite(applied=True))
+        assert type(await raised(w.channels[CONFIGURED].send('stored but failed'))) is discord.HTTPException
+        (delivery,) = r.steps[-1].deliveries
+        assert delivery.failed and delivery.message_id in w.rows
+        assert w.resolve('@setup') == delivery.message_id
+    go(tmp_path, body)
+
+
+def test_r1_a_reply_needs_its_target_to_exist_and_be_readable(tmp_path):
+    async def body(r):
+        w = r.world
+        gone, seen = msg(r, BO, 'soon gone'), msg(r, BO, 'seen')
+        w.delete(BO, gone.id)
+        before = len(w.rows)
+        error = await raised(gone.reply('too late'))
+        assert isinstance(error, discord.NotFound) and error.code == 10008 and len(w.rows) == before
+        assert r.steps[-1].deliveries[-1].failed
+        perms(r, {**{flag: True for flag in FLAGS}, 'read_message_history': False})
+        assert isinstance(await raised(seen.reply('no access')), discord.Forbidden) and len(w.rows) == before
+    go(tmp_path, body)
+
+
+def test_r1_a_refused_write_leaves_the_armed_failure_for_the_write_that_reaches_the_effect(tmp_path):
+    async def body(r):
+        w, ch = r.world, r.world.channels[CONFIGURED]
+        items = [msg(r, BO, f'item {i}') for i in range(251)]
+        for item in items[:250]:
+            w.pin(BO, item.id)
+        gone, other = msg(r, BO, 'gone'), items[0]
+        w.delete(BO, gone.id)
+        w.act(FailNextWrite(applied=True))
+        refused = [(await raised(items[250].pin())), (await raised(other.create_thread(name=''))),
+                   (await raised(gone.pin())), (await raised(gone.edit(content='x')))]
+        perms(r, VIEW)
+        refused.append(await raised(ch.send('no permission')))
+        perms(r, {flag: True for flag in FLAGS})
+        assert [type(e) for e in refused] == [discord.HTTPException, discord.HTTPException, discord.NotFound,
+                                              discord.Forbidden, discord.Forbidden]
+        assert w.ambiguous == 'applied'
+        error = await raised(ch.send('reaches the effect'))
+        assert type(error) is discord.HTTPException and error.status == 503 and w.ambiguous is None
+    go(tmp_path, body)
+
+
+def test_r1_shapes_match_discord(tmp_path):
+    async def body(r):
+        w, ch = r.world, r.world.channels[CONFIGURED]
+        items = [msg(r, BO, f'item {i}') for i in range(251)]
+        for item in items[:250]:
+            await item.pin()
+        assert (await raised(items[250].pin())).status == 400
+        assert len(await _ids(ch.pins(limit=None))) == 250 and len(await _ids(ch.pins())) == 50
+        own = msg(r, FRI, 'mine')
+        assert await own.edit(content='mine, v2') is own and own.content == 'mine, v2'
+        gone = msg(r, BO, 'gone')
+        w.delete(BO, gone.id)
+        for call in (ch.fetch_message(gone.id), gone.pin(), gone.add_reaction('🔥'), gone.delete()):
+            error = await raised(call)
+            assert isinstance(error, discord.NotFound) and error.code == 10008 and message_gone(error)
+        assert w.channels[CONFIGURED].threads == []
+    go(tmp_path, body)
