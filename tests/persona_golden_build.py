@@ -9,10 +9,9 @@ from pathlib import Path
 
 from persona_contexts import CLAUDE_EFFORT, CLAUDE_MODEL, CONTEXTS
 
-HAIKU_MODEL = 'claude-haiku-5-5'
-
 from fri import fri_chat, fri_memes
 
+HAIKU_MODEL = 'claude-haiku-5-5'
 GOLDEN = Path(__file__).parent / 'golden' / 'persona'
 PLACEHOLDER = '\u0000INSTRUCTIONS\u0000'
 HASHED = {'VOICE': fri_chat.VOICE, 'INSTRUCTIONS': fri_chat.INSTRUCTIONS,
