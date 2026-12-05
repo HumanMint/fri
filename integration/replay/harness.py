@@ -904,9 +904,11 @@ class Replay:
                 return hashlib.shake_256(b'replay-id:%d' % next(ids)).digest(32 if n is None else n)
 
             def blob_length(n):  # SQLite's coercion of randomblob(N): NULL, junk and N < 1 give one byte.
-                if isinstance(n, (str, bytes)):
-                    match = re.match(r'\s*[+-]?\d+', n if isinstance(n, str) else n.decode('latin-1'))
+                if isinstance(n, (str, bytes)):  # Text is read as an integer prefix; only ASCII whitespace is skipped.
+                    match = re.match(r'[ \t\n\v\f\r]*[+-]?\d+', n if isinstance(n, str) else n.decode('latin-1'))
                     n = int(match.group()) if match else 0
+                if isinstance(n, float):  # nan is 0, -inf is below 1; +inf stays an OverflowError, as SQLite refuses it too.
+                    n = 0 if n != n else max(n, -1)
                 return max(int(n or 0), 1)
 
             real_connect = sqlite3.connect

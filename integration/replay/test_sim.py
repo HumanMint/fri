@@ -368,6 +368,8 @@ def test_every_send_during_cancellation_is_recorded(tmp_path):
         assert sorted(d.text for s in replay.steps for d in s.deliveries) == ['a', 'b', 'c', 'd']
         assert [p for p, _ in replay.streams['discord']] and all(
             p >= replay.sched.cancel_at for p, _ in replay.streams['discord'])
+        sent = [data for _, data in replay.streams['discord']]
+        assert all(any(f'"content": "{text}"' in data for data in sent) for text in 'abcd')
     assert runs[0].ordered() == runs[1].ordered() == runs[2].ordered()
     assert runs[0].sched.sequence == runs[1].sched.sequence == runs[2].sched.sequence
 
@@ -732,13 +734,16 @@ def test_tripwire_provider_receives_a_member_image_unchanged(tmp_path):
 
 
 def test_sqlite_randomblob_coerces_its_argument_like_sqlite(tmp_path):
-    def sample(replay):
-        with sqlite3.connect(':memory:') as db:
-            return [len(db.execute(f'SELECT randomblob({arg})').fetchone()[0])
-                    for arg in ('NULL', "'5'", '2.9', "'abc'", "X'03'", '-3', "'2.9x'")]
+    args = ('NULL', "'5'", '2.9', "'abc'", "X'03'", '-3', "'2.9x'", '-1e999', "'\u00a05'", "' 5'", "'\t7'")
 
-    assert counted(Scenario('randomblob_args', '', [Inspect('sample', sample)]), tmp_path).inspections['sample'] == [
-        1, 5, 2, 1, 1, 1, 2]
+    def lengths():
+        with sqlite3.connect(':memory:') as db:
+            return [len(db.execute(f'SELECT randomblob({arg})').fetchone()[0]) for arg in args]
+
+    real = lengths()  # Unpatched SQLite, outside any replay.
+    assert real == [1, 5, 2, 1, 1, 1, 2, 1, 1, 5, 7]
+    assert counted(Scenario('randomblob_args', '', [Inspect('sample', lambda replay: lengths())]),
+                   tmp_path).inspections['sample'] == real
 
 
 def test_a_generator_started_by_another_ones_cleanup_is_closed_within_the_limit(tmp_path):
