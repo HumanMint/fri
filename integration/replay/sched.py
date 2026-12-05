@@ -5,11 +5,14 @@ boundary. Loop callbacks that are not task resumptions (timers, future callbacks
 
 Every step, checkpoint, sink write and the injection itself is appended to one ordered list, `Scheduler.log`. A sink
 item's position is its index there, and "after the withdrawal" means after the injection's own index.
+
+Teardown has two phases. Settling runs left-over work and is counted like the rest of the run. From `cancel_at`
+(the log's length when cancellation of what is left begins) nothing is counted and nothing can be injected; sink
+writes are still logged, in whatever order they happen.
 """
 
 import asyncio
 import collections.abc
-import itertools
 import types
 import weakref
 
@@ -75,39 +78,24 @@ class Scheduler:
         self.replay, self.injector, self.error = replay, injector, None
         self.sequence = []  # (coroutine name, 'send' | 'throw') per step: deterministic, unlike task names
         self.kinds = []  # checkpoint kind per checkpoint
-        self.created = weakref.WeakKeyDictionary()  # task -> creation number, for a stable cancel order
-        self._numbers = itertools.count()  # Not len(created): finished tasks leave it, and numbers would repeat.
-        self.agens = weakref.WeakKeyDictionary()  # async generator -> first-iteration number
+        self.created = weakref.WeakSet()  # Tasks made by the counting factory.
         self.uncounted = set()  # coroutine names whose steps are harness bookkeeping (the teardown's settle ticks)
         self.paused = False  # True inside an injected action and after the run: no step or checkpoint is counted
+        self.cancel_at = None  # Log length when teardown's cancellation phase began: nothing counted from there
         self.stopped = False  # After the run: nothing is recorded either
         self.log = []  # ('step', name, kind) | ('checkpoint', kind) | ('sink', sink) | ('injection', family, k)
         self.injected_at = None  # The injection's own index in log
 
-    async def close_asyncgens(self, limit):
-        """Close live async generators, started in first-iteration order (the loop's own shutdown uses a weak set's
-        order) and awaited together, since one generator's cleanup can wait on another's. Cleanup still running
-        after `limit` seconds fails the run."""
-        agens = [agen for agen, _ in sorted(self.agens.items(), key=lambda item: item[1])]  # items(): a snapshot
-        closing = asyncio.gather(*(agen.aclose() for agen in agens), return_exceptions=True)  # Like the loop's own
-        try:  # shutdown, a failing finalizer doesn't stop the others.
-            await asyncio.wait_for(closing, limit)
-        except TimeoutError:
-            self.error = self.error or RuntimeError('async generator cleanup did not finish at teardown')
-        await asyncio.get_running_loop().shutdown_asyncgens()
-
     def install(self, loop):
-        first = loop._asyncgen_firstiter_hook  # Called on each generator's first iteration while the loop runs.
-
-        def firstiter(agen):
-            self.agens[agen] = next(self._numbers)
-            first(agen)
-        loop._asyncgen_firstiter_hook = firstiter
         def factory(loop, coro, **kwargs):
             task = asyncio.Task(_Counted(coro, self), loop=loop, **kwargs)
-            self.created[task] = next(self._numbers)
+            self.created.add(task)
             return task
         loop.set_task_factory(factory)
+
+    def cancelling(self):
+        """Teardown's cancellation phase begins: stop counting; sink writes are still logged."""
+        self.cancel_at = len(self.log)
 
     @property
     def events(self):
@@ -142,12 +130,12 @@ class Scheduler:
             raise RuntimeError(f'injection point {self.injector.at!r} was never reached')
 
     def step(self, name, kind):
-        if not self.paused and name not in self.uncounted:
+        if not self.paused and self.cancel_at is None and name not in self.uncounted:
             self._count('step', self.sequence, (name, kind))
 
     def checkpoint(self, kind):
         """True when counted (not an injected action's own I/O)."""
-        if self.paused:
+        if self.paused or self.cancel_at is not None:
             return False
         self.untracked()
         self._count('checkpoint', self.kinds, kind)

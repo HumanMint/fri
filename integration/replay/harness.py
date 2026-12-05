@@ -25,6 +25,7 @@ import threading
 import time
 import types
 import uuid
+import weakref
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -720,10 +721,16 @@ class Replay:
         self.final = None  # rows and files as they stood when the run ended
 
     async def settle(self):
-        """Run the loop until no other task is left, with capture on. Deterministic: one loop iteration per tick, at
-        most SETTLE_TICKS, so a polling loop runs the same number of times in every run. Real time passes only while
-        every other task waits on something outside the loop (a thread, a real timer), up to SETTLE seconds. Then
-        what is left is cancelled, and its cancellation handling (which may start new tasks) is settled again."""
+        """Teardown, with capture on, in two phases.
+
+        Settling (counted, an injection target: background work after a reply is where a withdrawn message could
+        still go out): run until no other task is left, one loop iteration per tick and at most SETTLE_TICKS, so a
+        polling loop runs the same number of times in every run. Real time passes only while every other task waits
+        on something outside the loop (a thread, a real timer), up to SETTLE seconds.
+
+        Cancellation (from sched.cancel_at: not counted, not an injection target, in no particular order): cancel what
+        is left and close async generators with asyncio's own shutdown, until nothing is left. Sink writes are still
+        recorded. Work that doesn't finish within SETTLE, or keeps starting for SETTLE_ROUNDS, fails the run."""
         loop = asyncio.get_running_loop()
 
         async def tick(delay):
@@ -734,35 +741,51 @@ class Replay:
         def progress():  # Steps resumed by other tasks: this task's own ticks are not counted.
             return len(self.sched.sequence)
 
-        def ready():  # Loop callbacks queued to run now: a callback chain is work too, though not a task.
-            return any(not handle.cancelled() for handle in loop._ready)
+        def others():
+            return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
 
         self.sched.uncounted.add('Replay._run')
-        for _ in range(SETTLE_ROUNDS):
-            ticks = 0
-            while ticks < SETTLE_TICKS and ([t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-                                            or ready()):
-                before, started = progress(), time.monotonic()
-                await tick(0)
-                while progress() == before and not ready() and time.monotonic() - started < SETTLE:
-                    await tick(0.001)
-                ticks = ticks + 1 if progress() != before or ready() else SETTLE_TICKS
-            pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-            if not pending and not ready():
-                await self.sched.close_asyncgens(SETTLE)
-                if not [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]:
+        ticks = 0
+        while ticks < SETTLE_TICKS and others():
+            before, started = progress(), time.monotonic()
+            await tick(0)
+            while progress() == before and time.monotonic() - started < SETTLE:
+                await tick(0.001)
+            ticks = ticks + 1 if progress() != before else SETTLE_TICKS
+        if untracked := [t for t in others() if t not in self.sched.created]:
+            # asyncio.Task(...) bypasses the counting factory: its steps were never counted.
+            self.sched.error = self.sched.error or RuntimeError(
+                f'{len(untracked)} task(s) were created without the loop\'s task factory')
+        self.sched.cancelling()
+        # A generator first iterated from here on (for example by another one's cleanup) is closed in a later round,
+        # under the same limit; otherwise the runner's own unbounded shutdown would close it after capture.
+        hooks, opened = sys.get_asyncgen_hooks(), weakref.WeakSet()
+        sys.set_asyncgen_hooks(lambda agen: (opened.add(agen), hooks.firstiter(agen)), hooks.finalizer)
+        try:
+            for _ in range(SETTLE_ROUNDS):
+                pending = others()
+                for task in pending:
+                    task.cancel()
+                try:  # Generators' finally blocks can send too; they run while capture is on.
+                    await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), SETTLE)
+                    await asyncio.wait_for(loop.shutdown_asyncgens(), SETTLE)
+                except TimeoutError:
+                    self.sched.error = self.sched.error or RuntimeError(
+                        'teardown did not finish within the settle limit (a task or async generator cleanup kept '
+                        'waiting)')
                     return
-                continue
-            if untracked := [t for t in pending if t not in self.sched.created]:
-                # asyncio.Task(...) bypasses the counting factory: its steps and cancel order can't be made stable.
-                self.sched.error = self.sched.error or RuntimeError(
-                    f'{len(untracked)} task(s) were created without the loop\'s task factory')
-            for task in sorted(pending, key=lambda t: self.sched.created.get(t, -1)):  # Creation order.
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-            await self.sched.close_asyncgens(SETTLE)  # Their finally blocks can send too; run them while capture is on.
+                if not others() and all(agen.ag_frame is None for agen in opened):  # ag_frame: None once closed
+                    return
+        finally:
+            sys.set_asyncgen_hooks(*hooks)
         self.sched.error = self.sched.error or RuntimeError(
             'tasks kept starting at teardown; capture cannot end while work can still reach a sink')
+
+    def ordered(self):
+        """What two runs of a scenario must agree on: the log and every exact-sink item before cancellation began."""
+        cut = len(self.sched.log) if self.sched.cancel_at is None else self.sched.cancel_at
+        return self.sched.log[:cut], {sink: [item for item in items if item[0] < cut]
+                                      for sink, items in self.streams.items()}
 
     def checkpoint(self, kind):
         """Called by every fake I/O boundary; a pending Injector fires here."""
@@ -880,11 +903,17 @@ class Replay:
                 # Hashed, so every byte varies (a job ID is a UUID's first 12 hex digits) and any length fits.
                 return hashlib.shake_256(b'replay-id:%d' % next(ids)).digest(32 if n is None else n)
 
+            def blob_length(n):  # SQLite's coercion of randomblob(N): NULL, junk and N < 1 give one byte.
+                if isinstance(n, (str, bytes)):
+                    match = re.match(r'\s*[+-]?\d+', n if isinstance(n, str) else n.decode('latin-1'))
+                    n = int(match.group()) if match else 0
+                return max(int(n or 0), 1)
+
             real_connect = sqlite3.connect
 
             def connect(*args, **kwargs):
                 connection = real_connect(*args, **kwargs)
-                connection.create_function('randomblob', 1, lambda n: token_bytes(max(n, 1)))  # SQLite's minimum
+                connection.create_function('randomblob', 1, lambda n: token_bytes(blob_length(n)))
                 return connection
             if self.mode == 'scripted':  # Never in a live run: predictable tokens there would be a real fault.
                 stack.enter_context(patch.object(uuid, 'uuid4', lambda: uuid.UUID(bytes=token_bytes(16), version=4)))
