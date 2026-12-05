@@ -50,7 +50,7 @@ async def role_updated(before, after):
     if not after.is_default() or before.permissions == after.permissions:
         return
     channels = [*after.guild.channels, *after.guild.threads]
-    await _tell(c.id for c in channels if not everyone_can_read(c))
+    await _tell(i for c in channels if not everyone_can_read(c) for i in _family(c))
 
 
 async def channel_removed(channel):
@@ -62,4 +62,4 @@ async def thread_removed(thread_id):
 
 
 async def guild_removed(guild):
-    await _tell(c.id for c in [*guild.channels, *guild.threads])
+    await _tell(i for c in [*guild.channels, *guild.threads] for i in _family(c))

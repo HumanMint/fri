@@ -69,6 +69,7 @@ from .fri_usage import (
     usage_requested,
     window_applied,
 )
+from .kernel.discord_transport import note_incoming
 from .kernel.evidence import Fixed
 from .panels import defer_panel
 from .privacy import clean
@@ -1718,6 +1719,7 @@ class Fri(discord.Client):
             self.agent.edit(payload.channel_id, payload.message, self.agent.saved_in(payload))
 
     async def on_message(self, message):
+        note_incoming(message)  # Before any await: this DM's member is what its later ops resolve against.
         from .fri_fixes import seen
         seen(self, message)  # A requester notice whose send's answer was lost, as Discord posted it (fri #221).
         try:

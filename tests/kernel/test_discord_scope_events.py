@@ -92,7 +92,7 @@ def test_the_default_roles_permission_change_tells_the_channels_not_readable_by_
     GUILD.channels = [FakeChannel(10), FakeChannel(11, deny=True), category(5, [])]
     GUILD.threads = [thread_of(GUILD.channels[1], 31)]
     asyncio.run(fri_scope.role_updated(role(discord.Permissions.none()), role(discord.Permissions(view_channel=True))))
-    assert told == [11, 5, 31]  # its thread is restricted with it; the open channel isn't told, the category is
+    assert told == [11, 31, 5]  # its thread goes with it; the open channel isn't told, the category is
 
 
 def test_another_role_or_an_unchanged_default_role_tells_nothing(told):
@@ -110,7 +110,7 @@ def test_a_deleted_channel_a_deleted_thread_and_a_removed_guild(told):
     asyncio.run(fri_scope.thread_removed(31))
     GUILD.channels, GUILD.threads = [FakeChannel(20), FakeChannel(21)], [thread_of(FakeChannel(20), 40)]
     asyncio.run(fri_scope.guild_removed(GUILD))
-    assert told == [10, 30, 31, 20, 21, 40]
+    assert told == [10, 30, 31, 20, 40, 21]
 
 
 def test_the_listeners_move_the_epoch_as_their_first_await(source, monkeypatch):

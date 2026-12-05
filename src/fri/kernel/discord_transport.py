@@ -89,6 +89,14 @@ def _dm_member(channel, message=None) -> str | None:
     return _dm_members.get(channel.id)
 
 
+def note_incoming(message) -> None:
+    """Bind a DM's channel to its member from the gateway message that opened the turn (trusted: its author,
+    unless that is Fri), synchronously and before any await, so Fri's later ops in that DM resolve."""
+    channel = message.channel
+    if getattr(channel, "guild", None) is None and getattr(channel, "guild_id", None) is None:
+        _dm_member(channel, message)
+
+
 def _cached(channel_id):
     get = getattr(_client, "get_channel", None)
     return get(channel_id) if callable(get) else None
@@ -99,12 +107,19 @@ def audience_of_target(target, fetched=None, *, message=None) -> Audience:
 
     A guild channel or thread is looked up in the installed client's cache by ID and the cached object
     answers (the given one only when the cache has none); it is a CHANNEL audience with `everyone_can_read`
-    from the function above. A DM is bound to its member (see `_dm_member`; `message` is the one being
+    from the function above (a gateway `PartialMessageable` is first looked up the same way; one the cache
+    lacks is conversation-only, or a DM when it has no guild). A DM is bound to its member (see `_dm_member`; `message` is the one being
     written to, when there is one); the owner (the client's `owner_id`) has `Audience.owner`. Anything
     else (a `Member`, a `User`, a fake) is `Refused`: there is no audience to check a write against.
     A private interaction response is the member's own (`Audience.own`): that op is E-4b's.
     """
-    if isinstance(target, discord.DMChannel):
+    if isinstance(target, discord.PartialMessageable):  # What the gateway builds when it has no channel cached.
+        cached = _cached(target.id)
+        if isinstance(cached, (discord.abc.GuildChannel, discord.Thread, discord.DMChannel)):
+            target = cached
+        elif target.guild_id is not None:  # Unresolved: the narrowest audience, as `audience_of` gives.
+            return Audience.channel(ConversationId(f"public:{target.id}"), everyone_can_read=False)
+    if isinstance(target, (discord.DMChannel, discord.PartialMessageable)):
         member = _dm_member(target, message)
         if member is None:
             raise Refused("no audience for this target")
