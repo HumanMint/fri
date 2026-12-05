@@ -407,7 +407,12 @@ def test_timestamp_of_a_fixed_or_readable_number():
     for bad in ("", "x", "FF", "tT", None, 1):
         with pytest.raises(ValueError):
             timestamp(Fixed(1), bad)
+
+    class Lookalike:
+        text = 5  # has a `text` but is not a Fixed
+
     for bad in (
+        Lookalike(),
         Fixed("1"),
         Fixed(b"1"),
         rd("1"),

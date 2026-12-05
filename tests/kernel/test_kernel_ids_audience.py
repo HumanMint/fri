@@ -192,6 +192,12 @@ def test_the_whole_matrix(source):
         assert ALL[source].allows(target) == (name in REACHES[source]), (source, name)
 
 
+def test_kind_must_be_a_kind():
+    for bad in ("own", "member_to_owner", 1, None):
+        with pytest.raises(TypeError):
+            Audience(bad, member=U1)  # a bare string must not fall into a branch of allows()
+
+
 def test_bindings_are_exactly_typed():
     for flag in ("false", "", 1, 0, None, "x"):
         with pytest.raises(TypeError):
