@@ -24,7 +24,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 
 from .audience import Audience
-from .ids import ChannelId, MessageId, UserId, _Id
+from .ids import ChannelId, MessageId, UserId, ZoneKey, _Id
 from .keys import KEY_NAMES
 
 if TYPE_CHECKING:
@@ -107,7 +107,9 @@ def freeze(value: Any) -> Any:
     None of exactly those types, IDs, and enums with a scalar value. Anything else is refused
     rather than kept mutable. Mapping keys are exact `str` or IDs."""
     if isinstance(value, Mapping):
-        if not all(type(k) is str or isinstance(k, _Id) for k in value):
+        if not all(
+            type(k) is str or (isinstance(k, _Id) and not isinstance(k, ZoneKey)) for k in value
+        ):
             raise TypeError("mapping keys must be str")
         return MappingProxyType({k: freeze(v) for k, v in value.items()})
     if isinstance(value, (list, tuple)):
@@ -164,6 +166,8 @@ def from_message(
     content can't be detected locally."""
     from . import epochs  # epochs imports this module
 
+    if not isinstance(audience, Audience):
+        raise TypeError("audience must be an Audience")
     if not (
         type(message_id) is MessageId
         and type(author_id) is UserId
@@ -227,7 +231,10 @@ def compute(fn: Callable[..., Any], *parts: Fixed) -> Fixed:
     """`fn` of the plain values of `Fixed` parts only (the clock plus a delay): never evidence."""
     if not all(isinstance(p, Fixed) for p in parts):
         raise TypeError("compute takes Fixed parts only")
-    return Fixed(fn(*(p.text for p in parts)))
+    result = fn(*(p.text for p in parts))
+    if isinstance(result, bytes):  # bytes in a Fixed are for listed sites only
+        raise TypeError("compute returns text or a number")
+    return Fixed(result)
 
 
 def mention(target: UserId | ChannelId | Readable) -> Formatted:
@@ -241,6 +248,17 @@ def mention(target: UserId | ChannelId | Readable) -> Formatted:
         raise TypeError("mention takes a user or channel ID")
     if isinstance(target, Readable):
         return Formatted(text, target.sources, target.read_set)
+    return Formatted(text, frozenset(), ReadSet())
+
+
+def zone(key: ZoneKey | Readable) -> Formatted:
+    """The zone's name as text. A `Readable` zone key keeps its sources and read set."""
+    value = key.value if isinstance(key, Readable) else key
+    if not isinstance(value, ZoneKey):
+        raise TypeError("zone takes a ZoneKey")
+    text = f"{value}"
+    if isinstance(key, Readable):
+        return Formatted(text, key.sources, key.read_set)
     return Formatted(text, frozenset(), ReadSet())
 
 
