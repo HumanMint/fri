@@ -42,7 +42,7 @@ def dump_rows(db):
         tables = [name for (name,) in connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
         return '\n'.join(sorted(f'{table}: {row!r}' for table in tables
-                                for row in connection.execute(f'SELECT * FROM "{table}"')))
+                                for row in connection.execute('SELECT * FROM "%s"' % table.replace('"', '""'))))
 
 
 def dump_files(directory):

@@ -33,6 +33,10 @@
   "fri.fri_social:deliver_one",
   "fri.fri_workspace:deliver_one"
  ],
+ "same-name:1e38843a90": [
+  "fri.fri_chat:Refused",
+  "fri.kernel.policy:Refused"
+ ],
  "same-name:1e90f387b7": [
   "fri.fri_conversation:thread_starter",
   "fri.fri_eval:thread_starter"
@@ -45,6 +49,10 @@
   "fri.fri_eval:source",
   "fri.fri_request_eval:source",
   "fri.fri_times_eval:source"
+ ],
+ "same-name:39d9e47180": [
+  "fri.kernel.epochs:install",
+  "fri.kernel.sinks:install"
  ],
  "same-name:3c2bf0dd14": [
   "fri.fri_buttons:live",
@@ -72,9 +80,17 @@
   "fri.fri_image_share:requested",
   "fri.gene_controls:requested"
  ],
+ "same-name:6c13469e9d": [
+  "fri.fri_agent:Agent",
+  "fri.state.facade:Agent"
+ ],
  "same-name:7169e5c4a8": [
   "fri.fri_fixes:note",
   "fri.fri_memory_eval:note"
+ ],
+ "same-name:77c95c30ac": [
+  "fri.jpcall.discord_command:Controls",
+  "fri.state.facade:Controls"
  ],
  "same-name:78079aee4d": [
   "fri.fri_memory_panel:place",
@@ -134,6 +150,10 @@
   "fri.fri_stills_eval:evaluate",
   "fri.fri_times_eval:evaluate"
  ],
+ "same-name:bc0679c9e0": [
+  "fri.fri_links:assemble",
+  "fri.kernel.requests:assemble"
+ ],
  "same-name:be9523e5c3": [
   "fri.fri_provider:route",
   "fri.fri_stills_eval:route"
@@ -141,6 +161,10 @@
  "same-name:bfb9cbce3d": [
   "fri.fri_fixes:check",
   "fri.fri_reply_checks:check"
+ ],
+ "same-name:c3fb74eadf": [
+  "fri.fri_chat:Chat",
+  "fri.state.facade:Chat"
  ],
  "same-name:c4d91f3fb9": [
   "fri.fri_conversation:readable",
@@ -165,6 +189,14 @@
  "same-name:da97e2fcd1": [
   "fri.jpcall.config:load_config",
   "fri.jpcall.discord_runtime:load_config"
+ ],
+ "same-name:ecf661c74c": [
+  "fri.fri_links:join",
+  "fri.kernel.evidence:join"
+ ],
+ "same-name:f179cbe10f": [
+  "fri.fri_patch_notes:send",
+  "fri.kernel.sinks:send"
  ],
  "same-name:f27405c2d0": [
   "fri.fri_eval:prose",

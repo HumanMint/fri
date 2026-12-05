@@ -14,6 +14,7 @@ import itertools
 import json
 import os
 import pkgutil
+import random
 import re
 import secrets
 import sqlite3
@@ -678,18 +679,22 @@ class Replay:
         def progress():  # Steps resumed by other tasks: this task's own ticks are not counted.
             return len(self.sched.sequence)
 
+        def ready():  # Loop callbacks queued to run now: a callback chain is work too, though not a task.
+            return any(not handle.cancelled() for handle in loop._ready)
+
         self.sched.uncounted.add('Replay._run')
         for _ in range(SETTLE_ROUNDS):
             ticks = 0
-            while ticks < SETTLE_TICKS and [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]:
+            while ticks < SETTLE_TICKS and ([t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+                                            or ready()):
                 before, started = progress(), time.monotonic()
                 await tick(0)
-                while progress() == before and time.monotonic() - started < SETTLE:
+                while progress() == before and not ready() and time.monotonic() - started < SETTLE:
                     await tick(0.001)
-                ticks = ticks + 1 if progress() != before else SETTLE_TICKS
+                ticks = ticks + 1 if progress() != before or ready() else SETTLE_TICKS
             pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-            if not pending:
-                await self.sched.close_asyncgens()
+            if not pending and not ready():
+                await self.sched.close_asyncgens(SETTLE)
                 if not [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]:
                     return
                 continue
@@ -700,7 +705,7 @@ class Replay:
             for task in sorted(pending, key=lambda t: self.sched.created.get(t, -1)):  # Creation order.
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
-            await self.sched.close_asyncgens()  # Their finally blocks can send too; run them while capture is on.
+            await self.sched.close_asyncgens(SETTLE)  # Their finally blocks can send too; run them while capture is on.
         self.sched.error = self.sched.error or RuntimeError(
             'tasks kept starting at teardown; capture cannot end while work can still reach a sink')
 
@@ -799,24 +804,28 @@ class Replay:
             kept = {k: v for k, v in os.environ.items() if not CREDENTIAL_ENV.search(k)}
             stack.enter_context(patch.dict(os.environ, {**kept, **environment}, clear=True))
             stack.enter_context(patch.object(time, 'time', clock))
-            # Random IDs (Fri's receipts and component IDs, the controller's tokens and SQLite randomblob() keys)
-            # come from one counter, so two runs of a scenario give the same bytes at every sink.
+            # Randomness (Fri's receipts, component IDs and watch nonces, the controller's tokens, cooldown lengths and
+            # SQLite randomblob() keys) comes from one counter, so two runs of a scenario give the same bytes at every
+            # sink.
             ids = itertools.count(1)
 
             def token_bytes(n=None):
-                return next(ids).to_bytes(n or 32, 'big')
+                # Hashed, so every byte varies (a job ID is a UUID's first 12 hex digits) and any length fits.
+                return hashlib.shake_256(b'replay-id:%d' % next(ids)).digest(32 if n is None else n)
 
             real_connect = sqlite3.connect
 
             def connect(*args, **kwargs):
                 connection = real_connect(*args, **kwargs)
-                connection.create_function('randomblob', 1, token_bytes)
+                connection.create_function('randomblob', 1, lambda n: token_bytes(max(n, 1)))  # SQLite's minimum
                 return connection
             if self.mode == 'scripted':  # Never in a live run: predictable tokens there would be a real fault.
-                stack.enter_context(patch.object(uuid, 'uuid4', lambda: uuid.UUID(int=next(ids), version=4)))
+                stack.enter_context(patch.object(uuid, 'uuid4', lambda: uuid.UUID(bytes=token_bytes(16), version=4)))
                 stack.enter_context(patch.object(secrets, 'token_bytes', token_bytes))
                 stack.enter_context(patch.object(secrets, 'token_hex', lambda n=None: token_bytes(n).hex()))
                 stack.enter_context(patch.object(secrets, 'token_urlsafe', lambda n=None: token_bytes(n).hex()))
+                stack.enter_context(patch.object(secrets, 'randbits', lambda k: int.from_bytes(token_bytes(k//8+1)) >> (8-k % 8)))
+                stack.enter_context(patch.object(random, 'SystemRandom', lambda *a: random.Random(token_bytes(16))))
                 stack.enter_context(patch.object(sqlite3, 'connect', connect))
             # Fail closed: no replay reads a Claude credential or builds a real Claude client. A scripted run's
             # Claude requests go through the recorded transport via the stand-in SDK; a live one never tries Claude.
@@ -841,6 +850,7 @@ class Replay:
                 raise self.transport.refusal
             self.final = self.snapshot()
             self.results = self.evaluate()  # Store reads purge by TTL, so judge on the virtual clock.
+            self.sched.reraise()  # A check that wrote to a sink after capture ended.
         return self
 
     def _spy(self, execute):
