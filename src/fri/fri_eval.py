@@ -701,7 +701,8 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
     if dev is None:
         return await run_eval(suite, baseline, provider, claude_model, record, grader)
     grader = {**(grader or {}), 'provider': (grader or {}).get('provider') or 'claude'}
-    with dev_eval.session(dev, suite, provider=provider, grader=grader, claude_model=claude_model) as run_dev:
+    with dev_eval.session(dev, suite, provider=provider, grader=grader, claude_model=claude_model,
+                          record=record) as run_dev:
         await run_eval(suite, baseline, 'claude', claude_model, record, grader, run_dev)
 
 
@@ -751,9 +752,13 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=
                                                   TIERS.get(status['chat_model'], 'claude-opus-5-5'))}
         if provider_of == 'claude' and not claude_key():
             raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE) for the Claude grader')
+        if dev:
+            dev.require_priced(dev.model, grader['model'])
         chat.grader = grader
         entries = []
         async for case, result in evaluate(chat, status['chat_model'], status['chat_effort'], notes, suite, background=config):
+            if dev:
+                dev.check()
             if case.get('model_calls') != 0:  # A case Fri answers locally used nothing to report.
                 attempt = uuid.uuid4().hex
                 report = {'attempt_id': attempt, 'model': result.model or case.get('model', status['chat_model']),
@@ -774,11 +779,11 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
-            if dev:
-                dev.check()
-                if dev.reached:
-                    dev.capped = True
-                    break  # Before the next call.
+            if dev and dev.capped:
+                break  # The guard refused the next call: the cap is reached.
+        if dev:
+            dev.check()
+            dev.finished = True  # Every case ran, or the cap stopped the loop (dev.capped).
         responder = {'provider': chat.force_provider or 'chatgpt', 'effort': status['chat_effort'],
                      'model': (chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-5'))
                      if chat.force_provider == 'claude' else status['chat_model']}

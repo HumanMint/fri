@@ -7,8 +7,11 @@ The key is read only by `claude_key()` and appears in no output, record or ledge
 """
 
 import contextlib
+import fcntl
 import json
+import math
 import os
+import signal
 import statistics
 import sys
 import tempfile
@@ -20,23 +23,33 @@ from unittest.mock import patch
 
 import httpx
 
-from .. import fri_agent_model, fri_chat
 from ..fri_chat import claude_key
+from ..fri_provider import PRICES, cost_micros
 from ..subscription import SubscriptionError
 from . import baselines
+
+try:
+    import httpx2  # The Anthropic SDK's own HTTP client: a second library the guard has to cover.
+except ImportError:
+    httpx2 = None
 
 ANTHROPIC_HOST, CONTROLLER_HOST = 'api.anthropic.com', 'controller.dev'  # The only two hosts a dev run may reach.
 DEFAULT_CASE_MICROS = 200_000  # A reply plus its grader on Claude Opus, rounded up, until a ledger has history.
 UNKNOWN_CASES = 30  # A suite built inside evaluate() has no countable fixtures; assume this many.
 LEDGER_ENV = 'FRI_DEV_LEDGER'
 TRANSPORT = None  # Tests only: an httpx2 transport under the guard, in place of the SDK's real network.
+# Every suite but `continuity`, which reaches Claude's server-side search (a per-search fee this ledger doesn't meter).
+DEV_SUITES = ('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'endings', 'images',
+              'image-sharing', 'image-sharing-detailed', 'requests', 'loops', 'times', 'memory', 'recall', 'stills',
+              'sass', 'friend', 'model-text')
+USAGE_KEYS = {'input_tokens': 'fresh', 'output_tokens': 'output', 'cache_read_input_tokens': 'read',
+              'cache_creation_input_tokens': 'written'}
 
 
 def openai_credentials(environ):
-    """Names (never values) of the OpenAI or ChatGPT credential variables in the environment: an OPENAI variable that
-    carries a key, token, secret or file path, or the ChatGPT sign-in path. Fri's release fallback uses these; a dev
-    run never may."""
-    return sorted(name for name in environ if name.upper() == 'FRI_CHATGPT_AUTH' or (
+    """Names (never values) of the credential variables a dev run must not start with: any ChatGPT variable, and an
+    OPENAI variable that carries a key, token, secret, file, path or auth. Fri's fallbacks use these; a dev run never may."""
+    return sorted(name for name in environ if 'CHATGPT' in name.upper() or (
         'OPENAI' in name.upper() and any(part in name.upper() for part in ('KEY', 'TOKEN', 'SECRET', 'FILE', 'PATH', 'AUTH'))))
 
 
@@ -48,26 +61,31 @@ class Options:
     bundle: str | None = None
 
 
-try:
-    import httpx2  # The Anthropic SDK's own HTTP client: a second library the guard has to cover.
-except ImportError:
-    httpx2 = None
-
-
 # --- ledger and limits ----------------------------------------------------------------------------------
 
-def read_ledger(path):
-    lines = []
-    for number, line in enumerate(Path(path).read_text().splitlines() if Path(path).exists() else [], 1):
+def whole(value, minimum):
+    return type(value) is int and value >= minimum
+
+
+def parse_ledger(data):
+    """The ledger's rows, or a refusal: a row that is wrong in any way could hide spend, so none is skipped."""
+    try:
+        text = data.decode('utf-8')
+    except UnicodeDecodeError:
+        raise SystemExit('Dev ledger is not readable text; fix or move it') from None
+    rows = []
+    for number, line in enumerate(text.splitlines(), 1):
         if not line.strip():
             continue
         try:
             row = json.loads(line)
-            row['at'], row['total_micros']  # noqa: B018 (shape check)
-        except (ValueError, KeyError, TypeError):  # Skipping it could hide spend: stop instead.
-            raise SystemExit(f'Dev ledger line {number} is unreadable; fix or move the ledger') from None
-        lines.append(row)
-    return lines
+            at = datetime.fromisoformat(row['at'])
+            if at.tzinfo is None or not whole(row['total_micros'], 0) or ('cases' in row and not whole(row['cases'], 1)):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            raise SystemExit(f'Dev ledger line {number} is unreadable or invalid; fix or move the ledger') from None
+        rows.append({**row, 'at': at})
+    return rows
 
 
 def case_count(suite):
@@ -75,47 +93,83 @@ def case_count(suite):
     return UNKNOWN_CASES if len(cases) == 1 and list(cases[0]) == ['source'] else len(cases)
 
 
-def estimate(suite, cases, lines):
-    """Cases × the median cost per case of this suite's complete ledger runs, else a conservative fixed default."""
-    per_case = [row['total_micros'] / row['cases'] for row in lines
-                if row.get('suite') == suite and row.get('complete') and row.get('cases')]
+def estimate(suite, cases, rows):
+    """Cases × the median cost per case of this suite's complete runs that made a call, else a fixed default."""
+    per_case = [row['total_micros'] / row['cases'] for row in rows if row.get('suite') == suite and
+                row.get('complete') is True and whole(row.get('calls'), 1) and row.get('cases')]
     return round(cases * (statistics.median(per_case) if per_case else DEFAULT_CASE_MICROS))
 
 
-def month_total(lines, now):
-    return sum(row['total_micros'] for row in lines if str(row['at'])[:7] == now.strftime('%Y-%m'))
+def month_total(rows, now):
+    return sum(row['total_micros'] for row in rows if (row['at'].year, row['at'].month) == (now.year, now.month)
+               and row['at'].astimezone(UTC).month == now.month)
 
 
-def preflight(suite, options, ledger, now):
-    lines, cases = read_ledger(ledger), case_count(suite)
-    guess, cap = estimate(suite, cases, lines), round(options.max_usd * 1_000_000)
+def preflight(suite, options, rows, now):
+    for name in ('max_usd', 'month_cap'):
+        if not (isinstance(getattr(options, name), (int, float)) and math.isfinite(getattr(options, name))
+                and getattr(options, name) > 0):
+            raise SystemExit(f'--{name.replace("_", "-")} must be a finite number above 0')
+    cases = case_count(suite)
+    guess, cap = estimate(suite, cases, rows), round(options.max_usd * 1_000_000)
     if guess > cap:
         raise SystemExit(f'Dev eval refused: estimated ${guess/1e6:.2f} for {cases} {suite} cases is over '
                          f'--max-usd ${options.max_usd:g}')
-    spent, month = month_total(lines, now), round(options.month_cap * 1_000_000)
+    spent, month = month_total(rows, now), round(options.month_cap * 1_000_000)
     if spent + guess > month:
         raise SystemExit(f'Dev eval refused: ${spent/1e6:.2f} spent this month plus the ${guess/1e6:.2f} estimate '
                          f'is over the ${options.month_cap:g} monthly cap')
-    return cases, guess, cap
+    return cases, guess, min(cap, month - spent)  # The run may not spend the month's cap away either.
+
+
+def open_ledger(path):
+    """The ledger opened for append and locked for the whole run, so two runs can't claim the same allowance."""
+    try:
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        handle = open(path, 'a+b')
+    except OSError:
+        raise SystemExit('--dev cannot open its spend ledger for append') from None
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        handle.seek(0)
+        return handle, handle.read()
+    except OSError:
+        handle.close()
+        raise SystemExit('--dev cannot lock or read its spend ledger: another dev run may hold it') from None
+
+
+def priced(model):
+    """The PRICES entry for a model or a dated snapshot of it, else None."""
+    return next((known for known in PRICES if baselines.same_model(model, known)), None)
 
 
 # --- the run --------------------------------------------------------------------------------------------
 
 class Dev:
-    def __init__(self, options, suite, ledger, cases, cap, inner=None):
-        self.options, self.suite, self.ledger, self.cases, self.cap = options, suite, ledger, cases, cap
-        self.inner, self.run_id = inner, uuid.uuid4().hex
-        self.total, self.calls, self.model = 0, 0, None
-        self.violations, self.capped, self.unpriced = [], False, False
-        self.url, self.client_args = 'http://' + CONTROLLER_HOST, {}
+    def __init__(self, options, suite, inner=None):
+        self.options, self.suite, self.inner, self.run_id = options, suite, inner, uuid.uuid4().hex
+        self.cases, self.cap, self.total, self.calls, self.model = None, math.inf, 0, 0, None
+        self.violations, self.capped, self.finished = [], False, False
+        self.url, self.client_args, self.controller = 'http://' + CONTROLLER_HOST, {}, None
+        self.handle, self.tail = None, b''
 
-    def add(self, micros):
+    def require_priced(self, *models):
+        for model in models:
+            if not model or priced(model) is None:
+                raise SystemExit(f'Dev eval refused: no price is known for model {model or "(none)"}')
+
+    def settle(self, model, usage, final):
+        """One response's cost, once: whatever usage its stream showed, even if the stream then failed."""
         self.calls += 1
-        if micros is None:  # An unpriced model's spend can't be counted, so the run can't go on.
-            self.unpriced = True
-            self.violations.append('a call used a model with no price')
+        known = priced(model) if model else None
+        if known is None:
+            self.violations.append('a response used a model with no known price' if model else
+                                   'a response showed no usage, so its cost could not be established')
             return
-        self.total += micros
+        self.total += cost_micros(known, usage.get('fresh', 0), usage.get('output', 0), usage.get('read', 0),
+                                  usage.get('written', 0)) or 0
+        if not final:
+            self.violations.append('a response stream ended before its end, so its cost may be incomplete')
 
     def check(self):
         if self.violations:
@@ -126,21 +180,65 @@ class Dev:
         return self.total >= self.cap
 
     def record_fields(self):
-        return {'run_id': self.run_id, 'mode': 'dev', **({'incomplete': True} if self.capped else {})}
+        return {'run_id': self.run_id, 'mode': 'dev', **({'incomplete': True} if self.capped or not self.finished else {})}
 
     def finish(self):
+        """The run's line, appended under the lock taken at the start. Complete only if every case ran."""
         line = {'at': datetime.now(UTC).isoformat(timespec='seconds'), 'suite': self.suite,
                 'bundle': self.options.bundle, 'run_id': self.run_id, 'total_micros': self.total,
-                'calls': self.calls, 'model': self.model, 'cases': self.cases, 'complete': not self.capped}
-        with open(self.ledger, 'a') as out:
-            out.write(json.dumps(line, sort_keys=True) + '\n')
+                'calls': self.calls, 'model': self.model, 'cases': self.cases,
+                'complete': self.finished and not self.capped and not self.violations and self.calls > 0}
+        prefix = b'\n' if self.tail and not self.tail.endswith(b'\n') else b''
+        self.handle.write(prefix + json.dumps(line, sort_keys=True).encode() + b'\n')
+        self.handle.flush()
+        os.fsync(self.handle.fileno())
 
 
 def guard_for(library, dev):
-    """A transport of `library` (httpx or httpx2) that only lets Anthropic's API and the local controller through,
-    and nothing to the API once the run's spend reached its cap. Wraps whatever transport the client would use."""
+    """A transport of `library` (httpx or httpx2) that lets only Anthropic's API through, the controller too when the
+    wrapped transport is the controller's own, refuses everything after any violation and the API once the run's spend
+    reached its cap, and meters each API response's usage as its stream passes."""
     class Blocked(library.ConnectError):
         """A request the dev run refused to send."""
+
+    class Metered(library.AsyncByteStream):
+        def __init__(self, inner):
+            self.inner, self.model, self.usage, self.stopped, self.buffer, self.done = inner, None, {}, False, b'', False
+
+        def scan(self, chunk):
+            *lines, self.buffer = (self.buffer + chunk).split(b'\n')
+            for line in lines:
+                if not line.startswith(b'data:'):
+                    continue
+                try:
+                    event = json.loads(line[5:])
+                    kind, body = event.get('type'), event.get('message') or event
+                    if kind in ('message_start', 'message_delta'):
+                        self.model = body.get('model') or self.model
+                        self.usage |= {USAGE_KEYS[k]: v for k, v in (body.get('usage') or {}).items()
+                                       if k in USAGE_KEYS and whole(v, 0)}
+                    self.stopped = self.stopped or kind == 'message_stop'
+                except (ValueError, AttributeError):
+                    continue
+
+        def settle(self):
+            if not self.done:
+                self.done = True
+                dev.settle(self.model if self.usage else None, self.usage, self.stopped)
+
+        async def __aiter__(self):
+            try:
+                async for chunk in self.inner:
+                    self.scan(chunk)
+                    yield chunk
+            finally:
+                self.settle()
+
+        async def aclose(self):
+            try:
+                await self.inner.aclose()
+            finally:
+                self.settle()
 
     class Guard(library.AsyncBaseTransport):
         def __init__(self, inner):
@@ -148,14 +246,22 @@ def guard_for(library, dev):
 
         async def handle_async_request(self, request):
             host = request.url.host
-            if host == ANTHROPIC_HOST and request.url.scheme == 'https':
-                if dev.reached:
-                    dev.capped = True
-                    raise Blocked('dev spend cap reached', request=request)
-            elif host != CONTROLLER_HOST:
+            if dev.violations:
+                raise Blocked('dev eval stopped', request=request)
+            api = host == ANTHROPIC_HOST and request.url.scheme == 'https'
+            if api and dev.reached:
+                dev.capped = True
+                raise Blocked('dev spend cap reached', request=request)
+            if not api and not (host == CONTROLLER_HOST and self.inner is dev.controller):
                 dev.violations.append(f'a request to {host or "an unknown host"} was refused')
                 raise Blocked('dev eval refuses this host', request=request)
-            return await self.inner.handle_async_request(request)
+            response = await self.inner.handle_async_request(request)
+            if api and response.status_code == 200:
+                if hasattr(response, '_content'):  # Already read: its stream can't be metered.
+                    dev.violations.append('a response arrived unmetered, so its cost could not be established')
+                    raise Blocked('dev eval cannot meter this response', request=request)
+                response.stream = Metered(response.stream)
+            return response
 
         async def aclose(self):
             await self.inner.aclose()
@@ -174,19 +280,22 @@ class NoPlan:
 
 
 def start_controller(root):
-    """(transport, base url) of a fresh controller from the pinned Gene on a new temporary database."""
+    """(transport, token) of a fresh controller from the pinned Gene, on a new temporary database."""
     import secrets
     pair = json.loads((baselines.PACKAGE.parent.parent / 'docs' / 'integration-pair.json').read_text())
     sha = pair['verified_controller_commit']
     cache = Path(os.environ.get('FRI_OFFLINE_CACHE') or Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
                  / 'fri-offline') / sha
     try:
-        import gene  # noqa: F401 (already importable: integration or Gene's own venv)
+        import gene
     except ImportError:
         if not cache.joinpath('.ready').exists() or cache.joinpath('.ready').read_text().strip() != sha:
             raise SystemExit(f'Gene {sha} is not prepared; run scripts/offline-checks.sh setup') from None
         # Appended, so Fri's own packages win; Gene's venv only supplies what Fri's lacks (the controller's web stack).
         sys.path += [str(cache / 'src' / 'src'), *map(str, (cache / 'venv').glob('lib/python*/site-packages'))]
+        import gene
+    if sha not in Path(getattr(gene, '__file__', None) or '/').resolve().parts:  # Prepared copies live in <sha>/.
+        raise SystemExit(f'The importable Gene is not the pinned checkout {sha}; run from the offline-checks environment')
     from gene.api import create_app
     from gene.config import Settings
     token = secrets.token_hex(16)
@@ -196,8 +305,12 @@ def start_controller(root):
     return httpx.ASGITransport(app=create_app(settings)), token
 
 
+def terminated(signum, frame):
+    raise SystemExit('Dev eval stopped: terminated')  # Unwinds to the normal path, which writes the ledger line.
+
+
 @contextlib.contextmanager
-def session(options, suite, *, provider, grader, claude_model=None):
+def session(options, suite, *, provider, grader, claude_model=None, record=None):
     """Refuse unsafe starts, then yield the Dev for one run. Its ledger line is written however the run ends."""
     for name in ('GENE_CONTROLLER_URL', 'GENE_FRI_TOKEN'):
         if name in os.environ:
@@ -207,18 +320,16 @@ def session(options, suite, *, provider, grader, claude_model=None):
                          f'configured: unset {", ".join(names)}')
     if provider == 'chatgpt' or (grader or {}).get('provider') == 'chatgpt':
         raise SystemExit('--dev answers and grades on Claude only; the ChatGPT plan is never used')
+    if suite not in DEV_SUITES:
+        raise SystemExit(f'--dev does not run the {suite} suite: it reaches web search, whose fees the ledger does not meter')
     ledger = options.ledger or os.environ.get(LEDGER_ENV)
     if not ledger:
         raise SystemExit(f'--dev needs a spend ledger: pass --ledger PATH or set {LEDGER_ENV}')
     if 'FRI_ANTHROPIC_KEY_FILE' not in os.environ or not claude_key():
         raise SystemExit('--dev needs a Claude key file: set FRI_ANTHROPIC_KEY_FILE to a non-empty file')
-    cases, guess, cap = preflight(suite, options, ledger, datetime.now(UTC))
-    try:
-        Path(ledger).parent.mkdir(parents=True, exist_ok=True)
-        Path(ledger).touch()
-    except OSError:
-        raise SystemExit('--dev cannot write its spend ledger') from None
-    dev = Dev(options, suite, ledger, cases, cap, TRANSPORT)
+    if record and Path(record).resolve() == Path(ledger).resolve():
+        raise SystemExit('--record and the spend ledger are the same file')
+    dev = Dev(options, suite, TRANSPORT)
     dev.model = claude_model
 
     def guarded(library, real_init, inner):
@@ -227,25 +338,26 @@ def session(options, suite, *, provider, grader, claude_model=None):
         def init(self, *args, transport=None, **kwargs):
             real_init(self, *args, transport=guard(inner or transport or library.AsyncHTTPTransport()), **kwargs)
         return init
-
-    def counted(real):
-        def price(*args, **kwargs):
-            micros = real(*args, **kwargs)
-            dev.add(micros)
-            return micros
-        return price
-    print(f'dev eval: {suite}, about ${guess/1e6:.2f} estimated, stops at ${cap/1e6:.2f}', file=sys.stderr, flush=True)
     with tempfile.TemporaryDirectory(prefix='fri-dev-eval-') as root, contextlib.ExitStack() as stack:
         for library, inner in ((httpx, None), (httpx2, dev.inner)):  # The test transport stands in for the SDK's network.
             if library is not None:
                 stack.enter_context(patch.object(library.AsyncClient, '__init__',
                                                  guarded(library, library.AsyncClient.__init__, inner)))
-        stack.enter_context(patch.object(fri_chat, 'cost_micros', counted(fri_chat.cost_micros)))
-        stack.enter_context(patch.object(fri_agent_model, 'cost_micros', counted(fri_agent_model.cost_micros)))
         stack.enter_context(patch.dict(os.environ, {'FRI_DATA': str(Path(root) / 'data')}))
-        dev.client_args['transport'], token = start_controller(root)
-        dev.headers = {'Authorization': 'Bearer ' + token}
-        dev.plan = NoPlan(dev)
+        dev.controller, token = start_controller(root)  # Before the ledger exists: a failed start leaves nothing.
+        dev.client_args['transport'] = dev.controller
+        dev.headers, dev.plan = {'Authorization': 'Bearer ' + token}, NoPlan(dev)
+        dev.handle, data = open_ledger(ledger)  # Locked until the run's line is written.
+        stack.callback(dev.handle.close)
+        if record and Path(record).exists() and os.path.samefile(record, ledger):
+            raise SystemExit('--record and the spend ledger are the same file')
+        dev.tail = data[-1:]
+        dev.cases, guess, dev.cap = preflight(suite, options, parse_ledger(data), datetime.now(UTC))
+        try:
+            stack.callback(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, terminated))
+        except ValueError:  # Not the main thread: no handler to install.
+            pass
+        print(f'dev eval: {suite}, about ${guess/1e6:.2f} estimated, stops at ${dev.cap/1e6:.2f}', file=sys.stderr, flush=True)
         try:
             yield dev
         finally:

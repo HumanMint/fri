@@ -140,6 +140,17 @@ def sse(body, tokens):
         event('message_stop')])
 
 
+class Wire(httpx2.AsyncByteStream):
+    """A response body that arrives as a stream, as it does from the network (a pre-read body would bypass metering)."""
+
+    def __init__(self, text):
+        self.text = text
+
+    async def __aiter__(self):
+        for start in range(0, len(self.text), 200):
+            yield self.text[start:start + 200].encode()
+
+
 class Anthropic(httpx2.AsyncBaseTransport):
     """The fake API behind the guard: scripted Claude answers, every request kept."""
 
@@ -155,7 +166,7 @@ class Anthropic(httpx2.AsyncBaseTransport):
         schema = json.loads(request.content)['output_config']['format']['schema']
         graded = 'verdict' in schema['properties']
         body, tokens = ({'verdict': 'pass', 'reason': 'fine'}, GRADE_TOKENS) if graded else (REPLY, REPLY_TOKENS)
-        return httpx2.Response(200, text=sse(body, tokens), headers={'content-type': 'text/event-stream'})
+        return httpx2.Response(200, stream=Wire(sse(body, tokens)), headers={'content-type': 'text/event-stream'})
 
 
 @pytest.fixture
@@ -193,12 +204,12 @@ def dev_run(env, suite='pronouns', *, max_usd=5, month_cap=50, record=None, **kw
 
 
 def ledger_lines(env):
-    return [json.loads(line) for line in env.ledger.read_text().splitlines()]
+    return [json.loads(line) for line in env.ledger.read_text().splitlines()] if env.ledger.exists() else []
 
 
 def seed(env, **line):
     row = {'at': datetime.now(UTC).isoformat(timespec='seconds'), 'suite': 'pronouns', 'total_micros': 0,
-           'cases': 3, 'complete': True, **line}
+           'cases': 3, 'calls': 1, 'complete': True, **line}
     with open(env.ledger, 'a') as out:
         out.write(json.dumps(row) + '\n')
 
@@ -208,7 +219,7 @@ def test_dev_refuses_a_production_controller(dev_env, monkeypatch, name):
     monkeypatch.setenv(name, 'anything')
     with pytest.raises(SystemExit, match=name):
         dev_run(dev_env)
-    assert not dev_env.fake.requests and not dev_env.ledger.exists()
+    assert not dev_env.fake.requests and not ledger_lines(dev_env)
 
 
 def test_dev_refuses_without_a_ledger(dev_env):
@@ -245,14 +256,14 @@ def test_a_dev_run_without_dev_flag_options_is_refused_at_the_command_line():
 def test_an_estimate_over_max_usd_refuses_before_any_call(dev_env):
     with pytest.raises(SystemExit, match='over --max-usd'):
         dev_run(dev_env, max_usd=0.5)  # 3 cases at the 0.20 default is 0.60.
-    assert not dev_env.fake.requests and not dev_env.ledger.exists()
+    assert not dev_env.fake.requests and not ledger_lines(dev_env)
 
 
 def test_the_estimate_uses_the_median_cost_per_case_in_the_ledger(dev_env):
     seed(dev_env, total_micros=3_000, cases=3)
     seed(dev_env, total_micros=9_000, cases=3)
     seed(dev_env, total_micros=6_000, cases=3)
-    assert dev_eval.estimate('pronouns', 3, dev_eval.read_ledger(dev_env.ledger)) == 6_000
+    assert dev_eval.estimate('pronouns', 3, dev_eval.parse_ledger(dev_env.ledger.read_bytes())) == 6_000
     dev_run(dev_env, max_usd=0.01)  # Refused at the default estimate (0.60), allowed at the ledger's.
     assert len(ledger_lines(dev_env)) == 4
 
@@ -395,7 +406,7 @@ def test_dev_refuses_to_start_with_an_openai_credential_configured(dev_env, monk
     with pytest.raises(SystemExit, match=name) as stopped:
         dev_run(dev_env)
     assert 'fictional-openai-value-0042' not in str(stopped.value)  # By name only: the value is never read or shown.
-    assert not dev_env.fake.requests and not dev_env.ledger.exists()
+    assert not dev_env.fake.requests and not ledger_lines(dev_env)
 
 
 def test_other_openai_looking_variables_do_not_stop_a_dev_run(dev_env, monkeypatch):
