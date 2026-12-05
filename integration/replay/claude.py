@@ -103,7 +103,8 @@ def as_plan(payload):
         return {**block, 'type': kind}
 
     return {'model': payload.get('model'),
-            'instructions': ''.join(block.get('text', '') for block in payload.get('system') or []),
+            'instructions': system if isinstance(system := payload.get('system') or '', str)  # str for background roles
+                            else ''.join(block.get('text', '') for block in system),
             'reasoning': {'effort': (payload.get('output_config') or {}).get('effort')},
             'input': [{**m, 'content': [part(b) for b in m['content']] if isinstance(m['content'], list)
                        else m['content']} for m in payload.get('messages', [])],

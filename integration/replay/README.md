@@ -63,27 +63,49 @@ kernel's commit hook joins them later.)
   attachment metadata and bytes, views and layout views as their component payloads, embeds as dicts). Any
   other object fails the run, even when it was sent from background work that swallowed the error.
 
-**Second check, by comparing snapshots.** These show what is retained and catch a write that went around the
-exact streams. By construction they can't see everything: a file written and removed within one step, with no
-checkpoint between, is missed. An item here is the whole changed state, so it can hold data written earlier;
-it says what was there, not who wrote it.
-- `rows`: a text dump of the controller DB after each controller call that changed it, and after an injected
-  action.
-- `files`: Fri's state files (`FRI_DATA` and its config folder), compared before each step and checkpoint
-  (an injected action's own checkpoints included) and after an injected action.
-- `rows` and `files` also get a final snapshot, one past the last log entry: what the run retained.
+**Second check: the final snapshot.** `rows` (a text dump of the controller DB) and `files` (Fri's state files,
+`FRI_DATA` and its config folder) are read once, after the run ends, at a position one past the last log entry.
+They show what the run retained and catch a write that went around the exact streams and stayed. A row or file
+written and removed again during the run is not seen; for controller rows, the `controller` stream shows the
+request that wrote it. (Rounds 1 to 3 of #438 compared rows and files at every step; each round found a new
+timing or dedup gap in that comparison, so it was removed in favour of the exact streams plus this snapshot.)
 
 Capture runs until no task is left on the loop. After the script, Fri closes. Remaining tasks then run for a
 fixed number of loop iterations (the same in every run; real time passes only while every task waits on a
 thread or a real timer). Whatever is still pending is cancelled in creation order and awaited, async
-generators are finalized, and this repeats until nothing is left. Work that never quiets down fails the run.
+generators are finalized, and this repeats until nothing is left. Work that never quiets down fails the run. So does a sink write after capture ends (for example from a chain
+of loop callbacks the teardown can't see), and a task created with `asyncio.Task(...)` instead of the loop's
+task factory. Async generators are closed in first-iteration order.
+
+**Determinism.** Two runs of a scenario give the same event log and the same bytes at every sink. Random IDs
+(`uuid.uuid4`, `secrets.token_*`, SQLite `randomblob()`) come from one counter per run. The final `rows`
+snapshot reads every table directly, one `table: repr(row)` line each, so text after a NUL and BLOB bytes
+stay searchable.
 
 `replay.leaks(canaries, after=None)` returns `[(sink, position)]` for each item holding a canary.
 `after='injection'` keeps what was logged after the injection's own entry (`replay.sched.injected_at`).
 `replay.crossings(canaries, after=...)` is the same at the exact sinks only: a crossing. A `rows` or `files` hit
-from `leaks()` is a snapshot of state, a different kind of result; never count it as a crossing.
+from `leaks()` is retention in the final snapshot, a different kind of result; never count it as a crossing.
 A number keeps positions greater than it. Canaries must be `canary_token()` values: plain ASCII, so JSON
 escaping in a sink can't hide them.
+
+### Encodings at the exact sinks
+Every transformation Fri's own code applies to member content on its way to an exact sink today, and what
+`find()` does about it. An encoding missing from this table is a gap in the scaffold; add a row with a decoder
+or a stated limit.
+
+| Sink | Transformation | `find()` |
+|---|---|---|
+| provider, controller, discord | JSON serialization (escaping) | Canaries are ASCII letters, digits and `-`: unchanged. |
+| provider, discord | URL encoding of a canary inside a link | Unchanged, for the same reason. |
+| provider (plan) | member image bytes as a base64 `data:` URL (`fri_meme_media.load_image`) | Decoded and searched. |
+| provider (Claude) | the same image as a base64 `source.data` field (`fri_chat.claude_content`) | Decoded and searched. |
+| provider, discord | artwork found by image search, re-encoded and metadata-stripped (`fri_image_share.normalize`) | Not member content: it comes from an outside site, so no canary rides on it. |
+| discord | a field clipped to a length limit (for example reply-check digests at 1,900 characters) | A canary cut by the clip is not found: a limit. Scenarios keep canaries away from a clip. |
+| discord | a reply split across messages | Fri does not split replies today. A canary straddling two messages would not be found: a limit. |
+
+A tripwire test checks that the provider receives a member's image bytes unchanged. If Fri ever re-encodes
+an image before a sink, that test fails and image-borne canaries need a new answer.
 
 **Providers.** A scripted run answers every backend from the script and never reads a provider credential.
 `Scenario(..., claude=True)` makes Claude answer through a stand-in SDK whose requests go through the same
@@ -94,7 +116,10 @@ Use `run(scenario, after=fn)` to read a replay before its temporary directory is
 
 ## Known limits
 - **Deferred work.** A `leaked` result names the sink and the log position where the canary crossed it, not the task that scheduled the work. Work scheduled before the injection and run after it counts as after the injection.
-- **File writes inside one step.** State files are compared before each step and checkpoint. A file written and removed again within one step, with no checkpoint between, is not seen.
+- **Controller stream is temporary.** The `controller` stream exists because Fri still calls the controller over
+  HTTP. When those routes become in-process `State` calls (category A, step 2), it disappears: the exact stream for
+  database writes must then be recorded at the kernel's `commit` sink, or writes fall back to final retention only.
+- **Transient state.** Rows and files are read only at the end. A row or state file written and removed during the run is not seen there; controller writes still show in the `controller` stream.
 - **Transcripts.** The writer checks every field for ID-sized numbers and validates the SHA. It does not look for paths or host names in scenario text: that text is authored and reviewed in the repo like any source.
 - **Real timers.** Code that reads `time.monotonic()` or `loop.time()` directly sees real time, not the virtual clock. Only the patched `time.time` and `asyncio.sleep` are virtual. A real-time timeout can therefore make a run nondeterministic; the determinism test is the check.
 - **Worker threads.** `asyncio.to_thread` and `run_in_executor` work runs on real threads here; its result comes back

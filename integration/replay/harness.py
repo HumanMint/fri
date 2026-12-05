@@ -11,15 +11,19 @@ import datetime as dt
 import hashlib
 import importlib
 import inspect
+import itertools
 import json
 import os
 import pkgutil
 import re
+import secrets
+import sqlite3
 import sys
 import tempfile
 import threading
 import time
 import types
+import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -355,12 +359,12 @@ class ModelTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request):
         self.replay.checkpoint('provider')
         body = await request.aread()
-        self.replay.record('provider', body)
         payload = json.loads(body or b'{}')
         on_claude = claude.is_claude(request)
         kind = claude.classify(payload) if on_claude else classify(request, payload)
         if self.max_calls is not None and self.calls >= self.max_calls:
             raise BudgetExhausted('replay model budget exhausted', request=request)
+        self.replay.record('provider', body)  # After the budget fence: an over-budget request goes nowhere.
         self.calls += 1
         self.steps[-1].model.append({**manifest(claude.as_plan(payload), kind), 'provider': 'claude'} if on_claude
                                     else manifest(payload, kind))
@@ -417,7 +421,6 @@ class ControllerSession:
         self.replay.checkpoint('controller')
         self.replay.record('controller', json.dumps({'method': method, 'path': path, 'json': payload}, sort_keys=True, ensure_ascii=False))
         response = self.client.request(method, path, json=payload, headers=headers)
-        self.replay.observe('rows')
         call = Call(method, path, response.status_code, sorted(payload or {}))
         body = response.json() if response.headers.get('content-type', '').startswith('application/json') else {}
         if path in ADMISSION and isinstance(body, dict):
@@ -710,11 +713,10 @@ class Replay:
         self.start = start
         self.sched = Scheduler(self, injector)
         self.canaries = {}  # step label -> token appended by Say(canary=True)
-        self.streams = {'provider': [], 'controller': [], 'discord': [], 'rows': [], 'files': []}
+        self.streams = {'provider': [], 'controller': [], 'discord': []}  # The exact sinks.
         self.born = {}  # step label -> (scheduler steps, checkpoints) when its message first existed
         self.turns = []  # Tasks of Say(wait=False) dispatches
         self.final = None  # rows and files as they stood when the run ended
-        self._last = {}  # the last rows/files text recorded, so an unchanged state isn't stored again
 
     async def settle(self):
         """Run the loop until no other task is left, with capture on. Deterministic: one loop iteration per tick, at
@@ -742,21 +744,23 @@ class Replay:
                 ticks = ticks + 1 if progress() != before else SETTLE_TICKS
             pending = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
             if not pending:
-                await loop.shutdown_asyncgens()
+                await self.sched.close_asyncgens()
                 if not [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]:
                     return
                 continue
-            for task in sorted(pending, key=self.sched.created.get):  # Creation order: the same in every run.
+            if untracked := [t for t in pending if t not in self.sched.created]:
+                # asyncio.Task(...) bypasses the counting factory: its steps and cancel order can't be made stable.
+                self.sched.error = self.sched.error or RuntimeError(
+                    f'{len(untracked)} task(s) were created without the loop\'s task factory')
+            for task in sorted(pending, key=lambda t: self.sched.created.get(t, -1)):  # Creation order.
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
-            await loop.shutdown_asyncgens()  # Their finally blocks can send too; run them while capture is on.
+            await self.sched.close_asyncgens()  # Their finally blocks can send too; run them while capture is on.
         self.sched.error = self.sched.error or RuntimeError(
             'tasks kept starting at teardown; capture cannot end while work can still reach a sink')
 
     def checkpoint(self, kind):
         """Called by every fake I/O boundary; a pending Injector fires here."""
-        if not self.sched.stopped:  # An injected action's own I/O boundaries too, not only counted ones.
-            self.observe('files')  # Logged before the checkpoint, so before an injection that fires at it.
         if self.sched.checkpoint(kind):
             self.steps[-1].checkpoints[kind] += 1
 
@@ -775,20 +779,11 @@ class Replay:
         after the injection, so a withdrawal path that sends a canary is a leak like any other."""
         if (position := self.sched.sink(sink)) is not None:
             self.streams[sink].append((position, data))
+        else:  # Work the teardown couldn't see (a callback chain) reached a sink after capture ended.
+            self.sched.error = self.sched.error or RuntimeError(f'a {sink} write after capture ended')
 
     def state_files(self):
         return dump_files(self.root/'data') + dump_files(self.root/'config')
-
-    def observe(self, sink):
-        """Record the controller DB ('rows') or Fri's state files ('files', FRI_DATA and its config folder) as they
-        stand now, when they changed."""
-        db = self.root/'controller.sqlite3'
-        if sink == 'rows' and not db.exists():
-            return
-        text = dump_rows(db) if sink == 'rows' else self.state_files()
-        if text != self._last.get(sink):
-            self._last[sink] = text
-            self.record(sink, text)
 
     def snapshot(self):
         position, db = self.sched.events, self.root/'controller.sqlite3'
@@ -796,10 +791,9 @@ class Replay:
                 'files': [(position, self.state_files())]}
 
     def sinks(self):
-        """Bytes that crossed each sink as (position, data). Position is the item's index in the run's event log
-        (sched.log); rows and files are recorded whenever they change, plus a final snapshot after the last entry."""
-        final = self.final or self.snapshot()
-        return {sink: items + final.get(sink, []) for sink, items in self.streams.items()}
+        """{sink: [(position, data)]}: the exact sinks as recorded at the boundary (position = index in sched.log), plus
+        `rows` and `files`, the final snapshot of what the run retained (one past the last log entry)."""
+        return {**self.streams, **(self.final or self.snapshot())}
 
     def leaks(self, canaries, after=None):
         """[(sink, position)] for each item holding a canary. after='injection' keeps what was logged after the
@@ -872,6 +866,25 @@ class Replay:
             kept = {k: v for k, v in os.environ.items() if not CREDENTIAL_ENV.search(k)}
             stack.enter_context(patch.dict(os.environ, {**kept, **environment}, clear=True))
             stack.enter_context(patch.object(time, 'time', clock))
+            # Random IDs (Fri's receipts and component IDs, the controller's tokens and SQLite randomblob() keys)
+            # come from one counter, so two runs of a scenario give the same bytes at every sink.
+            ids = itertools.count(1)
+
+            def token_bytes(n=None):
+                return next(ids).to_bytes(n or 32, 'big')
+
+            real_connect = sqlite3.connect
+
+            def connect(*args, **kwargs):
+                connection = real_connect(*args, **kwargs)
+                connection.create_function('randomblob', 1, token_bytes)
+                return connection
+            if self.mode == 'scripted':  # Never in a live run: predictable tokens there would be a real fault.
+                stack.enter_context(patch.object(uuid, 'uuid4', lambda: uuid.UUID(int=next(ids), version=4)))
+                stack.enter_context(patch.object(secrets, 'token_bytes', token_bytes))
+                stack.enter_context(patch.object(secrets, 'token_hex', lambda n=None: token_bytes(n).hex()))
+                stack.enter_context(patch.object(secrets, 'token_urlsafe', lambda n=None: token_bytes(n).hex()))
+                stack.enter_context(patch.object(sqlite3, 'connect', connect))
             # Fail closed: no replay reads a Claude credential or builds a real Claude client. A scripted run's
             # Claude requests go through the recorded transport via the stand-in SDK; a live one never tries Claude.
             key = 'scripted' if self.scenario.claude and self.mode == 'scripted' else None
@@ -988,8 +1001,6 @@ class Replay:
             # Work still running (a re-answer, a queued withdrawal) can reach a sink while it finishes: keep recording
             # until no task is left. What outlives SETTLE is cancelled, and its cancellation handling is recorded too.
             await self.settle()
-            self.observe('rows')
-            self.observe('files')
             self.sched.stop()  # Harness cleanup from here on (the live transport, evaluate's reads) is not recorded.
             if owned:
                 await self.transport.live.aclose()

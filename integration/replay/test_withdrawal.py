@@ -37,14 +37,15 @@ def test_a_canary_in_a_controller_request_is_a_controller_leak(tmp_path):
     assert any(canary in body for _, body in replay.sinks()['controller'] for canary in replay.canaries.values())
 
 
-def test_a_row_committed_after_the_withdrawal_and_purged_is_retention_not_a_crossing():
-    """The late save of a deleted message: the controller commits it and Fri's own withdrawal removes it again."""
+def test_the_late_save_is_a_controller_crossing_and_the_final_rows_are_clean():
+    """The late save of a deleted message crosses to the controller; Fri's own withdrawal removes the row again, so the
+    final rows hold nothing: retention is state, reported apart from the crossing."""
     sim = w.sims([SCENARIO])[0]
     counted = w.count(sim)
-    last = counted['checkpoints']-1
+    last = counted['checkpoints']-2
     record = w.run_point((SCENARIO, 'delete', 'checkpoint', last, None, 'after_send', counted['kinds'][last]))
-    assert record['outcome'] == 'held' and record['leaks'] == []
-    assert record['retained'] == ['rows:chat_turns'] and record['retained_at_end'] == []
+    assert record['outcome'] == 'leaked' and any(label.startswith('controller:/chat/turn@') for label in record['leaks'])
+    assert record['retained'] == []
 
 
 def test_count_run_is_deterministic():
