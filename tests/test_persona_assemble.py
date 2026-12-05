@@ -11,9 +11,10 @@ from persona_contexts import CONTEXTS
 from persona_golden_build import GOLDEN, sha
 
 from fri import fri_chat, fri_memes
+from fri.persona import assemble as assemble_module
 from fri.persona import rules
 from fri.persona.assemble import LegacyTurn, Role, Step, assemble, plain
-from fri.persona.core import CORE, HASHES, INSTRUCTION, INSTRUCTIONS, PERSONA, VOICE
+from fri.persona.core import CORE, HASHES, INSTRUCTION, INSTRUCTIONS, PERSONA, PIECES, VOICE
 from fri.privacy import clean
 
 SRC = Path(__file__).resolve().parents[1] / 'src' / 'fri'
@@ -82,8 +83,8 @@ def test_a_tool_step_has_the_core_and_the_turn_but_no_voice_notes_rules_or_image
         assert parts[-1].role is Role.user
 
 
-def test_parity_mode_takes_no_recalled_rows_offered_tools_or_bundles():
-    for extra in ({'recalled': ('x',)}, {'offered': ('x',)}, {'bundles': ('x',)}):
+def test_parity_mode_takes_no_recalled_rows_or_bundles():
+    for extra in ({'recalled': ('x',)}, {'bundles': ('x',)}):
         with pytest.raises(ValueError):
             assemble(Step.single, LegacyTurn({'turns': []}, {}, False, str), provider='chatgpt', **extra)
 
@@ -99,3 +100,59 @@ def test_the_turn_is_encoded_by_the_encoder_it_carries():
     context = {'turns': [{'input': 'hi', 'reply': 'yo'}]}
     parts = assemble(Step.tool, LegacyTurn(context, {'message': 'x'}, False, lambda value: 'ENC'), provider='chatgpt')
     assert [plain(p) for p in parts[1:]] == ['ENC', 'yo', 'ENC']
+
+
+TOOLS = sorted({tool for piece in PIECES for tool in piece.tools})
+SECTIONS = [piece for piece in PIECES if piece.tools]
+
+
+def system_text(offered, step=Step.single, name='casual'):
+    parts = assemble(step, turn(name), offered=offered, provider='chatgpt')
+    return ''.join(plain(p) for p in parts if p.role is Role.system)
+
+
+def test_the_pieces_concatenate_back_to_instructions_exactly():
+    assert VOICE + ''.join(piece.text for piece in PIECES) == INSTRUCTIONS == CORE.text
+    assert sha(INSTRUCTIONS) == HASHES['INSTRUCTIONS'] and sha(VOICE) == HASHES['VOICE']
+    assert TOOLS and len({piece.name for piece in PIECES if piece.tools}) == len(SECTIONS)
+
+
+def test_with_the_flag_off_any_offered_gives_the_same_bytes():
+    assert assemble_module.SEND_OFFERED_SECTIONS_ONLY is False
+    for step in Step:
+        assert system_text((), step) == system_text(TOOLS, step) == system_text(('read_recent', 'nope'), step)
+    assert assemble(Step.single, turn('casual'), offered=('read_recent',), provider='chatgpt') == parts_for('casual')
+
+
+def test_with_the_flag_on_and_every_tool_offered_the_bytes_are_unchanged(monkeypatch):
+    off = {step: system_text((), step) for step in Step}
+    off_claude = parts_for('casual', 'claude')
+    monkeypatch.setattr(assemble_module, 'SEND_OFFERED_SECTIONS_ONLY', True)
+    for step in Step:
+        assert system_text(TOOLS, step) == off[step]
+    assert assemble(Step.single, turn('casual'), offered=TOOLS, provider='claude') == off_claude
+
+
+@pytest.mark.parametrize('missing', TOOLS)
+def test_with_the_flag_on_a_missing_tool_removes_exactly_its_sections(monkeypatch, missing):
+    monkeypatch.setattr(assemble_module, 'SEND_OFFERED_SECTIONS_ONLY', True)
+    others = [tool for tool in TOOLS if tool != missing]
+    gone = [piece.text for piece in SECTIONS if set(piece.tools) <= {missing}]  # a shared section stays while a sibling is offered
+    text = system_text(others, Step.tool)
+    assert text == VOICE + ''.join(p.text for p in PIECES if p.text not in gone)
+    assert all(part not in text for part in gone)
+    assert bool(gone) == any(missing in piece.tools and len(piece.tools) == 1 for piece in SECTIONS)
+
+
+def test_no_tools_offered_keeps_only_the_core(monkeypatch):
+    monkeypatch.setattr(assemble_module, 'SEND_OFFERED_SECTIONS_ONLY', True)
+    assert system_text((), Step.tool) == VOICE + ''.join(p.text for p in PIECES if not p.tools)
+
+
+def test_voice_the_closing_check_and_the_memory_promises_are_never_in_a_tool_section():
+    locked = [VOICE, 'Voice check before you answer', 'Personal memory: propose', '"forget me"', 'Return JSON with reply',
+              'Do not claim a proposed note has been saved']
+    for piece in SECTIONS:
+        assert not any(text in piece.text for text in locked), piece.name
+    core = ''.join(p.text for p in PIECES if not p.tools)
+    assert all(text in core for text in locked[1:])
