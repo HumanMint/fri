@@ -111,22 +111,47 @@ def kill_group(pid: int) -> None:
 
 
 # The helper's whole program. It runs as the agent uid in a fresh exec with an empty environment and is given
-# nothing of the wrapper's: kill(-1) signals every process that uid may signal, the helper itself excepted.
-# Once only other users' processes are left the kernel answers ESRCH, or EPERM when the wrapper and PID 1 exist.
+# nothing of the wrapper's: kill(-1) signals every process that uid may signal, the helper itself excepted. It
+# repeats until a scan of /proc finds no live process of that uid (kill(-1, 0) can't say so: while the wrapper
+# or PID 1 exist it succeeds whether or not anything was signalled). Zombies are dead and reaped by their parent.
 _SWEEP = """
 import os, signal, sys, time
-if os.getuid() != int(sys.argv[2]) or os.geteuid() != int(sys.argv[2]) or os.getuid() == 0:
-    sys.exit(2)  # started as anyone but the agent uid it was told to sweep: it signals nothing
-end = time.monotonic() + float(sys.argv[1])
-while True:
-    try:
-        os.kill(-1, signal.SIGKILL)
-        os.kill(-1, 0)
-    except (ProcessLookupError, PermissionError):
-        sys.exit(0)
-    if time.monotonic() >= end:
-        sys.exit(1)
-    time.sleep(0.02)
+
+
+def left(uid, proc="/proc"):
+    me = str(os.getpid())
+    for pid in filter(str.isdigit, os.listdir(proc)):
+        if pid == me:
+            continue
+        try:
+            lines = open(f"{proc}/{pid}/status").read().splitlines()
+        except OSError:
+            continue  # gone since the listing
+        uids = next((x for x in lines if x.startswith("Uid:")), "Uid:").split()[1:]
+        state = next((x for x in lines if x.startswith("State:")), "State: ?").split()[1]
+        if str(uid) in uids and state != "Z":
+            return True
+    return False
+
+
+def run(uid, wait, kill, scan, now, nap):
+    if os.getuid() != uid or os.geteuid() != uid or uid == 0:
+        return 2  # started as anyone but the agent uid it was told to sweep: it signals nothing
+    end = now() + wait
+    while True:
+        try:
+            kill(-1, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        if not scan(uid):
+            return 0
+        if now() >= end:
+            return 1
+        nap(0.02)
+
+
+if __name__ == "__main__":
+    sys.exit(run(int(sys.argv[2]), float(sys.argv[1]), os.kill, left, time.monotonic, time.sleep))
 """
 SWEEP_WAIT = 5.0
 

@@ -129,52 +129,59 @@ def test_a_cleaner_that_joins_a_split_token_leaves_none_in_the_finish_body(world
 
 # --- R4-5: nothing of the agent uid outlives a stage ----------------------------------------------------
 
-def sweep_program(monkeypatch, kill_results=(), uid=1000, wait="5", told=None):
-    """Runs the helper's program in this process with os.kill faked: nothing here can signal a real process.
-    Returns (exit code, the kill calls)."""
-    told = uid if told is None else told
-    calls, results = [], list(kill_results)
+def sweep_namespace():
+    namespace = {"__name__": "sweep"}  # not "__main__": the program's functions load and nothing runs
+    exec(compile(isolation._SWEEP, "sweep", "exec"), namespace)
+    return namespace
 
-    def kill(pid, sig):
-        calls.append((pid, sig))
-        outcome = results.pop(0) if results else None
-        if outcome:
-            raise outcome
 
-    monkeypatch.setattr(os, "kill", kill)
+def run_sweep(monkeypatch, scans, uid=1000, told=None, wait=5.0, now=None):
+    """The helper's loop with os.kill, the /proc scan and the clock faked: nothing here can signal a process.
+    `scans` are the answers to successive scans (True: a process of the uid is still there)."""
+    kills, answers = [], list(scans)
     monkeypatch.setattr(os, "getuid", lambda: uid)
     monkeypatch.setattr(os, "geteuid", lambda: uid)
-    monkeypatch.setattr(sys, "argv", ["-c", wait, str(told)])
-    with pytest.raises(SystemExit) as stop:
-        exec(compile(isolation._SWEEP, "sweep", "exec"), {"__name__": "__main__"})
-    return stop.value.code, calls
+    ticks = iter(range(10_000))
+    code = sweep_namespace()["run"](
+        uid if told is None else told, wait, lambda pid, sig: kills.append((pid, sig)),
+        lambda who: answers.pop(0) if answers else True, now or (lambda: next(ticks) * 0.01), lambda s: None)
+    return code, kills
 
 
-def test_the_sweep_repeats_until_no_process_of_the_uid_is_left(monkeypatch):
-    code, calls = sweep_program(monkeypatch, [None, None, None, None, ProcessLookupError()])
-    assert code == 0 and {pid for pid, _ in calls} == {-1}
-    assert calls[0] == (-1, signal.SIGKILL) and len(calls) == 5
-
-
-def test_only_other_users_processes_left_counts_as_done(monkeypatch):
-    # In the container the wrapper (root) and PID 1 remain, so the kernel answers EPERM, not ESRCH.
-    assert sweep_program(monkeypatch, [None, None, PermissionError()])[0] == 0
+def test_the_sweep_repeats_until_a_scan_finds_no_process_of_the_uid(monkeypatch):
+    code, kills = run_sweep(monkeypatch, [True, True, True, False])
+    assert code == 0 and kills == [(-1, signal.SIGKILL)] * 4
 
 
 def test_the_sweep_gives_up_after_its_bound(monkeypatch):
-    code, calls = sweep_program(monkeypatch, wait="0.05")  # every kill succeeds: something is still there
-    assert code == 1 and calls
+    code, kills = run_sweep(monkeypatch, [], wait=0.05)  # something is always still there
+    assert code == 1 and kills
 
 
 def test_the_sweep_signals_nothing_as_root(monkeypatch):
-    code, calls = sweep_program(monkeypatch, uid=0)
-    assert code not in (0, None) and calls == []
+    assert run_sweep(monkeypatch, [False], uid=0) == (2, [])
 
 
 def test_the_sweep_signals_nothing_if_it_is_not_the_uid_it_was_told_to_sweep(monkeypatch):
     # e.g. a spawn that never dropped privileges: it would otherwise sweep its own user.
-    code, calls = sweep_program(monkeypatch, uid=1000, told=10002)
-    assert code == 2 and calls == []
+    assert run_sweep(monkeypatch, [False], uid=1000, told=10002) == (2, [])
+
+
+def test_the_scan_sees_live_processes_of_the_uid_and_not_zombies_or_itself(tmp_path, monkeypatch):
+    left = sweep_namespace()["left"]
+    monkeypatch.setattr(os, "getpid", lambda: 7)
+
+    def process(pid, uids, state):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "status").write_text(f"Name:\tx\nState:\t{state} (x)\nUid:\t{uids}\n")
+
+    process(1, "0\t0\t0\t0", "S")
+    process(7, "10002\t10002\t10002\t10002", "R")  # the helper itself
+    process(8, "10002\t10002\t10002\t10002", "Z")  # dead, waiting to be reaped
+    (tmp_path / "self").mkdir()  # not a pid
+    assert left(10002, str(tmp_path)) is False
+    process(9, "0\t10002\t10002\t10002", "S")  # the agent uid in any of the four ids
+    assert left(10002, str(tmp_path)) is True
 
 
 class FakeHelper:
