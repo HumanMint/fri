@@ -1,0 +1,301 @@
+"""The egress proxy (D-forge §4): the only container with a route out, and the only holder of the coding key.
+
+It checks a job token, matches an exact allowlist, reserves the request's worst case against the job cap
+and the monthly sub-cap before forwarding, settles the real cost from the response's usage, and keeps
+an fsync'd ledger. Logs carry a route name, job ID, status and cost: never a body, header, key or token.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import math
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Callable, Mapping
+
+import aiohttp
+from aiohttp import web
+
+from . import token as tokens
+from .ledger import Ledger, LedgerError
+
+log = logging.getLogger("fri_forge.proxy")
+
+REPOS = ("fri", "gene")
+# No content-encoding: aiohttp decompresses a request body, so what is forwarded is plain.
+_FORWARD = ("content-type", "accept", "user-agent", "git-protocol",
+            "anthropic-version", "anthropic-beta")
+_JOB_ROUTE = re.compile(r"/core/forge/jobs/[0-9a-f]{12}/(heartbeat|artifact|finish)")
+_CORE_METHOD = {"heartbeat": "POST", "artifact": "PUT", "finish": "POST"}
+
+
+@dataclass(frozen=True)
+class Upstreams:
+    anthropic: str = "https://api.anthropic.com"
+    github: str = "https://github.com"
+    core: str | None = None  # fri-core's outside listener, for the /core relay of the four I-10 routes
+
+
+@dataclass(frozen=True)
+class ProxyConfig:
+    secret: bytes = field(repr=False)
+    api_key: str = field(repr=False)
+    prices: Mapping[str, tuple[float, float, float, float]]
+    monthly_cap_micros: int
+    models: frozenset[str] = frozenset({"claude-sonnet-5-5", "claude-opus-5-5"})
+    upstream: Upstreams = Upstreams()
+    max_body: int = 16 * 1024 * 1024
+    upstream_timeout: float = 600
+    clock: Callable[[], float] = time.time
+
+
+def route(method: str, path: str, query: str, upstream: Upstreams) -> tuple[str, str] | None:
+    """(route name, upstream URL) for an allowlisted method and path, else None."""
+    exact = {("POST", "/anthropic/v1/messages"): ("messages", "/v1/messages"),
+             ("POST", "/anthropic/v1/messages/count_tokens"): ("count", "/v1/messages/count_tokens")}
+    if (method, path) in exact:
+        name, tail = exact[(method, path)]
+        return name, upstream.anthropic + tail
+    if (method, path) == ("GET", "/receipt"):
+        return "receipt", ""
+    if (method, path) == ("POST", "/close"):
+        return "close", ""
+    git = re.fullmatch(r"/github/HumanMint/(fri|gene)\.git/(info/refs|git-upload-pack)", path)
+    if git:
+        if (method, git[2], query) in (("GET", "info/refs", "service=git-upload-pack"),
+                                       ("POST", "git-upload-pack", "")):
+            return "git", f"{upstream.github}/HumanMint/{git[1]}.git/{git[2]}" + (f"?{query}" if query else "")
+        return None
+    if upstream.core and (method, path) == ("POST", "/core/forge/claim"):
+        return "core", upstream.core + path[len("/core"):]
+    job = _JOB_ROUTE.fullmatch(path)
+    if upstream.core and job and _CORE_METHOD[job[1]] == method:
+        return "core", upstream.core + path[len("/core"):]
+    return None
+
+
+def refuse(status: int, reason: str, message: str) -> web.Response:
+    return web.json_response({"type": "error", "error": {"type": reason, "message": message}}, status=status)
+
+
+def check_body(raw: bytes, cfg: ProxyConfig, counting: bool) -> tuple[int, str | None]:
+    """(max_tokens, None) for an acceptable messages body, else (0, reason). No server-side tools, no MCP."""
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        return 0, "bad_body"
+    if not isinstance(body, dict) or body.get("model") not in cfg.models:
+        return 0, "model_not_allowed"
+    tools = body.get("tools") or []
+    if "mcp_servers" in body or not isinstance(tools, list) or any(
+            not isinstance(t, dict) or t.get("type", "custom") != "custom" for t in tools):
+        return 0, "tool_not_allowed"
+    if counting:
+        return 0, None
+    limit = body.get("max_tokens")
+    if type(limit) is not int or limit <= 0:
+        return 0, "bad_body"
+    return limit, None
+
+
+def worst_case(cfg: ProxyConfig, model: str, raw: bytes, max_tokens: int) -> int:
+    """Bytes bound the input tokens; the dearest input price covers cache writes; output at max_tokens."""
+    price_in, price_out, _, price_write = cfg.prices[model]
+    return math.ceil(len(raw) * max(price_in, price_write) + max_tokens * price_out)
+
+
+class UsageTap:
+    """Reads usage out of a response as it streams past: a JSON body, or server-sent events."""
+
+    def __init__(self, sse: bool):
+        self.sse, self.buffer, self.usage, self.final = sse, b"", {}, False
+        self.model = ""
+
+    def feed(self, chunk: bytes) -> None:
+        self.buffer += chunk
+        if not self.sse:
+            self.buffer = self.buffer[:8 * 1024 * 1024]
+            return
+        *lines, self.buffer = self.buffer.split(b"\n")
+        for line in lines:
+            if line.startswith(b"data:"):
+                self._event(line[5:].strip())
+
+    def end(self) -> None:
+        if self.sse:
+            if self.buffer.startswith(b"data:"):
+                self._event(self.buffer[5:].strip())
+        else:
+            self._event(self.buffer)
+
+    def _event(self, data: bytes) -> None:
+        try:
+            event = json.loads(data)
+            if not isinstance(event, dict):
+                return
+            message = event.get("message") if event.get("type") == "message_start" else event
+            if isinstance(message, dict) and message.get("model"):
+                self.model = message["model"]
+            usage = message.get("usage") if isinstance(message, dict) else None
+            if event.get("type") == "message_delta":
+                usage = event.get("usage")
+                self.final = isinstance(usage, dict) and "output_tokens" in usage
+            elif not self.sse and isinstance(usage, dict):
+                self.final = "output_tokens" in usage
+            if isinstance(usage, dict):
+                self.usage.update({k: v for k, v in usage.items() if type(v) is int})
+        except ValueError:
+            pass
+
+
+def actual_cost(cfg: ProxyConfig, model: str, usage: Mapping[str, int]) -> int:
+    price_in, price_out, price_read, price_write = cfg.prices[model]
+    return math.ceil(usage.get("input_tokens", 0) * price_in + usage.get("output_tokens", 0) * price_out
+                     + usage.get("cache_read_input_tokens", 0) * price_read
+                     + usage.get("cache_creation_input_tokens", 0) * price_write)
+
+
+class Proxy:
+    def __init__(self, cfg: ProxyConfig, ledger: Ledger):
+        self.cfg, self.ledger = cfg, ledger
+        self.session: aiohttp.ClientSession | None = None
+
+    def app(self) -> web.Application:
+        app = web.Application(client_max_size=self.cfg.max_body)
+        app.router.add_route("*", "/{tail:.*}", self.handle)
+        app.on_cleanup.append(self._cleanup)
+        return app
+
+    async def _cleanup(self, _app) -> None:
+        if self.session:
+            await self.session.close()
+
+    def _log(self, name: str, job: str, status, cost: int | None = None) -> None:
+        log.info("route=%s job=%s status=%s cost=%s", name, job, status, cost)
+
+    async def handle(self, request: web.Request) -> web.StreamResponse:
+        matched = route(request.method, request.path, request.query_string, self.cfg.upstream)
+        if matched is None:
+            self._log("refused", "-", 403)
+            return refuse(403, "not_allowed", "route not allowed")
+        name, url = matched
+        if name == "core":  # fri-core authenticates the forge bearer itself; the proxy only relays
+            return await self._relay(request, name, url, headers=("authorization", "content-type", "x-lease", "x-sha256"))
+        if self.ledger.broken:
+            return refuse(503, "ledger", "ledger unavailable")
+        header = request.headers.get("Authorization", "")
+        try:
+            if not header.startswith("Bearer "):
+                raise tokens.TokenError("missing")
+            claims = tokens.verify(self.cfg.secret, header[7:], None if name == "receipt" else self.cfg.clock())
+        except tokens.TokenError as exc:
+            self._log(name, "-", 401)
+            return refuse(401, "token_" + exc.reason, "token refused")
+        job = claims.job
+        if request.headers.get("X-Fri-Job", job) != job:
+            self._log(name, job, 403)
+            return refuse(403, "wrong_job", "token is for another job")
+        if name == "receipt":
+            totals = self.ledger.totals(job)
+            return web.json_response(tokens.sign_receipt(self.cfg.secret, {
+                "job_id": job, "spent_micros": totals.spent, "requests": totals.requests,
+                "cap_refusals": totals.cap_refusals, "at": int(self.cfg.clock())}))
+        if self.ledger.totals(job).closed:
+            self._log(name, job, 403)
+            return refuse(403, "job_finished", "job is finished")
+        try:
+            if name == "close":
+                self.ledger.close(job, int(self.cfg.clock()))
+                return web.json_response({"ok": True})
+            if name == "git":
+                return await self._relay(request, name, url, job=job)
+            return await self._model(request, name, url, claims)
+        except LedgerError:
+            log.error("route=%s job=%s ledger failure", name, job)
+            return refuse(503, "ledger", "ledger unavailable")
+
+    async def _model(self, request: web.Request, name: str, url: str, claims: tokens.Claims):
+        cfg, job = self.cfg, claims.job
+        raw = await request.read()
+        max_tokens, problem = check_body(raw, cfg, counting=name == "count")
+        if problem:
+            self._log(name, job, 403)
+            return refuse(403 if problem != "bad_body" else 400, problem, "request refused")
+        model = json.loads(raw)["model"]
+        worst = 0 if name == "count" else worst_case(cfg, model, raw, max_tokens)
+        month = time.strftime("%Y-%m", time.gmtime(cfg.clock()))
+        totals = self.ledger.totals(job)
+        capped = ("job_cap" if totals.spent + worst > claims.cap_micros else
+                  "monthly_cap" if self.ledger.months.get(month, 0) + worst > cfg.monthly_cap_micros else None)
+        if capped:
+            self.ledger.refuse_cap(job, int(cfg.clock()))
+            self._log(name, job, 402)
+            return refuse(402, capped, "spending cap")
+        rid = self.ledger.reserve(job, month, worst, int(cfg.clock()))
+        out, status = None, 502
+        try:
+            up = await self._send(request, url, raw, key=True)
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            self.ledger.settle(rid, 0, int(cfg.clock()))  # nothing came back, nothing billed
+            self._log(name, job, 502, 0)
+            return refuse(502, "upstream", "upstream unavailable")
+        cost = worst
+        try:
+            async with up:
+                status = up.status
+                out = web.StreamResponse(status=status, headers={
+                    "Content-Type": up.headers.get("Content-Type", "application/json")})
+                await out.prepare(request)
+                tap = UsageTap("event-stream" in up.headers.get("Content-Type", ""))
+                async for chunk in up.content.iter_chunked(8192):
+                    tap.feed(chunk)
+                    await out.write(chunk)
+                tap.end()
+                if status >= 300:
+                    cost = 0  # an error response isn't billed
+                elif tap.final:
+                    cost = min(actual_cost(cfg, tap.model if tap.model in cfg.prices else model, tap.usage), worst)
+        except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionResetError):
+            tap = None  # a broken stream keeps the worst case unless the error status says it wasn't billed
+        try:
+            self.ledger.settle(rid, 0 if name == "count" else cost, int(cfg.clock()))
+        except LedgerError:  # the reservation is already durable and counts as spent on reload
+            log.error("route=%s job=%s settlement not written", name, job)
+        self._log(name, job, status, cost)
+        if out is not None and tap is not None:
+            await out.write_eof()  # after settlement: a client that has read to the end can fetch a final receipt
+        return out if out is not None else refuse(502, "upstream", "upstream unavailable")
+
+    async def _relay(self, request: web.Request, name: str, url: str, job: str = "-",
+                     headers: tuple[str, ...] = _FORWARD) -> web.StreamResponse:
+        raw = await request.read()
+        try:
+            up = await self._send(request, url, raw, key=False, headers=headers)
+        except (aiohttp.ClientError, asyncio.TimeoutError):
+            self._log(name, job, 502)
+            return refuse(502, "upstream", "upstream unavailable")
+        async with up:
+            out = web.StreamResponse(status=up.status, headers={
+                "Content-Type": up.headers.get("Content-Type", "application/octet-stream")})
+            await out.prepare(request)
+            try:
+                async for chunk in up.content.iter_chunked(65536):
+                    await out.write(chunk)
+                await out.write_eof()
+            except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionResetError):
+                pass
+            self._log(name, job, up.status)
+            return out
+
+    async def _send(self, request: web.Request, url: str, raw: bytes, *, key: bool,
+                    headers: tuple[str, ...] = _FORWARD):
+        if self.session is None:
+            self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.cfg.upstream_timeout))
+        out = {k: v for k, v in request.headers.items() if k.lower() in headers}
+        if key:  # the client's own auth is dropped; the key is added here and nowhere else
+            out["x-api-key"] = self.cfg.api_key
+        return await self.session.request(request.method, url, data=raw or None, headers=out,
+                                          allow_redirects=False)
