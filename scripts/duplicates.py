@@ -5,7 +5,7 @@ Three kinds of group: exact (same normalized AST), near (similar function bodies
 name defined in several modules). `--check` fails only on groups the baseline file does not already tolerate.
 
 Limits: only module- and class-level definitions are scanned (not ones under `if`/`try`, nor nested functions);
-CI scans `src` only; the near check compares groups, so a new similar pair inside an already tolerated group passes.
+CI scans `src` only.
 """
 
 import argparse
@@ -116,13 +116,13 @@ def find_groups(roots):
     groups = [group('exact', members) for members in exact.values() if len(members) > 1]
     # A method of a duplicated class is not reported again when every copy sits in a duplicated class.
     class_keys = {(m, q) for m, q, _, node, _ in found if isinstance(node, ast.ClassDef)}
-    dup_classes = {tuple(x.split(':')[:2]) for g in groups for x in g['members']
-                   if tuple(x.split(':')[:2]) in class_keys}
+    class_groups = [{tuple(x.split(':')[:2]) for x in g['members']} & class_keys for g in groups]
 
-    def inside_dup_class(member):
-        module, qualname = member.split(':')[:2]
-        return '.' in qualname and (module, qualname.rsplit('.', 1)[0]) in dup_classes
-    groups = [g for g in groups if not all(inside_dup_class(x) for x in g['members'])]
+    def inside_dup_class(g):
+        """Every copy sits in a class of one and the same duplicated-class group."""
+        owners = {(x.split(':')[0], x.split(':')[1].rsplit('.', 1)[0]) for x in g['members'] if '.' in x.split(':')[1]}
+        return all('.' in x.split(':')[1] for x in g['members']) and any(owners <= classes for classes in class_groups)
+    groups = [g for g in groups if not inside_dup_class(g)]
     # near: function bodies only, compared within a window of similar size, skipping pairs that are already exact.
     cands = []
     for module, qualname, line, node, _ in found:
