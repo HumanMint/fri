@@ -5,7 +5,8 @@ Three kinds of group: exact (same normalized AST), near (similar function bodies
 name defined in several modules). `--check` fails only on groups the baseline file does not already tolerate.
 
 Limits: only module- and class-level definitions are scanned (not ones under `if`/`try`, nor nested functions);
-CI scans `src` only.
+CI scans `src` only; the near check compares groups, so a new similar pair between members of an already
+tolerated near group passes.
 """
 
 import argparse
