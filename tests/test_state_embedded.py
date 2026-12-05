@@ -281,7 +281,11 @@ def test_the_real_entry_point_reaches_the_contract_check_and_shuts_down_in_order
         line = [row for row in marker.read_text().splitlines() if 'contract ok' in row][0].split()
         local, outside = int(line[line.index('local') + 1]), int(line[line.index('outside') + 1])
         process.send_signal(signal.SIGTERM)
-        out = process.communicate(timeout=20)
+        try:
+            out = process.communicate(timeout=20)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            pytest.fail(f'did not shut down on SIGTERM: {marker.read_text()!r} {process.communicate()}')
     finally:
         process.kill()
     assert process.returncode == 0, out

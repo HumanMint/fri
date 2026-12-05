@@ -4,7 +4,7 @@ from fri.state import embed
 
 
 class NoController:
-    """Unit tests that run Fri.setup_hook stub Fri.api; starting the real controller (a database, two ports) is for
+    """Tests that run Fri.setup_hook stub Fri.api; starting the real controller (a database, two ports) is for
     tests/test_state_embedded.py, which imports the real class itself."""
     url = 'http://controller.invalid'
 
