@@ -306,6 +306,7 @@ def test_a_member_ref_is_not_an_author():
 
 def test_normalization_order_and_name_boundaries():
     assert run(lore(body="Jo\u200b\u0301 joined the raid"), names={"J\u00f3"}) == "member_name"
+    assert run(lore(body="Jo\u034f\u0301 started the raid"), names={"J\u00f3"}) == "member_name"
     assert run(lore(body="the raid was led by _Kev_"), names={"kev"}) == "member_name"
     assert run(lore(body="the raid was led by **kev**"), names={"kev"}) == "member_name"
     assert run(lore(body="kevin led the raid"), names={"kev"}) is None
@@ -317,13 +318,15 @@ def test_sensitive_sees_straightened_text():
 
 
 @pytest.mark.parametrize("body", ["someone said 'save a spot for me'", "\u2018save a spot\u2019",
-                                  "they said 'don't do it'"])
+                                  "they said 'don't do it'",
+                                  "合言葉は\u2018save a spot for me\u2019だった"])
 def test_paired_single_quotes_are_quotes(body):
     assert run(people(body=body)) == "quote"
 
 
 @pytest.mark.parametrize("body", ["they don't play ranked", "it's jo's turn, they're late",
-                                  "the players' lobby"])
+                                  "the players' lobby", "they play \u201990s games in the players\u2019 lobby",
+                                  "they play '90s games in the players' lobby"])
 def test_apostrophes_are_not_quotes(body):
     assert run(people(body=body)) is None
 
@@ -335,6 +338,8 @@ def test_fri_id_blank_and_canonical():
     assert policy.lore(sources, fri_id="  ", **kw) == "fri_id_missing"
     assert policy.people(people(), fri_id="", **kw) == "fri_id_missing"
     assert policy.lore(sources, fri_id="09", **kw) == "lore_support"
+    assert policy.lore(sources, fri_id="9\u200b", **kw) == "fri_id_missing"
+    assert policy.lore(sources, fri_id="\uff19", **kw) == "fri_id_missing"
     seen = {}
     policy.register(type("P", (), {"register": lambda self, layer, check: seen.update({layer: check})})(),
                     sensitive=lambda t: False, fri_id=" ")
@@ -344,3 +349,15 @@ def test_fri_id_blank_and_canonical():
 def test_length_is_on_normalized_text():
     assert run(people(body="\ufb03" * 41)) == "too_long"
     assert run(people(body="a" + "\u200b" * 120)) is None
+
+
+def test_the_span_comes_from_member_messages_only():
+    day3 = srcs(JO, KEV, ASH, day=3)
+    fri_day1 = srcs(FRI, day=1)
+    assert run(lore(sources=day3 | fri_day1)) == "lore_span"
+    assert run(lore(sources=day3 | srcs(JO, day=1))) is None
+
+
+def test_a_merge_adds_no_source():
+    extra = frozenset({Src(SourceRef("message", str(77 << 22)), KEV, PUB)})
+    assert run(replace(MERGED, sources=MERGED.sources | extra), (PART_1, PART_2)) == "merge_sources"

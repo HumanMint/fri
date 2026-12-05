@@ -23,7 +23,8 @@ shortcut: the wording checks are small closed lists, refuse-only, a backstop and
 The guard is structural (audience, sources, authors), and a row reaches a prompt only as data.
 Stated limits, left as they are on purpose: an imperative after a comma or a leading word
 ("they prefer it, call them boss"), apostrophes and quotes outside the folded set (U+02BC,
-U+2032, U+201F, U+301D), contracted permission claims ("they're an admin") pass; some ordinary
+U+2032, U+201F, U+301D), a straight single-quoted span touching a letter on both sides (CJK text
+with ASCII quotes), contracted permission claims ("they're an admin") pass; some ordinary
 prose ("they act as the raid leader", "call of duty is their game", "they are the owner of two
 cats") is refused. Text matching of this kind does not converge under review; change a list only
 from a miss reproduced on a real draft, never to answer a review alone.
@@ -50,7 +51,7 @@ REASONS = frozenset({
 })
 
 LIMITS = {"bit": 120, "summary": 400, "lore": 200, "self": 140}
-QUOTES = frozenset("\"“”„«»「」『』＂")
+QUOTES = frozenset("\"“”„«»「」『』＂‘‚‛‹›")  # an opening single quote is never an apostrophe
 DISCORD_EPOCH_MS = 1420070400000
 DAY_MS = 86_400_000
 
@@ -83,12 +84,16 @@ HUMAN_LIFE = re.compile(
 
 
 _STRAIGHT = str.maketrans("‘’“”", "''\"\"")
-_PAIRED = re.compile(r"(?<!\w)'.+?'(?!\w)", re.S)  # 'span' on straightened text; "don't" and "players'" don't match
+# 'span' on straightened text; "don't", "players'" and a decade elision ("'90s") don't open one
+_PAIRED = re.compile(r"(?<!\w)'(?!\d).+?'(?!\w)", re.S)
+# Default-ignorable characters that are not format (Cf) characters: invisible, so they never split a name.
+_IGNORABLE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\ufe00-\ufe0f\uffa0"
+                        "\U000e0100-\U000e01ef]")
 
 
 def _nfkc(text: str) -> str:
-    """Format characters (zero-width spaces and joiners, soft hyphens, BOM) removed, then NFKC, then NFC."""
-    text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    """Format and other default-ignorable characters removed, then NFKC, then NFC."""
+    text = _IGNORABLE.sub("", "".join(c for c in text if unicodedata.category(c) != "Cf"))
     return unicodedata.normalize("NFC", unicodedata.normalize("NFKC", text))
 
 
@@ -107,22 +112,29 @@ def _uid(value) -> str:
 
 
 def _no_fri(fri_id) -> bool:
-    return fri_id is None or not str(fri_id).strip()
+    """True unless `fri_id` is an id in ASCII digits; anything else would leave Fri counted as a member."""
+    text = "" if fri_id is None else str(fri_id).strip()
+    return not (text.isascii() and text.isdigit())
+
+
+def _member_messages(sources, fri_id):
+    """`message` sources with a known author other than Fri."""
+    return [s for s in sources if s.ref.kind == "message" and s.author is not None
+            and _uid(s.author) != _uid(fri_id)]
 
 
 def _authors(sources, *, fri_id=None) -> set[str]:
-    return {_uid(s.author) for s in sources if s.ref.kind == "message" and s.author is not None} - {_uid(fri_id)}
+    return {_uid(s.author) for s in _member_messages(sources, fri_id)}
 
 
-def _spans_a_day(sources) -> bool:
-    """At least 24 hours between the earliest and latest message; a non-numeric id is skipped."""
+def _spans_a_day(sources, fri_id) -> bool:
+    """At least 24 hours between the earliest and latest member message; a non-numeric id is skipped."""
     times = []
-    for s in sources:
-        if s.ref.kind == "message":
-            try:
-                times.append((int(s.ref.id) >> 22) + DISCORD_EPOCH_MS)
-            except ValueError:
-                pass
+    for s in _member_messages(sources, fri_id):
+        try:
+            times.append((int(s.ref.id) >> 22) + DISCORD_EPOCH_MS)
+        except ValueError:
+            pass
     return bool(times) and max(times) - min(times) >= DAY_MS
 
 
@@ -169,7 +181,7 @@ def _reach(item) -> str | None:
 
 
 def _merge(item, replaced) -> str | None:
-    """A curator merge: like with like, the narrowest audience, every source kept, never longer-lived."""
+    """A curator merge: like with like, the narrowest audience, exactly the parts' sources, never longer-lived."""
     replaced = tuple(replaced)
     if item.writer != "curator":
         return "merge_writer"
@@ -182,8 +194,8 @@ def _merge(item, replaced) -> str | None:
     if (not any(r.audience == item.audience for r in replaced)
             or not all(r.audience.allows(item.audience) for r in replaced)):
         return "merge_audience"
-    if not frozenset().union(*(r.sources for r in replaced)) <= frozenset(item.sources):
-        return "merge_sources"
+    if frozenset().union(*(r.sources for r in replaced)) != frozenset(item.sources):
+        return "merge_sources"  # exactly the parts' sources: none dropped, none added
     dated = [r.expires for r in replaced if r.expires is not None]
     if dated and (item.expires is None or item.expires > min(dated)):
         return "merge_expiry"
@@ -239,7 +251,7 @@ def lore(item, replaced=(), *, sensitive=None, deny_names=frozenset(), fri_id=No
             return "fri_id_missing"
         if len(_authors(item.sources, fri_id=fri_id)) < 3:
             return "lore_support"
-        if not _spans_a_day(item.sources):
+        if not _spans_a_day(item.sources, fri_id):
             return "lore_span"
         return _body(item, limit=LIMITS["lore"], sensitive=sensitive, deny_names=deny_names)
 
