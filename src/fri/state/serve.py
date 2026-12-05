@@ -14,6 +14,34 @@ class EmbeddedServer(uvicorn.Server):
         yield
 
 
+def _lifespan_tasks(server):
+    # uvicorn keeps no reference to its lifespan task, so it is found by the coroutine's `self`.
+    lifespan = getattr(server, 'lifespan', None)
+    return [t for t in asyncio.all_tasks() if lifespan is not None
+            and getattr(t.get_coro(), 'cr_frame', None) is not None
+            and t.get_coro().cr_frame.f_locals.get('self') is lifespan]
+
+
+async def _finished(task, server):
+    """Wait for the server task, then cancel and wait for its lifespan task; a further cancellation can't cut it short."""
+    interrupted = None
+    for step in ('server', 'lifespan'):
+        tasks = [task] if step == 'server' else _lifespan_tasks(server)
+        if step == 'lifespan':
+            for t in tasks:
+                t.cancel()
+        while not all(t.done() for t in tasks):
+            try:
+                await asyncio.wait(tasks)
+            except asyncio.CancelledError as cancelled:
+                interrupted = cancelled
+        for t in tasks:
+            if not t.cancelled():
+                t.exception()  # Marked retrieved: the failure is the caller's to see, not a logged warning.
+    if interrupted:
+        raise interrupted
+
+
 async def start(app, host='127.0.0.1', port=0):
     """Serve `app` and return (server, task, port) once it accepts connections."""
     # Bound here, not by uvicorn: its own bind failure is sys.exit(3), which asyncio would let kill the process.
@@ -34,10 +62,14 @@ async def start(app, host='127.0.0.1', port=0):
                 raise RuntimeError('embedded controller stopped before it started')
             await asyncio.sleep(0.01)
     except BaseException:  # Cancelled or failed mid-start: leave nothing bound and no task running.
+        # Synchronous first: closing never waits, so another cancellation cannot skip it.
         server.should_exit = True
-        with contextlib.suppress(Exception):
-            await task
+        for listener in getattr(server, 'servers', ()):
+            listener.close()
         sock.close()
+        if not server.started:  # A started server stops gracefully on should_exit; one still starting may be stuck.
+            task.cancel()
+        await _finished(task, server)
         raise
     return server, task, sock.getsockname()[1]
 
