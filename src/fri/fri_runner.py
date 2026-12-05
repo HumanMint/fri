@@ -58,8 +58,8 @@ def _confirmation(actions, call, receipt):
             try:
                 audience = turn_audience(actions.public, actions.channel, actions.user)
                 return bind(call.name, audience, receipt[key], audience.member or UserId(str(actions.user)))
-            except (ValueError, TypeError):
-                return None  # An ID the kernel doesn't type, or a payload it can't hash: nothing to bind.
+            except (AttributeError, ValueError, TypeError):
+                return None  # A place the kernel can't type, or a payload it can't hash: nothing to bind.
     return None
 
 
@@ -73,6 +73,10 @@ async def _run(fri, actions, text, context, result, progress):
 
     def transcript():
         return Transcript(tuple(steps), frozenset((context.get('fence') or {}).get('read_ids', ())))
+
+    def history():
+        # The transcript, and its rendering too: the compat suite's stand-ins for chat_once read the keys directly.
+        return {'transcript': transcript(), 'action_result': receipts()[-1], 'action_results': receipts()}
     for number in range(1, MAX_STEPS+1):
         action = result.action
         if not action:
@@ -92,7 +96,7 @@ async def _run(fri, actions, text, context, result, progress):
             steps.append((call, _result(call, receipt, executor.effect_id(call))))
             await recheck(actions, context)
             try:
-                result = await fri.chat_once(text, {**context, 'actions': {}, 'transcript': transcript()})
+                result = await fri.chat_once(text, {**context, 'actions': {}, **history()})
             except commands.UserFeedbackCheckFailure:
                 result = ChatResult(reply=fallback(receipts()), status='completed')
             if not result.action:
@@ -160,7 +164,7 @@ async def _run(fri, actions, text, context, result, progress):
             offered = {}
         await recheck(actions, context)
         try:
-            result = await fri.chat_once(text, {**context, 'actions': offered, 'transcript': transcript()})
+            result = await fri.chat_once(text, {**context, 'actions': offered, **history()})
         except commands.UserFeedbackCheckFailure:
             result = ChatResult(reply=fallback(receipts()), status='completed')
         if result.action and not offered:
