@@ -359,7 +359,7 @@ class ModelTransport(httpx.AsyncBaseTransport):
             raise BudgetExhausted('replay model budget exhausted', request=request)
         self.replay.record('provider', body)  # After the budget fence: an over-budget request goes nowhere.
         self.calls += 1
-        self.steps[-1].model.append({**manifest(claude.as_plan(payload), kind), 'provider': 'claude'} if on_claude
+        self.replay.current().model.append({**manifest(claude.as_plan(payload), kind), 'provider': 'claude'} if on_claude
                                     else manifest(payload, kind))
         if on_claude and self.live is not None:
             self.refusal = UnscriptedCall('a live replay never calls Claude')
@@ -369,7 +369,7 @@ class ModelTransport(httpx.AsyncBaseTransport):
         rows = self.script.get(kind) or []
         if not rows or (on_claude and kind == 'web'):  # Claude's web search has no scripted format: refuse it.
             # Kept as well as raised: Fri treats any Claude failure as a failed reply, which would hide it.
-            self.refusal = UnscriptedCall(f'unscripted {kind} model call in step {self.steps[-1].label!r}')
+            self.refusal = UnscriptedCall(f'unscripted {kind} model call in step {self.replay.current().label!r}')
             raise self.refusal
         row = rows.pop(0)
         self.last_payload = payload  # Lets a scripted callable assert what the model was shown.
@@ -422,9 +422,9 @@ class ControllerSession:
             call.saved = {'model': payload.get('model') or '', 'clarification': payload.get('clarification'),
                           'retained': self._retained(payload)}
         if path == '/chat/usage/report' and payload:
-            call.tokens = payload.get('counters') or {}
+            call.tokens = dict(payload.get('counters') or {})  # A copy: the caller may reuse its dict.
             call.inference = payload.get('status') or 'unknown'
-        self.steps[-1].controller.append(call)
+        self.replay.current().controller.append(call)
         yield _Response(response)
 
     def request(self, method, url, *, json=None, headers=None):
@@ -570,7 +570,7 @@ class World:
             'discord', {'send': channel.id, 'reply_to': target.id if target else None, 'content': content, **kwargs})
         delivery = Delivery('reply', channel.id, target.id if target else 0, content or '',
                             view=kwargs.get('view') is not None)
-        self.steps[-1].deliveries.append(delivery)
+        self.replay.current().deliveries.append(delivery)
         if self.fail_next_delivery:
             self.fail_next_delivery, delivery.failed = False, True
             raise discord.HTTPException(SimpleNamespace(status=503, reason='synthetic'), 'synthetic delivery failure')
@@ -581,7 +581,7 @@ class World:
     async def _reacted(self, target, emoji):
         self.replay.checkpoint('discord.reaction')
         self.replay.record('discord', json.dumps({'react': target.id, 'emoji': emoji}, sort_keys=True, ensure_ascii=False))
-        self.steps[-1].deliveries.append(Delivery('reaction', target.channel.id, target.id, emoji))
+        self.replay.current().deliveries.append(Delivery('reaction', target.channel.id, target.id, emoji))
         target.reactions.append(SimpleNamespace(emoji=emoji, me=True))
 
 
@@ -652,6 +652,8 @@ class Replay:
         """
         self.scenario, self.root, self.chat_model, self.live = scenario, Path(root), chat_model, live
         self.steps = [Step(0, 'setup', None, None)]
+        # Work after cancel_at lands here: asyncio's order isn't fixed, so it stays out of the transcript but in report().
+        self.cancellation = Step(-1, 'cancellation', None, None)
         self.transport = ModelTransport(self.steps, None if live else scenario.script, None, max_calls)
         self.transport.replay = self
         if subscription is not None and not live:
@@ -713,6 +715,8 @@ class Replay:
                     task.cancel()
                 try:  # Generators' finally blocks can send too; they run while capture is on.
                     await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), SETTLE)
+                    if others():  # tasks spawned by cleanup first, so no generator is mid-step when shutdown closes it
+                        continue
                     await asyncio.wait_for(loop.shutdown_asyncgens(), SETTLE)
                 except TimeoutError:
                     self.sched.error = self.sched.error or RuntimeError(
@@ -726,6 +730,11 @@ class Replay:
         self.sched.error = self.sched.error or RuntimeError(
             'tasks kept starting at teardown; capture cannot end while work can still reach a sink')
 
+    def current(self):
+        """The step every summary is written to: the last step, or `cancellation` from cancel_at on. Every write to a
+        step goes through here."""
+        return self.steps[-1] if self.sched.cancel_at is None else self.cancellation
+
     def ordered(self):
         """What two runs of a scenario must agree on: the log and every exact-sink item before cancellation began."""
         cut = len(self.sched.log) if self.sched.cancel_at is None else self.sched.cancel_at
@@ -735,7 +744,7 @@ class Replay:
     def checkpoint(self, kind):
         """Called by every fake I/O boundary; a pending Injector fires here."""
         if self.sched.checkpoint(kind):
-            self.steps[-1].checkpoints[kind] += 1
+            self.current().checkpoints[kind] += 1
 
     def record_json(self, sink, value):
         """record() of a Discord payload. A payload the recorder can't serialize fails the run even when it was sent
@@ -838,9 +847,9 @@ class Replay:
 
             def blob_length(n):  # SQLite's coercion of randomblob(N): NULL, junk and N < 1 give one byte.
                 if isinstance(n, (str, bytes)):
-                    match = re.match(r'\s*[+-]?\d+', n if isinstance(n, str) else n.decode('latin-1'))
+                    match = re.match(r'[ \t\n\f\r\v]*[+-]?[0-9]+', n if isinstance(n, str) else n.decode('latin-1'))
                     n = int(match.group()) if match else 0
-                return max(int(n or 0), 1)
+                return int(max(n or 0, 1)) if n == n else 1  # max() first: -inf and NaN have no int
 
             real_connect = sqlite3.connect
 
@@ -883,17 +892,15 @@ class Replay:
         return self
 
     def _spy(self, execute):
-        steps = self.steps
-
         async def spy(actions, action):
             kind = action.get('kind') if isinstance(action, dict) else None
             try:
                 receipt = await execute(actions, action)
             except (Exception, asyncio.CancelledError) as exc:  # The runner's timeout cancels the tool.
-                steps[-1].actions.append({'kind': kind, 'outcome': type(exc).__name__})
+                self.current().actions.append({'kind': kind, 'outcome': type(exc).__name__})
                 raise
             outcome = next((key for key in ('blocked', 'uncertain') if key in receipt), 'returned')
-            steps[-1].actions.append({'kind': kind, 'outcome': outcome})
+            self.current().actions.append({'kind': kind, 'outcome': outcome})
             return receipt
         return spy
 
@@ -971,7 +978,8 @@ class Replay:
 
     def report(self):
         steps = [step.report() for step in self.steps]
-        calls = [(s.label, c) for s in self.steps for c in s.controller]
+        every = [*self.steps, self.cancellation]  # Totals count cancellation's work too; only `steps` leaves it out.
+        calls = [(s.label, c) for s in every for c in s.controller]
         return {'scenario': self.scenario.name, 'mode': self.mode, 'synthetic': True,
                 'model_calls': self.transport.calls, 'unused_script': self.transport.unused(),
                 'controller_errors': [c.path for _, c in calls if c.status >= 500],
@@ -981,8 +989,8 @@ class Replay:
                 'rejected_saves': [label for label, c in calls if c.rejected],
                 'inference_failures': [[label, c.inference] for label, c in calls
                                        if c.inference and c.inference != 'completed'],
-                'prompt_versions': sorted({m['prompt_version'] for s in self.steps for m in s.model}),
-                'tokens': {key: sum(s['tokens'][key] for s in steps) for key in ('input_tokens', 'output_tokens')},
+                'prompt_versions': sorted({m['prompt_version'] for s in every for m in s.model}),
+                'tokens': {key: sum(s.tokens()[key] for s in every) for key in ('input_tokens', 'output_tokens')},
                 'steps': steps, 'checks': self.results}
 
 
