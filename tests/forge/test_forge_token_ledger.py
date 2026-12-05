@@ -17,8 +17,9 @@ def test_a_token_round_trips_and_every_tamper_is_refused():
     body, _, sig = token.partition(".")
     other = tokens.mint(SECRET, "bbbbbbbbbbbb", 5000, claims.expires).partition(".")[0]
     other_cap = tokens.mint(SECRET, "aaaaaaaaaaaa", 9999, claims.expires).partition(".")[0]
+    # Tamper the first signature character: the last one carries spare bits and may not change the bytes.
     for bad, reason in ((f"{other}.{sig}", "signature"), (f"{other_cap}.{sig}", "signature"),
-                        (body + "." + sig[:-1] + ("A" if sig[-1] != "A" else "B"), "signature"),
+                        (body + "." + ("B" if sig[0] != "B" else "C") + sig[1:], "signature"),
                         (body, "malformed"), ("", "malformed"), ("a.b", "malformed"), ("!!.!!", "signature")):
         with pytest.raises(tokens.TokenError) as caught:
             tokens.verify(SECRET, bad, time.time())

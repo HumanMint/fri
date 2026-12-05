@@ -47,7 +47,7 @@ def test_a_bad_hmac_is_refused(w):
     reply = send(w, token=forged)
     assert reply.status_code == 401 and reply.json()["error"]["type"] == "token_signature"
     body, _, sig = mint().partition(".")
-    assert send(w, token=body + "." + sig[:-2] + "AA").status_code == 401
+    assert send(w, token=body + "." + ("B" if sig[0] != "B" else "C") + sig[1:]).status_code == 401
     assert send(w, token="not-a-token").json()["error"]["type"] == "token_malformed"
     assert upstream_calls(w) == []
 
