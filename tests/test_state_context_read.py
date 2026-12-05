@@ -130,14 +130,15 @@ def test_no_statement_but_a_select_runs_on_the_read_path(worlds, name, monkeypat
         db.set_trace_callback(statements.append)
         return db
 
-    monkeypatch.setattr(context_read.sqlite3, 'connect', spy)
+    monkeypatch.setattr(sqlite3, 'connect', spy)
     from state_world import body as make_body
     flags = BY_FLAGS['pssd'] if name not in MENTIONS else {}
     req = (make_body(conversation_id=CASES[name][1], **flags) if name not in MENTIONS
            else make_body(**worlds(name)[4]))
     context_read.read_context(store, req)
     verbs = {s.split(None, 1)[0].upper() for s in statements if s.strip()}
-    assert statements and verbs <= {'SELECT', 'PRAGMA', 'BEGIN', 'WITH'}, verbs
+    assert statements and verbs <= {'SELECT', 'PRAGMA', 'BEGIN', 'COMMIT', 'WITH'}, verbs  # COMMIT ends the read transaction
+    assert not any(s.upper().startswith('BEGIN IMMEDIATE') for s in statements)
     assert not any('BEGIN IMMEDIATE' in s.upper() or 'DELETE' in s.split('--')[0].upper().split() for s in statements)
 
 
@@ -346,9 +347,8 @@ def test_the_audit_row_is_written_where_the_cost_is_recorded_and_by_the_pass(roo
 def test_the_controller_runs_the_pass_through_the_kernel_entry_point_at_start_and_on_a_timer(root, monkeypatch):
     controller, client, store = make(Path(root) / 'timer')
     ran = []
-    monkeypatch.setattr(read_passes, 'run', lambda s: ran.append(s))
+    monkeypatch.setattr(read_passes, 'run_passes', lambda s: ran.append(s))
     monkeypatch.setattr(read_passes, 'INTERVAL', 0.01)
-    assert 1 <= read_passes.__dict__['INTERVAL'] or True
     handle = Controller(controller.app, controller.settings)
 
     async def go():
@@ -373,7 +373,7 @@ def test_a_failing_pass_is_logged_by_its_kind_and_tried_again(root, monkeypatch,
         calls.append(1)
         raise sqlite3.OperationalError('locked: a secret detail')
 
-    monkeypatch.setattr(read_passes, 'run', run)
+    monkeypatch.setattr(read_passes, 'run_passes', run)
     monkeypatch.setattr(read_passes, 'INTERVAL', 0.01)
 
     async def go():
