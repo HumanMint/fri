@@ -94,11 +94,13 @@ def evaluator_digest():
 # --- key and record -------------------------------------------------------------------------------------
 
 def grader_prompt_digest():
-    """sha256 of every grader prompt (`GRADER`, `JUDGE`) in the eval modules: the instructions the graders get."""
+    """sha256 of everything that instructs a grader: each eval module's `GRADER` and `JUDGE`, keyed by module and
+    attribute, plus the shared wrapper every Claude analysis call prepends (`fri_agent_model.BOUNDARY`)."""
     from importlib import import_module
     names = sorted({'fri_eval', *(p.stem for p in PACKAGE.glob('fri_*_eval.py'))})
-    prompts = {n: getattr(module, a) for n in names for a in ('GRADER', 'JUDGE')
+    prompts = {f'{n}.{a}': getattr(module, a) for n in names for a in ('GRADER', 'JUDGE')
                if isinstance(getattr(module := import_module('fri.' + n), a, None), str)}
+    prompts['fri_agent_model.BOUNDARY'] = import_module('fri.fri_agent_model').BOUNDARY
     return canonical_digest(prompts)
 
 
@@ -243,6 +245,11 @@ def refuse_mixed_grading(wanted, keys, baseline=False):
                              f'{", ".join(differs)}')
 
 
+def refuse_incomplete(runs):
+    if any(run.get('incomplete') for run in runs):
+        raise ValueError('refusing to compare: an incomplete run (stopped at its cap or before its last case) is no baseline')
+
+
 def compare(candidate_runs, history_dir, vary=(), baseline_bundle=_UNSET, metrics=None):
     """Verdict on candidate runs (normally three) against history on the same key.
 
@@ -255,6 +262,7 @@ def compare(candidate_runs, history_dir, vary=(), baseline_bundle=_UNSET, metric
         raise ValueError('baseline_bundle is only used with vary=("bundle",)')
     if candidate_runs:
         refuse_mixed_grading(candidate_runs[0]['key'], [r['key'] for r in candidate_runs])
+    refuse_incomplete(candidate_runs)
     if not candidate_runs or len({r['key_id'] for r in candidate_runs}) != 1:
         raise ValueError('candidate runs must be non-empty and share one key')
     wanted = candidate_runs[0]['key']
@@ -268,6 +276,7 @@ def compare(candidate_runs, history_dir, vary=(), baseline_bundle=_UNSET, metric
         result['bundles'] = {'candidate': candidate_runs[0]['key'].get('bundle'), 'baseline': baseline_bundle}
     history = load_history(history_dir, base_id)
     refuse_mixed_grading(wanted, [r['key'] for r in history], baseline=True)
+    refuse_incomplete(history)
     if not history:
         result['verdict'] = 'no-baseline'
         result['reasons'] = [f'no history on key {base_id}']
