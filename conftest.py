@@ -6,21 +6,11 @@ from types import SimpleNamespace
 import pytest
 
 from fri import discord_out
-from fri.kernel import evidence, sinks
-
-# TEMPORARY, until A's keys-only PR puts E's Discord key names in `kernel.keys.KEY_NAMES`; delete with it.
-E_KEYS = frozenset(
-    "content embeds components reply_to allowed_mentions mention_author suppress_embeds suppress emoji "
-    "channel_id message_id title description url color timestamp fields name value inline footer text "
-    "icon_url author image thumbnail type custom_id label style placeholder options default min_values "
-    "max_values disabled parse users roles everyone replied_user".split()
-)
+from fri.kernel import sinks
 
 
 @pytest.fixture(autouse=True)
-def discord_transport(monkeypatch, request):
-    if not request.path.name.startswith("test_kernel_"):  # A's tests check the key list itself
-        monkeypatch.setattr(evidence, "KEY_NAMES", evidence.KEY_NAMES | E_KEYS)
+def discord_transport(monkeypatch):
     monkeypatch.setattr(sinks, "_transport", dict.fromkeys(("dispatch", "send", "commit")))
     monkeypatch.setattr(discord_out, "_client", None)
     real = discord_out.install
