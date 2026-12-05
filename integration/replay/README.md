@@ -198,3 +198,7 @@ python -m replay.withdrawal --out FILE [--scenario NAME ...] [--kind KIND ...] [
 - **Add a scenario**: append a `Sim` to `SIMS` (a feature that writes member data ships its own, per INTERFACES I-11),
   rerun the CLI with `--summary integration/replay/withdrawal-baseline.json` to refresh the comparison file.
   `test_withdrawal.py` checks a reduced slice against that file.
+- **Resumable.** `--out` is written atomically after every (scenario, kind, family), mutant and liveness unit and carries
+  the head SHA and controller commit; rerunning the same command skips what the file holds (progress `done/total` on
+  stderr), and a different SHA starts empty. `--scenario`, `--kind`, `--family`, `--mutant` and `--liveness` pick slices
+  into one `--out`; the checked-in summary comes from the last invocation.
