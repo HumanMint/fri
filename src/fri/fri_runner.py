@@ -1,33 +1,42 @@
 """A bounded turn: tools return evidence, never authority for more tools."""
 
 import asyncio
-import json
+import uuid
 
 import discord
 
 from . import feedback as commands
+from .agent.tools import Effect, registry, runner
+from .agent.tools.executor import UNAVAILABLE, Executor, bind, turn_audience
+from .agent.tools.records import ToolCall, ToolResult, Transcript, wrap_step
+from .agent.tools.text import WEB_REFINE
 from .fri_chat import ChatResult
 from .fri_errors import ControllerRejected, TurnUnreachable
 from .fri_images import require_current as require_current_images
 from .fri_outcomes import Outcome, fallback
 from .fri_outcomes import receipt as tool_receipt
+from .kernel.evidence import Fixed
+from .kernel.ids import UserId
 
-MAX_STEPS = 4
-TERMINAL = {'gene_command', 'gene_diagnose', 'run_learning', 'image_search'}
+STEPS, TIMEOUT = Fixed(4), Fixed(300)  # Fri's own numbers.
+STEP_NUMBERS = (Fixed(1), Fixed(2), Fixed(3), Fixed(4))
+MAX_STEPS = STEPS.text
+PREVIEWS = ('settings_preview', 'post_preview', 'social_preview')
 
 
 async def run(fri, actions, text, context, result):
-    progress = {'receipts': [], 'research': None, 'active': None}
+    progress = {'steps': [], 'research': None, 'active': None}
     try:
-        async with asyncio.timeout(300):
+        async with asyncio.timeout(TIMEOUT.text):
             return await _run(fri, actions, text, context, result, progress)
     except TimeoutError:
         if progress['active']:
-            progress['receipts'].append(tool_receipt(progress['active'], {
-                'uncertain': 'The turn timed out while waiting for that step.'}))
-        if progress['receipts']:
-            return (ChatResult(reply=fallback(progress['receipts']), status='completed'),
-                    progress['receipts'], progress['research'])
+            call = progress['active']
+            progress['steps'].append((call, _result(call, tool_receipt(call.name, {
+                'uncertain': 'The turn timed out while waiting for that step.'}))))
+        receipts = [done.evidence for _, done in progress['steps']]
+        if receipts:
+            return (ChatResult(reply=fallback(receipts), status='completed'), receipts, progress['research'])
         raise commands.UserFeedbackCheckFailure('That turn ran out of time. Saved work remains available; check its status before retrying an action.') from None
 
 
@@ -39,35 +48,65 @@ async def recheck(actions, context):
         await require_current_images(context, getattr(actions, 'event', None))
 
 
+def _result(call, receipt, effect=None, confirmation=None, offer_after=None):
+    return ToolResult(call.call_id, Outcome(receipt['outcome']), receipt, None, effect, confirmation, offer_after)
+
+
+def _confirmation(actions, call, receipt):
+    """A prepared payload's confirmation, bound to its digest and to the member asked."""
+    for key in PREVIEWS:
+        if receipt.get(key):
+            try:
+                audience = turn_audience(actions.public, actions.channel, actions.user)
+                return bind(call.name, audience, receipt[key], audience.member or UserId(str(actions.user)))
+            except (AttributeError, ValueError, TypeError):
+                return None  # A place the kernel can't type, or a payload it can't hash: nothing to bind.
+    return None
+
+
 async def _run(fri, actions, text, context, result, progress):
-    receipts, seen, research = progress['receipts'], set(), None
-    offered = dict(context['actions'])
-    for _ in range(MAX_STEPS):
+    steps, research = progress['steps'], None
+    turn_id = context.get('turn_id') or uuid.uuid4().hex
+    executor, offered = Executor(turn_id), dict(context['actions'])
+    specs = {spec.name: spec for spec in registry()}
+
+    def receipts():
+        return [done.evidence for _, done in steps]
+
+    def transcript():
+        return Transcript(tuple(steps), frozenset((context.get('fence') or {}).get('read_ids', ())))
+
+    def history():
+        # The transcript, and its rendering too: the compat suite's stand-ins for chat_once read the keys directly.
+        return {'transcript': transcript(), 'action_result': receipts()[-1], 'action_results': receipts()}
+    for number in range(1, MAX_STEPS+1):
         action = result.action
         if not action:
             break
         kind = action['kind']
-        fingerprint = json.dumps(action, sort_keys=True)
-        if kind not in offered or fingerprint in seen:
-            if receipts:
-                return ChatResult(reply=fallback(receipts), status='completed'), receipts, research
-            raise commands.UserFeedbackCheckFailure('That step is unavailable or already ran. No action repeated.')
-        seen.add(fingerprint)
+        call = ToolCall(f'{turn_id}:{number}', turn_id, STEP_NUMBERS[number-1], kind,
+                        wrap_step({key: value for key, value in action.items() if key != 'kind'}),
+                        (result.provider or '', result.model or context.get('model') or ''))
+        spec = specs.get(kind)
+        refusal = executor.check(call, offered, transcript().read_ids, spec)
+        if refusal:
+            if steps:
+                return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
+            raise commands.UserFeedbackCheckFailure(UNAVAILABLE.text)
         if kind == 'gene_command' and not actions.command_requested(action):
             receipt = tool_receipt(kind, {'blocked': 'The music request expired or was not requested in this conversation. Ask briefly for a fresh complete request.'})
-            receipts.append(receipt)
+            steps.append((call, _result(call, receipt, executor.effect_id(call))))
             await recheck(actions, context)
             try:
-                result = await fri.chat_once(text, {**context, 'actions': {}, 'action_result': receipt,
-                    'action_results': list(receipts)})
+                result = await fri.chat_once(text, {**context, 'actions': {}, **history()})
             except commands.UserFeedbackCheckFailure:
-                result = ChatResult(reply=fallback(receipts), status='completed')
+                result = ChatResult(reply=fallback(receipts()), status='completed')
             if not result.action:
-                return result, receipts, research
-            return ChatResult(reply=fallback(receipts), status='completed'), receipts, research
-        progress['active'] = kind
+                return result, receipts(), research
+            return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
+        progress['active'] = call
         try:
-            receipt = await actions.execute(action)
+            receipt = await (runner(kind)(actions, action) if spec else actions.execute(action))
         except TurnUnreachable:
             raise  # The turn's outage, not this step's (see Actions.fenced).
         except ControllerRejected as exc:
@@ -76,36 +115,42 @@ async def _run(fri, actions, text, context, result, progress):
             receipt = {'uncertain': 'Completion was not confirmed. Do not claim success or retry automatically.'}
         progress['active'] = None
         receipt = tool_receipt(kind, receipt)
-        receipts.append(receipt)
-        if receipt.get('clarification'):
-            return ChatResult(reply=receipt['clarification']['question'], status='completed',
-                              clarification=receipt['clarification']), receipts, research
-        if kind == 'preview_voice':
-            preview = receipt.get('settings_preview')
-            return ChatResult(reply='Voice settings preview prepared. Nothing is saved until you click Apply.' if preview
-                else fallback(receipts), status='completed', settings_preview=preview), receipts, research
-        if receipt.get('post_preview'):
-            return ChatResult(reply='Post preview prepared. Nothing is sent until you click Send once.',
-                status='completed', post_preview=receipt['post_preview']), receipts, research
-        if receipt.get('social_preview'):
-            return ChatResult(reply='Preview prepared. Nothing is scheduled or published until you confirm it.',
-                status='completed', social_preview=receipt['social_preview']), receipts, research
+        offer_after = {}
+        if kind == 'history_search' and receipt.get('remaining_searches', 0) > 0:
+            offer_after['history_search'] = {**context['actions']['history_search'],
+                'remaining_searches': receipt['remaining_searches']}
+        fresh = None  # This step's research; the turn's own only once the early returns below are past, as before.
         if kind in ('web_search', 'web_refine', 'image_search') and all(receipt.get(k) for k in ('query', 'answer', 'sources', 'checked_at')):
             if research:
                 receipt['sources'] = list(dict.fromkeys(receipt['sources']+research['sources']))[:8]
-            research = {k: receipt[k] for k in ('query', 'answer', 'sources', 'checked_at')}
-            progress['research'] = research
+            fresh = {k: receipt[k] for k in ('query', 'answer', 'sources', 'checked_at')}
+        if kind == 'web_search' and (fresh or research):
+            offer_after['web_refine'] = {'description': WEB_REFINE}
+        effect = None if spec and spec.effect is Effect.READ else executor.effect_id(call)
+        done = _result(call, receipt, effect, _confirmation(actions, call, receipt), offer_after or None)
+        steps.append((call, done))
+        executor.record(call, done)
+        if receipt.get('clarification'):
+            return ChatResult(reply=receipt['clarification']['question'], status='completed',
+                              clarification=receipt['clarification']), receipts(), research
+        if kind == 'preview_voice':
+            preview = receipt.get('settings_preview')
+            return ChatResult(reply='Voice settings preview prepared. Nothing is saved until you click Apply.' if preview
+                else fallback(receipts()), status='completed', settings_preview=preview), receipts(), research
+        if receipt.get('post_preview'):
+            return ChatResult(reply='Post preview prepared. Nothing is sent until you click Send once.',
+                status='completed', post_preview=receipt['post_preview']), receipts(), research
+        if receipt.get('social_preview'):
+            return ChatResult(reply='Preview prepared. Nothing is scheduled or published until you confirm it.',
+                status='completed', social_preview=receipt['social_preview']), receipts(), research
+        if fresh:
+            research = progress['research'] = fresh
         offered.pop(kind, None)
-        if kind == 'history_search' and receipt.get('remaining_searches', 0) > 0:
-            offered['history_search'] = {**context['actions']['history_search'],
-                'remaining_searches': receipt['remaining_searches']}
+        offered.update(done.offer_after or {})
         if kind == 'history_search':
             from .fri_history_search import READ_ONLY_AFTER_HISTORY
             offered = {key: value for key, value in offered.items() if key in READ_ONLY_AFTER_HISTORY}
-        if kind == 'web_search' and research:
-            offered['web_refine'] = {'description': 'If the lookup did not answer the actual question, investigate further '
-                'using public sources. query="". One refinement only; no private context is exported.'}
-        if kind in TERMINAL or receipt['outcome'] != Outcome.COMPLETED:
+        if (spec and spec.terminal) or receipt['outcome'] != Outcome.COMPLETED:
             offered = {}
         # Reading private member evidence cannot become a persistent draft or a public post.
         if kind in ('read_recent', 'learning_overview', 'run_learning', 'history_search'):
@@ -117,16 +162,15 @@ async def _run(fri, actions, text, context, result, progress):
             offered.pop('reminder_cancel', None)
             if getattr(actions, 'invitation', None):
                 offered.pop('image_search', None)
-        if len(seen) == MAX_STEPS:
+        if len(steps) == MAX_STEPS:
             offered = {}
         await recheck(actions, context)
         try:
-            result = await fri.chat_once(text, {**context, 'actions': offered,
-                'action_result': receipts[-1], 'action_results': list(receipts)})
+            result = await fri.chat_once(text, {**context, 'actions': offered, **history()})
         except commands.UserFeedbackCheckFailure:
-            result = ChatResult(reply=fallback(receipts), status='completed')
+            result = ChatResult(reply=fallback(receipts()), status='completed')
         if result.action and not offered:
-            return ChatResult(reply=fallback(receipts), status='completed'), receipts, research
+            return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
     if result.action:
-        return ChatResult(reply=fallback(receipts), status='completed'), receipts, research
-    return result, receipts, research
+        return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
+    return result, receipts(), research
