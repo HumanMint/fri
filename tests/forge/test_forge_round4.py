@@ -21,7 +21,7 @@ from fri_forge import isolation
 from fri_forge import token as tokens
 from fri_forge.client import Job, JobClient
 from fri_forge.job import ProxyHandle, Run, serve
-from fri_forge.ledger import Ledger
+from fri_forge.ledger import Ledger, LedgerError
 from fri_forge.proxy import UsageTap
 
 # --- R4-1: the ledger's directory entry is durable ------------------------------------------------------
@@ -274,7 +274,8 @@ def test_agent_processes_that_outlive_a_stage_fail_the_job_with_a_plain_reason(w
 
     monkeypatch.setattr(isolation, "kill_agent_processes", left)
     client, cfg = w.forge(SCRIPT)
-    serve(client, cfg, once=True)
+    with pytest.raises(isolation.AgentProcessesLeft):
+        serve(client, cfg, once=True)
     done = finish_of(w, job)
     assert done["outcome"] == "needs_attention" and "agent processes outlived the stage" in done["checks"]["gate"]
 
@@ -332,3 +333,104 @@ def test_the_proxy_is_closed_before_the_final_receipt_is_read(world, monkeypatch
     assert order.index("close") < len(order) - 1 and order[order.index("close") + 1] == "receipt"
     assert tokens.verify_receipt(w.cfg.secret, done["spend"]["proxy_receipt"])
     assert w.ledger.totals(job["id"]).closed
+
+
+# --- round 5: the last four fixes (D-030) -----------------------------------------------------------------
+
+def sync_log(monkeypatch, fail_first_directory=False):
+    """What os.fsync was asked to sync, in order ("dir" or "file"); the first directory sync can fail with EIO."""
+    seen, failed = [], []
+    real_fsync = os.fsync
+
+    def record_sync(fd):
+        kind = "dir" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file"
+        seen.append(kind)
+        if kind == "dir" and fail_first_directory and not failed:
+            failed.append(True)
+            raise OSError(5, "EIO")
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", record_sync)
+    return seen
+
+
+def test_an_existing_ledger_syncs_its_directory_before_it_admits_anything(tmp_path, monkeypatch):
+    path = tmp_path / "spend.jsonl"
+    Ledger(path)  # the file exists now, as after a crash between creating it and syncing the directory
+    seen = sync_log(monkeypatch)
+    ledger = Ledger(path)
+    ledger.reserve("aaaaaaaaaaaa", "2026-12", 6225, 1)
+    assert seen[:2] == ["dir", "file"]
+
+
+def test_a_failed_directory_sync_on_reopen_fails_closed_and_the_next_open_syncs_first(tmp_path, monkeypatch):
+    path = tmp_path / "spend.jsonl"
+    Ledger(path)
+    seen = sync_log(monkeypatch, fail_first_directory=True)
+    with pytest.raises(LedgerError):
+        Ledger(path)
+    ledger = Ledger(path)
+    ledger.reserve("aaaaaaaaaaaa", "2026-12", 6225, 1)
+    assert seen == ["dir", "dir", "file"]
+
+
+def test_a_worker_ends_when_a_sweep_leaves_agent_processes(world, monkeypatch):
+    w = world()
+    first, second = w.queue(job_for(w.sha)), w.queue(job_for(w.sha))
+
+    def left(uid):
+        raise isolation.AgentProcessesLeft("agent processes outlived the stage")
+
+    monkeypatch.setattr(isolation, "kill_agent_processes", left)  # a fake: nothing is signalled
+    client, cfg = w.forge(SCRIPT)
+    with pytest.raises(isolation.AgentProcessesLeft):
+        serve(client, cfg, once=True)
+    assert finish_of(w, first)["outcome"] == "needs_attention"
+    assert w.core.jobs == [second] and second["id"] not in w.core.finishes  # never claimed
+    assert not {job for job, _ in w.core.heartbeats} & {second["id"]}
+    assert not (cfg.work_dir / first["id"]).exists()
+
+
+def test_a_worker_ends_when_the_report_of_a_failed_sweep_does_not_get_through(world, monkeypatch):
+    w = world()
+    first, second = w.queue(job_for(w.sha)), w.queue(job_for(w.sha))
+
+    def left(uid):
+        raise isolation.AgentProcessesLeft("agent processes outlived the stage")
+
+    def refused(job, body):
+        raise httpx.ConnectError("core unreachable")
+
+    monkeypatch.setattr(isolation, "kill_agent_processes", left)
+    client, cfg = w.forge(SCRIPT)
+    monkeypatch.setattr(client, "finish", refused)
+    with pytest.raises(isolation.AgentProcessesLeft):
+        serve(client, cfg, once=True)
+    assert w.core.jobs == [second] and not w.core.finishes
+    assert not (cfg.work_dir / first["id"]).exists()  # the cleanup still ran
+    assert w.ledger.totals(first["id"]).closed
+
+
+def zombie_scan(tmp_path, monkeypatch, *status_lines):
+    monkeypatch.setattr(os, "getpid", lambda: 7)
+    (tmp_path / "8").mkdir()
+    (tmp_path / "8" / "status").write_text("Name:\tx\n" + "".join(f"{line}\n" for line in status_lines) + "Uid:\t10002\t10002\t10002\t10002\n")
+    return sweep_namespace()["left"](10002, str(tmp_path))
+
+
+@pytest.mark.parametrize("threads, live", [("Threads:\t2", True), ("Threads:\tx", True), ("Threads:\t1", False), (None, False)],
+                         ids=["two threads", "not a number", "one thread", "no line"])
+def test_a_zombie_leader_with_other_threads_is_not_done(tmp_path, monkeypatch, threads, live):
+    lines = ["State:\tZ (zombie)"] + ([threads] if threads else [])
+    assert zombie_scan(tmp_path, monkeypatch, *lines) is live
+
+
+def test_closing_the_proxy_never_raises_whatever_the_transport_throws(caplog):
+    def broken(request):
+        raise OSError("secret-path-text")
+
+    handle = ProxyHandle("http://fake", "tok", httpx.MockTransport(broken))
+    caplog.set_level(logging.INFO)
+    handle.close()
+    warnings = [r for r in caplog.records if r.name == "fri_forge.job" and r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "OSError" in warnings[0].getMessage() and "secret-path-text" not in caplog.text

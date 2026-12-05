@@ -132,7 +132,9 @@ def left(uid, proc="/proc"):
             continue  # gone since the listing
         uids = next((x for x in lines if x.startswith("Uid:")), "Uid:").split()[1:]
         state = next((x for x in lines if x.startswith("State:")), "State: ?").split()[1]
-        if str(uid) in uids and state != "Z":
+        threads = next((x.partition(":")[2].strip() for x in lines if x.startswith("Threads:")), "1")
+        done = state == "Z" and threads.isascii() and threads.isdigit() and int(threads) <= 1  # a zombie leader with threads left isn't done
+        if str(uid) in uids and not done:
             return True
     return False
 

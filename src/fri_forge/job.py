@@ -97,7 +97,7 @@ class ProxyHandle:
             reply = self._http.post("/close")
             if not reply.is_success:
                 log.warning("the proxy did not confirm the close: status %d", reply.status_code)
-        except httpx.HTTPError as exc:
+        except Exception as exc:
             log.warning("the proxy did not confirm the close: %s", type(exc).__name__)
 
     def release(self) -> None:
@@ -376,11 +376,14 @@ def run_job(job: Job, client: JobClient, cfg: ForgeConfig) -> str:
         return "cancelled"
     except Exception as exc:  # the type only: a message could carry spec or code text
         log.error("job %s failed: %s", job.id, type(exc).__name__)
+        left = isinstance(exc, isolation.AgentProcessesLeft)
         try:
-            return run.finish("needs_attention", str(exc) if isinstance(exc, isolation.AgentProcessesLeft)
-                              else f"forge error: {type(exc).__name__}")
+            outcome = run.finish("needs_attention", str(exc) if left else f"forge error: {type(exc).__name__}")
         except Exception:
-            return "unreported"
+            outcome = "unreported"
+        if left:
+            raise  # the worker ends (after the finally below): survivors of the agent uid must not meet the next job
+        return outcome
     finally:  # each step on its own: one failing never skips the other, and neither ends the worker
         _quietly(job.id, "closing the job at the proxy", run.proxy.close)  # a no-op once finish closed it
         _quietly(job.id, "closing the proxy client", run.proxy.release)
@@ -400,7 +403,8 @@ MAX_BACKOFF = 300
 def serve(client: JobClient, cfg: ForgeConfig, *, idle: float = 15, once: bool = False) -> None:
     """Claim and run jobs. A temporary claim failure (a request error, a 5xx, a 429, a malformed reply) is retried with a
     doubling wait of at most MAX_BACKOFF seconds; any other client error means the forge is misconfigured
-    and ends the worker."""
+    and ends the worker. So does AgentProcessesLeft from a job: the wrapper's exit ends the container, and every
+    process left in its PID namespace goes with it."""
     failures = 0
     while True:
         try:
