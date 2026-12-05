@@ -32,19 +32,23 @@ from typing import Any, Callable
 from . import epochs, policy
 from .audience import Audience
 from .epochs import Stale
-from .evidence import Authorized, Fixed, Formatted, Mutation, Readable, ReadSet
-from .requests import ProviderRequest
+from .evidence import Authorized, Mutation, Readable, ReadSet
+from .requests import Part, ProviderRequest, read_set_of
 
 # Seconds the writer thread waits for the loop's epoch read before it aborts the transaction.
 COMMIT_CHECK_TIMEOUT = 5.0
 
 _transport: dict[str, Any] = {"dispatch": None, "send": None, "commit": None}
 
+# Hooks and error callbacks are trusted code, registered at start-up by the kernel, the state layer
+# or a test. The kernel contains what one raises (`Exception`, `CancelledError`): the write still
+# counts and `commit` returns its receipt. It does not defend against a hook built to defeat it,
+# such as one that cancels its own task or whose attributes raise on lookup.
 # Called as hook(mutation, receipt) after each commit; the withdrawal simulation appends here.
 # A hook that raises never makes the committed write look failed: every hook runs, and each error
 # goes to `on_commit_errors` callbacks as (mutation, error), or to the log if there are none.
 on_commit: list[Callable[[Mutation, Any], None]] = []
-on_commit_errors: list[Callable[[Mutation, Exception], None]] = []
+on_commit_errors: list[Callable[[Mutation, BaseException], None]] = []
 LOG = logging.getLogger(__name__)
 
 
@@ -100,29 +104,43 @@ def _installed(name: str):
     return _transport[name]
 
 
-def _report(mutation: Mutation, exc: Exception) -> None:
-    """Never raises: the row is already written."""
+def _hook_name(hook: Callable) -> str:
+    """Never raises: a hook's own attribute lookup can."""
+    try:
+        name = hook.__qualname__
+        return name if type(name) is str else "<hook>"
+    except (Exception, asyncio.CancelledError):
+        return "<hook>"
+
+
+def _report(mutation: Mutation, hook: Callable, exc: BaseException) -> None:
+    """Never raises: the row is already written. The log gets the hook's name and the exception's
+    type only: a message or traceback can carry member text from the mutation's payload."""
     callbacks = list(on_commit_errors)
     for callback in callbacks:
         try:
             callback(mutation, exc)
-        except Exception:
-            LOG.exception("on_commit error callback failed (%s)", mutation.kind)
+        except (Exception, asyncio.CancelledError) as failure:
+            LOG.error(
+                "on_commit error callback failed (%s): %s", mutation.kind, type(failure).__name__
+            )
     if not callbacks:
-        LOG.error("on_commit hook failed (%s)", mutation.kind, exc_info=exc)
+        LOG.error(
+            "on_commit hook %s failed (%s): %s", _hook_name(hook), mutation.kind, type(exc).__name__
+        )
 
 
 async def dispatch(request: ProviderRequest) -> Readable:
     """The output comes back as evidence carrying the request's sources, read set and audience."""
     if not isinstance(request, ProviderRequest):
         raise TypeError("dispatch takes a ProviderRequest")
+    if type(request.audience) is not Audience:
+        raise TypeError("audience must be an Audience")
     transport = _installed("dispatch")
-    if type(request.parts) is not tuple or not all(
-        isinstance(p, (Readable, Formatted, Fixed)) for p in request.parts
-    ):
-        raise TypeError("parts must be a tuple of Readable, Formatted or Fixed")
+    if type(request.parts) is not tuple or not all(type(p) is Part for p in request.parts):
+        raise TypeError("parts must be a tuple of Part")
     # recomputed here: the request's own read_set field is never trusted
-    read_set = ReadSet.of(p for p in request.parts if not isinstance(p, Fixed))
+    read_set = read_set_of(request.parts)
     check_dispatch_audience(request.audience, read_set)
     check_before_dispatch(read_set)
     rechecked = False
@@ -194,10 +212,10 @@ async def commit(mutation: Mutation):
         for hook in list(on_commit):
             try:
                 hook(mutation, receipt)
-            except Exception as exc:
-                errors.append(exc)
-        for exc in errors:
-            _report(mutation, exc)
+            except (Exception, asyncio.CancelledError) as exc:  # a hook's cancel is its own failure
+                errors.append((hook, exc))
+        for hook, exc in errors:
+            _report(mutation, hook, exc)
         return receipt
 
     # the writer and its hooks are one task: cancelling the caller can't drop a committed row
