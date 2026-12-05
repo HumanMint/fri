@@ -13,12 +13,12 @@ from fri.kernel import sinks
 def discord_transport(monkeypatch):
     monkeypatch.setattr(sinks, "_transport", dict.fromkeys(("dispatch", "send", "commit")))
     monkeypatch.setattr(discord_out, "_client", None)
-    real = discord_out.install
+    real = discord_out.install_transport
 
     def install(client):  # a test's Fri may run setup_hook; the production hook installs once
         sinks._transport["send"] = None
         real(client)
 
-    monkeypatch.setattr(discord_out, "install", install)
+    monkeypatch.setattr(discord_out, "install_transport", install)
     monkeypatch.setattr("fri.fri.install_discord", install)
     install(SimpleNamespace(user=SimpleNamespace(id=999_000_001), owner_id=None))

@@ -30,7 +30,7 @@ def component_ids():
     return [re.compile(p) for p in patterns]
 
 
-def install(client):
+def install_transport(client):
     """From `Fri.setup_hook`, once: the kernel's Discord transport, and the actor every effect is made for."""
     global _client
     sinks.install(discord_transport=make_transport(client, component_ids()))

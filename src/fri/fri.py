@@ -19,7 +19,7 @@ from discord.ext import tasks
 from . import feedback as commands
 from . import fri_scope as scope
 from .discord_out import MENTIONS_OFF, out
-from .discord_out import install as install_discord
+from .discord_out import install_transport as install_discord
 from .fri_actions import Actions
 from .fri_chat import Chat, ChatResult, submittable
 from .fri_context import discord_source
