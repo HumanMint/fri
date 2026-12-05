@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from fri.state.api import create_app
 from fri.state.fri_protocol import contract
 from fri.state.store import CLAUDE_MODELS, CLAUDE_SOFT_LIMIT, Conflict, Store
-from state.conftest import request
+from state.conftest import owed, request
 from state.test_api import actor, headers
 from state.test_fri_agent import setup_agent  # noqa: F401
 from state.test_fri_mention_api import h, invited, post  # noqa: F401
@@ -245,7 +245,7 @@ def test_concurrent_first_starts_agree_on_claude(tmp_path):
 def test_upgrade_rollback_and_reupgrade_from_the_real_pre_selector_gene(tmp_path):
     code = previous_gene(tmp_path/'previous')
     if code is None:
-        pytest.skip('needs Gene history (a full clone)')
+        pytest.skip(owed(BEFORE))
     path = tmp_path/'gene.sqlite3'
 
     def older():  # The pre-selector Gene opens (creates or rolls back onto) the database.

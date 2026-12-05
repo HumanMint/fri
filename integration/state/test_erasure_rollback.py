@@ -16,6 +16,7 @@ import pytest
 from fri.state.fri_memory import TTL
 from fri.state.fri_memory_store import erased, erased_on_discord, last_removal, record_erasure
 from fri.state.store import Store
+from state.conftest import owed
 from state.test_fri_erasure_clock import (  # noqa: F401
     REAL,
     gene,
@@ -111,7 +112,7 @@ def test_an_older_genes_erasure_never_lowers_a_removals_cutoff(gene, deployed_or
     assert before['removed_at'] >= removal + 1.9
     if how == 'its own code':
         if deployed_or_none is None:
-            pytest.skip(f'{DEPLOYED} is not in this checkout')
+            pytest.skip(owed(DEPLOYED))
         as_deployed(deployed_or_none, path_of(gene), -3, 'disable', 'enable')
     else:
         replayed(path_of(gene), -3)
@@ -136,7 +137,7 @@ def test_an_older_genes_erasure_never_lowers_an_earlier_erasures_stamp(gene, dep
     before = cutoffs(path)
     if how == 'its own code':
         if deployed_or_none is None:
-            pytest.skip(f'{DEPLOYED} is not in this checkout')
+            pytest.skip(owed(DEPLOYED))
         as_deployed(deployed_or_none, path, -3, 'disable', 'enable')
     else:
         replayed(path, -3)
@@ -224,7 +225,7 @@ def test_an_older_genes_removal_never_moves_a_later_one_back(gene, deployed_or_n
     before = cutoffs(path_of(gene))
     if how == 'its own code':
         if deployed_or_none is None:
-            pytest.skip(f'{DEPLOYED} is not in this checkout')
+            pytest.skip(owed(DEPLOYED))
         env = {**os.environ, 'PYTHONPATH': str(deployed_or_none)}
         done = subprocess.run([sys.executable, '-c', REMOVES, str(path_of(gene)), '-3', source(REAL())['id']],
                               cwd=deployed_or_none, env=env, capture_output=True, text=True)
@@ -259,7 +260,7 @@ def test_no_sequence_with_an_older_genes_writes_lowers_a_cutoff_once_this_gene_i
     from state.test_fri_erasure_clock import control
     from state.test_fri_erasure_clock import cutoffs as profile_cutoffs
     if real and deployed_or_none is None:
-        pytest.skip(f'{DEPLOYED} is not in this checkout')
+        pytest.skip(owed(DEPLOYED))
     rng = random.Random(seed)
     settings = Settings(tmp_path/'invariant.db', '123', '10', 'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32,
                         workshop_channel_id='456', fri_token='fri-'+'x'*32, agent_channels='1,456',
@@ -317,7 +318,7 @@ def test_an_older_genes_erasure_keeps_a_removals_cutoff_on_discords_clock(gene, 
     with them. Re-upgraded, the removal's time on Discord's clock survived beside it, unread: erased_at_discord said
     T-2, and their queued DM from T-0.5 was answered. Every cutoff stays at or past T, whichever older Gene it was."""
     if deployed_or_none is None:
-        pytest.skip('this release is not in this checkout')
+        pytest.skip(owed())
     removal = REAL()
     remove_a_note(gene, -2, removal)
     before = cutoffs(path_of(gene))

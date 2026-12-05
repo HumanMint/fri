@@ -18,6 +18,7 @@ import pytest
 from fri.state.fri_channel_withdrawal import withdraw as withdraw_channels
 from fri.state.fri_protocol import compatible, contract
 from fri.state.store import DRAWN, Store
+from state.conftest import owed
 from state.test_api import headers
 from state.test_erasure_rollback import DEPLOYED, extracted  # noqa: F401
 from state.test_fri_agent import finish as learn
@@ -238,7 +239,7 @@ def test_an_older_controller_starts_and_keeps_nothing_from_a_withdrawn_channel(t
     keep nothing; elsewhere they save as before."""
     code = extracted(sha)
     if code is None:
-        pytest.skip(f'{sha} is not in this checkout')
+        pytest.skip(owed(sha))
     path = tmp_path/'gene.sqlite3'
     store = Store(path)
     withdraw_channels(store, '123', ['51'])
@@ -297,7 +298,7 @@ def test_an_older_controllers_save_from_it_leaves_a_note_from_elsewhere(tmp_path
     changes anything: the note from #52 stays, as it was."""
     code = extracted(sha)
     if code is None:
-        pytest.skip(f'{sha} is not in this checkout')
+        pytest.skip(owed(sha))
     path = tmp_path/'gene.sqlite3'
     store = Store(path)
     store.save_chat('123', 'public:52', '20', 0, 'i like chess', 'noted', 'model', 'high', provenance=[],
