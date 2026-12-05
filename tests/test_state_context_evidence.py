@@ -31,7 +31,7 @@ from fri.kernel.audience import Audience
 from fri.kernel.epochs import Stale
 from fri.kernel.evidence import ReadSet, SourceRef
 from fri.kernel.ids import ChannelId, ConversationId, UserId
-from fri.state.context_evidence import PLAIN
+from fri.state.context_evidence import PLAIN, _note_audience, _origin
 from fri.state.errors import ContextRefused, ContextUnavailable
 from fri.state.facade import Chat, State
 
@@ -175,7 +175,6 @@ def test_a_dm_read_is_refused_for_a_public_channel(tmp_path):
 
 
 def test_a_note_moved_in_by_share_stays_shared_and_an_unknown_origin_stays_own():
-    from fri.state.context_evidence import _note_audience, _origin
     me = UserId(USER)
     note = {'scope': 'server'}
     audience = lambda origin, note=note, user=me: _note_audience(note, _origin(origin), user, PUBLIC, everyone)  # noqa: E731
@@ -183,7 +182,7 @@ def test_a_note_moved_in_by_share_stays_shared_and_an_unknown_origin_stays_own()
     assert audience(None) == Audience.own(me)
     assert audience('public:x') == Audience.own(me)
     assert _note_audience({'scope': 'here'}, None, me, PUBLIC, everyone) == PUBLIC
-    assert _note_audience(note, _origin('private:9'), None, PUBLIC, everyone) == PUBLIC  # no Discord user id: the selection's
+    assert _note_audience(note, _origin('private:9'), None, PUBLIC, everyone) == Audience.nowhere()  # no Discord user id to share as
 
 
 # --- D-019: audience_of --------------------------------------------------------------------------------------------
@@ -521,8 +520,8 @@ def test_B2_a_summary_from_a_restricted_origin_is_not_allowed_in_another_open_ch
     elsewhere = Audience.channel(ConversationId(OTHER_CONV), everyone_can_read=True)
     ev = read(world, elsewhere, audience_of=narrowed(CHANNEL), conversation_id=OTHER_CONV, channel_id=OTHER_CHANNEL, **ALL)
     summary = ev.member_summary
-    assert summary.audience == Audience.channel(ConversationId(CONVERSATION), everyone_can_read=False)
-    assert not summary.audience.allows(elsewhere)
+    assert summary.audience == Audience.nowhere()  # a restricted origin: the runtime shows it nowhere else (D-024)
+    assert not summary.audience.allows(elsewhere) and not summary.audience.allows(narrow(CHANNEL))
     assert SourceRef('channel', CHANNEL) in summary.sources and SourceRef('conversation_memory', CONVERSATION) in summary.sources
     # open origin: the selection's audience
     assert read(world, elsewhere, conversation_id=OTHER_CONV, channel_id=OTHER_CHANNEL, **ALL).member_summary.audience == elsewhere
@@ -584,3 +583,88 @@ def test_B8_a_controller_fault_is_a_domain_error_and_is_logged_without_its_messa
         read(world)
     assert any('500' in r.getMessage() for r in caplog.records)
     assert not any('secret detail' in r.getMessage() for r in caplog.records)
+
+
+# --- correction round 3: the two label bugs, and `Audience.nowhere()` -----------------------------------------------
+
+def summary_origins(world, origins):
+    """The member summary's stored origins set to `origins`; restored on exit."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def moved():
+        store = world[2]
+        with store.connection() as db:
+            db.execute('UPDATE fri_member_summaries SET origins=?', (json.dumps(origins),))
+        try:
+            yield
+        finally:
+            with store.connection() as db:
+                db.execute('UPDATE fri_member_summaries SET origins=?', (json.dumps([CONVERSATION]),))
+
+    return moved()
+
+
+THIRD = '557'
+OPEN_THIRD = Audience.channel(ConversationId('public:' + THIRD), everyone_can_read=True)
+
+
+def read_in_third(world, origins, audience_of):
+    with summary_origins(world, origins):
+        return read(world, OPEN_THIRD, audience_of=audience_of, conversation_id='public:' + THIRD, channel_id=THIRD, **ALL)
+
+
+def test_r3_a_summary_from_two_restricted_origins_reaches_neither(world):
+    ev = read_in_third(world, [CONVERSATION, 'public:' + OTHER_CHANNEL], narrowed(CHANNEL, OTHER_CHANNEL))
+    summary = ev.member_summary
+    assert summary is not None
+    for origin in (CONVERSATION, 'public:' + OTHER_CHANNEL):  # not in either origin, nor in the open third channel
+        assert not summary.audience.allows(Audience.channel(ConversationId(origin), everyone_can_read=False)), origin
+    assert not summary.audience.allows(OPEN_THIRD)
+    assert {SourceRef('channel', CHANNEL), SourceRef('channel', OTHER_CHANNEL),
+            SourceRef('conversation_memory', CONVERSATION), SourceRef('conversation_memory', 'public:' + OTHER_CHANNEL)} <= summary.sources
+
+
+def test_r3_a_summary_with_a_private_or_unparseable_origin_reaches_nowhere(world):
+    for origins in (['private:900'], [CONVERSATION, 'private:900'], ['not-a-conversation'], [CONVERSATION, 7]):
+        summary = read_in_third(world, origins, everyone).member_summary
+        assert summary.audience == Audience.nowhere(), origins
+        assert not summary.audience.allows(OPEN_THIRD)
+    private = read_in_third(world, ['private:900'], everyone).member_summary  # a private origin still names its conversation
+    assert SourceRef('conversation_memory', 'private:900') in private.sources
+
+
+def test_r3_a_summary_from_a_channel_the_guild_cant_resolve_reaches_nowhere(world):
+    unknown = lambda channel: None if channel == OTHER_CHANNEL else everyone(channel)  # noqa: E731
+    summary = read_in_third(world, [CONVERSATION, 'public:' + OTHER_CHANNEL], unknown).member_summary
+    assert summary.audience == Audience.nowhere()  # E-4a answers a channel of another guild as not everyone-readable
+
+
+def test_r3_a_summary_keeps_the_selections_audience_only_while_every_origin_is_open(world):
+    assert read_in_third(world, [CONVERSATION, 'public:' + OTHER_CHANNEL], everyone).member_summary.audience == OPEN_THIRD
+    # the runtime's `all()` over no origins is true, so an empty list keeps the selection's audience
+    assert read_in_third(world, [], narrowed(CHANNEL, OTHER_CHANNEL)).member_summary.audience == OPEN_THIRD
+
+
+def test_r3_a_profile_note_of_a_nonnumeric_user_takes_its_origins_live_audience(tmp_path):
+    controller, client, store = make(tmp_path)
+    user = 'legacy-member'  # the route takes any string as a user id
+    store.save_chat(GUILD, 'public:' + OTHER_CHANNEL, user, 0, 'i like dub', 'okay', 'm', 'high', provenance=[], source=None,
+                    audience='server', notes=[{'category': 'music', 'evidence': 'i like dub'}])
+    world = (controller, client, store)
+    assert raw(client, user_id=user, profiles=True).status_code == 200
+    open_here = Audience.channel(ConversationId(CONVERSATION), everyone_can_read=True)
+    ev = read(world, open_here, audience_of=narrowed(OTHER_CHANNEL), user_id=user, profiles=True)
+    notes = [n for n in ev.personal_memory_notes if n.value['evidence'] == 'i like dub']
+    assert notes and all(not n.audience.allows(open_here) for n in notes)  # not delivered in the open channel
+    assert all(n.audience == narrow(OTHER_CHANNEL) for n in notes)
+    assert all(SourceRef('channel', OTHER_CHANNEL) in n.sources for n in notes)
+
+
+def test_r3_a_note_with_no_typed_user_and_no_public_origin_reaches_nowhere():
+    me = None
+    say = lambda origin, scope='server': _note_audience({'scope': scope}, _origin(origin), me, PUBLIC, everyone)  # noqa: E731
+    assert say('private:9') == Audience.nowhere()  # a Share needs a typed owner to be shared by
+    assert say(None) == Audience.nowhere() and say('nonsense') == Audience.nowhere()
+    assert say('public:555') == everyone('555')  # the origin decides before the user id does
+    assert say('private:9', scope='here') == PUBLIC  # a conversation note keeps the selection's

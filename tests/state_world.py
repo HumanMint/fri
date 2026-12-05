@@ -28,7 +28,7 @@ def src(ago=0, **kwargs):
 def make(tmp_path: Path):
     settings = Settings(Path(tmp_path / 'ctx.sqlite3'), GUILD, '9', 'runtime-' + 'x' * 32, 'worker-' + 'x' * 32,
                         'deploy-' + 'x' * 32, workshop_channel_id='50', fri_token=FRI,
-                        agent_channels=f'{CHANNEL},{OTHER_CHANNEL}', test_guild_id='777', test_channel_id='78')
+                        agent_channels=f'{CHANNEL},{OTHER_CHANNEL},557', test_guild_id='777', test_channel_id='78')
     app = create_app(settings)
     return Controller(app, settings), TestClient(app), app.state.store
 

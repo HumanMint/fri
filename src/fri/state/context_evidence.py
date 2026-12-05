@@ -90,19 +90,28 @@ def _discord_user(user: str) -> UserId | None:
 
 
 def _note_audience(note: dict, origin: ConversationId | None, user: UserId | None, audience: Audience, audience_of) -> Audience:
-    """The note's own audience. A conversation note takes the selection's. A profile note moved in by the member's Share
-    from a private chat (origin `private:`) is theirs to share. One said in a public channel gets that channel's
-    audience now, not as saved. An unknown origin stays the member's own. A user id that isn't a Discord one has no
-    typed audience, so the selection's stands."""
+    """The note's own audience; the origin decides before the user id does (D-024). A conversation note takes the
+    selection's. A profile note said in a public channel gets that channel's audience now, not as saved, whoever the user
+    is. One moved in by the member's Share (origin `private:`) is theirs to share. An unknown origin stays the member's
+    own. Where there's no typed Discord user to bind that to, the note can't be labelled and reaches nowhere."""
     if note.get("scope") != "server":
         return audience
-    if user is None:
-        return audience
-    if origin is not None and origin.private:
-        return Audience.shared(user)
-    if origin is not None:
+    if origin is not None and not origin.private:
         return _channel_audience(audience_of, origin)
-    return Audience.own(user)
+    if user is None:
+        return Audience.nowhere()
+    return Audience.shared(user) if origin is not None else Audience.own(user)
+
+
+def _summary_audience(origins, audience: Audience, audience_of) -> Audience:
+    """The runtime shows a summary only while every origin is a public channel everyone in the server can read, so this
+    is the selection's audience then, and `nowhere()` otherwise: a private or unparseable origin, or any channel that
+    isn't everyone-readable (`audience_of` answers that for a channel of another guild too). No origins keep the
+    selection's, as the runtime's `all()` over an empty list does."""
+    for origin in origins:
+        if origin is None or origin.private or not _channel_audience(audience_of, origin).everyone_can_read:
+            return Audience.nowhere()
+    return audience
 
 
 def split_context(response: dict, body, audience: Audience, audience_of):
@@ -144,16 +153,13 @@ def split_context(response: dict, body, audience: Audience, audience_of):
         elif key == "member_summary":
             # shortcut: the summary_generation id is the member's, as clear_summary(user) has only that; the
             # store's counter is per guild and member, so settle the id space with M2's body
-            sources, label = base | {SourceRef("summary_generation", user)}, audience
-            for origin in map(_origin, (value or {}).get("origins") or ()):
-                if origin is None:
-                    continue
+            origins = [_origin(o) for o in (value or {}).get("origins") or ()]
+            sources = base | {SourceRef("summary_generation", user)}
+            for origin in filter(None, origins):
                 sources.add(SourceRef("conversation_memory", str(origin)))
                 if not origin.private:
                     sources.add(SourceRef("channel", origin.channel_id))
-                    live = _channel_audience(audience_of, origin)
-                    if label == audience and not live.allows(audience):
-                        label = live  # B-6 drops what a restricted origin's readers alone may see
+            label = _summary_audience(origins, audience, audience_of)
             one(key, value, sources, label)
         elif key == "turns":
             for i, turn in enumerate(value):
