@@ -50,7 +50,7 @@ def wrap_step(values: Mapping[str, Any]) -> Mapping[str, Any]:
     return values
 
 
-def plain(value: Any) -> Any:
+def unwrapped(value: Any) -> Any:
     """A value without its provenance wrapper, for validation and for the effect ID's hash only."""
     return value.value if isinstance(value, Readable) else value
 

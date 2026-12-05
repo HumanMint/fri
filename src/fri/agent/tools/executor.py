@@ -12,7 +12,7 @@ from fri.kernel.audience import Audience
 from fri.kernel.evidence import Fixed
 from fri.kernel.ids import ConversationId, UserId
 
-from .records import ToolCall, ToolResult, plain
+from .records import ToolCall, ToolResult, unwrapped
 
 UNAVAILABLE = Fixed('That step is unavailable or already ran. No action repeated.')
 SHAPE = Fixed('The step has missing or extra arguments.')
@@ -22,7 +22,7 @@ NOT_READ = Fixed('That message was not read this turn.')
 _TYPES = {'string': str, 'integer': int, 'boolean': bool}
 
 
-def _typed(value: Any, kinds: Iterable[str]) -> bool:
+def _of_type(value: Any, kinds: Iterable[str]) -> bool:
     # bool is an int in Python; an integer field never takes one.
     return any(type(value) is _TYPES[kind] for kind in kinds if kind in _TYPES)
 
@@ -44,7 +44,7 @@ class Executor:
 
     def effect_id(self, call: ToolCall) -> str:
         # The kernel's hash over the unwrapped values, so a later step's response (another read set) gets the same ID.
-        return policy.effect_id(self.turn_id, call.name, {key: plain(value) for key, value in call.args.items()})
+        return policy.effect_id(self.turn_id, call.name, {key: unwrapped(value) for key, value in call.args.items()})
 
     def check(self, call: ToolCall, offered: Mapping[str, Any], read_ids: frozenset[str], spec: Any = None) -> ToolResult | None:
         """A `rejected` result when the call may not run; otherwise the call is claimed and None comes back.
@@ -52,7 +52,7 @@ class Executor:
         repeat check and the offer apply."""
         effect = self.effect_id(call)
         # The repeat test is the base's own: ASCII-escaped JSON of the whole action, so two spellings of one string match.
-        fingerprint = json.dumps({'kind': call.name, **{key: plain(value) for key, value in call.args.items()}}, sort_keys=True)
+        fingerprint = json.dumps({'kind': call.name, **{key: unwrapped(value) for key, value in call.args.items()}}, sort_keys=True)
         reason = None if call.name in offered and fingerprint not in self.seen else UNAVAILABLE
         reason = reason or (spec is not None and self._arguments(call, spec, offered[call.name], read_ids)) or None
         if reason:
@@ -76,9 +76,9 @@ class Executor:
         if set(call.args) != set(fields):
             return SHAPE
         for name, field in fields.items():
-            value = plain(call.args[name])
+            value = unwrapped(call.args[name])
             kinds = field['type'] if isinstance(field['type'], (list, tuple)) else [field['type']]
-            if not _typed(value, kinds) or ('enum' in field and value not in field['enum']):
+            if not _of_type(value, kinds) or ('enum' in field and value not in field['enum']):
                 return VALUE
             if field.get('ref') == 'channel' and str(value) not in listed_channels(offer):
                 return NOT_LISTED
