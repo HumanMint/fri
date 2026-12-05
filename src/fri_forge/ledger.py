@@ -21,8 +21,8 @@ class JobTotals:
     spent: int = 0  # settled spend plus open reservations
     requests: int = 0
     cap_refusals: int = 0
-    policy_refusals: int = 0  # requests refused for what they asked (a tool, a block, a model, a query)
-    last_policy: str | None = None
+    policy_refusals: int = 0  # 1 once a request was refused for what it asked (a tool, a block, a model, a query)
+    first_policy: tuple[str, str] | None = None  # (field, code): fixed names, never text from a request
     closed: bool = False
 
 
@@ -66,7 +66,7 @@ class Ledger:
             job.cap_refusals += 1
         elif kind == "policy":
             job.policy_refusals += 1
-            job.last_policy = e["reason"]
+            job.first_policy = (e["field"], e["code"])
         elif kind == "close":
             job.closed = True
         else:
@@ -103,9 +103,9 @@ class Ledger:
     def refuse_cap(self, job: str, at: int) -> None:
         self._write({"ev": "cap", "job": job, "at": at})
 
-    def refuse_policy(self, job: str, reason: str, at: int) -> None:
-        if self.totals(job).policy_refusals < 3:  # the first is what the wrapper acts on; a flood fills no disk
-            self._write({"ev": "policy", "job": job, "reason": reason[:200], "at": at})
+    def refuse_policy(self, job: str, field: str, code: str, at: int) -> None:
+        if not self.totals(job).policy_refusals:  # the first is what the wrapper acts on; the job takes no more requests
+            self._write({"ev": "policy", "job": job, "field": field, "code": code, "at": at})
 
     def close(self, job: str, at: int) -> None:
         self._write({"ev": "close", "job": job, "at": at})

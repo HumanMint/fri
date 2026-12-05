@@ -1,16 +1,22 @@
 import json
 import logging
-import math
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
 from forge_fakes import KEY, SECRET
 
+from fri_forge import shortcuts
 from fri_forge import token as tokens
+from fri_forge.proxy import worst_case
 
 BODY = {"model": "claude-sonnet-5-5", "max_tokens": 100, "messages": [{"role": "user", "content": "hi"}]}
 MESSAGES = "/anthropic/v1/messages"
+
+
+def worst_of(raw):
+    return worst_case(SimpleNamespace(prices=shortcuts.PRICES), BODY["model"], raw, BODY["max_tokens"])
 
 
 def mint(job="aaaaaaaaaaaa", cap=5_000_000, ttl=3600, secret=SECRET):
@@ -83,7 +89,7 @@ def test_one_jobs_token_cannot_spend_as_another(w):
 
 def test_a_request_over_the_job_cap_is_refused_before_forwarding(w):
     raw = json.dumps(BODY).encode()
-    worst = math.ceil(len(raw) * 2.5 + 100 * 10)
+    worst = worst_of(raw)
     token = mint(cap=worst - 1)
     reply = send(w, token=token, content=raw, headers={"Content-Type": "application/json"}, body=None)
     assert reply.status_code == 402 and reply.json()["error"]["type"] == "job_cap"
@@ -101,7 +107,7 @@ def test_a_request_over_the_monthly_cap_is_refused_before_forwarding(world):
 
 
 def test_the_monthly_cap_counts_every_job_this_month(world):
-    w = world(monthly_cap=2_500)
+    w = world(monthly_cap=worst_of(json.dumps(BODY).encode()) + 1_000)  # room for two settlements of 700, then no third reservation
     assert send(w, token=mint("aaaaaaaaaaaa")).status_code == 200  # settles at 700
     assert send(w, token=mint("bbbbbbbbbbbb")).status_code == 200
     reply = send(w, token=mint("cccccccccccc"))
@@ -145,11 +151,13 @@ def test_a_server_side_tool_in_the_body_is_refused(w, tools):
 def test_ordinary_client_tools_pass_and_other_bodies_do_not(w):
     tool = {"name": "read", "description": "d", "input_schema": {"type": "object"}}
     assert send(w, token=mint(), body={**BODY, "tools": [tool]}).status_code == 200
-    assert send(w, token=mint(), body={**BODY, "mcp_servers": []}).status_code == 403
-    assert send(w, token=mint(), body={**BODY, "model": "claude-haiku-5-5"}).status_code == 403
-    assert send(w, token=mint(), body={**BODY, "model": "gpt-x"}).json()["error"]["type"] == "model_not_allowed"
-    assert send(w, token=mint(), body={k: v for k, v in BODY.items() if k != "max_tokens"}).status_code == 400
-    assert send(w, token=mint(), body=None, content=b"{not json").status_code == 400
+    # Each refusal ends its job's requests, so each one is a job of its own.
+    refused = [{**BODY, "mcp_servers": []}, {**BODY, "model": "claude-haiku-5-5"}, {**BODY, "model": "gpt-x"}]
+    replies = [send(w, token=mint(f"{n:012x}"), body=body) for n, body in enumerate(refused, 1)]
+    assert [r.status_code for r in replies] == [403, 403, 403]
+    assert replies[2].json()["error"]["type"] == "model_not_allowed"
+    assert send(w, token=mint("0000000000a4"), body={k: v for k, v in BODY.items() if k != "max_tokens"}).status_code == 400
+    assert send(w, token=mint("0000000000a5"), body=None, content=b"{not json").status_code == 400
     assert len(upstream_calls(w)) == 1
 
 
@@ -173,7 +181,7 @@ def test_the_reservation_is_the_worst_case_and_settlement_the_real_cost(w):
     send(w, token=token, content=raw, headers={"Content-Type": "application/json"}, body=None)
     lines = [json.loads(x) for x in w.ledger_path.read_text().splitlines()]
     reserve, settle = lines
-    assert reserve["ev"] == "reserve" and reserve["micros"] == math.ceil(len(raw) * 2.5 + 100 * 10)
+    assert reserve["ev"] == "reserve" and reserve["micros"] == worst_of(raw)
     assert settle["ev"] == "settle" and settle["micros"] == 100 * 2 + 50 * 10
 
 
@@ -197,7 +205,7 @@ def test_a_response_with_no_usage_keeps_the_worst_case(w):
     plain = json.dumps(BODY).encode()
     for job, raw in (("aaaaaaaaaaaa", streamed), ("bbbbbbbbbbbb", plain)):
         send(w, token=mint(job), content=raw, headers={"Content-Type": "application/json"}, body=None)
-        assert w.ledger.totals(job).spent == math.ceil(len(raw) * 2.5 + 100 * 10)
+        assert w.ledger.totals(job).spent == worst_of(raw)
 
 
 def test_an_upstream_error_costs_nothing_and_a_hang_settles_as_zero(w):

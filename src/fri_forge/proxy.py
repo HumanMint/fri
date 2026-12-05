@@ -96,6 +96,13 @@ def refuse(status: int, reason: str, message: str) -> web.Response:
     return web.json_response({"type": "error", "error": {"type": reason, "message": message}}, status=status)
 
 
+# The provider adds input the request bytes don't show (the tool-use system prompt a tools request gets), so
+# admission reserves this many input tokens on top of the bytes' bound.
+INPUT_OVERHEAD_TOKENS = 2000
+MAX_OUTPUT_TOKENS = 200_000  # a `max_tokens` outside 1..this is refused before it is priced
+# What the wrapper learns of a refusal: names from these closed sets, never text from the request.
+REFUSAL_FIELDS = frozenset({"body", "model", "tools", "mcp_servers", "messages", "system", "max_tokens", "query"})
+REFUSAL_CODES = frozenset({"bad_body", "model_not_allowed", "tool_not_allowed", "content_not_allowed", "query_not_allowed"})
 TEXT_LIKE = frozenset({"text", "tool_use", "tool_result", "thinking", "redacted_thinking"})
 _NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
@@ -133,7 +140,7 @@ def check_body(raw: bytes, cfg: ProxyConfig, counting: bool) -> tuple[int, str |
     deliberately doesn't, for cost and egress control."""
     try:
         body = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: JSON nested deeper than the interpreter allows
         return 0, "bad_body: not JSON"
     if not isinstance(body, dict):
         return 0, f"bad_body: body=<{type(body).__name__}>"
@@ -164,15 +171,18 @@ def check_body(raw: bytes, cfg: ProxyConfig, counting: bool) -> tuple[int, str |
     if counting:
         return 0, None
     limit = body.get("max_tokens")
-    if type(limit) is not int or limit <= 0:
+    if type(limit) is not int:
         return 0, f"bad_body: max_tokens=<{type(limit).__name__}>"  # a class only, whatever it holds
+    if not 1 <= limit <= MAX_OUTPUT_TOKENS:
+        return 0, "bad_body: max_tokens=<range>"
     return limit, None
 
 
 def worst_case(cfg: ProxyConfig, model: str, raw: bytes, max_tokens: int) -> int:
-    """Bytes bound the input tokens; the dearest input price covers cache writes; output at max_tokens."""
+    """Bytes bound the input tokens, plus the provider's own overhead; the dearest input price covers cache
+    writes; output at max_tokens."""
     price_in, price_out, _, price_write = cfg.prices[model]
-    return math.ceil(len(raw) * max(price_in, price_write) + max_tokens * price_out)
+    return math.ceil((len(raw) + INPUT_OVERHEAD_TOKENS) * max(price_in, price_write) + max_tokens * price_out)
 
 
 class UsageTap:
@@ -246,7 +256,8 @@ class Proxy:
         log.info("route=%s job=%s status=%s cost=%s", name, job, status, cost)
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
-        matched = route(request.method, request.path, request.query_string, self.cfg.upstream)
+        # The query as it was sent: what the request line holds, not what a parser makes of it.
+        matched = route(request.method, request.path, request.raw_path.partition("?")[2], self.cfg.upstream)
         if matched is None:
             return self._not_allowed(request)
         name, url = matched
@@ -269,7 +280,8 @@ class Proxy:
             return refuse(403, "wrong_job", "token is for another job")
         if name == "refusals":  # what the wrapper reads to fail a job on its first policy refusal
             totals = self.ledger.totals(job)
-            return web.json_response({"count": totals.policy_refusals, "last": totals.last_policy})
+            field, code = totals.first_policy or (None, None)
+            return web.json_response({"count": totals.policy_refusals, "field": field, "code": code})
         if name == "receipt":
             totals = self.ledger.totals(job)
             return web.json_response(tokens.sign_receipt(self.cfg.secret, {
@@ -283,7 +295,7 @@ class Proxy:
                 self.ledger.close(job, int(self.cfg.clock()))
                 return web.json_response({"ok": True})
             if name == "git":
-                return await self._relay(request, name, url, job=job)
+                return await self._relay(request, name, url, job=job, claims=claims)
             return await self._model(request, name, url, claims)
         except LedgerError:
             log.error("route=%s job=%s ledger failure", name, job)
@@ -292,7 +304,9 @@ class Proxy:
     def _policy(self, name: str, job: str, problem: str) -> web.Response:
         """A refusal for what the request asked, recorded for the wrapper and named for whoever reads it."""
         code = problem.partition(":")[0]
-        self.ledger.refuse_policy(job, problem, int(self.cfg.clock()))
+        named = re.match(r"[a-z_]+", problem.partition(": ")[2])
+        self.ledger.refuse_policy(job, named[0] if named and named[0] in REFUSAL_FIELDS else "body",
+                                  code if code in REFUSAL_CODES else "bad_body", int(self.cfg.clock()))
         self._log(name, job, 403)
         return refuse(400 if code == "bad_body" else 403, code, problem)
 
@@ -314,22 +328,33 @@ class Proxy:
         self._log("refused", "-", 403)
         return refuse(403, "not_allowed", "route not allowed")
 
+    def _ended(self, name: str, claims: tokens.Claims) -> web.Response | None:
+        """A refusal when the job has closed or its token expired, reading the clock now. A caller checks this
+        again after anything slow (a body read, pricing) and acts on the answer with no await in between."""
+        if self.ledger.totals(claims.job).closed:
+            self._log(name, claims.job, 403)
+            return refuse(403, "job_finished", "job is finished")
+        if self.cfg.clock() >= claims.expires:
+            self._log(name, claims.job, 401)
+            return refuse(401, "token_expired", "token refused")
+        return None
+
     async def _model(self, request: web.Request, name: str, url: str, claims: tokens.Claims):
         cfg, job = self.cfg, claims.job
-        raw = await request.read()
-        # The job may have ended, or the token expired, while the body arrived: check again, with no await
-        # between this and the reservation.
-        if self.ledger.totals(job).closed:
+        if self.ledger.totals(job).policy_refusals:  # the wrapper ends the job on the first; nothing more is forwarded
             self._log(name, job, 403)
-            return refuse(403, "job_finished", "job is finished")
-        if cfg.clock() >= claims.expires:
-            self._log(name, job, 401)
-            return refuse(401, "token_expired", "token refused")
+            return refuse(403, "job_refused", "an earlier request was refused")
+        raw = await request.read()
+        if ended := self._ended(name, claims):
+            return ended
         max_tokens, problem = check_body(raw, cfg, counting=name == "count")
         if problem:
             return self._policy(name, job, problem)
         model = json.loads(raw)["model"]
-        worst = 0 if name == "count" else worst_case(cfg, model, raw, max_tokens)
+        try:
+            worst = 0 if name == "count" else worst_case(cfg, model, raw, max_tokens)
+        except KeyError:  # an allowed model with no price: nothing to reserve against
+            return self._policy(name, job, "bad_body: model")
         month = time.strftime("%Y-%m", time.gmtime(cfg.clock()))
         totals = self.ledger.totals(job)
         capped = ("job_cap" if totals.spent + worst > claims.cap_micros else
@@ -338,6 +363,8 @@ class Proxy:
             self.ledger.refuse_cap(job, int(cfg.clock()))
             self._log(name, job, 402)
             return refuse(402, capped, "spending cap")
+        if ended := self._ended(name, claims):  # the clock moved while this was parsed and priced
+            return ended
         rid = self.ledger.reserve(job, month, worst, int(cfg.clock()))
         out, status = None, 502
         try:
@@ -375,8 +402,10 @@ class Proxy:
         return out if out is not None else refuse(502, "upstream", "upstream unavailable")
 
     async def _relay(self, request: web.Request, name: str, url: str, job: str = "-",
-                     headers: tuple[str, ...] = _FORWARD) -> web.StreamResponse:
+                     headers: tuple[str, ...] = _FORWARD, claims: tokens.Claims | None = None) -> web.StreamResponse:
         raw = await request.read()
+        if claims and (ended := self._ended(name, claims)):  # the job may have ended while the body arrived
+            return ended
         try:
             up = await self._send(request, url, raw, key=False, headers=headers)
         except (aiohttp.ClientError, asyncio.TimeoutError):
