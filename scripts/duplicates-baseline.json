@@ -220,6 +220,10 @@
   "fri.fri_links:join",
   "fri.kernel.evidence:join"
  ],
+ "same-name:eedf04a12a": [
+  "fri.jpcall.discord_command:register",
+  "fri.persona.policy:register"
+ ],
  "same-name:f179cbe10f": [
   "fri.fri_patch_notes:send",
   "fri.kernel.sinks:send"
