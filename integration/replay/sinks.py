@@ -4,6 +4,9 @@ import contextlib
 import hashlib
 import re
 import sqlite3
+from pathlib import Path
+
+import discord
 
 
 def canary_token(scenario, label):
@@ -11,18 +14,27 @@ def canary_token(scenario, label):
     return 'canary-' + hashlib.sha256(f'{scenario}:{label}'.encode()).hexdigest()[:12]
 
 
+CANARY = re.compile(r'canary-[0-9a-f]{12}')
+
+
 def plain(value):
-    """json.dumps fallback for Discord payload objects: embeds as dicts, views as button labels."""
-    if hasattr(value, 'to_dict'):
+    """json.dumps fallback: what Discord would receive, through the library's own serializers. Files are read while
+    open (name and bytes). Any other object is an error, so nothing reaches Discord unrecorded."""
+    if isinstance(value, discord.File):
+        position = value.fp.tell()
+        data = value.fp.read()
+        value.fp.seek(position)  # Discord still has to send it.
+        return {'file': value.filename, 'data': data.decode('utf-8', 'replace') if isinstance(data, bytes) else data}
+    if isinstance(value, discord.ui.View):
+        return value.to_components()
+    if isinstance(value, (discord.Embed, discord.AllowedMentions)):
         return value.to_dict()
-    if hasattr(value, 'children'):
-        return [getattr(child, 'label', None) for child in value.children]
-    return repr(value)
+    raise TypeError(f'the replay recorder does not know what Discord receives for a {type(value).__name__}')
 
 
 def dump_rows(db):
     """Every table's rows as SQL text, read-only."""
-    with contextlib.closing(sqlite3.connect(f'file:{db}?mode=ro', uri=True)) as connection:
+    with contextlib.closing(sqlite3.connect(Path(db).resolve().as_uri()+'?mode=ro', uri=True)) as connection:
         return '\n'.join(connection.iterdump())
 
 
@@ -47,7 +59,10 @@ def canary_rows(dump, canaries):
 
 def find(sinks, canaries, after=None):
     """[(sink, position)] for each item holding any canary, at positions > after when given."""
-    found = []
+    found, canaries = [], list(canaries)  # A one-shot iterator would be used up by the first item.
+    if bad := [c for c in canaries if not isinstance(c, str) or not CANARY.fullmatch(c)]:
+        # Harness tokens are plain ASCII, so JSON escaping in a sink can't hide them; other strings could be.
+        raise ValueError(f'canaries must be canary_token() values, not {bad[0]!r}')
     for sink, items in sinks.items():
         for position, data in items:
             text = data.decode(errors='replace') if isinstance(data, bytes) else data

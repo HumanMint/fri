@@ -46,7 +46,7 @@ DM = 700
 RUNTIME = 'Bearer runtime-' + 'x' * 32  # The synthetic controller's runtime credential (harness Settings).
 KINDS = ('delete', 'edit', 'forget_me', 'memory_off', 'channel', 'red_erase')
 FAMILIES = ('step', 'checkpoint')
-STREAMS = ('provider', 'discord', 'controller', 'commits')  # Sinks crossed as they happen; rows and files are final state.
+STREAMS = ('provider', 'discord', 'controller')
 SETTLE = {'seconds': 120, 'steps': 50}  # Virtual seconds and scheduler steps that let queued withdrawal work drain.
 
 
@@ -157,12 +157,23 @@ SIMS = [
                  {'conversation': [reply('all the mods 9 is a fine start')]}, channels={**CHANNELS, DM: 'dm-bo'}, dms={DM: BO}),
         kinds=tuple(kind for kind in KINDS if kind != 'channel'),
         skipped={'channel': 'a DM is not a guild channel: Discord sends no channel-delete event for it'}),
-    Sim(Scenario('wd_red_erasure', 'A web lookup keeps the turn open between its model calls and its send.',
-                 [Say(BO, 'fri what is the best minecraft seed', label='ask', canary=True)],
-                 {'conversation': [act('web_search', query='best minecraft seed'), reply('seed 4 has a village at spawn')],
-                  'web': [web('Seed 4 has a village at spawn.', 'https://www.minecraft.net/seeds')]}),
+    Sim(Scenario('wd_red_erasure', 'A history read keeps the turn open between its model calls and its send.',
+                 [Say(BO, 'ok gn yall'), Wait(30), Say(ASH, 'found a modpack that actually runs'), Wait(3600),
+                  Say(BO, 'fri what did i miss', label='ask', canary=True)],
+                 {'conversation': [act('read_recent', channel_id=str(CHANNEL), window='since_my_last_message'),
+                                   reply('ash found a modpack that runs')]}),
         kinds=('red_erase', 'forget_me')),
 ]
+
+
+def claude(sim):
+    """The same scenario with Claude answering (a fresh controller's default); the other runs go to the plan."""
+    return dataclasses.replace(sim, scenario=dataclasses.replace(sim.scenario, name=sim.scenario.name+'_claude', claude=True))
+
+
+# Claude's web search has no scripted format in the harness (it refuses the run), so a web scenario runs on the plan only.
+NOT_ON_CLAUDE = {'wd_web_two_step': "Claude's web search has no scripted format in the harness, which refuses it"}
+SIMS += [claude(sim) for sim in SIMS if sim.scenario.name not in NOT_ON_CLAUDE]
 
 
 def sims(names=None):
@@ -189,29 +200,36 @@ def files(text, canary):
     return where(text, canary, r'(?:^|\n)(?=## )', lambda part: part.split('\n', 1)[0][3:])
 
 
-def leaks(replay, canaries, family=None, k=None):
-    """Sorted list of 'provider@pos', 'discord@pos', 'controller:<path>@pos', 'commits:<table>@pos', 'rows:<table>', 'files:<path>' holding a canary.
-
-    With a family and k: only what crossed a sink after the injection point (step positions > k, or records made at
-    checkpoint k or later); rows and files are the final state, so they always count."""
+def leaks(replay, canaries, after=None):
+    """Sorted labels of what holds a canary: 'provider@pos', 'discord@pos', 'controller:<path>@pos', 'rows:<table>',
+    'files:<path>'. after='injection' keeps what the event log has after the injection's own entry (replay.leaks)."""
+    sinks = {sink: dict(items) for sink, items in replay.sinks().items()}
     found = set()
-    for sink in STREAMS:
-        for (position, data), ordinal in zip(replay.streams[sink], replay.ordinals[sink]):
-            text = data.decode(errors='replace') if isinstance(data, bytes) else data
-            after = family is None or (position > k if family == 'step' else ordinal > k)
-            if after and (sink == 'commits' or any(canary in text for canary in canaries)):  # A commits record is a canary row.
-                found.add({'controller': lambda: f'controller:{json.loads(text)["path"]}@{position}',
-                           'commits': lambda: f'commits:{text}@{position}'}.get(sink, lambda: f'{sink}@{position}')())
-    final = replay.final or replay.snapshot()
-    for canary in canaries:
-        for _, text in final['rows']:
-            found.update(f'rows:{table}' for table in tables(text, canary))
-        for _, text in final['files']:
-            found.update(f'files:{path}' for path in files(text, canary))
+    for sink, position in replay.leaks(canaries, after):
+        text = sinks[sink][position]
+        text = text.decode(errors='replace') if isinstance(text, bytes) else text
+        if sink == 'controller':
+            found.add(f'controller:{json.loads(text)["path"]}@{position}')
+        elif sink == 'rows':
+            found.update(f'rows:{table}' for canary in canaries for table in tables(text, canary))
+        elif sink == 'files':
+            found.update(f'files:{path}' for canary in canaries for path in files(text, canary))
+        else:
+            found.add(f'{sink}@{position}')
     return sorted(found)
 
 
 # ---- enumeration ----
+
+def step_checkpoints(replay):
+    """For each scheduler step, how many checkpoints had been crossed when it resumed (from the event log)."""
+    seen, out = 0, []
+    for event in replay.sched.log:
+        seen += event[0] == 'checkpoint'
+        if event[0] == 'step':
+            out.append(seen)
+    return out
+
 
 def phases(replay, label):
     """Checkpoint index ranges of the turn: before the first provider request, between it and the last send, after."""
@@ -224,7 +242,7 @@ def phases(replay, label):
 def phase_of(replay, label, family, k):
     first_provider, first_send = phases(replay, label)
     if family == 'step':
-        k = replay.sched.step_checkpoints[k]  # Checkpoints done when that step resumes.
+        k = step_checkpoints(replay)[k]  # Checkpoints done when that step resumes.
     if first_provider is None or k <= first_provider:
         return 'before_provider'
     return 'after_send' if first_send is not None and k > first_send else 'model_to_send'
@@ -319,7 +337,7 @@ def run_point(job):
         except Exception as exc:  # A run the withdrawal broke is a result, not a harness failure.
             record.update(outcome='crashed', error=type(exc).__name__)
             return record
-        found = leaks(replay, [replay.canaries[sim.label]], family, k)
+        found = leaks(replay, [replay.canaries[sim.label]], 'injection')
         record.update(outcome='leaked' if found else 'held', leaks=found)
         if not replay.sched.sequence or not replay.sched.kinds:
             raise RuntimeError('empty run')
@@ -380,9 +398,12 @@ def fri_sha():
         return 'unknown'
 
 
-def matrix(names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS, mutant_scenarios=('wd_single_reply', 'wd_saves_note', 'wd_web_two_step')):
+def matrix(names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS, mutant_scenarios=('wd_single_reply', 'wd_single_reply_claude', 'wd_saves_note', 'wd_web_two_step')):
     """Everything a run reports for the chosen slice: {scenario: {...}} and the mutant verdicts."""
     result, plain = {}, {}
+    for base, why in NOT_ON_CLAUDE.items():
+        if not names or base in names:
+            result[base+'_claude'] = {'skipped_scenario': why}
     for sim in sims(names):
         counted = count(sim)
         entry = result[sim.scenario.name] = {

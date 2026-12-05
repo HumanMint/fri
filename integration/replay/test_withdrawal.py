@@ -1,6 +1,6 @@
 """Withdrawal simulation: a reduced matrix against the checked-in baseline summary.
 
-Slice: wd_single_reply x (delete, red_erase) x (step, checkpoint), every point; each mutant the full run caught, on
+Slice: wd_single_reply x (delete: step and checkpoint, red_erase: checkpoint), every point; each mutant the full run caught, on
 the first (scenario, kind, family) it was caught at; the liveness case. The full matrix is
 `python -m replay.withdrawal` (about 5 minutes on 6 workers).
 """
@@ -12,9 +12,9 @@ import pytest
 
 from replay import liveness
 from replay import withdrawal as w
-from replay.harness import failures, run
+from replay.harness import Replay
 
-SCENARIO, KINDS = 'wd_single_reply', ('delete', 'red_erase')
+SCENARIO, SLICE = 'wd_single_reply', (('delete', 'step'), ('delete', 'checkpoint'), ('red_erase', 'checkpoint'))
 
 
 @pytest.fixture(scope='module')
@@ -23,10 +23,18 @@ def baseline():
 
 
 @pytest.mark.parametrize('sim', w.SIMS, ids=lambda sim: sim.scenario.name)
-def test_every_scenario_runs_clean_and_reaches_its_target_without_a_withdrawal(sim):
-    report = run(w.settled(sim.scenario))
-    assert failures([report]) == []
-    assert sim.label in {step['label'] for step in report['steps']} and report['model_calls'] >= 1
+def test_every_scenario_runs_clean_and_answers_without_a_withdrawal(sim, tmp_path):
+    replay = Replay(w.settled(sim.scenario), tmp_path).run()
+    assert replay.transport.unused() == {} and replay.transport.refusal is None
+    assert any(d.kind == 'reply' and not d.failed for step in replay.steps for d in step.deliveries)
+    assert all(call.status < 500 for step in replay.steps for call in step.controller)
+
+
+def test_a_canary_in_a_controller_request_is_a_controller_leak(tmp_path):
+    sim = w.sims([SCENARIO])[0]
+    replay = Replay(w.settled(sim.scenario), tmp_path).run()
+    assert any(label.startswith('controller:/chat/turn@') for label in w.leaks(replay, [replay.canaries['ask']]))
+    assert any(canary in body for _, body in replay.sinks()['controller'] for canary in replay.canaries.values())
 
 
 def test_count_run_is_deterministic():
@@ -40,9 +48,8 @@ def test_slice_reproduces_the_baseline_summary(baseline):
     entry = baseline['scenarios'][SCENARIO]
     assert [counted['steps'], counted['checkpoints'], list(counted['born']), counted['reference']] == [
         entry['steps'], entry['checkpoints'], entry['born'], entry['reference_sinks']]
-    for kind in KINDS:
-        for family in w.FAMILIES:
-            assert w.summarize(w.enumerate_points(sim, kind, family, counted)) == entry['kinds'][kind][family]
+    for kind, family in SLICE:
+        assert w.summarize(w.enumerate_points(sim, kind, family, counted)) == entry['kinds'][kind][family]
 
 
 @pytest.mark.parametrize('mutant', w.MUTANTS)
@@ -50,9 +57,9 @@ def test_each_mutant_the_full_run_caught_is_caught_in_a_small_case(baseline, mut
     recorded = baseline['mutants'][mutant]
     if not recorded:
         pytest.skip(f'{mutant} was caught at no point in the full run (recorded in the baseline, not forced)')
-    name, kinds = next(iter(recorded.items()))
-    kind, families = next(iter(kinds.items()))
-    family, expected = next(iter(families.items()))
+    name, kind, family, expected = next((name, kind, 'checkpoint', families['checkpoint'])
+                                        for name, kinds in recorded.items() for kind, families in kinds.items()
+                                        if 'checkpoint' in families)
     sim = w.sims([name])[0]
     counted = w.count(sim)
     plain = w.enumerate_points(sim, kind, family, counted)

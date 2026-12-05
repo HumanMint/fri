@@ -28,7 +28,7 @@ from .withdrawal import ASH, BO, delete
 
 BOUND = 200  # Scheduler steps a withdrawal or an unrelated dispatch may take while another turn hangs.
 HANG_STEPS = 100  # Steps given to the first turn to reach the transport and stick there.
-VARIANTS = ('provider', 'send')
+VARIANTS = ('provider', 'send', 'provider_claude')  # The transport that hangs; _claude: Claude answers, not the plan.
 MUTANTS = ('lock_withdrawal', 'lock_dispatch')
 
 
@@ -52,7 +52,7 @@ async def withdrawal(replay):
 
 
 def reached(variant):
-    return (lambda replay: replay.transport.calls >= 2) if variant == 'provider' else (
+    return (lambda replay: replay.transport.calls >= 2) if variant.startswith('provider') else (
         lambda replay: len(replay.streams['discord']) >= 2)
 
 
@@ -67,11 +67,11 @@ def dispatch(variant):
 
 def scenario(variant):
     """The first turn hangs in its provider request, or in its one Discord send."""
-    script = {'conversation': [hang(), reply('seed 4 is fine')] if variant == 'provider' else [reply('mods'), reply('seed 4')]}
+    script = {'conversation': [hang(), reply('seed 4 is fine')] if variant.startswith('provider') else [reply('mods'), reply('seed 4')]}
     steps = [HangNextDelivery()] if variant == 'send' else []
     steps += [Say(BO, 'fri whats a good starter modpack', label='hung', canary=True, wait=False), Pump(HANG_STEPS),
               Inspect('withdrawal', withdrawal), Inspect('dispatch', dispatch(variant)), Inspect('pending', lambda r: r.pending())]
-    return Scenario(f'liveness_{variant}_hang', f'A turn hangs in its {variant}.', steps, script)
+    return Scenario(f'liveness_{variant}_hang', f'A turn hangs in its {variant}.', steps, script, claude=variant.endswith('_claude'))
 
 
 @contextlib.contextmanager
@@ -89,7 +89,7 @@ def mutated(mutant, variant):
     from fri.fri import Fri
 
     from .harness import ModelTransport
-    transport = ModelTransport.handle_async_request if variant == 'provider' else World._sent
+    transport = ModelTransport.handle_async_request if variant.startswith('provider') else World._sent
     delete_handler = Fri.on_raw_message_delete
 
     async def locked(*args, **kwargs):
@@ -100,8 +100,8 @@ def mutated(mutant, variant):
         async with shared():  # Needs the lock the hung transport call holds.
             return await delete_handler(self, payload)
     with contextlib.ExitStack() as stack:
-        stack.enter_context(patch.object(ModelTransport if variant == 'provider' else World,
-                                         'handle_async_request' if variant == 'provider' else '_sent', locked))
+        stack.enter_context(patch.object(ModelTransport if variant.startswith('provider') else World,
+                                         'handle_async_request' if variant.startswith('provider') else '_sent', locked))
         if mutant == 'lock_withdrawal':
             stack.enter_context(patch.object(Fri, 'on_raw_message_delete', withdrawing))
         yield

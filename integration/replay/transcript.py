@@ -8,6 +8,8 @@ from .harness import CHANNELS, FRI, NAMES
 
 MENTION = re.compile(r'<(@!?|#)(\d+)>')
 SNOWFLAKE = re.compile(r'\d{15,}')
+# Anything that looks like a workstation path or file URL; transcripts are evidence that leaves the machine.
+SHA = re.compile(r'[0-9a-f]{7,40}|unknown')
 
 
 class TranscriptError(ValueError):
@@ -40,6 +42,8 @@ def lines(replay, fri_sha='unknown'):
 
     if replay.mode != 'scripted':
         raise TranscriptError('only scripted runs have transcripts')
+    if not SHA.fullmatch(fri_sha):
+        raise TranscriptError('fri_sha must be a hex commit SHA or "unknown"')
     out = [{'transcript': 1, 'scenario': scenario.name, 'fri_sha': fri_sha, 'provider': 'scripted',
             'names': {n: n for n in names.values()}, 'channels': {n: n for n in channels.values()}}]
     checks = {check['name']: check['passed'] for check in replay.results}
@@ -55,7 +59,11 @@ def lines(replay, fri_sha='unknown'):
                     'out': sent, 'stored': route['stored'], 'model_calls': len(step.model),
                     'tokens': step.tokens(), 'checkpoints': dict(sorted(step.checkpoints.items())),
                     'checks': checks if step is replay.steps[-1] else {}})
-    return [json.dumps(row, ensure_ascii=False) for row in out]
+    rows = [json.dumps(row, ensure_ascii=False) for row in out]
+    for row in rows:  # Every field, not only message text: labels, names and check names too.
+        if SNOWFLAKE.search(row.replace(fri_sha, '')):
+            raise TranscriptError(f'an ID-sized number in scenario {scenario.name!r}\'s transcript')
+    return rows
 
 
 def write(replay, directory, fri_sha='unknown'):
