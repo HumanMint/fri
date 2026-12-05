@@ -192,6 +192,8 @@ def registry_report(registry, roots):
                     mentioned[tail] = token
                 elif re.fullmatch(r'[A-Za-z_]\w*(\.[A-Za-z_]\w*)+', token) and tail.rsplit('.', 1)[-1] not in NOT_MODULES:
                     mentioned[tail.rsplit('.', 1)[-1]+'.py'] = token
+                elif re.fullmatch(r'[a-z_][a-z0-9_]*', token):  # a bare module name, e.g. `fri_provider`
+                    mentioned.setdefault(token+'.py', token)
     files = {p.name: p for r in roots for p in ([r] if r.is_file() else r.rglob('*.py'))}
     files.pop('__init__.py', None)
     missing = sorted(str(p.relative_to(ROOT) if p.is_relative_to(ROOT) else p) for n, p in files.items()

@@ -4,7 +4,7 @@ name: checks
 # push to the same pull request cancels its older run; runs on main always finish.
 on:
   push:
-    branches: [main]
+    branches: [main, claude/agent-core]
     paths-ignore: ['**.md']
   pull_request:
     paths-ignore: ['**.md']

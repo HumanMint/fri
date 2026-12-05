@@ -119,12 +119,12 @@ def test_a_group_that_gains_a_member_fails(tmp_path):
 
 
 def test_registry_lists_both_ways(tmp_path, capsys):
-    root = tree(tmp_path, fri_known=TOTAL_A, fri_missing_from_doc='x = 1\n')
+    root = tree(tmp_path, fri_known=TOTAL_A, fri_missing_from_doc='x = 1\n', fri_bare='x = 2\n')
     registry = tmp_path/'registry.md'
     registry.write_text('| Modules | Home |\n| --- | --- |\n| `fri_known.py`, `src/fri/fri_gone.py` | `pkg.other` |\n'
-                        '| `gene/src/gene/store.py` | `fri_known.py` |\nNot a table: `fri_stray.py`\n')
+                        '| `gene/src/gene/store.py` | `fri_known.py`, `fri_bare` (bare name) |\nNot a table: `fri_stray.py`\n')
     assert duplicates.main(['--root', str(root), '--registry', str(registry)]) == 0
     out = capsys.readouterr().out
     before, after = out.split('in the registry but not on disk:')
-    assert 'fri_missing_from_doc.py' in before and 'fri_known.py' not in before
+    assert 'fri_missing_from_doc.py' in before and 'fri_known.py' not in before and 'fri_bare' not in before
     assert 'src/fri/fri_gone.py' in after and 'store.py' not in after and 'fri_stray' not in out
