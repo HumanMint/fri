@@ -46,13 +46,11 @@ def requested(text):
                 and re.search(r'\b(?:images?|pictures?|pics?|photos?|artwork|fanart|illustrations?)\b', text, re.I))
 
 
+
+
 def descriptor():
-    return {'description': 'Find and visually inspect one SFW still artwork from Danbooru/Safebooru, '
-        'then attach it to this reply with its original post link. Up to three candidates. '
-        'Set query="" to use the complete current image request, including all visual requirements. '
-        'No private history or inferred subject. '
-        'Other sites, photographs, GIFs and videos are not supported by this attachment tool. '
-        'Use ordinary web_search for links from other sources; do not claim to inspect those images.'}
+    from .surface.tools.specs import IMAGE_SEARCH
+    return {'description': IMAGE_SEARCH}
 
 
 def cdn_url(value):

@@ -14,6 +14,7 @@ from .fri_errors import HELD, ControllerRejected
 from .guild_channels import guild_channels
 from .privacy import clean
 from .subscription import private_json
+from .surface.tools.specs import CHANNEL_CAPABILITIES, PREPARE_POST, WORK_LIST, WORK_READ, WORK_SAVE
 
 KINDS = {'work_list', 'work_read', 'work_save', 'channel_capabilities', 'prepare_post'}
 POST_ID = re.compile(r'^fri:post:(?P<post_id>[a-f0-9]{32}):(?P<decision>send|cancel)$')
@@ -62,23 +63,18 @@ def in_owner_dm(actions):
             and isinstance(actions.event.channel, discord.DMChannel))
 
 
+
+
 def available(actions):
     if not isinstance(actions.event, discord.Message):
         return {}
     tools = {
-        'work_list': {'description': 'List your saved work in this conversation. work_id="". No private work crosses into public chat.'},
-        'work_read': {'description': 'Read exact saved work by work_id, including version and status. Never guess an ID.'},
-        'work_save': {'description': 'When asked to save/update a draft or task, persist exact text for later. '
-            'New work: work_id="", version=0. Edit: first read its current version. title, body, state=open/completed/cancelled. '
-            'In public, the body must be exact text from your current message, or unchanged existing work; title is derived from that text. '
-            'Use DMs to compose freely. 30 items per member, 30 day retention. Saving does not schedule or authorize execution.'}}
+        'work_list': {'description': WORK_LIST},
+        'work_read': {'description': WORK_READ},
+        'work_save': {'description': WORK_SAVE}}
     if in_owner_dm(actions):
-        tools['channel_capabilities'] = {'description': 'Check actual server channel capabilities. channel_id="" lists channels. '
-            'Read access, ambient replies and owner-authorized one-off posts are distinct.'}
-        tools['prepare_post'] = {'description': 'Prepare a single owner DM preview of exact saved work (work_id, version, channel_id). '
-            'Only after the owner asks to send/post. Nothing is sent until they click Send once. '
-            'May target a permitted server text/announcement channel outside ambient reply scope. '
-            'No crossposting to followers, pings, DMs to others or permission changes. Max 1900 Discord characters.'}
+        tools['channel_capabilities'] = {'description': CHANNEL_CAPABILITIES}
+        tools['prepare_post'] = {'description': PREPARE_POST}
     return tools
 
 
