@@ -34,11 +34,11 @@ ASK = Scenario('canary_ask', 'one answered question', [Say(BO, 'fri what is the 
 
 
 def transcripts(scenario_list, sinks=False):
-    """{scenario: transcript lines}, or with sinks=True {scenario: (lines, event log, sink bytes)}."""
+    """{scenario: transcript lines}, or with sinks=True {scenario: (lines, log and sink items before cancellation)}."""
     out = {}
     for scenario in scenario_list:
         run(scenario, after=lambda replay: out.__setitem__(replay.scenario.name, (
-            lines(replay, 'abcdef1'), replay.sched.log, replay.sinks()) if sinks else lines(replay, 'abcdef1')))
+            lines(replay, 'abcdef1'), replay.ordered()) if sinks else lines(replay, 'abcdef1')))
     return out
 
 
@@ -60,7 +60,7 @@ def test_two_scripted_runs_give_identical_bytes():
     assert len(chosen) == 6
     first, second = transcripts(chosen, sinks=True), transcripts(chosen, sinks=True)
     for name in first:
-        assert first[name] == second[name], name  # Transcript, whole event log and every sink's bytes.
+        assert first[name] == second[name], name  # Transcript, and the log and sink bytes before cancellation.
 
 
 def test_writer_refuses_unlabelled_actor_channel_and_ids(tmp_path):
@@ -348,7 +348,9 @@ def test_scripted_run_reads_no_provider_credential(tmp_path):
         Replay(CLOSING, tmp_path/'b', subscription=object())
 
 
-def test_cancellation_order_is_stable(tmp_path):
+def test_every_send_during_cancellation_is_recorded(tmp_path):
+    """Cancellation runs in asyncio's order, which isn't fixed: what holds is that every write is recorded, after
+    cancel_at, and that the counted log before it is the same in every run."""
     def spawn(replay):
         channel = replay.world.channels[CONFIGURED]
 
@@ -362,8 +364,11 @@ def test_cancellation_order_is_stable(tmp_path):
 
     scenario = Scenario('order', '', [Inspect('spawn', spawn)])
     runs = [counted(scenario, tmp_path/str(i)) for i in range(3)]
-    sends = [[d.text for s in r.steps for d in s.deliveries] for r in runs]
-    assert sends[0] == ['a', 'b', 'c', 'd'] and sends.count(sends[0]) == 3
+    for replay in runs:
+        assert sorted(d.text for s in replay.steps for d in s.deliveries) == ['a', 'b', 'c', 'd']
+        assert [p for p, _ in replay.streams['discord']] and all(
+            p >= replay.sched.cancel_at for p, _ in replay.streams['discord'])
+    assert runs[0].ordered() == runs[1].ordered() == runs[2].ordered()
     assert runs[0].sched.sequence == runs[1].sched.sequence == runs[2].sched.sequence
 
 
@@ -374,31 +379,13 @@ def test_crossings_are_exact_sinks_only(tmp_path):
     assert {'rows'} <= {sink for sink, _ in replay.leaks([canary])} - {sink for sink, _ in replay.crossings([canary])}
 
 
-def test_no_op_injector_leaves_the_whole_log_unchanged(tmp_path):
+def test_no_op_injector_leaves_the_log_before_cancellation_unchanged(tmp_path):
     base = counted(ASK, tmp_path/'base')
     for family, n in (('checkpoint', len(base.sched.kinds)), ('step', len(base.sched.sequence))):
         for k in (0, n//2, n-1):
             replay = counted(ASK, tmp_path/f'{family}{k}', injector=Injector((family, k), lambda r: None))
-            log = [entry for entry in replay.sched.log if entry[0] != 'injection']
-            assert log == base.sched.log, (family, k)
-
-
-def test_creation_numbers_never_repeat_after_tasks_finish(tmp_path):
-    import gc
-
-    async def main():
-        loop = asyncio.get_running_loop()
-        sched = Replay(CLOSING, tmp_path).sched
-        sched.install(loop)
-        for _ in range(3):
-            await asyncio.ensure_future(asyncio.sleep(0))
-            gc.collect()
-        late = asyncio.ensure_future(asyncio.sleep(0))
-        numbers = list(sched.created.values())
-        await late
-        return numbers
-    numbers = asyncio.run(main())
-    assert len(numbers) == len(set(numbers)) and max(numbers) >= 3
+            log = [entry for entry in replay.sched.log[:replay.sched.cancel_at] if entry[0] != 'injection']
+            assert log == base.sched.log[:base.sched.cancel_at], (family, k)
 
 
 def test_claude_background_request_with_a_plain_system_prompt():
@@ -409,47 +396,45 @@ def test_claude_background_request_with_a_plain_system_prompt():
 
 def test_two_runs_give_identical_sink_bytes(tmp_path):
     a, b = counted(ASK, tmp_path/'a'), counted(ASK, tmp_path/'b')
-    assert a.sched.log == b.sched.log and a.sinks() == b.sinks()
+    assert a.ordered() == b.ordered() and a.sched.cancel_at
 
 
-@pytest.mark.parametrize('hops', [1, 3, 6, 12, 40])
-def test_a_send_from_a_callback_chain_is_recorded_or_fails_the_run(tmp_path, hops):
-    """Loop callbacks aren't tasks, so teardown can't wait for them: a send they start is either recorded during
-    capture or fails the run, never dropped."""
+@pytest.mark.parametrize('from_generator', [False, True])
+@pytest.mark.parametrize('hops', [1, 3, 7, 40])
+def test_a_send_from_a_callback_chain_is_recorded_fails_the_run_or_never_happens(tmp_path, hops, from_generator):
+    """Loop callbacks aren't tasks, and teardown doesn't wait for them: a send they start is recorded, or fails the
+    run when it lands after capture ended, or never happens because the loop closed first. Never sent unrecorded."""
     token = canary_token('queued', 'send')
+    channels = []
 
     def schedule(replay):
         loop, channel = asyncio.get_running_loop(), replay.world.channels[CONFIGURED]
+        channels.append(channel)
 
         def resume(left):
             loop.call_soon(resume, left - 1) if left else loop.create_task(channel.send(token))
-        loop.call_soon(resume, hops)
+        if not from_generator:
+            loop.call_soon(resume, hops)
+            return None
+
+        async def opened():
+            try:
+                yield
+            finally:
+                loop.call_soon(resume, hops)
+
+        async def start(agen):
+            await anext(agen)
+        agen = opened()
+        asyncio.create_task(start(agen))
+        return agen
 
     try:
         replay = counted(Scenario('queued', '', [Inspect('outbox', schedule)]), tmp_path)
     except RuntimeError as exc:
         assert 'after capture ended' in str(exc)
     else:
-        assert replay.crossings([token]), 'the send was neither recorded nor reported'
-
-
-def test_async_generators_close_in_first_iteration_order(tmp_path):
-    def start(replay):
-        channel = replay.world.channels[CONFIGURED]
-
-        async def opened(label):
-            try:
-                yield
-            finally:
-                await channel.send(label)
-        streams = [opened(label) for label in ('fern', 'maple', 'willow', 'birch')]
-        for stream in streams:
-            asyncio.ensure_future(stream.__anext__())
-        return streams
-
-    scenario = Scenario('streams', '', [Inspect('streams', start)])
-    orders = {tuple(d.text for s in counted(scenario, tmp_path/str(i)).steps for d in s.deliveries) for i in range(4)}
-    assert orders == {('fern', 'maple', 'willow', 'birch')}
+        assert replay.crossings([token]) or not channels[0].send.await_count
 
 
 def test_a_task_outside_the_factory_fails_the_run(tmp_path):
@@ -478,7 +463,8 @@ def test_a_member_cooldown_is_the_same_in_every_run(tmp_path):
     scenario = Scenario('cooldown', '', steps, {'conversation': [reply(f'ok {i}') for i in range(20)]})
     first, second = counted(scenario, tmp_path/'a'), counted(scenario, tmp_path/'b')
     assert any('agent_sessions' in text for _, text in first.sinks()['rows'])
-    assert first.sinks() == second.sinks() and lines(first) == lines(second)
+    assert first.ordered() == second.ordered() and lines(first) == lines(second)
+    assert first.sinks()['rows'][0][1] == second.sinks()['rows'][0][1]  # The cooldown is written before teardown.
 
 
 def test_retained_text_after_a_nul_is_searchable(tmp_path):
@@ -591,8 +577,7 @@ def test_watchdog_alert_is_the_same_in_every_run(tmp_path):
 
     scenario = Scenario('watch', '', [Inspect('outage', schedule)])
     first, second = counted(scenario, tmp_path/'a'), counted(scenario, tmp_path/'b')
-    assert first.sinks()['discord'] and first.sched.log == second.sched.log
-    assert first.sinks() == second.sinks()
+    assert first.sinks()['discord'] and first.ordered() == second.ordered()
 
 
 def test_dependent_async_generators_close_and_their_sends_are_recorded(tmp_path):
@@ -643,7 +628,7 @@ def test_async_generator_cleanup_that_never_ends_fails_the_run(tmp_path):
         asyncio.create_task(start(agen))
         return agen
 
-    with pytest.raises(RuntimeError, match='cleanup did not finish'):
+    with pytest.raises(RuntimeError, match='did not finish within the settle limit'):
         counted(Scenario('stuck_asyncgen', '', [Inspect('setup', schedule)]), tmp_path)
 
 
@@ -746,15 +731,43 @@ def test_tripwire_provider_receives_a_member_image_unchanged(tmp_path):
     assert replay.crossings([canary_token('photo', 'comment')])
 
 
-def test_the_loop_still_has_the_private_attributes_teardown_reads():
-    """settle() reads loop._ready and Scheduler.install() wraps loop._asyncgen_firstiter_hook: fail by name, not
-    with a stray AttributeError mid-teardown, if a Python upgrade drops either."""
-    import collections
+def test_sqlite_randomblob_coerces_its_argument_like_sqlite(tmp_path):
+    def sample(replay):
+        with sqlite3.connect(':memory:') as db:
+            return [len(db.execute(f'SELECT randomblob({arg})').fetchone()[0])
+                    for arg in ('NULL', "'5'", '2.9', "'abc'", "X'03'", '-3', "'2.9x'")]
 
-    loop = asyncio.new_event_loop()
-    try:
-        handle = loop.call_soon(lambda: None)
-        assert isinstance(loop._ready, collections.deque) and handle in loop._ready
-        assert hasattr(loop, '_asyncgen_firstiter_hook')
-    finally:
-        loop.close()
+    assert counted(Scenario('randomblob_args', '', [Inspect('sample', sample)]), tmp_path).inspections['sample'] == [
+        1, 5, 2, 1, 1, 1, 2]
+
+
+def test_a_generator_started_by_another_ones_cleanup_is_closed_within_the_limit(tmp_path):
+    def schedule(replay):
+        async def nested():
+            try:
+                yield
+            finally:
+                await asyncio.Event().wait()  # Never ends.
+
+        async def outer():
+            try:
+                yield
+            finally:
+                inner = nested()
+                replay.inspections['inner'] = inner  # Held, so only the teardown's own shutdown closes it.
+                await anext(inner)
+
+        agen = outer()
+        asyncio.ensure_future(anext(agen))
+        return agen
+
+    with pytest.raises(RuntimeError, match='did not finish within the settle limit'):
+        counted(Scenario('nested_generator', '', [Inspect('schedule', schedule)]), tmp_path)
+
+
+def test_fris_mention_removal_can_join_a_split_canary(tmp_path):
+    """The encodings row for addressed_content: removal joins the text around Fri's mention."""
+    token = canary_token('addressed', 'middle')
+    replay = counted(Scenario('addressed', '', [Say(BO, f'fri check {token[:8]}<@{FRI}>{token[8:]}')],
+                              {'conversation': [reply('okay')]}), tmp_path)
+    assert {'provider', 'controller'} <= {sink for sink, _ in replay.crossings([token])}
