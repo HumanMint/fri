@@ -132,19 +132,20 @@ def test_the_mention_branch_returns_its_subset_and_rebuilds(tmp_path):
     assert json.dumps(rebuild(ev)) == json.dumps(route)
 
 
-def test_a_read_that_prunes_matches_the_route(tmp_path):
+def test_a_read_that_would_have_pruned_matches_the_route_and_prunes_nothing(tmp_path):
     controller, client, store = make(tmp_path)
     seed(store, client)
     old = time.time() - 8 * 86400
     with store.connection() as db:
         db.execute('UPDATE chat_turns SET at=? WHERE input=?', (old, 'i love chess'))  # past 7 days
         db.execute('UPDATE web_research SET created=?', (time.time() - 2 * 86400,))  # past 24 hours
-        assert (db.execute('SELECT count(*) FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,)).fetchone()[0],
-                db.execute('SELECT count(*) FROM web_research').fetchone()[0]) == (1, 1)
+    def counts():
+        with store.connection() as db:
+            return (db.execute('SELECT count(*) FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,)).fetchone()[0],
+                    db.execute('SELECT count(*) FROM web_research').fetchone()[0])
+    assert counts() == (1, 1)
     ev = read((controller, client, store), **ALL)
-    with store.connection() as db:
-        assert (db.execute('SELECT count(*) FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,)).fetchone()[0],
-                db.execute('SELECT count(*) FROM web_research').fetchone()[0]) == (0, 0)
+    assert counts() == (1, 1)  # the read filters: the maintenance pass deletes (read_passes)
     assert 'i love chess' not in [r.value['input'] for r in ev.turns] and ev.web_research.value == ()
     assert json.dumps(rebuild(ev)) == json.dumps(raw(client, **ALL).json())
 
@@ -249,14 +250,14 @@ def test_a_confirmed_share_is_not_asked_of_discord(world):
 
 def test_audience_of_runs_on_the_loop_while_the_rows_are_wrapped(world, monkeypatch):
     calls, workers = [], []
-    store = world[2]
-    real = store.chat_context
+    from fri.state import facade
+    real = facade.chat_context
 
     def spy(*a, **k):
         workers.append(threading.get_ident())
         return real(*a, **k)
 
-    monkeypatch.setattr(store, 'chat_context', spy)
+    monkeypatch.setattr(facade, 'chat_context', spy)
     read(world, audience_of=lambda channel: calls.append(threading.get_ident()) or everyone(channel), **ALL)
     assert calls and set(calls) == {threading.get_ident()}  # the loop's thread, never the worker's
     assert not set(calls) & set(workers)
@@ -266,14 +267,14 @@ def test_audience_of_runs_on_the_loop_while_the_rows_are_wrapped(world, monkeypa
 
 def test_the_store_read_runs_off_the_loop(world, monkeypatch):
     seen = []
-    store = world[2]
-    real = store.chat_context
+    from fri.state import facade
+    real = facade.chat_context
 
     def spy(*a, **k):
         seen.append(threading.get_ident())
         return real(*a, **k)
 
-    monkeypatch.setattr(store, 'chat_context', spy)
+    monkeypatch.setattr(facade, 'chat_context', spy)
     read(world)
     assert seen and threading.get_ident() not in seen
 
@@ -299,16 +300,16 @@ def test_the_facade_has_no_way_around_the_route(world):
 def test_a_held_route_call_with_an_entry_point_admitted_meanwhile_is_retried_never_stale_at_a_current_epoch(world, monkeypatch, loop_epochs):
     controller = world[0]
     started, release, calls = asyncio.Event(), asyncio.Event(), []
-    real = Chat._route
+    real = Chat._read
 
-    async def held(self, path, req):
+    async def held(self, req):
         calls.append(1)
         started.set()
         if len(calls) == 1:
             await release.wait()
-        return await real(self, path, req)
+        return await real(self, req)
 
-    monkeypatch.setattr(Chat, '_route', held)
+    monkeypatch.setattr(Chat, '_read', held)
 
     async def go():
         task = asyncio.create_task(State(controller).chat.context_evidence(body(), PUBLIC, everyone))
@@ -329,16 +330,16 @@ def test_a_held_route_call_with_an_entry_point_admitted_meanwhile_is_retried_nev
 def test_a_read_that_keeps_being_overtaken_raises_stale(world, monkeypatch):
     controller = world[0]
     calls = []
-    real = Chat._route
+    real = Chat._read
 
-    async def moving(self, path, req):
+    async def moving(self, req):
         calls.append(1)
-        out = await real(self, path, req)
+        out = await real(self, req)
         with pytest.raises(NotImplementedError):
             await epochs.withdraw_message('1')
         return out
 
-    monkeypatch.setattr(Chat, '_route', moving)
+    monkeypatch.setattr(Chat, '_read', moving)
     with pytest.raises(Stale) as caught:
         asyncio.run(State(controller).chat.context_evidence(body(), PUBLIC, everyone))
     assert len(calls) == 3 and caught.value.refs == frozenset()  # no describe ran (SF1)
@@ -465,16 +466,16 @@ def narrowed(*channels):
 def held_first_route(monkeypatch, then):
     """The first route call waits; `then()` runs while it does (on the loop), and the call is released after."""
     started, release, calls = asyncio.Event(), asyncio.Event(), []
-    real = Chat._route
+    real = Chat._read
 
-    async def held(self, path, req):
+    async def held(self, req):
         calls.append(1)
         if len(calls) == 1:
             started.set()
             await release.wait()
-        return await real(self, path, req)
+        return await real(self, req)
 
-    monkeypatch.setattr(Chat, '_route', held)
+    monkeypatch.setattr(Chat, '_read', held)
     return started, release, calls
 
 
@@ -537,14 +538,14 @@ def test_B2_restricting_the_origin_after_the_read_makes_the_summary_stale(world)
 
 def test_B6_the_evidence_is_bound_to_the_request_the_route_validated(world, monkeypatch):
     request = body(**ALL)
-    real = Chat._route
+    real = Chat._read
 
-    async def mutating(self, path, req):
-        out = await real(self, path, req)
+    async def mutating(self, req):
+        out = await real(self, req)
         request.user_id = FRIEND  # the caller changes its own object after the route returns
         return out
 
-    monkeypatch.setattr(Chat, '_route', mutating)
+    monkeypatch.setattr(Chat, '_read', mutating)
     ev = asyncio.run(State(world[0]).chat.context_evidence(request, PUBLIC, everyone))
     assert all(SourceRef('member', USER) in r.sources for r in readables(ev))
     assert SourceRef('member', FRIEND) not in ev.revision.sources
@@ -573,15 +574,15 @@ def test_B7_an_unparseable_public_origin_is_the_unknown_case(world):
 
 
 def test_B8_a_controller_fault_is_a_domain_error_and_is_logged_without_its_message(world, monkeypatch, caplog):
-    store = world[2]
 
     def broken(*a, **k):
         raise sqlite3.OperationalError('database is locked: a secret detail')
 
-    monkeypatch.setattr(store, 'chat_context', broken)
+    from fri.state import facade
+    monkeypatch.setattr(facade, 'chat_context', broken)
     with caplog.at_level(logging.WARNING), pytest.raises(ContextUnavailable):
         read(world)
-    assert any('500' in r.getMessage() for r in caplog.records)
+    assert any('OperationalError' in r.getMessage() for r in caplog.records)
     assert not any('secret detail' in r.getMessage() for r in caplog.records)
 
 
