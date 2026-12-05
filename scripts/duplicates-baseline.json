@@ -148,6 +148,11 @@
   "fri.fri_loops_eval:offered",
   "fri.fri_recall_eval:offered"
  ],
+ "same-name:a000bc8fc0": [
+  "fri.agent.tools.__init__:register",
+  "fri.jpcall.discord_command:register",
+  "fri.persona.policy:register"
+ ],
  "same-name:a3767b993d": [
   "fri.fri:carried",
   "fri.fri_memes:carried"
@@ -204,6 +209,10 @@
   "fri.fri_member_summary:sources",
   "fri.fri_meme_media:sources"
  ],
+ "same-name:cfb425fedd": [
+  "fri.fri_agent:gene_command",
+  "fri.surface.tools.specs:gene_command"
+ ],
  "same-name:da97e2fcd1": [
   "fri.jpcall.config:load_config",
   "fri.jpcall.discord_runtime:load_config"
@@ -211,10 +220,6 @@
  "same-name:ecf661c74c": [
   "fri.fri_links:join",
   "fri.kernel.evidence:join"
- ],
- "same-name:eedf04a12a": [
-  "fri.jpcall.discord_command:register",
-  "fri.persona.policy:register"
  ],
  "same-name:f179cbe10f": [
   "fri.fri_patch_notes:send",
