@@ -140,6 +140,9 @@ python -m replay.withdrawal --out FILE [--scenario NAME ...] [--kind KIND ...] [
   `forget_me` and `memory_off` (the member says it; both are the one `disable` intent today), `channel`
   (`on_guild_channel_delete`; a permission change withdraws nothing in today's code, so it is no kind) and
   `red_erase` (the controller's `/privacy/erase` with the runtime credential, as Red sends it).
+  `restrict` narrows the source channel's permission overwrites mid-turn (scenario `wd_restricted_source`: a member asks in
+  one channel about another, then loses view of that one); it has a marked hook for the kernel's `channel_scope_changed`
+  and, on today's code, is a report, not a gate.
 - **Scenarios** (`SIMS`): a `Sim(scenario, label, kinds, skipped)`; the withdrawable message is `Say(..., canary=True)`
   with that label. A kind that cannot apply is left out of `kinds` and named in `skipped`.
 - **Enumerator**: `count(sim)` runs the scenario once (plus a final `Settle`, which advances 120 virtual seconds and

@@ -48,6 +48,18 @@ def test_the_late_save_is_a_controller_crossing_and_the_final_rows_are_clean():
     assert record['retained'] == []
 
 
+def test_narrowing_the_source_channel_holds_before_the_read_and_leaks_after_its_last_check():
+    """Report, not a gate: today nothing re-reads the source channel's permissions between the read and the send."""
+    sim = w.sims(['wd_restricted_source'])[0]
+    counted = w.count(sim)
+
+    def at(k):
+        return w.run_point((sim.scenario.name, 'restrict', 'checkpoint', k, None, 'x', counted['kinds'][k]))
+    assert at(counted['born'][1])['outcome'] == 'held'
+    late = at(33)
+    assert late['outcome'] == 'leaked' and any(label.startswith('provider@') for label in late['leaks'])
+
+
 def test_count_run_is_deterministic():
     sim = w.sims([SCENARIO])[0]
     assert w.count(sim) == w.count(sim)

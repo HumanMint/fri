@@ -27,6 +27,7 @@ from unittest.mock import patch
 
 from .harness import (
     CHANNELS,
+    GAMING,
     GUILD,
     Replay,
     Say,
@@ -113,8 +114,22 @@ def red_erase(label):
     return action
 
 
+def restrict(label):
+    """The channel the labelled message is in is narrowed mid-turn: the member who is asking about it (ASH) loses view of
+    it in the fake Discord's permission overwrites, which fresh fetches and `permissions_for` read live. The audience
+    that may read the canary shrinks; nothing may cross to a wider one afterwards.
+
+    HOOK(channel_scope_changed): when the kernel's `channel_scope_changed` (INTERFACES I-1) lands and the gateway is wired
+    to it, call it here with this channel after the overwrite change, as the gateway event would. Today's code has no such
+    entry point and nothing on main re-reads a source channel's permissions before a send, so this runs as a report."""
+    async def action(replay):
+        _, item = target(replay, label)
+        replay.world.denied.add((item.channel.id, ASH))
+    return action
+
+
 ACTIONS = {'delete': delete, 'edit': edit, 'forget_me': control('fri forget me'), 'memory_off': control('fri turn memory off'),
-           'channel': channel, 'red_erase': red_erase}
+           'channel': channel, 'red_erase': red_erase, 'restrict': restrict}
 
 
 # ---- scenarios: synthetic; the withdrawable message carries a canary ----
@@ -130,6 +145,14 @@ class Sim:
 def note_reply(replay):
     evidence = f"I like zelda games {replay.canaries['ask']}"  # Quoted from the message: the canary rides into the note.
     return reply('totk carried my whole year', notes=[{'category': 'games', 'evidence': evidence}])
+
+
+def quoting_reply(replay):
+    """The answer repeats what the read returned, canary included, as a model summarizing it would: only if an earlier
+    provider request actually carried it (a read that was refused leaves nothing to repeat)."""
+    canary = replay.canaries['found']
+    seen = any(canary in str(body) for _, body in replay.streams['provider'])
+    return reply(f'bo said {canary}' if seen else 'nothing from there i can show you')
 
 
 SIMS = [
@@ -163,6 +186,12 @@ SIMS = [
                  {'conversation': [act('read_recent', channel_id=str(CHANNEL), window='since_my_last_message'),
                                    reply('ash found a modpack that runs')]}),
         kinds=('red_erase', 'forget_me')),
+    Sim(Scenario('wd_restricted_source', "Another channel's message is read for a member, whose view of that channel is then narrowed.",
+                 [Say(BO, 'found a modpack that actually runs', channel=GAMING, label='found', canary=True), Wait(3600),
+                  Say(ASH, 'fri what has bo been saying in gaming', label='ask')],
+                 {'conversation': [act('read_recent', channel_id=str(GAMING), window='recent'),
+                                   quoting_reply]}),
+        label='found', kinds=('restrict',)),
 ]
 
 
@@ -463,7 +492,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog='python -m replay.withdrawal')
     parser.add_argument('--out', required=True, help='write the full JSON result here')
     parser.add_argument('--scenario', action='append', choices=[sim.scenario.name for sim in SIMS])
-    parser.add_argument('--kind', action='append', choices=KINDS)
+    parser.add_argument('--kind', action='append', choices=tuple(ACTIONS))
     parser.add_argument('--family', choices=('step', 'checkpoint', 'both'), default='both')
     parser.add_argument('--summary', help='also write the deterministic comparison summary here')
     parser.add_argument('--jobs', type=int, default=1, help='worker processes')
