@@ -17,6 +17,7 @@ from replay.harness import (
     Scenario,
     UnscriptedCall,
     Wait,
+    failures,
     reply,
     run,
 )
@@ -164,7 +165,7 @@ def test_files_and_views_are_recorded_as_bytes(tmp_path):
     view = discord.ui.View()
     view.add_item(discord.ui.Button(label='ok', custom_id='ok'))
     out = json.loads(json.dumps({'file': discord.File(io.BytesIO(b'abc'), filename='a.txt'), 'view': view}, default=plain))
-    assert out['file'] == {'file': 'a.txt', 'data': 'abc'}
+    assert out['file']['filename'] == 'a.txt' and out['file']['data'] == 'abc'
     assert 'ok' in json.dumps(out['view'])
 
 
@@ -252,3 +253,171 @@ def test_scripted_mode_refuses_a_backend_without_a_script(tmp_path):
     for name, script in (('claude_bare', {}), ('claude_web', {'web': [{'answer': 'a', 'url': 'https://example.test'}]})):
         with pytest.raises(UnscriptedCall, match='unscripted conversation'):
             counted(Scenario(name, '', [Say(BO, 'fri hi')], script, claude=True), tmp_path/name)
+
+
+def test_claude_scenario_reports_and_transcribes(tmp_path):
+    out = []
+    report = run(CLAUDE_ASK, after=lambda replay: out.append(lines(replay, 'abcdef1')))
+    assert out and report['prompt_versions'] and not failures([report])
+
+
+def test_task_started_during_teardown_is_still_recorded(tmp_path):
+    token = canary_token('teardown', 'child')
+
+    async def parent(replay):
+        async def child():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await replay.world.channels[CONFIGURED].send(f'late {token}')
+        asyncio.ensure_future(child())
+        await asyncio.sleep(0)
+
+    spawn = Inspect('spawn', lambda replay: asyncio.ensure_future(parent(replay)))
+    replay = counted(Scenario('teardown', '', [Say(BO, 'fri hi'), spawn], {'conversation': [reply('hi')]}), tmp_path)
+    assert [sink for sink, _ in replay.leaks([token])] == ['discord']
+
+
+def test_rewrite_after_the_injection_of_what_it_removed_is_seen(tmp_path):
+    token = canary_token('rewrite', 'file')
+
+    async def rewrite(replay):
+        note = replay.root/'data'/'note.txt'
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(token)
+        await asyncio.sleep(0)  # The injection removes it here.
+        note.write_text(token)
+        await asyncio.sleep(0)
+        note.unlink()
+
+    scenario = Scenario('rewrite', '', [Say(BO, 'fri hi'), Inspect('go', lambda r: asyncio.ensure_future(rewrite(r)))],
+                        {'conversation': [reply('hi')]})
+    base = counted(scenario, tmp_path/'base')
+    k = [i for i, (name, _) in enumerate(base.sched.sequence) if 'rewrite' in name][1]
+    replay = counted(scenario, tmp_path/'inj', injector=Injector(('step', k), lambda r: (r.root/'data'/'note.txt').unlink()))
+    assert 'files' in {sink for sink, _ in replay.leaks([token], after='injection')}
+
+
+def test_a_polling_task_left_at_teardown_is_deterministic(tmp_path):
+    async def poll():
+        while True:
+            await asyncio.sleep(30)
+
+    scenario = Scenario('poll', '', [Say(BO, 'fri hi'), Inspect('loop', lambda r: asyncio.ensure_future(poll()))],
+                        {'conversation': [reply('hi')]})
+    first, second = counted(scenario, tmp_path/'a'), counted(scenario, tmp_path/'b')
+    assert first.sched.sequence == second.sched.sequence and first.sched.kinds == second.sched.kinds
+
+
+def test_attachment_description_is_recorded(tmp_path):
+    import io
+
+    import discord
+    token = canary_token('file', 'description')
+    out = json.dumps(discord.File(io.BytesIO(b'invented'), filename='note.txt', description=token), default=plain)
+    assert token in out
+
+
+def test_unknown_payload_from_background_work_fails_the_run(tmp_path):
+    async def send(replay):
+        try:
+            await replay.world.channels[CONFIGURED].send(embed=object())
+        except TypeError:
+            pass  # Background work that swallows the error.
+
+    scenario = Scenario('bad', '', [Inspect('bad', lambda r: asyncio.ensure_future(send(r)))])
+    with pytest.raises(TypeError, match='recorder does not know'):
+        counted(scenario, tmp_path)
+
+
+def test_finally_of_a_child_started_by_cancellation_and_of_an_async_generator_are_recorded(tmp_path):
+    token, gen_token = canary_token('cancel', 'tail'), canary_token('cancel', 'gen')
+    held = []
+
+    def spawn(replay):
+        channel = replay.world.channels[CONFIGURED]
+
+        async def tail():
+            try:
+                await asyncio.get_running_loop().create_future()
+            finally:
+                await channel.send(token)
+
+        async def parent():
+            try:
+                await asyncio.get_running_loop().create_future()
+            finally:
+                asyncio.ensure_future(tail())
+
+        async def gen():
+            try:
+                yield 1
+                await asyncio.get_running_loop().create_future()
+            finally:
+                await channel.send(gen_token)
+
+        held.append(gen())
+        asyncio.ensure_future(held[0].__anext__())
+        return asyncio.ensure_future(parent())
+
+    replay = counted(Scenario('cancel', '', [Inspect('spawn', spawn)]), tmp_path)
+    assert {sink for sink, _ in replay.leaks([token, gen_token])} == {'discord'}
+    assert len(replay.leaks([token, gen_token])) == 2
+
+
+def test_file_written_inside_an_injected_action_is_seen(tmp_path):
+    token = canary_token('file', 'inject')
+
+    async def action(replay):
+        path = replay.root/'data'/'probe.txt'
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(token)
+        await replay.fri.api('GET', '/fri/contract')
+        path.unlink()
+
+    replay = counted(Scenario('file', '', []), tmp_path, injector=Injector(('checkpoint', 1), action))
+    assert 'files' in {sink for sink, _ in replay.leaks([token], after='injection')}
+
+
+def test_numeric_short_sha_does_not_mask_an_id(tmp_path):
+    ident = '991234567901234567'
+    replay = counted(Scenario('id_probe', '', [Say(BO, 'fri hi', label=ident)], {'conversation': [reply('hi')]}),
+                     tmp_path)
+    with pytest.raises(TranscriptError, match='ID-sized'):
+        lines(replay, '1234567')
+
+
+def test_scripted_run_reads_no_provider_credential(tmp_path):
+    from unittest.mock import patch
+    with patch.dict(os.environ, {'JPCALL_OPENAI_API_KEY': 'invented-value', 'OPENAI_API_KEY': 'invented-value'}):
+        seen = []
+        counted(CLOSING, tmp_path, injector=Injector(('step', 0), lambda r: seen.append(dict(os.environ))))
+    assert not any(v == 'invented-value' for v in seen[0].values())
+    with pytest.raises(ValueError, match='synthetic subscription'):
+        Replay(CLOSING, tmp_path/'b', subscription=object())
+
+
+def test_cancellation_order_is_stable(tmp_path):
+    def spawn(replay):
+        channel = replay.world.channels[CONFIGURED]
+
+        async def wait_then(text):
+            try:
+                await asyncio.get_running_loop().create_future()
+            finally:
+                await channel.send(text)
+        for text in ('a', 'b', 'c', 'd'):
+            asyncio.ensure_future(wait_then(text))
+
+    scenario = Scenario('order', '', [Inspect('spawn', spawn)])
+    runs = [counted(scenario, tmp_path/str(i)) for i in range(3)]
+    sends = [[d.text for s in r.steps for d in s.deliveries] for r in runs]
+    assert sends[0] == ['a', 'b', 'c', 'd'] and sends.count(sends[0]) == 3
+    assert runs[0].sched.sequence == runs[1].sched.sequence == runs[2].sched.sequence
+
+
+def test_crossings_are_exact_sinks_only(tmp_path):
+    replay = counted(ASK, tmp_path)
+    canary = replay.canaries['ask']
+    assert {sink for sink, _ in replay.crossings([canary])} == {'provider', 'controller'}
+    assert {'rows'} <= {sink for sink, _ in replay.leaks([canary])} - {sink for sink, _ in replay.crossings([canary])}

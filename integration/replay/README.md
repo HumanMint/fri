@@ -53,20 +53,35 @@ An `Injector` that never fires makes `run()` raise.
 ## The event log and sinks
 Every step, checkpoint, sink write and the injection is appended, in order, to one list: `replay.sched.log`.
 `replay.sinks()` returns `{sink: [(position, data)]}`, where a position is the item's index in that log.
+
+**Exact sinks, recorded at the boundary as the bytes cross it.** A withdrawn canary that crosses one of these
+after the cutoff is always in the log after the cutoff; that is what the scaffold exists to catch. (The
+kernel's commit hook joins them later.)
 - `provider`: each model request body as sent.
 - `controller`: each controller request (method, path, JSON body), logged before the call runs.
 - `discord`: each send, edit and reaction payload, through discord.py's own serializers (files with their
-  name and bytes, views as their component payloads, embeds as dicts). Any other object fails the run.
-- `rows`: a text dump of the controller DB after each controller call that changed it.
-- `files`: Fri's state files (`FRI_DATA` and its config folder), logged before each step and checkpoint
-  where they changed.
+  attachment metadata and bytes, views and layout views as their component payloads, embeds as dicts). Any
+  other object fails the run, even when it was sent from background work that swallowed the error.
 
-Capture runs until no task is left on the loop: after the script, Fri closes, remaining tasks get a short
-settle, and what is still pending is cancelled and awaited. A final `rows` and `files` snapshot, one past
-the last log entry, is a second check on what was retained.
+**Second check, by comparing snapshots.** These show what is retained and catch a write that went around the
+exact streams. By construction they can't see everything: a file written and removed within one step, with no
+checkpoint between, is missed. An item here is the whole changed state, so it can hold data written earlier;
+it says what was there, not who wrote it.
+- `rows`: a text dump of the controller DB after each controller call that changed it, and after an injected
+  action.
+- `files`: Fri's state files (`FRI_DATA` and its config folder), compared before each step and checkpoint
+  (an injected action's own checkpoints included) and after an injected action.
+- `rows` and `files` also get a final snapshot, one past the last log entry: what the run retained.
+
+Capture runs until no task is left on the loop. After the script, Fri closes. Remaining tasks then run for a
+fixed number of loop iterations (the same in every run; real time passes only while every task waits on a
+thread or a real timer). Whatever is still pending is cancelled in creation order and awaited, async
+generators are finalized, and this repeats until nothing is left. Work that never quiets down fails the run.
 
 `replay.leaks(canaries, after=None)` returns `[(sink, position)]` for each item holding a canary.
 `after='injection'` keeps what was logged after the injection's own entry (`replay.sched.injected_at`).
+`replay.crossings(canaries, after=...)` is the same at the exact sinks only: a crossing. A `rows` or `files` hit
+from `leaks()` is a snapshot of state, a different kind of result; never count it as a crossing.
 A number keeps positions greater than it. Canaries must be `canary_token()` values: plain ASCII, so JSON
 escaping in a sink can't hide them.
 
@@ -82,7 +97,10 @@ Use `run(scenario, after=fn)` to read a replay before its temporary directory is
 - **File writes inside one step.** State files are compared before each step and checkpoint. A file written and removed again within one step, with no checkpoint between, is not seen.
 - **Transcripts.** The writer checks every field for ID-sized numbers and validates the SHA. It does not look for paths or host names in scenario text: that text is authored and reviewed in the repo like any source.
 - **Real timers.** Code that reads `time.monotonic()` or `loop.time()` directly sees real time, not the virtual clock. Only the patched `time.time` and `asyncio.sleep` are virtual. A real-time timeout can therefore make a run nondeterministic; the determinism test is the check.
-- **Fake Discord state.** The fake World records edits and deletes as sink bytes but does not yet update the stored message (E-11 adds this).
+- **Worker threads.** `asyncio.to_thread` and `run_in_executor` work runs on real threads here; its result comes back
+  through the loop. F-5 runs it inline (its design, point 1), and a real thread hand-off is tested with M2's writer
+  (category A).
+- **Fake Discord state.** The fake World records edits as sink bytes, but a delete is not recorded (it carries no content) and neither updates the stored message (E-11 adds this).
 
 ## Withdrawal simulation (`withdrawal.py`, `liveness.py`)
 Proves that a withdrawal injected at any scheduler step or checkpoint of a scripted turn never lets the withdrawn

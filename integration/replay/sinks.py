@@ -15,6 +15,7 @@ def canary_token(scenario, label):
 
 
 CANARY = re.compile(r'canary-[0-9a-f]{12}')
+EXACT = ('provider', 'controller', 'discord')  # Recorded at the boundary; rows and files are snapshots.
 
 
 def plain(value):
@@ -24,8 +25,9 @@ def plain(value):
         position = value.fp.tell()
         data = value.fp.read()
         value.fp.seek(position)  # Discord still has to send it.
-        return {'file': value.filename, 'data': data.decode('utf-8', 'replace') if isinstance(data, bytes) else data}
-    if isinstance(value, discord.ui.View):
+        # to_dict(0) is the attachment metadata Discord receives (filename, description); the bytes go beside it.
+        return {**value.to_dict(0), 'data': data.decode('utf-8', 'replace') if isinstance(data, bytes) else data}
+    if isinstance(value, discord.ui.view.BaseView):  # View and LayoutView
         return value.to_components()
     if isinstance(value, (discord.Embed, discord.AllowedMentions)):
         return value.to_dict()
