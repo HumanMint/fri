@@ -451,6 +451,12 @@
   "fri.state.fri_reply_checks:current",
   "fri.state.runtime_state:current"
  ],
+ "same-name:55716b49aa": [
+  "fri.agent.tools.__init__:Scope",
+  "fri.improve.signals:Scope",
+  "fri.state.control_api:Scope",
+  "fri.state.fri_workspace_api:Scope"
+ ],
  "same-name:56ebeb7713": [
   "fri.state.web_policy:public_query",
   "fri.web_policy:public_query"
@@ -548,11 +554,6 @@
   "fri.state.fri_memory_store:save",
   "fri.state.fri_pending:save"
  ],
- "same-name:7bc745fa33": [
-  "fri.agent.tools.__init__:Scope",
-  "fri.state.control_api:Scope",
-  "fri.state.fri_workspace_api:Scope"
- ],
  "same-name:7eabfa5add": [
   "fri.fri_eval:cases",
   "fri.fri_image_eval:cases",
@@ -612,6 +613,10 @@
  "same-name:8e3bc1caae": [
   "fri.fri_fixes:cleared",
   "fri.state.fri_memory_store:cleared"
+ ],
+ "same-name:9169fca0fa": [
+  "fri.improve.signals:Kind",
+  "fri.kernel.audience:Kind"
  ],
  "same-name:945098e030": [
   "fri.state.fri_reply_checks:start",
