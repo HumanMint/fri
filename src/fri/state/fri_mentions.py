@@ -108,23 +108,6 @@ def check(db, body, *, write=False, text=None):
     return row
 
 
-def context(store, body):
-    # Keep validation and the read in one transaction, including privacy revisions.
-    with store.connection() as db:
-        db.execute('BEGIN IMMEDIATE')
-        row = check(db, body)
-        profile = store._personal_context(db, body.guild_id, body.conversation_id, body.user_id)
-        receipts = [json.loads(item[0]) for item in db.execute(
-            'SELECT receipt FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? '
-            'AND created>? ORDER BY id DESC LIMIT 3',
-            (body.guild_id, body.conversation_id, body.user_id, time.time()-86400))]
-        return {'pending': None, 'turns': [], 'facts': [], 'revision': row['revision'],
-                'web_research': receipts if profile['enabled'] else [],
-                'personal_memory': {'enabled': profile['enabled'], 'notes': []},
-                'model': store._setting(db, 'chat_model'), 'effort': store._setting(db, 'chat_effort'),
-                **store._providers(db)}
-
-
 def save_turn(store, body):
     """Persist one neutral receipt, without learning from unapproved surroundings."""
     from .fri_responses import validate_response

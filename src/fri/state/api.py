@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import hmac
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
@@ -310,6 +311,33 @@ class ChatCatalog(Actor):
     models: list[str] = Field(max_length=500)
 
 
+def check_actor(settings, body: Actor, owner=False):
+    if not settings.guild_id or body.guild_id != settings.guild_id:
+        raise HTTPException(403, 'This server is not configured for Gene')
+    if owner and (not settings.owner_id or body.user_id != settings.owner_id):
+        raise HTTPException(403, 'Only Gene\'s configured owner can do this')
+
+
+def check_scope(settings, body):
+    if getattr(body, 'mention_grant', None):
+        raise HTTPException(403, 'Mention invitations do not authorize this action')
+    if not settings.chat_channel_allowed(body.guild_id, body.channel_id):
+        raise HTTPException(403, 'Use Fri in a configured channel')
+    if body.guild_id != settings.guild_id and body.conversation_id != 'public:'+settings.test_channel_id:
+        raise HTTPException(403, 'Lab chat is limited to the configured public testing channel')
+
+
+def chat_context(settings, store, body: ContextRequest):
+    """`/chat/context`: its checks, then the pure read (`context_read.read_context`). The route and the state facade both call
+    this, so they refuse the same requests with the same status and detail (HTTPException)."""
+    from .context_read import read_context
+    if body.mention_grant:
+        check_actor(settings, body)
+    else:
+        check_scope(settings, body)
+    return read_context(store, body)
+
+
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.from_env()
     store = Store(settings.db)
@@ -331,19 +359,8 @@ def create_app(settings: Settings | None = None):
                 raise HTTPException(409, 'Unsupported Fri controller contract')
         return Depends(verify)
 
-    def actor(body: Actor, owner=False):
-        if not settings.guild_id or body.guild_id != settings.guild_id:
-            raise HTTPException(403, 'This server is not configured for Gene')
-        if owner and (not settings.owner_id or body.user_id != settings.owner_id):
-            raise HTTPException(403, 'Only Gene\'s configured owner can do this')
-
-    def chat_scope(body):
-        if getattr(body, 'mention_grant', None):
-            raise HTTPException(403, 'Mention invitations do not authorize this action')
-        if not settings.chat_channel_allowed(body.guild_id, body.channel_id):
-            raise HTTPException(403, 'Use Fri in a configured channel')
-        if body.guild_id != settings.guild_id and body.conversation_id != 'public:'+settings.test_channel_id:
-            raise HTTPException(403, 'Lab chat is limited to the configured public testing channel')
+    actor = functools.partial(check_actor, settings)
+    chat_scope = functools.partial(check_scope, settings)
 
     from .fri_agent_api import register
     register(app, store, settings, auth, actor)
@@ -532,14 +549,8 @@ def create_app(settings: Settings | None = None):
         return store.claim()
 
     @app.post('/chat/context', dependencies=[auth('fri')])
-    def chat_context(body: ContextRequest):
-        if body.mention_grant:
-            actor(body)
-            from .fri_mentions import context
-            return context(store, body)
-        chat_scope(body)
-        return store.chat_context(body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
-                                  body.sources, body.dependencies)
+    def context(body: ContextRequest):
+        return chat_context(settings, store, body).response
 
     @app.post('/chat/pending', dependencies=[auth('fri')])
     def chat_pending(body: ChatScope):

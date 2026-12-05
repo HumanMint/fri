@@ -1,15 +1,18 @@
 """Start and stop the lifted controller inside the Fri process (D-002 step 1)."""
 import asyncio
+import logging
 import os
 import secrets
 from pathlib import Path
 
-from . import serve
+from ..kernel.epochs import store_maintenance
+from . import read_passes, serve
 from .api import create_app
 from .config import Settings
 
 LISTEN = 'FRI_CONTROLLER_LISTEN'  # host:port of the outside listener Red reaches.
 DEFAULT_LISTEN = '0.0.0.0:8787'
+LOG = logging.getLogger(__name__)
 # Settings field -> the env name the controller has always read it from, so one environment feeds both.
 TEXT = {'guild_id': 'GENE_GUILD_ID', 'owner_id': 'GENE_OWNER_ID', 'workshop_channel_id': 'GENE_WORKSHOP_CHANNEL_ID',
         'history_channel_id': 'GENE_HISTORY_CHANNEL_ID', 'runtime_guild_id': 'GENE_RUNTIME_GUILD_ID',
@@ -52,6 +55,19 @@ class Controller:
 
     def __init__(self, app, settings):
         self.app, self.settings, self.running, self.url, self.outside_port = app, settings, [], '', 0
+        self.maintenance = None
+
+    async def maintain(self):
+        """The store's housekeeping (`read_passes`): once now, then on a timer, through the kernel's admitted entry
+        point. A failed pass is logged by its kind and tried again; the reads filter, so nothing waits on it."""
+        while True:
+            try:
+                await store_maintenance(lambda: read_passes.run_passes(self.app.state.store))
+            except asyncio.CancelledError:
+                raise
+            except Exception as fault:
+                LOG.warning('the store maintenance pass failed: %s', type(fault).__name__)
+            await asyncio.sleep(read_passes.INTERVAL)
 
     @classmethod
     async def start(cls, env=os.environ):
@@ -63,12 +79,17 @@ class Controller:
             self.url = f'http://127.0.0.1:{self.running[0][2]}'
             self.running.append(await serve.start(serve.Allowlist(self.app), *outside))
             self.outside_port = self.running[1][2]
+            self.maintenance = asyncio.create_task(self.maintain())
         except BaseException:
             await self.stop()
             raise
         return self
 
     async def stop(self):
+        if self.maintenance:
+            self.maintenance.cancel()
+            await asyncio.gather(self.maintenance, return_exceptions=True)
+            self.maintenance = None
         if self.running:  # Reverse of start; one server failing to stop still lets the others stop.
             server, task, _ = self.running.pop()
             try:

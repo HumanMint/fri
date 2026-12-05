@@ -1,0 +1,594 @@
+"""`/chat/context` as a pure read (A-3b, D-024, D-028): no write, whatever the state of the database.
+
+The handler used to write as it read: retention deletes, a note or turn whose provenance revision moved deleted, a
+lapsed member summary dropped (retiring the replies and work that drew on it), a pending question's TTL delete, the
+loops' prune, the monthly spend-guard audit row. Each is now a filter that leaves out, or presents as retired, exactly
+what the write would have removed or changed, so the bytes are the ones the route answered. The writes themselves are
+`read_passes` (see there), run through the kernel's `store_maintenance` entry point.
+
+Every part is read in two halves, `<part>_ids` then `<part>_rows`. The first picks candidates by window (newest N, within
+a time, a LIMIT). The second emits the rows for those ids and applies every eligibility predicate the read applies:
+provenance current, memory enabled, retirement and holds, origin rules. The recheck (A-3b PR 2) calls the second half with
+the ids it kept, so the two can't drift. Expiry that is a promise to a member (a summary's 30 days, a reminder's lease,
+a pending question's TTL) is a predicate of the second half, not of the window. The windows and the promises are listed
+per part in the pull request.
+
+The read also returns, beside the response and never in it, the ids of every row each part used (`Read.used`).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+
+from .fri_context import ChatSource
+from .fri_member_summary import (
+    HOLDING,
+    RETIRED,
+    WORK_TITLE,
+    WRITES,
+    _current,
+    generation,
+    held,
+    summary_row,
+    view,
+    writes,
+)
+from .fri_memory_store import HORIZON, SERVER, learned, limit
+from .fri_pending import standing as pending_standing
+from .fri_social_store import ACTIVE, Social
+from .store import (
+    CLAUDE_SOFT_LIMIT,
+    ELSEWHERE_SECONDS,
+    ELSEWHERE_TURNS,
+    LOOP_ITEMS,
+    LOOP_SETTLED_SECONDS,
+    LOOP_UNDERWAY_SECONDS,
+    Store,
+    messages_of,
+    summaries_of,
+)
+
+RETENTION = 7 * 86400  # What `chat_turns` keeps (the old read's `DELETE ... at<now-7d`): a promise.
+RESEARCH = 86400  # Web research: kept 24 hours.
+TURNS = 6  # A selection window: how many saved exchanges Fri's model reads back.
+FACTS = 20
+RESEARCH_ITEMS = 3
+REQUESTS = 5
+PENDING_REMINDER = 900  # A reminder or plan nobody confirmed within this long expires.
+
+
+@dataclass
+class Read:
+    response: dict
+    used: dict = field(default_factory=dict)
+
+
+# --- the connection ------------------------------------------------------------------------------------------------
+
+class Lapses:
+    """Which member summaries have lapsed (expired or built under a privacy state since changed) and so are gone, as
+    far as this read goes: the row is still there until `read_passes` drops it. It's also an SQL function,
+    `fri_lapsed(guild, user)`, so a predicate can say so."""
+
+    def __init__(self, db):
+        self.db, self.seen = db, {}
+        db.create_function('fri_lapsed', 2, lambda guild, user: int(self(guild, user)), deterministic=True)
+
+    def __call__(self, guild, user):
+        key = (guild, user)
+        if key not in self.seen:
+            row = summary_row(self.db, guild, user)
+            self.seen[key] = bool(row) and not _current(self.db, row)  # fri_member_summary.kept, without its drop
+        return self.seen[key]
+
+    def held(self, guild, user):
+        """fri_member_summary.held: a lapsed summary is gone, not held."""
+        return not self(guild, user) and held(self.db, guild, user)
+
+
+def current_provenance(db, provenance):
+    """Every member whose words a row drew on still has the privacy state it was saved under, memory on."""
+    return all(Store._privacy_state(db, s['user_id']) == (s['revision'], True) for s in provenance)
+
+
+def placeholders(ids):
+    return ','.join('?' * len(ids))
+
+
+# --- turns ----------------------------------------------------------------------------------------------------------
+
+TURN_COLUMNS = ('id,input,reply,verbatim,answer_messages_unknown,source,at,response_kind,reaction,allow_closing,burst,'
+                'provenance,attributed,user_id,summary_generation,summary_dependencies,'
+                'CASE WHEN answer_retired=0 THEN coalesce(reply_message_id,answer_key) END AS answer_id')
+
+
+def saved_turn_ids(db, now, guild, channel, user):
+    """The member's newest saved exchanges here that still stand. The old read cut at six first and deleted the ones
+    whose provenance had moved, so the next read took six again; this takes the six that stand."""
+    ids = []
+    for row in db.execute('SELECT id,provenance FROM chat_turns WHERE guild_id=? AND channel_id=? AND user_id=? AND at>=? '
+                          'ORDER BY id DESC', (guild, channel, user, now - RETENTION)):
+        if current_provenance(db, json.loads(row['provenance'] or '[]')):
+            ids.append(row['id'])
+            if len(ids) == TURNS:
+                break
+    return ids[::-1]
+
+
+def retires(turn, lapses, guild):
+    """Whether a reply drew on a summary that lapsed (fri_member_summary.retire and retire_dependents)."""
+    return bool((turn['summary_generation'] is not None and lapses(guild, turn['user_id'])) or
+                any(lapses(guild, item['user_id']) for item in json.loads(turn['summary_dependencies'] or '[]')))
+
+
+def retire_turn(turn, lapses, guild):
+    """A reply that drew on a summary that lapsed keeps a breadcrumb, not its words."""
+    if retires(turn, lapses, guild):
+        turn.update(reply=RETIRED, verbatim=0, summary_generation=None, summary_dependencies=None)
+
+
+def turn_rows(db, now, lapses, guild, channel, user, ids, dependencies):
+    from .fri_member_summary import HELD_REPLY
+    from .saved_answers import UNKNOWN, retirement_markers
+    if not ids:
+        return []
+    found = {row['id']: dict(row) for row in db.execute(
+        f'SELECT {TURN_COLUMNS} FROM chat_turns WHERE guild_id=? AND channel_id=? AND user_id=? AND at>=? '
+        f'AND id IN ({placeholders(ids)})', (guild, channel, user, now - RETENTION, *ids))}
+    turns = []
+    for id in ids:
+        turn = found.get(id)
+        if turn is None:
+            continue
+        turn['provenance'] = json.loads(turn['provenance'] or '[]')
+        if current_provenance(db, turn['provenance']):
+            turns.append(turn)
+    for turn in turns:
+        retire_turn(turn, lapses, guild)
+        turn.pop('id')  # Provenance stays: replies built on this history inherit it.
+        if not turn.pop('verbatim') and turn['reply'] in retirement_markers():
+            turn['answer_id'] = None
+        if turn.pop('answer_messages_unknown'):
+            turn['reply'], turn['answer_id'] = UNKNOWN, None
+        drew = summaries_of(turn)
+        for key in ('user_id', 'summary_generation', 'summary_dependencies'):
+            turn.pop(key)
+        if drew and any(lapses.held(guild, item['user_id']) for item in drew):  # Withheld while one is (fri#355).
+            turn['reply'], drew = HELD_REPLY, []
+            turn.pop('answer_id', None)
+        if dependencies and drew:
+            turn['summaries'] = drew
+        turn['burst'] = json.loads(turn['burst'])
+        turn['attributed'] = bool(turn['attributed'])
+        source = turn.pop('source')
+        recorded = turn.pop('at')
+        turn['source'] = ChatSource.model_validate_json(source).evidence() if source else {
+            'kind': 'legacy_unverified', 'recorded_at': recorded}
+    return turns
+
+
+# --- notes ----------------------------------------------------------------------------------------------------------
+
+def personal_enabled(db, user):
+    row = db.execute('SELECT enabled FROM personal_preferences WHERE user_id=?', (user,)).fetchone()
+    return bool(row[0]) if row else True
+
+
+NOTE_COLUMNS = 'id,category,evidence,provenance,origin,sources,sources_at,at'
+
+
+def note_ids(db, now, guild, channel, user, profiles):
+    """Per scope (the profile, then this conversation), the newest notes that still stand, within the limit."""
+    from .fri_memory import TTL
+    ids = {}
+    for scope in ((SERVER, channel) if profiles else (channel,)):
+        ids[scope] = []
+        for row in db.execute('SELECT id,provenance FROM personal_notes WHERE guild_id=? AND channel_id=? AND user_id=? '
+                              "AND at>=? AND (? OR provenance IS NULL OR provenance='[]') ORDER BY at DESC",
+                              (guild, scope, user, now - TTL, profiles)):
+            if not row['provenance'] or row['provenance'] == '[]' or current_provenance(db, json.loads(row['provenance'])):
+                ids[scope].append(row['id'])
+                if len(ids[scope]) == limit(scope):
+                    break
+    return ids
+
+
+def note_rows(db, now, guild, user, ids, profiles, origins, sources):
+    from .fri_memory import TTL
+    notes = []
+    for scope, scoped in ids.items():
+        found = {row['id']: row for row in db.execute(
+            f'SELECT {NOTE_COLUMNS} FROM personal_notes WHERE guild_id=? AND channel_id=? AND user_id=? AND at>=? '
+            f"AND id IN ({placeholders(scoped)}) AND (? OR provenance IS NULL OR provenance='[]')",
+            (guild, scope, user, now - TTL, *scoped, profiles))} if scoped else {}
+        for id in scoped:
+            r = found.get(id)
+            if r is None or (r['provenance'] and r['provenance'] != '[]' and
+                             not current_provenance(db, json.loads(r['provenance']))):
+                continue
+            notes.append({'category': r['category'], 'evidence': r['evidence'],
+                          'scope': 'server' if scope == SERVER else 'here',
+                          **({'provenance': json.loads(r['provenance'] or '[]')} if profiles else {}),
+                          **({'origin': r['origin'] if scope == SERVER else None} if origins else {}),
+                          **({'sources': learned(r)} if sources else {})})
+    return notes
+
+
+def personal_context(db, guild, channel, user, profiles=True, origins=False, sources=False, now=None):
+    """The member's profile and this conversation's own notes: never another conversation's.
+
+    An older Fri (profiles=False) gets only this conversation's notes, within the bounds it was built for.
+    origins: each note also says where a profile note was said (see `context`), for Fri to recheck.
+    sources: and the messages it was learned from, None if unknown (see `context`).
+
+    With profiles, each note says whose words were in view when it was learned: a reply built on it inherits them, as a
+    reply built on an exchange does. An older Fri can't carry that, so it gets only the notes that drew on no one else,
+    or that it can't tell, as it always has. A note of unknown provenance (saved before profiles, or by a turn that
+    didn't say) is a conversation note: it shows only where it was said, and so does a reply built on it, as before.
+    """
+    now = time.time() if now is None else now
+    ids = note_ids(db, now, guild, channel, user, profiles)
+    return {'enabled': personal_enabled(db, user), 'notes': note_rows(db, now, guild, user, ids, profiles, origins, sources)}
+
+
+# --- the other parts -------------------------------------------------------------------------------------------------
+
+def pending_row(db, now, lapses, guild, conversation, user, revision):
+    """The pending question, if it stands: not expired, not stale, and not the words of a reply that was retired or is
+    held with the summary it drew on. Its key: (conversation, the message that asked)."""
+    body, _ = pending_standing(db, guild, conversation, user, revision, now, now - HORIZON)
+    if body is None:
+        return None
+    asked = str((body.get('source') or {}).get('id', ''))
+    where = "guild_id=? AND user_id=? AND at>=? AND json_extract(NULLIF(source,''),'$.id')=?"
+    args = (guild, user, now - RETENTION, asked)
+    # fri_member_summary._retire deleted the question of any turn it retired, in whatever conversation it was.
+    if any(retires(row, lapses, guild) for row in db.execute(
+            f'SELECT user_id,summary_generation,summary_dependencies FROM chat_turns WHERE {where}', args)):
+        return None
+    # The question is the model's words, so it waits with a summary its turn drew on that is held (fri#355).
+    if any(lapses.held(guild, item['user_id']) for row in db.execute(
+            f'SELECT user_id,summary_generation,summary_dependencies FROM chat_turns WHERE {where} AND channel_id=?',
+            (*args, conversation)) for item in summaries_of(row)):
+        return None
+    return body
+
+
+def fact_ids(db, guild):
+    return [row[0] for row in db.execute('SELECT id FROM memories WHERE guild_id=? ORDER BY created DESC LIMIT ?',
+                                         (guild, FACTS))]
+
+
+def fact_rows(db, guild, ids):
+    found = dict(db.execute(f'SELECT id,body FROM memories WHERE guild_id=? AND id IN ({placeholders(ids)})', (guild, *ids))) \
+        if ids else {}
+    return [found[id] for id in ids if id in found]
+
+
+def research_ids(db, now, guild, channel, user, strict=False):
+    return [row[0] for row in db.execute(
+        f'SELECT id FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? AND created{">" if strict else ">="}? '
+        'ORDER BY id DESC LIMIT ?', (guild, channel, user, now - RESEARCH, RESEARCH_ITEMS))]
+
+
+def research_rows(db, now, guild, channel, user, ids, strict=False):
+    found = dict(db.execute(
+        f'SELECT id,receipt FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? '
+        f'AND created{">" if strict else ">="}? AND id IN ({placeholders(ids)})', (guild, channel, user, now - RESEARCH, *ids))) \
+        if ids else {}
+    return [json.loads(found[id]) for id in ids if id in found]
+
+
+def elsewhere_turns(db, now, guild, conversation, user, ids=None):
+    """The member's own words said to Fri in the server's other everyone-readable conversations lately, oldest first, that
+    still stand (see `Store._elsewhere`'s old docstring: only their own words, never Fri's replies, never a private one).
+    ids: only these."""
+    since = now - ELSEWHERE_SECONDS
+    # A member keeps a few exchanges per conversation, so every candidate is read before the latest are picked.
+    only = f'AND id IN ({placeholders(ids)}) ' if ids is not None else ''
+    turns = [dict(row) for row in db.execute(
+        "SELECT id,channel_id AS conversation_id,input,at,provenance,source,burst FROM chat_turns "
+        "WHERE guild_id=? AND user_id=? AND audience='server' AND channel_id LIKE 'public:%' AND channel_id<>? "
+        f"AND response_kind='reply' AND attributed=1 AND at>? {only}ORDER BY id",
+        (guild, user, conversation, since, *(ids or ())))]
+    for turn in turns:  # When the member said it, not when the reply was saved.
+        if turn['source']:
+            turn['at'] = min(turn['at'], ChatSource.model_validate_json(turn['source']).timestamp().timestamp())
+    kept = []
+    for turn in turns:
+        turn['provenance'] = json.loads(turn['provenance'] or '[]')
+        if turn['at'] > since and current_provenance(db, turn['provenance']):
+            kept.append(turn)
+    return sorted(kept, key=lambda turn: turn['at'])
+
+
+def elsewhere_ids(db, now, guild, conversation, user):
+    return [turn['id'] for turn in elsewhere_turns(db, now, guild, conversation, user)[-ELSEWHERE_TURNS:]]
+
+
+def elsewhere_rows(db, now, guild, conversation, user, ids, sources):
+    return [{**{key: turn[key] for key in ('conversation_id', 'input', 'at', 'provenance')},
+             **({'messages': messages_of(turn)} if sources else {})}
+            for turn in elsewhere_turns(db, now, guild, conversation, user, ids)]
+
+
+OPEN = ("'awaiting_owner','queued','building','review','approved','deploying'")
+
+
+def request_ids(db, now, guild, user):
+    return [row[0] for row in db.execute(
+        f"SELECT id FROM jobs WHERE guild_id=? AND user_id=? AND (state IN ({OPEN}) OR updated>?) "
+        f'ORDER BY state IN ({OPEN}) DESC, updated DESC LIMIT ?', (guild, user, now - 7 * 86400, REQUESTS))]
+
+
+def request_rows(db, conversation, guild, user, ids):
+    """The member's open or recently settled requests, so Fri knows what they're waiting on.
+
+    Only the requester and the owner see request text in the panel, so titles appear only in
+    the member's private conversation, and only for requests known to hold just their own words.
+    Open requests come first: settled ones never crowd out what the member is still waiting on.
+    """
+    from .privacy import clean
+    found = {row['id']: row for row in db.execute(
+        'SELECT id,kind,state,created,updated,body,provenance,attributed,source_id FROM jobs WHERE guild_id=? AND '
+        f'user_id=? AND id IN ({placeholders(ids)})', (guild, user, *ids))} if ids else {}
+    requests = []
+    for id in ids:
+        row = found.get(id)
+        if row is None:
+            continue
+        item = {key: row[key] for key in ('id', 'kind', 'state', 'created', 'updated')}
+        if row['source_id'].startswith('erased:'):
+            item['withdrawn'] = True  # Its text was removed after a privacy change: not the owner's decision, no title.
+        elif conversation.startswith('private:') and row['attributed'] and row['provenance'] == '[]':
+            item['title'] = clean((row['body'] or '').strip().split('\n')[0], 100)
+        requests.append(item)
+    return requests
+
+
+# --- open loops ------------------------------------------------------------------------------------------------------
+
+def reminder_state(row, now):
+    """Social.prune's writes to a reminder, as a view: the state it would have, or None where it would be deleted."""
+    state, expires = row['state'], row['expires']
+    if state == 'pending' and row['created'] < now - PENDING_REMINDER:
+        state = 'expired'
+    if state in ('claimed', 'sending') and row['lease_until'] < now:
+        state = 'uncertain' if state == 'sending' else 'failed'
+        expires = max(expires, row['lease_until'] + LOOP_SETTLED_SECONDS)
+    if expires < now and not (state in ('claimed', 'sending') and row['lease_until'] >= now):
+        return None
+    return state
+
+
+def retired_writes(db, lapses, guild):
+    """Saved work and reminders that may repeat a summary that lapsed: fri_member_summary.retire_writes."""
+    out = {}
+    for table, key in writes(db):
+        out[table] = {row[0] for row in db.execute(f'SELECT {key},guild_id,user_id FROM {table} WHERE guild_id=?', (guild,))
+                      if lapses(row[1], row[2])}
+    return out
+
+
+def held_items(db, table, items, args):
+    """fri_member_summary.held_writes, with a lapsed summary gone and not held."""
+    key = dict(WRITES).get(table)
+    if key is None or table not in {name for name, _ in writes(db)}:
+        return set()
+    queries = [(f'SELECT d.{key} FROM {table} d WHERE d.{key} IN ({items}) AND {{held}}', 'd', args)]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fri_own_summary_writes'").fetchone():
+        queries.append((f'SELECT o.item FROM fri_own_summary_writes o WHERE o.kind=? AND o.item IN ({items}) AND {{held}}',
+                        'o', (table, *args)))
+    found = set()
+    for sql, alias, params in queries:
+        holding = HOLDING.format(guild=f'{alias}.guild_id', user=f'{alias}.user_id')
+        found |= {row[0] for row in db.execute(
+            sql.format(held=f'{holding} AND NOT fri_lapsed({alias}.guild_id,{alias}.user_id)'), params)}
+    return found
+
+
+def live_reminders(db, now, guild, user, place):
+    """Their DM's reminders that Social.prune leaves, each with the state it leaves it in."""
+    rows = []
+    for row in db.execute('SELECT id,state,expires,created,lease_until,due FROM fri_reminders WHERE guild_id=? AND user_id=? '
+                          'AND dm_id=?', (guild, user, place)):
+        state = reminder_state(row, now)
+        if state is not None:
+            rows.append((row, state))
+    return rows
+
+
+def open_loops(db, now, lapses, guild, conversation, user, revision, enabled=True):
+    """The member's own unfinished things that belong to this conversation, so Fri knows them without a tool.
+
+    Each shows only where the member already sees it: reminders in the DM they were made in, saved work in
+    its own conversation, and game-night cards they organized in the channel the card is in. Nothing here
+    crosses into another conversation, and nothing holds another member's words or choices. A kind that
+    can't show in this conversation is None, so an empty list never reads as "none anywhere". A private /fri
+    panel looks like a DM here, so its reminder list is empty, and Fri, which knows a DM from a panel, nulls it.
+    """
+    kind, _, place = conversation.partition(':')
+    reminders = [] if kind == 'private' else None
+    game_nights = [] if kind == 'public' else None
+    used = {'reminders': [], 'saved_work': [], 'game_nights': []}
+    if not enabled:  # Memory off: Fri keeps none of these, and forget-me erased them.
+        return {'reminders': reminders, 'saved_work': [], 'game_nights': game_nights}, used
+    gone = retired_writes(db, lapses, guild)  # What shows here holds nothing of a summary since lapsed (gene #158).
+    held = set()  # Nor of one held back until it's read again: those are left out meanwhile (HumanMint/fri#355).
+    if kind == 'private':
+        mine = 'SELECT id FROM fri_reminders WHERE guild_id=? AND user_id=? AND dm_id=?'
+        held |= held_items(db, 'fri_reminder_dependencies', mine, (guild, user, place))
+        # A settled one stays a day from when it settled: delivery stamps lease_until (two minutes on) when it
+        # claims and sends, so a late send after an outage doesn't vanish the moment it goes out.
+        cancelled = gone.get('fri_reminder_dependencies', set())
+        candidates = []
+        for row, state in live_reminders(db, now, guild, user, place):
+            if row['id'] in cancelled and state in ('pending', 'scheduled', 'claimed'):
+                state = 'cancelled'  # retire_writes
+            if state in ACTIVE or (state in ('sent', 'failed', 'uncertain') and
+                                   max(row['due'], row['lease_until']) > now - LOOP_SETTLED_SECONDS):
+                candidates.append((state not in ACTIVE, row['due'], row['id']))
+        ids = [id for *_, id in sorted(candidates)[:LOOP_ITEMS]]
+        used['reminders'] = ids
+        found = {row['id']: row for row in db.execute(
+            f'SELECT id,body,due,local_time,timezone,state,revision,expires,created,lease_until FROM fri_reminders '
+            f'WHERE guild_id=? AND user_id=? AND dm_id=? AND id IN ({placeholders(ids)})', (guild, user, place, *ids))} if ids else {}
+        for id in ids:
+            row = found.get(id)
+            state = row and reminder_state(row, now)
+            if state is None or id in held:
+                continue
+            if id in cancelled and state in ('pending', 'scheduled', 'claimed'):
+                state = 'cancelled'
+            # Confirming and delivering both check the privacy revision: a change since then means it never goes out.
+            if state in ('pending', 'scheduled', 'claimed') and row['revision'] != revision:
+                state = 'will_not_send'
+            reminders.append({'text': '' if id in cancelled else row['body'], 'due': row['due'],
+                              'local_time': row['local_time'], 'timezone': row['timezone'], 'state': state})
+    mine = "SELECT id FROM fri_work WHERE guild_id=? AND user_id=? AND scope=? AND state='open'"
+    held |= held_items(db, 'fri_work_dependencies', mine, (guild, user, conversation))
+    work = db.execute("SELECT id,title,updated FROM fri_work WHERE guild_id=? AND user_id=? AND scope=? AND state='open' "
+                      'AND expires>=? ORDER BY updated DESC LIMIT ?', (guild, user, conversation, now, LOOP_ITEMS)).fetchall()
+    used['saved_work'] = [row['id'] for row in work]
+    saved_work = [{'title': WORK_TITLE if row['id'] in gone.get('fri_work_dependencies', ()) else row['title'],
+                   'updated': row['updated']} for row in work if row['id'] not in held]
+    if kind == 'public':
+        for row in db.execute('SELECT id,state,created,expires FROM fri_plans WHERE guild_id=? AND user_id=? AND channel_id=? '
+                              "AND state IN ('pending','open','finalized') AND expires>=? ORDER BY created DESC",
+                              (guild, user, place, now)).fetchall():
+            if row['state'] == 'pending' and row['created'] < now - PENDING_REMINDER:
+                continue  # Social.prune expired it
+            plan = Social.plan_row(db, row['id'])
+            chosen = plan['slots'][plan['selected']] if plan['state'] == 'finalized' else None
+            if (chosen if chosen is not None else max(plan['slots'])) < now - LOOP_UNDERWAY_SECONDS:
+                continue  # It already happened.
+            # The card's own counts, which everyone in the channel sees; never who chose what.
+            game_nights.append({'title': plan['title'], 'state': plan['state'], 'timezone': plan['timezone'],
+                                'options': plan['slots'], 'available': plan['available'], 'chosen': chosen,
+                                'rsvps': plan['rsvps'] if chosen is not None else None})
+            used['game_nights'].append(row['id'])
+        used['game_nights'] = used['game_nights'][:LOOP_ITEMS]
+    return {'reminders': reminders, 'saved_work': saved_work,
+            'game_nights': None if game_nights is None else game_nights[:LOOP_ITEMS]}, used
+
+
+# --- settings and the spend guard --------------------------------------------------------------------------------------
+
+def setting(db, key):
+    return db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()[0]
+
+
+def spend(db):
+    """This UTC month, and what Claude cost in it, in micro-dollars."""
+    import calendar
+    month = time.strftime('%Y-%m', time.gmtime())
+    start = calendar.timegm(time.strptime(month, '%Y-%m'))
+    return month, sum(db.execute(
+        f'SELECT coalesce(sum(c.cost_micros),0) FROM {cost} c JOIN {table} u ON u.attempt_id=c.attempt_id '
+        f"WHERE c.provider='claude' AND u.{at}>=?", (start,)).fetchone()[0]
+        for cost, table, at in (('chat_usage_cost', 'chat_usage', 'at'), ('usage_cost', 'usage', 'created')))
+
+
+def providers(db):
+    """The owner's choice and whether this month's spend rules out any Claude attempt. The audit row that says so is
+    written where the spend is (`Store._record_spend_guard`), never here."""
+    chosen = setting(db, 'model_provider')
+    guarded = spend(db)[1] >= CLAUDE_SOFT_LIMIT
+    return {'provider': 'chatgpt' if guarded else chosen, 'model_provider': chosen,
+            'claude_chat_model': setting(db, 'claude_chat_model'), 'claude_spend_guard': guarded}
+
+
+# --- the read ----------------------------------------------------------------------------------------------------------
+
+def member_summary(db, lapses, guild, user):
+    """With its generation, which a turn that drew on it sends back (gene #91). Read first: a withdrawal between
+    the two reads leaves the turn the older one, which it then fails on."""
+    current = generation(db, guild, user)
+    row = summary_row(db, guild, user)
+    row = None if row is None or lapses(guild, user) or lapses.held(guild, user) else row
+    summary = view(row)
+    # Its key: whose, which build (`through`) and the generation sent with it; None when there is none to send.
+    return summary and {**summary, 'generation': current}, row and (guild, user, row['through'], current)
+
+
+def context(db, now, guild, conversation, user, profiles=True, summaries=False, sources=False, dependencies=False):
+    """profiles=False is an older Fri: only this conversation's notes, as before profiles existed.
+
+    summaries: a Fri that knows the member summary, which it alone may pass to its model and recheck.
+    An older one never gets it, so it can't reach a model that wasn't told what it is.
+    sources: a Fri that keeps what a withdrawn message taught out of its requests until its withdrawal lands (fri
+    #215). Each note's messages come beside the notes, never in them (an older Fri passes the notes to its model
+    whole), and each exchange elsewhere names its own. Everything else is as it was.
+    dependencies: a Fri whose turn depends on what its saved history drew on (fri #216). Each saved exchange whose
+    reply drew on a member's summary, the member's own or another's through Fri's earlier replies, names those
+    summaries with their generations (`summaries`), as the sources lookup does. Fri's model reads none of it.
+    """
+    lapses = Lapses(db)
+    used = {}
+    channel = conversation  # a conversation's rows are filed under its id
+    enabled = personal_enabled(db, user)
+    note_map = note_ids(db, now, guild, channel, user, profiles)
+    used['notes'] = note_map
+    notes = note_rows(db, now, guild, user, note_map, profiles, profiles, sources)
+    profile = {'enabled': enabled, 'notes': notes}
+    # Where each profile note was said, beside the notes rather than in them: an older Fri passes the notes to its
+    # model whole. A newer one drops a note said where not everyone can read now (fri #98).
+    origins = [note.pop('origin') for note in notes] if profiles else None
+    learned_from = [note.pop('sources') for note in notes] if sources else None
+    summary = None
+    if summaries and enabled:
+        summary, used['member_summary'] = member_summary(db, lapses, guild, user)
+    row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
+    revision = row[0] if row else 0
+    used['revision'] = (user,)
+    used['turns'] = saved_turn_ids(db, now, guild, channel, user)
+    turns = turn_rows(db, now, lapses, guild, channel, user, used['turns'], dependencies)
+    pending = pending_row(db, now, lapses, guild, channel, user, revision)
+    used['pending'] = (guild, channel, user, str((pending['source'] or {}).get('id', ''))) if pending else None
+    used['facts'] = fact_ids(db, guild)
+    elsewhere = []
+    if profiles and enabled:
+        used['elsewhere'] = elsewhere_ids(db, now, guild, conversation, user)
+        elsewhere = elsewhere_rows(db, now, guild, conversation, user, used['elsewhere'], sources)
+    requests = []
+    if enabled:
+        used['requests'] = request_ids(db, now, guild, user)
+        requests = request_rows(db, conversation, guild, user, used['requests'])
+    loops, used['loops'] = open_loops(db, now, lapses, guild, conversation, user, revision, enabled)
+    used['web_research'] = research_ids(db, now, guild, channel, user)
+    response = {'pending': pending, 'turns': turns, 'facts': fact_rows(db, guild, used['facts']), 'revision': revision,
+                'elsewhere': elsewhere, 'requests': requests, 'loops': loops,
+                'web_research': research_rows(db, now, guild, channel, user, used['web_research']),
+                'personal_memory': profile,
+                **({'profile_origins': origins} if profiles else {}),
+                **({'note_sources': learned_from} if sources else {}),
+                **({'member_summary': summary} if summaries else {}),
+                'model': setting(db, 'chat_model'), 'effort': setting(db, 'chat_effort'), **providers(db)}
+    return Read(response, used)
+
+
+def mention_context(db, now, body):
+    """A mention invitation's context: its grant and invitation checks are live and in front of it, in this read's own
+    transaction (HTTPException, as the route raised it)."""
+    from .fri_mentions import check
+    row = check(db, body)
+    enabled = personal_enabled(db, body.user_id)
+    ids = research_ids(db, now, body.guild_id, body.conversation_id, body.user_id, strict=True) if enabled else []
+    response = {'pending': None, 'turns': [], 'facts': [], 'revision': row['revision'],
+                'web_research': research_rows(db, now, body.guild_id, body.conversation_id, body.user_id, ids, strict=True),
+                'personal_memory': {'enabled': enabled, 'notes': []},
+                'model': setting(db, 'chat_model'), 'effort': setting(db, 'chat_effort'), **providers(db)}
+    return Read(response, {'grant': row['token'], 'revision': (body.user_id,), 'web_research': ids})
+
+
+def read_context(store, body, now=None):
+    """The route's answer for `body`, with the ids of the rows each part used. The caller has checked the scope (see
+    `api.chat_context`)."""
+    now = time.time() if now is None else now
+    with store.connection(read=True) as db:
+        if body.mention_grant:
+            return mention_context(db, now, body)
+        return context(db, now, body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
+                       body.sources, body.dependencies)
