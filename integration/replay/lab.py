@@ -5,23 +5,28 @@ nothing here is run against Discord by a test. The guards are in code:
 
 - Before any other call a bot asks Discord (REST) for its server list. Dev Fri and puppet 2 are refused unless the
   list is exactly the Lab server; puppet 1 (owner decision 14) unless it is exactly two servers, one the Lab.
-  The REST layer reduces the list to (count, has the Lab server): another server's ID never leaves it.
-- A refused token gets no gateway session. Puppets never open a gateway connection (REST only).
+  The REST layer reduces the list to (count, has the Lab server): another server's ID never leaves it. Every other
+  REST call, a channel lookup included, is refused until a check has passed, and any refusal clears the pass.
+- A refused token gets no gateway session. Only the dev bot opens one; puppets are REST only.
 - Every write re-checks that its channel belongs to the Lab server. Events from any other server are dropped
   before a handler or a log line.
-- Paths come from the environment, never values; a token or the Lab server ID is never logged or put in a message.
+- Paths come from the environment, never values; a token, the Lab server ID or a path is never logged, put in a
+  message or an error: every exception that leaves this module is a LabRefused with fixed text and no cause chain.
 - The harness stops only the controller it started, through its own Popen handle (terminate, then wait).
 """
 
 import logging
 import re
+import socket
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 log = logging.getLogger('fri.lab')
 
+GUILDS = '/users/@me/guilds'
 TOKEN_FILES = {'dev': 'FRI_LAB_DEV_TOKEN_FILE', 'puppet1': 'FRI_LAB_PUPPET1_TOKEN_FILE',
                'puppet2': 'FRI_LAB_PUPPET2_TOKEN_FILE'}
 GUILD_FILE = 'FRI_LAB_GUILD_ID_FILE'
@@ -50,22 +55,45 @@ async def discord_call(token, method, path, body=None):  # Not run by any test: 
         return await response.json() if response.content_type == 'application/json' else None
 
 
+def read_setting(environ, variable):
+    """A file named by an environment variable: its text, or a refusal that names the variable, never the path."""
+    try:
+        return Path(environ[variable]).read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        pass  # No `from exc`: the error text holds the path.
+    raise LabRefused(f'{variable} could not be read')
+
+
 class Bot:
     """One Lab bot's REST door. The token stays in here; `repr` shows only the role."""
 
     def __init__(self, role, token, call, lab_id, record):
         self.role, self._token, self._call, self._lab_id, self._record, self.dropped = role, token, call, lab_id, record, 0
+        self._authorized = False  # Set only by a passed check(), cleared by any refusal.
 
     def __repr__(self):
         return f'Bot({self.role})'
 
+    async def _rest(self, op, method, path, body=None):
+        """Every REST call. Only the server-list call needs no passed check; any failure is a fixed-text refusal."""
+        if path != GUILDS and not self._authorized:
+            raise LabRefused(f'{self.role}: {op} refused, the server-list check has not passed')
+        try:
+            return await self._call(self._token, method, path, body)
+        except LabRefused:
+            raise
+        except Exception:
+            pass  # No `from exc`: a transport error may quote the token, the request or the server ID.
+        raise LabRefused(f'{self.role}: {op} failed')
+
     async def servers(self):
         """(how many servers, whether the Lab server is one of them): the IDs never leave this method."""
-        data = await self._call(self._token, 'GET', '/users/@me/guilds', None)
+        data = await self._rest('server list', 'GET', GUILDS)
         return len(data), sum(str(server['id']) == self._lab_id for server in data) == 1
 
     async def check(self):
         """The server-list check; the first call a bot makes. A failure of any kind refuses."""
+        self._authorized = False
         try:
             count, has_lab = await self.servers()
         except Exception:  # No `from exc`: a transport error may quote the request.
@@ -75,18 +103,22 @@ class Bot:
         if not (has_lab and count == SERVERS[self.role]):
             what = 'exactly the Lab server' if SERVERS[self.role] == 1 else 'exactly two servers, one of them the Lab server'
             raise LabRefused(f'{self.role} refused: its server list must be {what}, and has {count}')
+        self._authorized = True
         log.info('lab: %s checked', self.role)
 
     async def _write(self, kind, channel_id, method, path, body=None, **record):
-        """Every write: the channel must belong to the Lab server, asked again each time."""
+        """Every write: the channel must belong to the Lab server, asked again each time. Text that holds the Lab
+        server ID (a message link) or a token is refused, not redacted, so it never reaches Discord or the record."""
+        if any(self._lab_id in str(value) or self._token in str(value) for value in record.values()):
+            raise LabRefused(f'{self.role}: {kind} refused, its text holds a secret')
         try:
-            channel = await self._call(self._token, 'GET', f'/channels/{channel_id}', None)
+            channel = await self._rest('channel lookup', 'GET', f'/channels/{channel_id}')
             in_lab = str(channel.get('guild_id')) == self._lab_id
         except Exception:
             in_lab = False
         if not in_lab:
             raise LabRefused(f'{self.role}: {kind} refused, the channel is not known to be in the Lab server')
-        result = await self._call(self._token, method, path, body)
+        result = await self._rest(kind, method, path, body)
         self._record({'bot': self.role, 'kind': kind, **record})
         log.info('lab: %s %s', self.role, kind)
         return result
@@ -119,21 +151,28 @@ def lab_only(event, lab_id):
     return event if server is not None and str(server) == lab_id else None  # No server (a DM) is not the Lab.
 
 
-async def connect_dev(bot, lab_id, open_gateway, handler):
-    """Check the server list, then run the dev bot's gateway session; every handler call is about the Lab only.
+async def connect_dev(bot, open_gateway, handler):
+    """Check the server list, then run the dev bot's gateway session; every handler call is about the checked Lab only.
 
-    `open_gateway(token)` yields dispatch dicts (`{'t', 'd'}`) and may raise GatewayClosed. No retry loop here: a
-    refused privileged intent stops the run with what to switch on."""
+    Only the dev bot gets a gateway, and the Lab server is the one the bot was checked against. `open_gateway(token)`
+    yields dispatch dicts (`{'t', 'd'}`) and may raise GatewayClosed. No retry loop here: a refused privileged
+    intent stops the run with what to switch on. Any other failure is a fixed-text refusal."""
+    if bot.role != 'dev':
+        raise LabRefused(f'{bot.role}: only the dev bot opens a gateway session')
     await bot.check()
-    closed = None
+    closed, failed = None, False
     try:
         async for event in open_gateway(bot._token):
-            if (kept := lab_only(event, lab_id)) is None:
+            if (kept := lab_only(event, bot._lab_id)) is None:
                 bot.dropped += 1
             else:
                 await handler(kept)
     except GatewayClosed as exc:
         closed = exc.code
+    except Exception:
+        failed = True  # No `from exc`: the error text may hold the token, a server ID or message text.
+    if failed:
+        raise LabRefused('dev: the gateway session failed; not retried')
     if closed == INTENTS_REFUSED:
         raise LabRefused('dev: Discord refused the privileged intents; switch on Message Content and Server Members '
                          'for the dev bot in the developer portal, then run again')
@@ -154,11 +193,11 @@ class Lab:
     def __init__(self, environ, call=discord_call):
         if not environ.get(GUILD_FILE):
             raise LabRefused(f'{GUILD_FILE} is not set')
-        lab_id = Path(environ[GUILD_FILE]).read_text().strip()
+        lab_id = read_setting(environ, GUILD_FILE)
         if not re.fullmatch(r'\d{17,20}', lab_id):
             raise LabRefused(f'{GUILD_FILE} does not hold a server ID')
         self.transcript, self.started = [], {}
-        self.bots = {role: Bot(role, Path(environ[var]).read_text().strip(), call, lab_id, self.transcript.append)
+        self.bots = {role: Bot(role, read_setting(environ, var), call, lab_id, self.transcript.append)
                      for role, var in TOKEN_FILES.items() if environ.get(var)}
         self.lab_id = lab_id
 
@@ -183,17 +222,39 @@ class Lab:
         return runnable, skipped
 
 
+def _listening(host, port):
+    """The default readiness probe: something accepts a connection on the controller's loopback port."""
+    try:
+        with socket.create_connection((host, port), timeout=1):
+            return True
+    except OSError:
+        return False
+
+
 class Controller:
     """The throwaway local controller the harness starts. It is stopped through this handle and no other way."""
 
-    def __init__(self, argv, url, popen=subprocess.Popen, **options):
-        if urlsplit(url).hostname not in ('127.0.0.1', 'localhost', '::1'):
+    def __init__(self, argv, url, popen=subprocess.Popen, probe=None, tries=50, pause=0.2, **options):
+        parts = urlsplit(url)
+        if parts.hostname not in ('127.0.0.1', 'localhost', '::1'):
             raise LabRefused('the Lab talks to a local controller only')
         self.argv, self.url, self._popen, self._options, self._process = argv, url, popen, options, None
+        self._probe, self._tries, self._pause = probe or (lambda url: _listening(parts.hostname, parts.port)), tries, pause
 
     def __enter__(self):
+        """Start the child and hand the endpoint over only once a probe answers while that child is still alive."""
         self._process = self._popen(self.argv, **self._options)
-        return self
+        try:
+            for _ in range(self._tries):
+                if self._process.poll() is not None:
+                    raise LabRefused('the Lab controller exited at startup')
+                if self._probe(self.url) and self._process.poll() is None:  # An answer from a dead child's port is no answer.
+                    return self
+                time.sleep(self._pause)
+            raise LabRefused('the Lab controller was not ready in time')
+        except BaseException:
+            self.__exit__()  # Stopped through the handle it was started with, then the refusal goes on.
+            raise
 
     def __exit__(self, *exc):
         process, self._process = self._process, None

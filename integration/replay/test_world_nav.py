@@ -8,8 +8,9 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
-from fri.fri_actions import Actions, carried
+from fri.fri_actions import Actions
 from fri.fri_errors import message_gone
+from fri.fri_memes import carried
 from replay.harness import (
     CONFIGURED,
     FRI,
@@ -302,10 +303,6 @@ def test_the_navigation_scenario_passes_and_two_runs_are_byte_identical(tmp_path
 
 
 # ---- Round 1 corrections (E-11 r1) ----
-
-def pinned_ids(replay, **kwargs):
-    return [m.id async for m in replay.world.channels[CONFIGURED].pins(**kwargs)]
-
 
 @pytest.mark.parametrize('flags', [{'view_channel': False}, {'read_message_history': False}], ids=['view', 'history'])
 def test_r1_reads_are_forbidden_without_access_and_a_pin_read_notices(flags, tmp_path):

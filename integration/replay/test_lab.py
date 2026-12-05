@@ -182,7 +182,7 @@ def test_every_write_is_refused_outside_the_lab_server(kind, args, tmp_path):
     assert fake.calls == [('GET', '/users/@me/guilds'), ('GET', '/channels/666')] and harness.transcript == []
     assert OTHER not in repr(error)
     asyncio.run(getattr(bot, kind)('555', *args))
-    assert [m for m, _ in fake.calls][2:] == ['GET', 'GET', {'send': 'POST', 'react': 'PUT', 'edit': 'PATCH',
+    assert [m for m, _ in fake.calls][2:] == ['GET', {'send': 'POST', 'react': 'PUT', 'edit': 'PATCH',
                                                          'pin': 'PUT', 'delete': 'DELETE'}[kind]]
     assert harness.transcript[0]['kind'] == kind and harness.transcript[0]['bot'] == 'puppet1'
 
@@ -324,10 +324,10 @@ def test_r1_no_token_server_id_or_path_in_any_error_log_or_transcript(tmp_path, 
     (tmp_path/'dir').mkdir()
     for variable, path in ((TOKEN_FILES['dev'], tmp_path/'missing'), (GUILD_FILE, tmp_path/'missing'),
                            (TOKEN_FILES['dev'], tmp_path/'dir')):
-        with pytest.raises(LabRefused) as caught:
+        with pytest.raises(LabRefused) as unreadable:
             Lab({**env, variable: str(path)}, fake)
-        assert variable in str(caught.value)
-        errors.append(caught.value)
+        assert variable in str(unreadable.value)
+        errors.append(unreadable.value)
     assert len(errors) == 9
     assert [str(e) for e in errors[:4]] == ['puppet1: send failed', 'puppet1: react failed',
                                             'puppet1: send refused, its text holds a secret',
