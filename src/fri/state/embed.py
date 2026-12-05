@@ -23,8 +23,8 @@ def settings_from_env(env=os.environ):
     """The controller's Settings from Fri's environment; `Settings.from_env` stays as lifted and is not used."""
     if not env.get('GENE_DB'):
         raise ValueError('GENE_DB must be set: the controller database lives on its own mount')
-    db = Path(env['GENE_DB'])
-    folder, data = db.parent.resolve(), Path(env.get('FRI_DATA', '/data')).resolve()
+    db = Path(env['GENE_DB']).resolve()  # The file itself, so a symlink into FRI_DATA is caught too.
+    folder, data = db.parent, Path(env.get('FRI_DATA', '/data')).resolve()
     if folder == data or data in folder.parents or folder in data.parents:
         raise ValueError('GENE_DB must be in a different directory from FRI_DATA, not the same or nested')
     settings = Settings(
