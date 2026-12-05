@@ -114,6 +114,9 @@ def kill_group(pid: int) -> None:
 # nothing of the wrapper's: kill(-1) signals every process that uid may signal, the helper itself excepted. It
 # repeats until a scan of /proc finds no live process of that uid (kill(-1, 0) can't say so: while the wrapper
 # or PID 1 exist it succeeds whether or not anything was signalled). Zombies are dead and reaped by their parent.
+# It also refuses to signal anything unless the forge image's marker file exists (a constant here, never an
+# argument or variable): the uid checks alone don't know where it runs, and run directly with its caller's own
+# uid they pass, which would stop every process of that user.
 _SWEEP = """
 import os, signal, sys, time
 
@@ -134,7 +137,9 @@ def left(uid, proc="/proc"):
     return False
 
 
-def run(uid, wait, kill, scan, now, nap):
+def run(uid, wait, kill, scan, now, nap, marked):
+    if not marked():
+        return 3  # not in the forge image (its root-owned marker file is missing): it signals nothing
     if os.getuid() != uid or os.geteuid() != uid or uid == 0:
         return 2  # started as anyone but the agent uid it was told to sweep: it signals nothing
     end = now() + wait
@@ -151,7 +156,8 @@ def run(uid, wait, kill, scan, now, nap):
 
 
 if __name__ == "__main__":
-    sys.exit(run(int(sys.argv[2]), float(sys.argv[1]), os.kill, left, time.monotonic, time.sleep))
+    sys.exit(run(int(sys.argv[2]), float(sys.argv[1]), os.kill, left, time.monotonic, time.sleep,
+                  lambda: os.path.isfile("/etc/fri-forge-sweep")))
 """
 SWEEP_WAIT = 5.0
 

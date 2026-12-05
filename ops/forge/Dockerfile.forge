@@ -18,6 +18,9 @@ RUN uv sync --frozen --no-cache
 # KILL) under no-new-privileges; the agent and every check run as this other uid, which can't read the
 # wrapper's or PID 1's environment (where the bearer is), write .git, or write outside its tree and HOME.
 RUN useradd --uid 10002 --no-create-home --shell /usr/sbin/nologin agent && mkdir /work
+# The sweep helper signals nothing unless this empty, root-owned marker exists: it's outside /tmp and /work and
+# the root file system is read-only, so the agent uid can't create it, and a helper run anywhere else refuses.
+RUN touch /etc/fri-forge-sweep && chmod 644 /etc/fri-forge-sweep
 # A candidate's checks never reach a package index.
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_OFFLINE=1 \
     FORGE_WORK_DIR=/work FORGE_AGENT_UID=10002

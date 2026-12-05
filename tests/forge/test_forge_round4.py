@@ -135,16 +135,18 @@ def sweep_namespace():
     return namespace
 
 
-def run_sweep(monkeypatch, scans, uid=1000, told=None, wait=5.0, now=None):
+def run_sweep(monkeypatch, scans, uid=1000, told=None, wait=5.0, now=None, marked=lambda: True, order=None):
     """The helper's loop with os.kill, the /proc scan and the clock faked: nothing here can signal a process.
     `scans` are the answers to successive scans (True: a process of the uid is still there)."""
     kills, answers = [], list(scans)
     monkeypatch.setattr(os, "getuid", lambda: uid)
     monkeypatch.setattr(os, "geteuid", lambda: uid)
     ticks = iter(range(10_000))
+    log = order if order is not None else []
     code = sweep_namespace()["run"](
-        uid if told is None else told, wait, lambda pid, sig: kills.append((pid, sig)),
-        lambda who: answers.pop(0) if answers else True, now or (lambda: next(ticks) * 0.01), lambda s: None)
+        uid if told is None else told, wait, lambda pid, sig: log.append("kill") or kills.append((pid, sig)),
+        lambda who: answers.pop(0) if answers else True, now or (lambda: next(ticks) * 0.01), lambda s: None,
+        lambda: log.append("marked") or marked())
     return code, kills
 
 
@@ -165,6 +167,16 @@ def test_the_sweep_signals_nothing_as_root(monkeypatch):
 def test_the_sweep_signals_nothing_if_it_is_not_the_uid_it_was_told_to_sweep(monkeypatch):
     # e.g. a spawn that never dropped privileges: it would otherwise sweep its own user.
     assert run_sweep(monkeypatch, [False], uid=1000, told=10002) == (2, [])
+
+
+def test_the_sweep_signals_nothing_without_the_forge_images_marker(monkeypatch):
+    assert run_sweep(monkeypatch, [False], marked=lambda: False) == (3, [])
+
+
+def test_the_marker_is_checked_before_the_first_kill(monkeypatch):
+    order = []
+    code, _ = run_sweep(monkeypatch, [True, False], order=order)
+    assert code == 0 and order[0] == "marked" and order.index("marked") < order.index("kill")
 
 
 def test_the_scan_sees_live_processes_of_the_uid_and_not_zombies_or_itself(tmp_path, monkeypatch):
