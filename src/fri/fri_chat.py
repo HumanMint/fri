@@ -26,7 +26,8 @@ from .fri_social import SOCIAL_ACTIONS
 from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
 from .fri_times import render as render_times
-from .persona.assemble import LegacyTurn, Role, Step, assemble, plain
+from .kernel.requests import Role
+from .persona.assemble import LegacyTurn, Step, assemble, plain
 from .persona.core import INSTRUCTIONS, VOICE  # noqa: F401 (the old names stay importable)
 from .persona.rules import BESIDE_RULE, CARDS_RULE, SUMMARY_RULE, UNSEEN_RULE  # noqa: F401 (likewise)
 from .privacy import clean, model_json
@@ -472,12 +473,12 @@ def claude_request(payload, context, model, effort, flat=False):
     parts = assemble(Step.single, payload.turn, provider='claude')
     messages = []
     for part in parts:
-        if part.role is not Role.system:
+        if part.role is not Role.SYSTEM:
             content = claude_content(wire_content(part))
             if part.cache:
                 content = [{'type': 'text', 'text': content, 'cache_control': {'type': 'ephemeral'}}]
             messages.append({'role': part.role.value, 'content': content})
-    system = [part for part in parts if part.role is Role.system]
+    system = [part for part in parts if part.role is Role.SYSTEM]
     request = {'model': model, 'max_tokens': 16000, 'messages': messages,
                'system': [{'type': 'text', 'text': plain(system[0]), 'cache_control': {'type': 'ephemeral'}},
                           {'type': 'text', 'text': ''.join(map(plain, system[1:]))}],
@@ -631,9 +632,9 @@ class Chat:
                 'reaction': {'type': 'null'}}}
         payload = Payload({'model': context['model'], 'reasoning': {'effort': context['effort']},
                            'store': False, 'stream': True,
-                           'instructions': ''.join(plain(p) for p in parts if p.role is Role.system),
+                           'instructions': ''.join(plain(p) for p in parts if p.role is Role.SYSTEM),
                            'input': [{'role': p.role.value, 'content': wire_content(p)}
-                                     for p in parts if p.role is not Role.system],
+                                     for p in parts if p.role is not Role.SYSTEM],
                            'text': {'format': {'type': 'json_schema', 'name': 'fri_reply',
                                                'strict': True, 'schema': schema}}})
         payload.turn = turn

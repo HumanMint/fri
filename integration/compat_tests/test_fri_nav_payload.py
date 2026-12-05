@@ -1,4 +1,7 @@
-"""Synthetic ordinary model request bytes captured on main 3d32067, before runtime edits."""
+"""Synthetic ordinary model request bytes captured on main 3d32067, before runtime edits.
+
+Re-pinned for the owner-approved VOICE follow-up sentence: each body is the earlier pinned body plus that sentence.
+"""
 import asyncio
 import datetime as dt
 import hashlib
@@ -16,10 +19,10 @@ from fri.fri_conversation import evidence
 
 # SHA-256 of the complete HTTP request body, not a projection of selected fields.
 MAIN_PAYLOADS = {
-    'True:fri hi there': '73b8c018d85e11a85d38e072410827f189c155813f85658ab2b4303981968bf5',
-    'True:fri how are you?': '1f512e890b2f80c1db48ff149999eae77de108052ec1145d0d4f7f2d7d3bd7f3',
-    'False:fri hi there': '9e8546c74ae5a941a4a56148bffd86ad10bebfd9e3eb50d0a731a6d9285b2119',
-    'False:fri find me a good laptop': 'af2b10a63c264ec44f436aecffefbc61e44e3820fc8628bde852b5da4b92d538',
+    'True:fri hi there': '6040dab53cd656bd4623b69d21d27058f72024df051d235baccf31a84cebff86',
+    'True:fri how are you?': '6a8649ab720bbda480c813b035a6f2c0a7ec9cd3058b0bac99c6e2534b5df69e',
+    'False:fri hi there': 'bb72d795e883fa8fb70449ee0bd8bea772be04d18e0933aed3cc3da4500f4418',
+    'False:fri find me a good laptop': '69de17b9f1e743302ea30be0044a2dbbf2e8b6e20763a8777f7e33cb99bb8557',
 }
 
 

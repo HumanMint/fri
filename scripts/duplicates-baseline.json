@@ -1,8 +1,4 @@
 {
- "exact:b778a2a052": [
-  "fri.kernel.requests:Role",
-  "fri.persona.assemble:Role"
- ],
  "near:015fa8802c": [
   "fri.fri_fixes:tell_component",
   "fri.reviews:owner_dm_component"
@@ -166,10 +162,6 @@
  "same-name:b668df7041": [
   "fri.kernel.requests:Part",
   "fri.persona.assemble:Part"
- ],
- "same-name:b778a2a052": [
-  "fri.kernel.requests:Role",
-  "fri.persona.assemble:Role"
  ],
  "same-name:bcf8579a28": [
   "fri.fri_social:render",
