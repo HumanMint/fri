@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_learning import (
@@ -21,6 +20,7 @@ from compat_tests.test_fri_panel_and_learning_fences import batch
 from fri.fri_agent import Agent
 from fri.fri_errors import ControllerRejected
 from fri.fri_turn_withdrawal import SavedTurns
+from fri.state.api import create_app
 
 
 def edited(message_id, user):

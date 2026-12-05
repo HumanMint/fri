@@ -9,16 +9,16 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_workspace_store import Workspace
-from gene.store import Conflict, Store
 
 from fri.fri_chat import ChatResult
 from fri.fri_context import ChatSource
 from fri.fri_errors import ControllerRejected
 from fri.fri_runner import run
 from fri.fri_workspace import capabilities, deliver_one, execute, post_component, send_once
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_workspace_store import Workspace
+from fri.state.store import Conflict, Store
 
 SCOPE = {'guild_id': '123', 'user_id': '10', 'channel_id': '456', 'conversation_id': 'private:999'}
 

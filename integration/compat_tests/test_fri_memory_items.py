@@ -7,13 +7,13 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 import pytest
-from gene.fri_memory_store import edit, entries, save
-from gene.store import Conflict, Store
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_actions import harness
 from compat_tests.test_gene_controls import control_body, controls_api  # noqa: F401
 from fri.fri_memory_panel import EditMemory, MemoryView, allowed, memory_component
+from fri.state.fri_memory_store import edit, entries, save
+from fri.state.store import Conflict, Store
 
 
 def remember(store, text='I like Minecraft', category='games', user='20', scope='public:1', revision=0):

@@ -3,13 +3,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from gene.fri_agent_store import AgentStore
-from gene.store import Store
 
 from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_runtime import event
 from fri.fri_chat import ChatResult
 from fri.fri_usage import describe_usage, usage_query, usage_requested, usage_window, window_applied
+from fri.state.fri_agent_store import AgentStore
+from fri.state.store import Store
 
 
 @pytest.mark.parametrize('text', [
@@ -237,7 +237,7 @@ def test_usage_report_respects_memory_optout(monkeypatch, tmp_path):
 
 def test_erasure_during_usage_lookup_cannot_repopulate_history(monkeypatch, tmp_path):
     async def scenario():
-        from gene.store import Conflict
+        from fri.state.store import Conflict
         fri, _, store, _ = conversation(monkeypatch, tmp_path)
         original = fri.api
 
@@ -279,9 +279,9 @@ def test_mentioned_owner_report_uses_conversation_path_even_while_chat_is_paused
 
 def test_a_windowed_report_names_its_window(tmp_path):
     store, agent = usage_store(tmp_path)
-    with patch('gene.store.time.time', return_value=1_000.0):
+    with patch('fri.state.store.time.time', return_value=1_000.0):
         store.add_chat_usage('a'*32, 'model', 'high', 'completed', counters(900, 100, 50, 10))
-    with patch('gene.store.time.time', return_value=90_000.0):
+    with patch('fri.state.store.time.time', return_value=90_000.0):
         store.add_chat_usage('b'*32, 'model', 'high', 'completed', counters(100, 20, 70, 15))
     reply = describe_usage(agent.usage(90_000.0 - 86400), window='the last 24 hours')
     assert '**120 tokens** across **1 calls** in the last 24 hours:' in reply
@@ -300,15 +300,15 @@ def test_the_owners_windowed_ask_reaches_the_real_controller(monkeypatch, tmp_pa
     from pathlib import Path
 
     from fastapi.testclient import TestClient
-    from gene.api import create_app
-    from gene.config import Settings
 
     from compat_tests.test_api import headers
+    from fri.state.api import create_app
+    from fri.state.config import Settings
     settings = Settings(Path(tmp_path/'api.sqlite3'), '123', '10', 'runtime-'+'x'*32, 'worker-'+'x'*32,
                         'deploy-'+'x'*32, workshop_channel_id='456', fri_token='fri-'+'x'*32)
     client = TestClient(create_app(settings))
     for attempt, at in (('a', 1_000.0), ('b', 90_000.0)):
-        with patch('gene.store.time.time', return_value=at):
+        with patch('fri.state.store.time.time', return_value=at):
             assert client.post('/chat/usage/report', headers=headers('fri'), json={
                 'attempt_id': attempt*32, 'role': 'conversation', 'model': 'model', 'effort': 'high',
                 'status': 'completed', 'counters': counters(100, 20, None, None)}).status_code == 200

@@ -12,8 +12,6 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import AgentStore
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_chat import response_event
@@ -24,6 +22,8 @@ from fri.fri_agent_model import analyze
 from fri.fri_chat import Chat
 from fri.fri_meme_media import MAX_BYTES, allowed_url, load_image, sources
 from fri.fri_memes import INSTRUCTION, SCHEMA, Memes
+from fri.state.api import create_app
+from fri.state.fri_agent_store import AgentStore
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'image bytes'
 IMAGE = 'data:image/png;base64,' + base64.b64encode(PNG).decode()

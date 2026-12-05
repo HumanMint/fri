@@ -38,8 +38,8 @@ def test_model_boundary_reports_only_carried_saved_answers(monkeypatch, tmp_path
 
 def test_upgrade_breadcrumb_is_not_reported_as_carried_answer(monkeypatch, tmp_path):
     async def scenario():
-        from gene.fri_member_summary import advance
-        from gene.store import Store
+        from fri.state.fri_member_summary import advance
+        from fri.state.store import Store
         w = await world(monkeypatch, tmp_path)
         captured = []
         original_api = w.fri.api
