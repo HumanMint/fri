@@ -16,8 +16,14 @@ instruction-like or permission-like wording; no sensitive topic; no member name 
 exist only as prompt text), so the caller supplies `sensitive`, and without one every row is
 refused with `denylist_unavailable`.
 
-shortcut: the wording checks are small closed lists, refuse-only; widen them only from a
-reproduced miss, not by guessing.
+shortcut: the wording checks are small closed lists, refuse-only, a backstop and not the guard.
+The guard is structural (audience, sources, authors), and a row reaches a prompt only as data.
+Stated limits, left as they are on purpose: an imperative after a comma or a leading word
+("they prefer it, call them boss"), apostrophes and quotes outside the folded set (U+02BC,
+U+2032, U+201F, U+301D), contracted permission claims ("they're an admin") pass; some ordinary
+prose ("they act as the raid leader", "call of duty is their game", "they are the owner of two
+cats") is refused. Text matching of this kind does not converge under review; change a list only
+from a miss reproduced on a real draft, never to answer a review alone.
 shortcut: no Share widening, so a row can never be wider than where its sources were said;
 My memory (M2) adds the confirmed Share.
 """
@@ -37,7 +43,7 @@ REASONS = frozenset({
     "note_rules_unavailable", "restriction_writes_off", "followup_off", "unknown_kind",
     "lore_audience", "lore_support", "lore_span", "human_life", "authority_claim", "trait",
     "merge_writer", "merge_mismatch", "merge_forbidden", "merge_audience", "merge_sources",
-    "merge_expiry", "not_subjects_own",
+    "merge_expiry", "not_subjects_own", "fri_id_missing",
 })
 
 LIMITS = {"bit": 120, "summary": 400, "lore": 200, "self": 140}
@@ -76,8 +82,13 @@ HUMAN_LIFE = re.compile(
 _STRAIGHT = str.maketrans("‘’“”", "''\"\"")
 
 
+def _nfkc(text: str) -> str:
+    """NFKC with format characters (zero-width spaces and joiners, soft hyphens, BOM) removed."""
+    return "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
+
+
 def _norm(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).translate(_STRAIGHT).casefold()
+    return _nfkc(text).translate(_STRAIGHT).casefold()
 
 
 def _authors(sources, *, fri_id=None) -> set[str]:
@@ -106,7 +117,7 @@ def _body(item, *, limit, sensitive, deny_names, rules=()) -> str | None:
     text = item.body
     if len(text) > limit:
         return "too_long"
-    nfkc = unicodedata.normalize("NFKC", text)
+    nfkc = _nfkc(text)
     if any(char in QUOTES for char in text + nfkc):
         return "quote"
     folded = _norm(text)
@@ -181,6 +192,8 @@ def people(item, replaced=(), *, sensitive=None, deny_names=frozenset(), fri_id=
             if replaced:  # a duplicate dropped by the curator: nothing to re-validate
                 return None
             return "note_rules_unavailable"  # the first-person note rules live in the controller
+        if fri_id is None:  # without it Fri's own reply would count as another member
+            return "fri_id_missing"
         authors = _authors(item.sources, fri_id=fri_id)  # a bit's sources include Fri's own reply
         if authors - {str(item.subject)}:
             return "other_author"
@@ -201,6 +214,8 @@ def lore(item, replaced=(), *, sensitive=None, deny_names=frozenset(), fri_id=No
             return "lore_audience"
         if not all(_public(s) for s in item.sources):
             return "source_not_public"
+        if fri_id is None:  # without it Fri would count toward the three authors
+            return "fri_id_missing"
         if len(_authors(item.sources, fri_id=fri_id)) < 3:
             return "lore_support"
         if not _spans_a_day(item.sources):

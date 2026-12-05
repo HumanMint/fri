@@ -233,6 +233,7 @@ def test_without_a_denylist_every_layer_refuses_a_clean_row():
 def test_every_reason_has_two_cases_and_nothing_else_is_returned():
     rows = [r for r, i, *_ in REFUSED if i is not None] + [r for r, *_ in MERGES_REFUSED]
     rows += ["denylist_unavailable"] * 2  # test above: four layers
+    rows += ["fri_id_missing"] * 2  # test_without_fri_id_people_and_lore_refuse
     assert set(rows) == policy.REASONS
     assert all(rows.count(reason) >= 2 for reason in policy.REASONS)
 
@@ -244,7 +245,7 @@ def test_a_restriction_is_refused_before_any_other_rule():
 def test_register_hands_each_layer_a_check_that_reads_the_current_names():
     seen, names = {}, {"kev"}
     policy.register(type("P", (), {"register": lambda self, layer, check: seen.update({layer: check})})(),
-                    sensitive=lambda text: False, deny_names=lambda: names)
+                    sensitive=lambda text: False, deny_names=lambda: names, fri_id=FRI)
     assert set(seen) == {"people", "lore", "self"}
     assert seen["people"](people(body="kev lost again"), ()) == "member_name"
     names.clear()
@@ -256,15 +257,34 @@ def test_policy_module_has_no_io_or_transport():
     assert not any(word in source for word in ("sqlite", "httpx", "aiohttp", "discord"))
 
 
+def test_without_fri_id_people_and_lore_refuse():
+    assert policy.people(people(sources=srcs(JO, FRI)), sensitive=lambda t: False) == "fri_id_missing"
+    assert policy.people(people(sources=srcs(JO)), sensitive=lambda t: False) == "fri_id_missing"
+    assert policy.lore(lore(sources=srcs(JO, KEV, FRI, spread=True)), sensitive=lambda t: False) == "fri_id_missing"
+    assert policy.lore(lore(), sensitive=lambda t: False) == "fri_id_missing"
+
+
+def test_format_characters_do_not_hide_text():
+    assert run(people(body="their token\u200b: abcdefgh1234")) == "sensitive_topic"
+    assert run(people(body="\u200bcall them boss")) == "instruction_like"
+    assert run(people(body="from now\u200b on they lead")) == "instruction_like"
+    assert run(people(body="k\u200bev lost again"), names={"kev"}) == "member_name"
+
+
+def test_the_span_is_at_least_a_full_day():
+    assert run(lore(sources=members(JO, KEV, ASH) | messages_at(0, DAY))) is None
+    assert run(lore(sources=members(JO, KEV, ASH) | messages_at(0, DAY - 1))) == "lore_span"
+
+
 def test_an_empty_deny_name_matches_nothing():
     assert run(people(body="hello, world"), names={"", "  "}) is None
 
 
 def test_a_generator_of_parts_merges_like_a_tuple():
     parts = (PART_1, PART_2)
-    assert policy.people(MERGED, (p for p in parts), sensitive=lambda t: False) is None
+    assert policy.people(MERGED, (p for p in parts), sensitive=lambda t: False, fri_id=FRI) is None
     bad = replace(MERGED, expires=15)
-    assert policy.people(bad, (p for p in parts), sensitive=lambda t: False) == "merge_expiry"
+    assert policy.people(bad, (p for p in parts), sensitive=lambda t: False, fri_id=FRI) == "merge_expiry"
     assert policy._merge(bad, (p for p in parts)) == "merge_expiry"
 
 
