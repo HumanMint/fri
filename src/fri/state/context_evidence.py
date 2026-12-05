@@ -1,6 +1,6 @@
 """`state.chat.context_evidence` (A-3b slice 1; D-016, D-017): `/chat/context`'s response as evidence.
 
-Pure code only: `parts` turns the route's JSON into `(slot, value, sources, audience)`, and the facade
+Pure code only: `split_context` turns the route's JSON into `(slot, value, sources, audience)`, and the facade
 hands the last three to the kernel's `fenced_store_read`, which wraps them. Nothing here builds a
 `Readable`, takes a fence or touches the store.
 
@@ -17,11 +17,11 @@ into the one memory store); a legacy turn (`source.kind == 'legacy_unverified'`)
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 from ..kernel.audience import Audience
 from ..kernel.evidence import Readable, SourceRef
-from ..kernel.ids import ConversationId, GuildId, UserId
+from ..kernel.ids import ChannelId, ConversationId, GuildId, UserId
 
 # settings: plain values
 PLAIN = ("model", "effort", "provider", "model_provider", "claude_chat_model", "claude_spend_guard")
@@ -65,27 +65,32 @@ def _members(provenance) -> set[SourceRef]:
     return {SourceRef("member", str(item["user_id"])) for item in provenance or ()}
 
 
-def _origin_audience(note: dict, origin: Any, user: UserId, audience: Audience) -> Audience:
-    """The note's own audience. A conversation note takes the selection's. A profile note was said
-    where everyone could read it when it was learned (the controller learns it from no other
-    place), unless the member moved it with Share from a private chat, which is theirs to share.
-    One of unknown origin stays the member's own. Whether the origin is readable by everyone now is
-    Discord's to say, and B-6 asks (`audience_of`)."""
+def _channel_audience(audience_of: Callable[[ChannelId], Audience | None], conversation: ConversationId) -> Audience:
+    """What the channel's readers are now, from what is already known (E-4a's `audience_of`: sync, never fetches).
+    A channel it can't resolve gets the narrowest audience, which allows only that same restricted channel."""
+    return audience_of(conversation.channel_id) or Audience.channel(conversation, everyone_can_read=False)
+
+
+def _origin_audience(note: dict, origin: Any, user: UserId, audience: Audience, audience_of) -> Audience:
+    """The note's own audience. A conversation note takes the selection's. A profile note moved in by the
+    member's Share from a private chat (origin `private:`) is theirs to share. One said in a public channel
+    gets that channel's audience now, not as saved. An unknown origin stays the member's own."""
     if note.get("scope") != "server":
         return audience
     try:
         if str(origin).startswith("private:"):
             return Audience.shared(user)
         if str(origin).startswith("public:"):
-            return Audience.channel(ConversationId(str(origin)), everyone_can_read=True)
+            return _channel_audience(audience_of, ConversationId(str(origin)))
     except ValueError:
         pass
     return Audience.own(user)
 
 
-def parts(response: dict, body, audience: Audience):
+def split_context(response: dict, body, audience: Audience, audience_of):
     """`(slot, value, sources, audience)` for every part, in the response's order. A slot is
-    `(field, index)`, the index `None` for a part that is one `Readable`. Pure."""
+    `(field, index)`, the index `None` for a part that is one `Readable`. Pure, except that it calls
+    `audience_of`, which is synchronous and answers from what is known, so it must run on the loop."""
     guild, user = GuildId(body.guild_id), UserId(body.user_id)
     conversation = ConversationId(body.conversation_id)
     me = SourceRef("member", user)
@@ -132,7 +137,8 @@ def parts(response: dict, body, audience: Audience):
                 sources = {me, memory, SourceRef("channel", ConversationId(turn["conversation_id"]).channel_id)}
                 sources |= _members(turn.get("provenance"))
                 sources |= {SourceRef("message", m) for m in _ids(turn.get("messages"))}
-                row(key, i, turn, sources, Audience.server())
+                # every such row was kept because its channel was readable by everyone: no Share path writes one
+                row(key, i, turn, sources, _channel_audience(audience_of, ConversationId(turn["conversation_id"])))
         elif key == "personal_memory":
             notes = value.get("notes", [])
             rest = {k: v for k, v in value.items() if k != "notes"}
@@ -146,7 +152,7 @@ def parts(response: dict, body, audience: Audience):
                     sources.add(here)
                 elif str(origin).startswith("public:"):
                     sources.add(SourceRef("channel", ConversationId(str(origin)).channel_id))
-                own = _origin_audience(note, origin, user, audience)
+                own = _origin_audience(note, origin, user, audience, audience_of)
                 row("personal_memory_notes", i, note, sources, own)
                 if "profile_origins" in response:
                     row("profile_origins", i, origin, sources, own)
@@ -157,8 +163,8 @@ def parts(response: dict, body, audience: Audience):
     return out
 
 
-def assemble(response: dict, slots, readables) -> ContextEvidence:
-    """Put the kernel's `Readable`s back into the response's shape. `slots` come from `parts` on the same response."""
+def rebuild_context(response: dict, slots, readables) -> ContextEvidence:
+    """Put the kernel's `Readable`s back into the response's shape. `slots` come from `split_context` on the same response."""
     fields: dict[str, Any] = {k: response[k] for k in PLAIN if k in response}
     fields["keys"] = tuple(response)
     for (field, index), readable in zip(slots, readables, strict=True):

@@ -3,13 +3,16 @@ exist so far: `chat.context_evidence`. The rest arrive with the controller lift,
 
 from __future__ import annotations
 
+from typing import Callable
+
 import httpx
 
 from ..kernel.audience import Audience
 from ..kernel.fenced import fenced_store_read
+from ..kernel.ids import ChannelId
 from .api import ContextRequest
-from .context_evidence import ContextEvidence, assemble, parts
-from .errors import UNREACHABLE, ControllerRejected, ControllerUnavailable
+from .context_evidence import ContextEvidence, rebuild_context, split_context
+from .errors import ContextRefused, ContextUnavailable
 from .fri_protocol import PROTOCOL
 
 
@@ -25,7 +28,7 @@ class Chat:
         # shortcut: the facade calls the /chat/context route in process; when A-3b moves the handler bodies out of
         # create_app, it calls the body directly and the httpx transport import leaves fri.state
         if self._controller is None:
-            raise ControllerUnavailable(UNREACHABLE)
+            raise ContextUnavailable('no controller')
         headers = {"Authorization": "Bearer " + self._controller.settings.fri_token, "X-Fri-Contract": PROTOCOL}
         try:
             async with httpx.AsyncClient(
@@ -33,7 +36,7 @@ class Chat:
             ) as client:
                 response = await client.post(path, json=body.model_dump(mode="json"), headers=headers)
         except httpx.HTTPError:
-            raise ControllerUnavailable(UNREACHABLE) from None
+            raise ContextUnavailable('the route call failed') from None
         if response.status_code >= 400:
             try:
                 data = response.json()
@@ -42,17 +45,27 @@ class Chat:
             detail = str(data.get("detail", "Controller rejected this request")) if isinstance(data, dict) else (
                 "Controller rejected this request")
             if response.status_code < 500:
-                raise ControllerRejected(detail, response.status_code)
-            raise ControllerUnavailable(UNREACHABLE)
+                raise ContextRefused(detail, response.status_code)
+            raise ContextUnavailable(f'the route answered {response.status_code}')
         return response.json()
 
-    async def context_evidence(self, body: ContextRequest, audience: Audience) -> ContextEvidence:
-        """`/chat/context` for `body`, as evidence. `audience` is the selected conversation's (E-4a's
-        `audience_of`), which parts without an audience of their own take."""
-        response, readables = await fenced_store_read(
-            lambda: self._route("/chat/context", body), lambda r: [p[1:] for p in parts(r, body, audience)]
-        )
-        return assemble(response, [p[0] for p in parts(response, body, audience)], readables)
+    async def context_evidence(
+        self, body: ContextRequest, audience: Audience, audience_of: Callable[[ChannelId], Audience | None]
+    ) -> ContextEvidence:
+        """`/chat/context` for `body`, as evidence. `audience` is the selected conversation's, which parts without
+        an audience of their own take. `audience_of` is E-4a's: synchronous, from what is already known, never
+        fetching, `None` for a channel it can't resolve. It is called on the loop while the rows are wrapped, for
+        every label derived from a channel's visibility (a profile note's origin, an `elsewhere` row)."""
+
+        slots = []
+
+        def describe(response):
+            split = split_context(response, body, audience, audience_of)
+            slots[:] = [p[0] for p in split]  # the last attempt's, which is the one that is wrapped
+            return [p[1:] for p in split]
+
+        response, readables = await fenced_store_read(lambda: self._route("/chat/context", body), describe)
+        return rebuild_context(response, slots, readables)
 
 
 class Memory:

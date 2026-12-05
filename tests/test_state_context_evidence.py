@@ -30,7 +30,7 @@ from fri.kernel.epochs import Stale
 from fri.kernel.evidence import ReadSet, SourceRef
 from fri.kernel.ids import ChannelId, ConversationId, UserId
 from fri.state.context_evidence import PLAIN
-from fri.state.errors import ControllerRejected
+from fri.state.errors import ContextRefused
 from fri.state.facade import Chat, State
 
 PUBLIC = Audience.channel(ConversationId(CONVERSATION), everyone_can_read=True)
@@ -54,9 +54,14 @@ def world(tmp_path_factory):
     return controller, client, store
 
 
-def read(world, audience=PUBLIC, **flags):
+def everyone(channel):
+    """E-4a's `audience_of` as a fake: every channel is readable by everyone."""
+    return Audience.channel(ConversationId(f'public:{channel}'), everyone_can_read=True)
+
+
+def read(world, audience=PUBLIC, audience_of=everyone, **flags):
     controller, _, _ = world
-    return asyncio.run(State(controller).chat.context_evidence(body(**flags), audience))
+    return asyncio.run(State(controller).chat.context_evidence(body(**flags), audience, audience_of))
 
 
 def thaw(value):
@@ -147,12 +152,12 @@ def test_a_read_that_prunes_matches_the_route(tmp_path):
 def test_audiences_are_the_selections_except_where_the_part_says_otherwise(world):
     ev = read(world, **ALL)
     assert ev.facts.audience == Audience.server()
-    assert all(r.audience == Audience.server() for r in ev.elsewhere) and ev.elsewhere
+    assert ev.elsewhere and all(r.audience == everyone(OTHER_CHANNEL) for r in ev.elsewhere)
     notes = dict(zip((n.value['evidence'] for n in ev.personal_memory_notes), ev.personal_memory_notes))
     assert notes['i love chess'].audience == PUBLIC  # said here: this conversation's
     assert notes['i like jazz'].audience == Audience.channel(ConversationId(CONVERSATION), everyone_can_read=True)
     for r in readables(ev):
-        assert r.audience in (PUBLIC, Audience.server(), notes['i like jazz'].audience), r
+        assert r.audience in (PUBLIC, Audience.server(), everyone(OTHER_CHANNEL), notes['i like jazz'].audience), r
         assert r.sources <= r.read_set.refs
 
 
@@ -164,17 +169,74 @@ def test_a_dm_read_is_refused_for_a_public_channel(tmp_path):
     for r in readables(ev):
         if r.audience == dm:
             assert not r.audience.allows(PUBLIC)
-        assert r.audience in (dm, Audience.server(), Audience.shared(UserId(USER)), Audience.own(UserId(USER))), r
+        assert r.audience in (dm, Audience.server(), everyone(OTHER_CHANNEL), everyone(CHANNEL), Audience.shared(UserId(USER)), Audience.own(UserId(USER))), r
 
 
 def test_a_note_moved_in_by_share_stays_shared_and_an_unknown_origin_stays_own():
     from fri.state.context_evidence import _origin_audience
     me = UserId(USER)
     note = {'scope': 'server'}
-    assert _origin_audience(note, 'private:9', me, PUBLIC) == Audience.shared(me)
-    assert _origin_audience(note, None, me, PUBLIC) == Audience.own(me)
-    assert _origin_audience(note, 'public:x', me, PUBLIC) == Audience.own(me)
-    assert _origin_audience({'scope': 'here'}, None, me, PUBLIC) == PUBLIC
+    assert _origin_audience(note, 'private:9', me, PUBLIC, everyone) == Audience.shared(me)  # Share: not asked of Discord
+    assert _origin_audience(note, None, me, PUBLIC, everyone) == Audience.own(me)
+    assert _origin_audience(note, 'public:x', me, PUBLIC, everyone) == Audience.own(me)
+    assert _origin_audience({'scope': 'here'}, None, me, PUBLIC, everyone) == PUBLIC
+
+
+# --- D-019: audience_of --------------------------------------------------------------------------------------------
+
+def narrow(channel):
+    return Audience.channel(ConversationId(f'public:{channel}'), everyone_can_read=False)
+
+
+def test_a_channel_restricted_since_it_was_saved_gives_its_rows_the_restricted_audience(world):
+    restricted = lambda channel: narrow(channel) if channel == OTHER_CHANNEL else everyone(channel)  # noqa: E731
+    ev = read(world, audience_of=restricted, **ALL)
+    assert ev.elsewhere and all(r.audience == narrow(OTHER_CHANNEL) for r in ev.elsewhere)
+    assert all(SourceRef('channel', OTHER_CHANNEL) in r.sources for r in ev.elsewhere)
+    assert not ev.elsewhere[0].audience.allows(PUBLIC)  # B-6 drops it for another channel
+    restricted = lambda channel: narrow(channel)  # noqa: E731
+    notes = {n.value['evidence']: n for n in read(world, audience_of=restricted, **ALL).personal_memory_notes}
+    assert notes['i like jazz'].audience == narrow(CHANNEL)  # a profile note said in a channel since restricted
+    assert SourceRef('channel', CHANNEL) in notes['i like jazz'].sources
+    assert notes['i love chess'].audience == PUBLIC  # a conversation note keeps the selection's
+
+
+def test_an_unresolved_channel_gets_the_narrowest_audience(world):
+    ev = read(world, audience_of=lambda channel: None, **ALL)
+    assert all(r.audience == narrow(OTHER_CHANNEL) for r in ev.elsewhere)
+    notes = {n.value['evidence']: n for n in ev.personal_memory_notes}
+    assert notes['i like jazz'].audience == narrow(CHANNEL)
+    assert narrow(CHANNEL).allows(narrow(CHANNEL)) and not narrow(CHANNEL).allows(PUBLIC)  # only that same channel
+
+
+def test_a_confirmed_share_is_not_asked_of_discord(world):
+    asked = []
+    store = world[2]
+    with store.connection() as db:  # the member moved a note in from a private chat: origin `private:`
+        db.execute("UPDATE personal_notes SET origin='private:900' WHERE evidence='i like jazz'")
+    try:
+        ev = read(world, audience_of=lambda channel: asked.append(channel) or None, **ALL)
+    finally:
+        with store.connection() as db:
+            db.execute("UPDATE personal_notes SET origin=? WHERE evidence='i like jazz'", (CONVERSATION,))
+    notes = {n.value['evidence']: n for n in ev.personal_memory_notes}
+    assert notes['i like jazz'].audience == Audience.shared(UserId(USER))
+    assert CHANNEL not in asked  # only the elsewhere row's channel was asked
+
+
+def test_audience_of_runs_on_the_loop_while_the_rows_are_wrapped(world, monkeypatch):
+    calls, workers = [], []
+    store = world[2]
+    real = store.chat_context
+
+    def spy(*a, **k):
+        workers.append(threading.get_ident())
+        return real(*a, **k)
+
+    monkeypatch.setattr(store, 'chat_context', spy)
+    read(world, audience_of=lambda channel: calls.append(threading.get_ident()) or everyone(channel), **ALL)
+    assert calls and set(calls) == {threading.get_ident()}  # the loop's thread, never the worker's
+    assert not set(calls) & set(workers)
 
 
 # --- acceptance 6, 7 and 9, and the refusals ------------------------------------------------------------------------
@@ -195,17 +257,17 @@ def test_the_store_read_runs_off_the_loop(world, monkeypatch):
 
 def test_the_routes_refusals_come_through_with_its_status(world):
     controller = world[0]
-    with pytest.raises(ControllerRejected) as caught:
-        asyncio.run(State(controller).chat.context_evidence(body(guild_id='9999'), PUBLIC))
+    with pytest.raises(ContextRefused) as caught:
+        asyncio.run(State(controller).chat.context_evidence(body(guild_id='9999'), PUBLIC, everyone))
     assert caught.value.status == 403  # actor() / chat_scope() ran: no re-implemented validator
-    with pytest.raises(ControllerRejected) as caught:
-        asyncio.run(State(controller).chat.context_evidence(body(channel_id='1'), PUBLIC))
+    with pytest.raises(ContextRefused) as caught:
+        asyncio.run(State(controller).chat.context_evidence(body(channel_id='1'), PUBLIC, everyone))
     assert caught.value.status == 403
 
 
 def test_the_facade_has_no_way_around_the_route(world):
     import inspect
-    assert list(inspect.signature(Chat.context_evidence).parameters) == ['self', 'body', 'audience']
+    assert list(inspect.signature(Chat.context_evidence).parameters) == ['self', 'body', 'audience', 'audience_of']
     assert not hasattr(ReadSet, 'from_refs')
 
 
@@ -226,7 +288,7 @@ def test_a_held_route_call_with_an_entry_point_admitted_meanwhile_is_retried_nev
     monkeypatch.setattr(Chat, '_route', held)
 
     async def go():
-        task = asyncio.create_task(State(controller).chat.context_evidence(body(), PUBLIC))
+        task = asyncio.create_task(State(controller).chat.context_evidence(body(), PUBLIC, everyone))
         await started.wait()
         with pytest.raises(NotImplementedError):
             await epochs.clear_chats(UserId(USER))  # admitted while the route call is held
@@ -255,7 +317,7 @@ def test_a_read_that_keeps_being_overtaken_raises_stale(world, monkeypatch):
 
     monkeypatch.setattr(Chat, '_route', moving)
     with pytest.raises(Stale) as caught:
-        asyncio.run(State(controller).chat.context_evidence(body(), PUBLIC))
+        asyncio.run(State(controller).chat.context_evidence(body(), PUBLIC, everyone))
     assert len(calls) == 3 and SourceRef('server_memory', GUILD) in caught.value.refs
 
 
