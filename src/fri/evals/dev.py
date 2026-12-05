@@ -25,11 +25,19 @@ from ..fri_chat import claude_key
 from ..subscription import SubscriptionError
 from . import baselines
 
-ANTHROPIC_HOST, CONTROLLER_HOST = 'api.anthropic.com', 'controller.dev'
+ANTHROPIC_HOST, CONTROLLER_HOST = 'api.anthropic.com', 'controller.dev'  # The only two hosts a dev run may reach.
 DEFAULT_CASE_MICROS = 200_000  # A reply plus its grader on Claude Opus, rounded up, until a ledger has history.
 UNKNOWN_CASES = 30  # A suite built inside evaluate() has no countable fixtures; assume this many.
 LEDGER_ENV = 'FRI_DEV_LEDGER'
 TRANSPORT = None  # Tests only: an httpx2 transport under the guard, in place of the SDK's real network.
+
+
+def openai_credentials(environ):
+    """Names (never values) of the OpenAI or ChatGPT credential variables in the environment: an OPENAI variable that
+    carries a key, token, secret or file path, or the ChatGPT sign-in path. Fri's release fallback uses these; a dev
+    run never may."""
+    return sorted(name for name in environ if name.upper() == 'FRI_CHATGPT_AUTH' or (
+        'OPENAI' in name.upper() and any(part in name.upper() for part in ('KEY', 'TOKEN', 'SECRET', 'FILE', 'PATH', 'AUTH'))))
 
 
 @dataclass
@@ -194,6 +202,9 @@ def session(options, suite, *, provider, grader, claude_model=None):
     for name in ('GENE_CONTROLLER_URL', 'GENE_FRI_TOKEN'):
         if name in os.environ:
             raise SystemExit(f'--dev refuses to start with {name} set: it never uses a production controller')
+    if names := openai_credentials(os.environ):
+        raise SystemExit('--dev never uses OpenAI or the ChatGPT plan, and refuses to start with its credentials '
+                         f'configured: unset {", ".join(names)}')
     if provider == 'chatgpt' or (grader or {}).get('provider') == 'chatgpt':
         raise SystemExit('--dev answers and grades on Claude only; the ChatGPT plan is never used')
     ledger = options.ledger or os.environ.get(LEDGER_ENV)

@@ -112,6 +112,8 @@ def test_the_release_path_is_unchanged_by_dev_mode(tmp_path, monkeypatch, capsys
 def no_ambient_controller(monkeypatch):
     for name in ('GENE_CONTROLLER_URL', 'GENE_FRI_TOKEN', 'FRI_DEV_LEDGER', 'FRI_ANTHROPIC_KEY_FILE'):
         monkeypatch.delenv(name, raising=False)
+    for name in dev_eval.openai_credentials(os.environ):  # Whatever the machine running the tests has configured.
+        monkeypatch.delenv(name)
 
 
 # --- dev mode -------------------------------------------------------------------------------------------
@@ -295,7 +297,7 @@ def test_nothing_reaches_the_production_controller_or_the_plan(dev_env, monkeypa
     assert dev_env.reports and all(r['provider'] == 'claude' for r in dev_env.reports)  # Posted to the throwaway one.
 
 
-@pytest.mark.parametrize('reach', ['plan_headers', 'plan_grader', 'other_host', 'other_host_sdk'])
+@pytest.mark.parametrize('reach', ['plan_headers', 'plan_grader', 'other_host', 'other_host_sdk', 'openai', 'openai_sdk'])
 def test_a_reply_or_grader_that_would_reach_the_plan_fails_the_run(dev_env, monkeypatch, reach):
     async def evaluate(chat, *args, **kwargs):
         case = {'name': 'x', 'expect': 'x'}
@@ -305,10 +307,11 @@ def test_a_reply_or_grader_that_would_reach_the_plan_fails_the_run(dev_env, monk
         elif reach == 'plan_grader':
             await analyze(chat, 'x', {}, 'gpt-6.1-sol', 'high', fri_eval.GRADE, provider='chatgpt')
         else:
-            library = httpx2 if reach == 'other_host_sdk' else httpx
+            library = httpx2 if reach.endswith('_sdk') else httpx
+            host = 'api.openai.com/v1/responses' if reach.startswith('openai') else 'chatgpt.com/backend-api/codex/models'
             async with library.AsyncClient() as client:
                 with pytest.raises(library.ConnectError):  # Refused before anything is sent.
-                    await client.get('https://chatgpt.com/backend-api/codex/models')
+                    await client.post('https://' + host, json={})
         yield case, SimpleNamespace(reply='', action=None, draft=None, status='failed', response_kind='reply',
                                     reaction=None, allow_closing=False, error='', detail='', counters={},
                                     provider=None, elapsed_ms=1, cost_micros=None, model=None, effort=None, failover=None)
@@ -383,3 +386,19 @@ def test_the_grader_prompt_digest_follows_the_prompt(monkeypatch):
     before = baselines.grader_prompt_digest()
     monkeypatch.setattr(fri_eval, 'GRADER', fri_eval.GRADER + ' changed')
     assert baselines.grader_prompt_digest() != before
+
+
+@pytest.mark.parametrize('name', ['OPENAI_API_KEY', 'OPENAI_TOKEN', 'FRI_OPENAI_KEY_FILE', 'OPENAI_KEY_PATH',
+                                  'FRI_CHATGPT_AUTH'])
+def test_dev_refuses_to_start_with_an_openai_credential_configured(dev_env, monkeypatch, name):
+    monkeypatch.setenv(name, 'fictional-openai-value-0042')
+    with pytest.raises(SystemExit, match=name) as stopped:
+        dev_run(dev_env)
+    assert 'fictional-openai-value-0042' not in str(stopped.value)  # By name only: the value is never read or shown.
+    assert not dev_env.fake.requests and not dev_env.ledger.exists()
+
+
+def test_other_openai_looking_variables_do_not_stop_a_dev_run(dev_env, monkeypatch):
+    monkeypatch.setenv('OPENAI_ORG_NAME', 'fictional')  # No key, token, secret, file or path in the name.
+    dev_run(dev_env)
+    assert len(ledger_lines(dev_env)) == 1
