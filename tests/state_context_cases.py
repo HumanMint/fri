@@ -22,7 +22,18 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).parent))
 
 import state_world  # noqa: E402
-from state_world import CHANNEL, CONVERSATION, FRI, FRIEND, GUILD, OTHER_CHANNEL, USER, make, seed, src  # noqa: E402
+from state_world import (  # noqa: E402
+    CHANNEL,
+    CONVERSATION,
+    FRI,
+    FRIEND,
+    GUILD,
+    OTHER_CHANNEL,
+    USER,
+    make,
+    seed,
+    src,
+)
 
 T0 = 1_796_400_000.0
 DAY = 86400
