@@ -44,7 +44,7 @@ CONTEXTS = {
     'saved_turns': {'text': 'lol same', 'variants': BOTH, 'context': base(turns=[
         {'input': 'just finished work, absolutely cooked', 'reply': 'you gonna chill?', 'source': source(),
          'burst': [{'user_id': '101', 'name': 'Jo', 'text': 'ugh'}]},
-        {'input': 'thumbs', 'response_kind': 'reaction', 'reaction': '👍', 'source': source(message='100000000000000002')},
+        {'input': 'thumbs', 'response_kind': 'react', 'reaction': '👍', 'source': source(message='100000000000000002')},
         {'input': 'old turn without a source', 'reply': 'fair'}])},
     'member_summary': {'text': 'so about that synth thing', 'variants': BOTH,
                        'context': base(member_summary={'text': 'talked about synths and a half-built modular rack'})},
@@ -65,10 +65,10 @@ CONTEXTS = {
         force_text_reply=True, acknowledgments_enabled=True)},
     'personal_memory': {'text': 'what do you remember about me', 'variants': BOTH, 'context': base(
         personal_memory={'enabled': True, 'notes': [
-            {'id': 'n1', 'category': 'preferences', 'text': 'likes lo-fi while working', 'provenance': 'saved'},
-            {'id': 'n2', 'category': 'projects', 'text': 'building a discord music panel'}]})},
+            {'category': 'music', 'evidence': 'I like lo-fi while working', 'scope': 'server', 'provenance': []},
+            {'category': 'projects', 'evidence': "I'm building a discord music panel", 'scope': 'here'}]})},
     'server_facts': {'text': 'what is this server for', 'variants': BOTH, 'context': base(
-        facts=[{'text': 'gene plays music in the voice channel'}, {'text': 'game night is on fridays'}])},
+        facts=['gene plays music in the voice channel', 'game night is on fridays'])},
     'attached_image': {'text': 'what is this', 'variants': BOTH, 'context': base(
         images=[IMAGE], inspected_images=[{'id': 1, 'by': 'Jo', 'still': 'attachment'}],
         image_provenance={'kind': 'attachment', 'author': 'Jo'})},

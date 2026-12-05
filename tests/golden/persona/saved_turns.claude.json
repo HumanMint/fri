@@ -18,7 +18,7 @@
    "role": "user"
   },
   {
-   "content": "{\"response_decision\": \"reaction\", \"reaction\": \"👍\", \"text_sent\": false, \"reaction_delivery\": \"unverified\"}",
+   "content": "{\"response_decision\": \"react\", \"reaction\": \"👍\", \"text_sent\": false, \"reaction_delivery\": \"unverified\"}",
    "role": "assistant"
   },
   {
