@@ -16,7 +16,7 @@ from .fri_errors import HELD, ControllerRejected
 from .fri_workspace import CHANGED, send_once, taken_back
 from .privacy import clean
 from .subscription import private_json
-from .surface.tools.specs import PLAN_PREPARE, REMINDER_CANCEL, REMINDER_LIST, REMINDER_PREPARE
+from .surface.tools.text import PLAN_PREPARE, REMINDER_CANCEL, REMINDER_LIST, REMINDER_PREPARE
 
 NO_MENTIONS = discord.AllowedMentions.none()
 COMPONENT = re.compile(r'^fri:social:(reminder|plan):([a-f0-9]{32}):(confirm|cancel|publish|vote[0-3]|final[0-3]|going|maybe|cannot)$')
@@ -67,8 +67,6 @@ def cancellation_requested(text, bot_id=0):
     # Titles and activity qualifiers can follow a direct reminder request. A
     # statement such as "cancel my reminder is an example" cannot pass as one.
     return bool(re.fullmatch(r'(?:to|for|about|called|named|at|on|quoted) [^;.!?]{1,240}|quoted|[a-f0-9]{32}', tail))
-
-
 
 
 def reminder_tools(clock):

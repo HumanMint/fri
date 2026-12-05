@@ -27,7 +27,7 @@ from .fri_times import prose, render_tree, said_at
 from .fri_times import render as render_times
 from .privacy import clean, model_json
 from .subscription import RESOURCE, SubscriptionError
-from .surface.tools.specs import WINDOWS
+from .surface.tools.text import WINDOWS
 
 # Added only when the speaker's own media went unseen (see fri_images.decline); other turns read as before.
 UNSEEN_RULE = """

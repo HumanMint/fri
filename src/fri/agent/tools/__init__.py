@@ -5,7 +5,10 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Any
+
+from .legacy import OFFER
 
 
 class Effect(StrEnum):
@@ -40,6 +43,13 @@ class Offering:
     memo: dict
 
 
+def _frozen(value):
+    """Read-only all the way down (mappings and lists), so no spec's metadata is editable through another's."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: _frozen(item) for key, item in value.items()})
+    return tuple(_frozen(item) for item in value) if isinstance(value, list | tuple) else value
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     """One tool. `args` maps each argument to its JSON-schema property (all required, no nesting); a string property may
@@ -63,6 +73,8 @@ class ToolSpec:
             raise ValueError(f'{self.name}: a tool with an effect must declare how it is verified')
         if not isinstance(self.description, str):
             raise ValueError(f'{self.name}: the description is a fixed string')
+        object.__setattr__(self, 'args', _frozen(self.args))
+        object.__setattr__(self, 'tunable', _frozen(self.tunable))
 
 
 _TOOLS: dict[str, tuple[ToolSpec, Callable]] = {}
@@ -85,9 +97,11 @@ def _load():
 
 
 def registry() -> tuple[ToolSpec, ...]:
-    """Every registered tool, in registration order."""
+    """Every registered tool, in one fixed order (legacy.OFFER's, then any other by registration), whichever module
+    registered first."""
     _load()
-    return tuple(spec for spec, _ in _TOOLS.values())
+    rank = {name: index for index, name in enumerate(OFFER)}
+    return tuple(sorted((spec for spec, _ in _TOOLS.values()), key=lambda spec: rank.get(spec.name, len(rank))))
 
 
 def runner(name: str) -> Callable:

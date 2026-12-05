@@ -14,7 +14,7 @@ from .fri_errors import HELD, ControllerRejected
 from .guild_channels import guild_channels
 from .privacy import clean
 from .subscription import private_json
-from .surface.tools.specs import CHANNEL_CAPABILITIES, PREPARE_POST, WORK_LIST, WORK_READ, WORK_SAVE
+from .surface.tools.text import CHANNEL_CAPABILITIES, PREPARE_POST, WORK_LIST, WORK_READ, WORK_SAVE
 
 KINDS = {'work_list', 'work_read', 'work_save', 'channel_capabilities', 'prepare_post'}
 POST_ID = re.compile(r'^fri:post:(?P<post_id>[a-f0-9]{32}):(?P<decision>send|cancel)$')
@@ -61,8 +61,6 @@ async def capabilities(fri, target_id=''):
 def in_owner_dm(actions):
     return (actions.owner and isinstance(actions.event, discord.Message) and actions.event.guild is None
             and isinstance(actions.event.channel, discord.DMChannel))
-
-
 
 
 def available(actions):
