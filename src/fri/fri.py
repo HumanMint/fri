@@ -1828,9 +1828,11 @@ class Fri(discord.Client):
             await sessions(self).close_all()
             if self.session:
                 await self.session.close()
-            if self.controller:
-                await self.controller.stop()
-            await super().close()
+            try:
+                await super().close()  # The gateway first, so no event handler calls a stopped controller.
+            finally:
+                if self.controller:
+                    await self.controller.stop()
 
 
 def main():

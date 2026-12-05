@@ -16,7 +16,7 @@ import pytest
 
 from fri import fri as runtime
 from fri.state import serve
-from fri.state.embed import Controller
+from fri.state.embed import Controller, settings_from_env
 
 TOKENS = {'GENE_RUNTIME_TOKEN': 'r' * 32, 'GENE_FRI_TOKEN': 'f' * 32}
 GOLDEN = Path(__file__).parent / 'golden' / 'red_request_schemas.json'
@@ -174,6 +174,60 @@ def test_a_taken_outside_port_is_an_oserror_and_leaves_no_listener_bound(tmp_pat
     assert leftover == []  # with its server task finished.
 
 
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        return probe.getsockname()[1]
+
+
+def test_a_cancelled_start_leaves_nothing_bound_and_no_task_running(tmp_path):
+    port = free_port()
+
+    async def go():
+        async def app(scope, receive, send):  # Never served: the start is cancelled first.
+            pass
+        starting = asyncio.create_task(serve.start(app, port=port))
+        await asyncio.sleep(0)  # It is now waiting for the server to report started.
+        starting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+    assert asyncio.run(go()) == []
+    refused(port)
+
+
+def test_cancelling_the_controller_start_while_the_second_listener_starts_closes_both(tmp_path, monkeypatch):
+    first, second, real, starting = [], free_port(), serve.start, None
+
+    async def cancelling_second(*args, **kwargs):
+        if first:
+            asyncio.get_running_loop().call_soon(starting.cancel)  # Lands while the real start waits.
+        result = await real(*args, **kwargs)
+        first.append(result[2])
+        return result
+    monkeypatch.setattr(serve, 'start', cancelling_second)
+
+    async def go():
+        nonlocal starting
+        starting = asyncio.create_task(Controller.start(environment(tmp_path, FRI_CONTROLLER_LISTEN=f'127.0.0.1:{second}')))
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+    assert asyncio.run(go()) == []
+    assert len(first) == 1
+    refused(first[0])
+    refused(second)
+
+
+def test_a_database_symlinked_into_the_data_folder_is_refused(tmp_path):
+    (tmp_path / 'data').mkdir()
+    (tmp_path / 'state').mkdir()
+    (tmp_path / 'data' / 'inside.sqlite3').touch()
+    (tmp_path / 'state' / 'link.sqlite3').symlink_to(tmp_path / 'data' / 'inside.sqlite3')
+    with pytest.raises(ValueError, match='different directory'):
+        settings_from_env(environment(tmp_path, GENE_DB=str(tmp_path / 'state' / 'link.sqlite3')))
+
+
 def test_stop_returns_after_a_request_is_served_and_frees_the_port(tmp_path):
     async def go():
         async with embedded(tmp_path) as fri:
@@ -217,11 +271,20 @@ from types import SimpleNamespace
 import aiohttp, discord
 from fri import fri as runtime
 import fri.fri_agent
+from fri.state.embed import Controller
 
 marker = Path(sys.argv[1])
 def record(text):
     with marker.open('a') as f:
         f.write(text + '\\n')
+_gateway_close, _controller_stop = discord.Client.close, Controller.stop
+async def gateway_close(self):
+    record('gateway closed')
+    await _gateway_close(self)
+async def controller_stop(self):
+    record('controller stopped')
+    await _controller_stop(self)
+discord.Client.close, Controller.stop = gateway_close, controller_stop
 class Agent:  # Only what setup_hook and close touch; the controller is what is under test.
     def __init__(self, fri): pass
     async def start(self): record('agent started')
@@ -289,7 +352,9 @@ def test_the_real_entry_point_reaches_the_contract_check_and_shuts_down_in_order
     finally:
         process.kill()
     assert process.returncode == 0, out
-    assert marker.read_text().splitlines()[-2:] == ['agent closed', 'main returned']
+    # The gateway stops before the controller, so no event handler calls a controller that is gone.
+    rows = marker.read_text().splitlines()  # `stop` recurses once per listener, so it may appear more than once.
+    assert rows[-1] == 'main returned' and rows.index('agent closed') < rows.index('gateway closed') < rows.index('controller stopped')
     refused(local)
     refused(outside)
 

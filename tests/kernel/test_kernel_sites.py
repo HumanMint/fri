@@ -171,7 +171,8 @@ def test_the_rules_hold_over_the_source():
 
 def test_the_allowlists_start_empty():
     assert MEMBER_TO_OWNER_SITES == DERIVE_SITES == frozenset()
-    assert fixed_sites() == frozenset()
+    # The persona's core texts and per-turn rules are the only listed Fixed sites (C-5a.2).
+    assert fixed_sites() == {"src/fri/persona/core.py", "src/fri/persona/rules.py"}
 
 
 OUT = "src/fri/surface/x.py"

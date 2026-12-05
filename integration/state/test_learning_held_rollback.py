@@ -21,6 +21,7 @@ import pytest
 
 from fri.state.fri_learning_sources import withdraw as withdraw_learning
 from fri.state.store import Store
+from state.conftest import owed
 from state.test_erasure_rollback import extracted  # noqa: F401 (the fixture)
 from state.test_fri_learning import learning  # noqa: F401 (the fixture)
 from state.test_learning_report_withdrawal import (
@@ -137,7 +138,7 @@ def test_the_deployed_genes_readers_show_no_held_words_and_this_one_shows_the_pl
     aside."""
     code = extracted(DEPLOYED)
     if code is None:
-        pytest.skip(f'{DEPLOYED} is not in this checkout')
+        pytest.skip(owed(DEPLOYED))
     _, store, _, _ = learning
     scheduler, report_id, _ = held(learning)
     read = as_deployed(code, learning, report_id)
@@ -172,7 +173,7 @@ def test_one_held_by_the_mark_alone_has_its_words_set_aside_at_this_genes_next_s
     if how == 'its own code':
         code = extracted(BEFORE)
         if code is None:
-            pytest.skip(f'{BEFORE} is not in this checkout')
+            pytest.skip(owed(BEFORE))
         done = subprocess.run([sys.executable, '-c', HOLD, str(store.path), message], cwd=code,
                               env={**os.environ, 'PYTHONPATH': str(code)}, capture_output=True, text=True)
         assert done.returncode == 0, done.stderr[-2000:]
