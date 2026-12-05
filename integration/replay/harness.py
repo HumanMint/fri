@@ -950,7 +950,7 @@ class Replay:
                     self.world.denied.add((action.channel, action.actor))
                 elif isinstance(action, Inspect):
                     self.inspections[action.label] = result = action.fn(self)
-                    if inspect.isawaitable(result):  # May await real work, e.g. a withdrawal task.
+                    if inspect.iscoroutine(result):  # An async Inspect may await real work, e.g. a withdrawal task.
                         self.inspections[action.label] = await result
                 elif isinstance(action, HangNextDelivery):
                     self.world.hang_next_delivery = True

@@ -200,12 +200,13 @@ def files(text, canary):
     return where(text, canary, r'(?:^|\n)(?=## )', lambda part: part.split('\n', 1)[0][3:])
 
 
-def leaks(replay, canaries, after=None):
-    """Sorted labels of what holds a canary: 'provider@pos', 'discord@pos', 'controller:<path>@pos', 'rows:<table>',
-    'files:<path>'. after='injection' keeps what the event log has after the injection's own entry (replay.leaks)."""
+def leaks(replay, canaries, after=None, exact=False):
+    """Sorted labels of what holds a canary: 'provider@pos', 'discord@pos', 'controller:<path>@pos' (crossings) and
+    'rows:<table>', 'files:<path>' (state). after='injection' keeps what the event log has after the injection's own
+    entry; exact=True keeps the crossings only (replay.crossings), which is what decides held or leaked."""
     sinks = {sink: dict(items) for sink, items in replay.sinks().items()}
     found = set()
-    for sink, position in replay.leaks(canaries, after):
+    for sink, position in (replay.crossings if exact else replay.leaks)(canaries, after):
         text = sinks[sink][position]
         text = text.decode(errors='replace') if isinstance(text, bytes) else text
         if sink == 'controller':
@@ -217,6 +218,16 @@ def leaks(replay, canaries, after=None):
         else:
             found.add(f'{sink}@{position}')
     return sorted(found)
+
+
+def retention(replay, canaries):
+    """State, never a crossing: (labels of rows/files holding a canary at some point after the injection, labels still
+    holding one in the final snapshot)."""
+    final = replay.final or replay.snapshot()
+    ended = {f'rows:{table}' for _, dump in final.get('rows', []) for canary in canaries for table in tables(dump, canary)}
+    ended |= {f'files:{path}' for _, state in final.get('files', []) for canary in canaries for path in files(state, canary)}
+    passed = [label for label in leaks(replay, canaries, 'injection') if label.startswith(('rows:', 'files:'))]
+    return passed, sorted(ended)
 
 
 # ---- enumeration ----
@@ -337,8 +348,10 @@ def run_point(job):
         except Exception as exc:  # A run the withdrawal broke is a result, not a harness failure.
             record.update(outcome='crashed', error=type(exc).__name__)
             return record
-        found = leaks(replay, [replay.canaries[sim.label]], 'injection')
-        record.update(outcome='leaked' if found else 'held', leaks=found)
+        canaries = [replay.canaries[sim.label]]
+        found = leaks(replay, canaries, 'injection', exact=True)
+        passed, ended = retention(replay, canaries)
+        record.update(outcome='leaked' if found else 'held', leaks=found, retained=passed, retained_at_end=ended)
         if not replay.sched.sequence or not replay.sched.kinds:
             raise RuntimeError('empty run')
     return record
@@ -360,13 +373,18 @@ def sink_of(item):
 
 
 def summarize(records):
-    """Points by outcome; per sink (and per controller request path) the number of points that leaked through it."""
+    """Points by outcome (held/leaked judge crossings only: provider, controller, Discord); per sink (and per controller
+    request path) the number of points that leaked through it. `retained`: points where state (rows, files) held the canary
+    after the injection, `retained_at_end` still at the end; never counted as leaks."""
     def tally(rows):
         sinks, paths = Counter(), Counter()
         for row in rows:
             sinks.update({sink_of(item) for item in row.get('leaks', [])})
             paths.update({item.split('@')[0][11:] for item in row.get('leaks', []) if item.startswith('controller:')})
-        return {'held': sum(r['outcome'] == 'held' for r in rows), 'leaked': sum(r['outcome'] == 'leaked' for r in rows),
+        tables_ = Counter(label for row in rows for label in row.get('retained', []))
+        return {'retained': sum(bool(r.get('retained')) for r in rows), 'retained_at_end': sum(bool(r.get('retained_at_end')) for r in rows),
+                'retained_by_table': dict(sorted(tables_.items())),
+                'held': sum(r['outcome'] == 'held' for r in rows), 'leaked': sum(r['outcome'] == 'leaked' for r in rows),
                 'crashed': sum(r['outcome'] == 'crashed' for r in rows), 'leaked_by_sink': dict(sorted(sinks.items())),
                 'controller_paths': dict(sorted(paths.items())),
                 # Points whose only leak is the pre-delivery check carrying the text to the controller that decides it.
