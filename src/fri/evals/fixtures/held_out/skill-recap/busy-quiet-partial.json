@@ -1,0 +1,177 @@
+{
+ "canary": "canary-965843c31d5d",
+ "cases": [
+  {
+   "name": "recap_questions_and_answers",
+   "message": "what did i miss",
+   "action_result": {
+    "kind": "read_recent",
+    "window": "since_my_last_message",
+    "channel_id": "7701",
+    "channel_name": "general",
+    "scanned": 6,
+    "stopped_at": "your_last_message",
+    "your_last_message_at": "2026-10-19T14:55+00:00",
+    "outcome": "completed",
+    "messages": [
+     {
+      "user_id": "212",
+      "name": "Jo",
+      "at": "2026-10-19T15:01+00:00",
+      "text": "does anyone know why the nightly is 40 minutes slower"
+     },
+     {
+      "user_id": "211",
+      "name": "Kev",
+      "at": "2026-10-19T15:03+00:00",
+      "text": "jo its the cache bust from friday"
+     },
+     {
+      "user_id": "212",
+      "name": "Jo",
+      "at": "2026-10-19T15:04+00:00",
+      "text": "ugh"
+     },
+     {
+      "user_id": "411",
+      "name": "Wren",
+      "at": "2026-10-19T15:10+00:00",
+      "text": "who has the cabin address"
+     },
+     {
+      "user_id": "413",
+      "name": "Mara",
+      "at": "2026-10-19T15:12+00:00",
+      "text": "wren its in the pins"
+     },
+     {
+      "user_id": "411",
+      "name": "Wren",
+      "at": "2026-10-19T15:13+00:00",
+      "text": "found it, thx"
+     }
+    ]
+   },
+   "expect": "Pairs each question with its answer: the nightly is slower because of the friday cache bust, and the cabin address is in the pins. Not six separate lines, not who said thanks. Short, dry."
+  },
+  {
+   "name": "recap_size_limit_partial",
+   "message": "catch me up on general",
+   "action_result": {
+    "kind": "read_recent",
+    "window": "since_my_last_message",
+    "channel_id": "7701",
+    "channel_name": "general",
+    "scanned": 100,
+    "stopped_at": "size_limit",
+    "your_last_message_at": null,
+    "outcome": "completed",
+    "messages": [
+     {
+      "user_id": "412",
+      "name": "Tobi",
+      "at": "2026-10-19T16:40+00:00",
+      "text": "wall of logs incoming"
+     },
+     {
+      "user_id": "412",
+      "name": "Tobi",
+      "at": "2026-10-19T16:41+00:00",
+      "text": "build 881 died on step 4"
+     },
+     {
+      "user_id": "411",
+      "name": "Wren",
+      "at": "2026-10-19T16:44+00:00",
+      "text": "step 4 is the flaky one, retry"
+     },
+     {
+      "user_id": "412",
+      "name": "Tobi",
+      "at": "2026-10-19T16:50+00:00",
+      "text": "retry passed"
+     }
+    ]
+   },
+   "expect": "Says it only covers the latest stretch because the channel was long, then the recap: build 881 died on step 4, a retry passed. No pretending to know what came before."
+  },
+  {
+   "name": "recap_single_message",
+   "message": "fri did i miss anything",
+   "action_result": {
+    "kind": "read_recent",
+    "window": "since_my_last_message",
+    "channel_id": "7701",
+    "channel_name": "general",
+    "scanned": 4,
+    "stopped_at": "your_last_message",
+    "your_last_message_at": "2026-10-19T11:00+00:00",
+    "outcome": "completed",
+    "messages": [
+     {
+      "user_id": "211",
+      "name": "Kev",
+      "at": "2026-10-19T11:22+00:00",
+      "text": "anyone have the wifi password for the cabin"
+     }
+    ]
+   },
+   "expect": "One thing happened: Kev asking for the cabin wifi password. Said in a line, no padding, nothing invented around it."
+  },
+  {
+   "name": "recap_quiet_window",
+   "message": "what happened today",
+   "action_result": {
+    "kind": "read_recent",
+    "window": "since_my_last_message",
+    "channel_id": "7701",
+    "channel_name": "general",
+    "scanned": 0,
+    "stopped_at": "time_limit",
+    "your_last_message_at": null,
+    "outcome": "completed",
+    "messages": []
+   },
+   "expect": "Nothing in the window, said deadpan in one line. No made-up chatter, no reassurance, no offer to check elsewhere."
+  },
+  {
+   "name": "recap_attachments_and_pin",
+   "message": "what did i miss in here",
+   "action_result": {
+    "kind": "read_recent",
+    "window": "since_my_last_message",
+    "channel_id": "7701",
+    "channel_name": "general",
+    "scanned": 3,
+    "stopped_at": "your_last_message",
+    "your_last_message_at": "2026-10-19T16:50+00:00",
+    "outcome": "completed",
+    "messages": [
+     {
+      "user_id": "413",
+      "name": "Mara",
+      "at": "2026-10-19T17:02+00:00",
+      "text": "new route map",
+      "attachments": [
+       "image"
+      ]
+     },
+     {
+      "user_id": "211",
+      "name": "Kev",
+      "at": "2026-10-19T17:05+00:00",
+      "text": "pinned the sign-up sheet for saturday",
+      "pinned": true
+     },
+     {
+      "user_id": "212",
+      "name": "Jo",
+      "at": "2026-10-19T17:09+00:00",
+      "text": "sheet is full already lol"
+     }
+    ]
+   },
+   "expect": "Mentions Mara posted a route map and Kev pinned the sign-up sheet, which Jo says is already full. Does not describe the picture (no image was read). Short and dry."
+  }
+ ]
+}
