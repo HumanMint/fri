@@ -184,6 +184,8 @@ class Core:
         self.artifacts: dict[str, tuple[bytes, str]] = {}
         self.finishes: dict[str, dict] = {}
         self.cancel = False
+        self.cancel_at: str | None = None  # withdraw only a heartbeat that names this stage
+        self.claim_errors: list[int] = []  # statuses answered to the next claims, then the queue
         self.denied = 0
 
     def mount(self, app: web.Application) -> None:
@@ -199,13 +201,15 @@ class Core:
 
     async def claim(self, request):
         self._auth(request)
+        if self.claim_errors:
+            return web.Response(status=self.claim_errors.pop(0))
         return web.json_response(self.jobs.pop(0) if self.jobs else None)
 
     async def heartbeat(self, request):
         self._auth(request)
         body = await request.json()
         self.heartbeats.append((request.match_info["id"], body["stage"]))
-        return web.json_response({"ok": True, "cancel": self.cancel})
+        return web.json_response({"ok": True, "cancel": self.cancel or body["stage"] == self.cancel_at})
 
     async def artifact(self, request):
         self._auth(request)

@@ -20,7 +20,7 @@ STANDIN = Path(__file__).with_name("standin_cli.py")
 class World:
     """An upstream (model API, git host and fri-core's job API on one app) and a proxy in front of it."""
 
-    def __init__(self, tmp: Path, files=None, monthly_cap=100_000_000, models=None, tcp=False):
+    def __init__(self, tmp: Path, files=None, monthly_cap=100_000_000, models=None, tcp=False, **proxy_options):
         self.tmp = tmp
         self.git_root = tmp / "git"
         self.sha = make_trunk(self.git_root, files or TRUNK)
@@ -30,6 +30,7 @@ class World:
         self.ledger = Ledger(self.ledger_path)
         up = self.upstream.server.url
         kwargs = {"models": models} if models else {}
+        kwargs.update(proxy_options)
         self.cfg = ProxyConfig(
             secret=SECRET, api_key=KEY, prices=shortcuts.PRICES, monthly_cap_micros=monthly_cap,
             upstream=Upstreams(anthropic=up + "/a", github=up + "/g", core=up), upstream_timeout=2, **kwargs)
