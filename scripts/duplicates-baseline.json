@@ -39,6 +39,10 @@
   "fri.fri_context:discord_source",
   "fri.state.fri_context:discord_source"
  ],
+ "exact:45f630a8dd": [
+  "fri.kernel.policy:Refused",
+  "fri_forge.token:TokenError"
+ ],
  "exact:46f86dbf0f": [
   "fri.reviews:pending_review",
   "fri.state.reviews:pending_review"
@@ -102,6 +106,10 @@
  "exact:b348f8f49d": [
   "fri.gene_controls:requested",
   "fri.state.gene_controls:requested"
+ ],
+ "exact:b39d6aa9ed": [
+  "fri.state.repair_policy:surface",
+  "fri_forge.repair:surface"
  ],
  "exact:b58600de97": [
   "fri.fri_pending:completion",
@@ -247,6 +255,10 @@
   "fri.kernel.policy:authorize",
   "fri.state.requester_notices:authorize"
  ],
+ "same-name:100306d566": [
+  "fri.kernel.policy:_mac",
+  "fri_forge.token:_mac"
+ ],
  "same-name:137ae5c03f": [
   "fri.reviews:owner_dm_component",
   "fri.state.reviews:owner_dm_component"
@@ -258,6 +270,10 @@
  "same-name:19c2fe5fce": [
   "fri.fri_memory:memory_intent",
   "fri.state.fri_memory:memory_intent"
+ ],
+ "same-name:1abfda347d": [
+  "fri.state.policy:validate_commit",
+  "fri_forge.gitpolicy:validate_commit"
  ],
  "same-name:1c46312c76": [
   "fri.fri_responses:quick_closure",
@@ -283,15 +299,15 @@
   "fri.fri_member_summary:usable",
   "fri.subscription:usable"
  ],
+ "same-name:2487637b80": [
+  "fri.kernel.policy:_canonical",
+  "fri_forge.token:_canonical"
+ ],
  "same-name:26bc0d6bbd": [
   "fri.fri_agent:unchanged",
   "fri.fri_conversation:unchanged",
   "fri.fri_images:unchanged",
   "fri.state.fri_conversation:unchanged"
- ],
- "same-name:27ee4cad39": [
-  "fri.privacy:clean",
-  "fri.state.privacy:clean"
  ],
  "same-name:2a7060a45d": [
   "fri.fri_protocol:compatible",
@@ -323,6 +339,10 @@
   "fri.state.fri_channel_withdrawal:held",
   "fri.state.fri_member_summary:held"
  ],
+ "same-name:387737868e": [
+  "fri.kernel.policy:verify",
+  "fri_forge.token:verify"
+ ],
  "same-name:388fb91294": [
   "fri.state.fri_channel_withdrawal:withdrawn",
   "fri.state.fri_member_summary:withdrawn"
@@ -344,6 +364,15 @@
  "same-name:3c2bf0dd14": [
   "fri.fri_buttons:live",
   "fri.fri_fixes:live"
+ ],
+ "same-name:3cea8da370": [
+  "fri.state.repair_policy:validate_sources",
+  "fri_forge.repair:validate_sources"
+ ],
+ "same-name:3d7cdb5a4f": [
+  "fri.fri_ledger:describe",
+  "fri.fri_reply_checks:describe",
+  "fri_forge.proxy:describe"
  ],
  "same-name:422ed9d51c": [
   "fri.state.fri_channel_withdrawal:withdraw",
@@ -452,15 +481,18 @@
   "fri.fri_workspace:taken_back",
   "fri.state.fri_member_summary:taken_back"
  ],
+ "same-name:62ffc9158f": [
+  "fri.state.policy:validate_paths",
+  "fri_forge.gitpolicy:validate_paths"
+ ],
+ "same-name:6746c26973": [
+  "fri.fri_provider:route",
+  "fri.fri_stills_eval:route",
+  "fri_forge.proxy:route"
+ ],
  "same-name:6874035ff4": [
   "fri.gene_controls:control_text",
   "fri.state.gene_controls:control_text"
- ],
- "same-name:68ea42b483": [
-  "fri.fri_mentions:digest",
-  "fri.state.fri_memory_store:digest",
-  "fri.state.fri_social_store:digest",
-  "fri.state.repair_policy:digest"
  ],
  "same-name:6bb5c1b10e": [
   "fri.state.api:Memory",
@@ -539,10 +571,6 @@
   "fri.state.facade:Workspace",
   "fri.state.fri_workspace_store:Workspace"
  ],
- "same-name:82ff5d0f47": [
-  "fri.fri_ledger:describe",
-  "fri.fri_reply_checks:describe"
- ],
  "same-name:84da90de29": [
   "fri.gene_controls:masked",
   "fri.state.gene_controls:masked"
@@ -550,6 +578,11 @@
  "same-name:852490ff31": [
   "fri.fri_addressing:explicit_mention",
   "fri.state.fri_mentions:explicit_mention"
+ ],
+ "same-name:85c4f83c49": [
+  "fri.privacy:clean",
+  "fri.state.privacy:clean",
+  "fri_forge.shortcuts:clean"
  ],
  "same-name:89cd433887": [
   "fri.fri_conversation:live_rows",
@@ -634,9 +667,20 @@
   "fri.fri_panel:authorized",
   "fri.state.repair_policy:authorized"
  ],
+ "same-name:b29b0c174f": [
+  "fri.fri_mentions:digest",
+  "fri.state.fri_memory_store:digest",
+  "fri.state.fri_social_store:digest",
+  "fri.state.repair_policy:digest",
+  "fri_forge.repair:digest"
+ ],
  "same-name:b2f13f2290": [
   "fri.state.fri_social_api:Decision",
   "fri.state.fri_workspace_api:Decision"
+ ],
+ "same-name:b39d6aa9ed": [
+  "fri.state.repair_policy:surface",
+  "fri_forge.repair:surface"
  ],
  "same-name:b3fbd5e45a": [
   "fri.state.fri_explore_store:erase",
@@ -675,9 +719,13 @@
   "fri.fri_times:render",
   "fri.persona.assemble:render"
  ],
- "same-name:be9523e5c3": [
-  "fri.fri_provider:route",
-  "fri.fri_stills_eval:route"
+ "same-name:be61dab8fa": [
+  "fri.state.policy:validate_checkout",
+  "fri_forge.gitpolicy:validate_checkout"
+ ],
+ "same-name:beaa9cbf4e": [
+  "fri.state.policy:git",
+  "fri_forge.gitpolicy:git"
  ],
  "same-name:c276c0194b": [
   "fri.fri_memory:describe_memory",
@@ -755,6 +803,10 @@
   "fri.state.requester_notices:initialize",
   "fri.state.runtime_state:initialize",
   "fri.state.saved_answers:initialize"
+ ],
+ "same-name:cf16573430": [
+  "fri.fri_ledger:Ledger",
+  "fri_forge.ledger:Ledger"
  ],
  "same-name:cfb425fedd": [
   "fri.fri_agent:gene_command",

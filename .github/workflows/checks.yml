@@ -58,6 +58,37 @@ jobs:
           assert layers[0] != layers[1], 'probe did not rebuild the source layer'
           print('A source-only rebuild shares the dependency layers')
           PY
+  forge-images:
+    # The keyless forge and its egress proxy: both images build, import cleanly as an unprivileged user with no
+    # network and a read-only root, the agent uid is walled off inside the forge image, and the compose fragment
+    # parses. Nothing here runs against anything real.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: chmod -R go-rwx src
+      - run: docker build -f ops/forge/Dockerfile.forge --build-arg FRI_RELEASE_SHA=${{ github.sha }} -t fri-forge:check .
+      - run: docker build -f ops/forge/Dockerfile.proxy --build-arg FRI_RELEASE_SHA=${{ github.sha }} -t fri-forge-proxy:check .
+      - run: |
+          for image in fri-forge:check fri-forge-proxy:check; do
+            docker run --rm --user 10001:10001 --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+              "$image" python -c "import fri_forge.__main__, fri_forge.job, fri_forge.proxy"
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install uv==0.11.30
+      - run: uv sync --frozen
+      - name: The agent uid can't reach the wrapper, PID 1, .git or anything outside its tree
+        # Runs the wrapper's own isolation code in the built image, with the compose file's container flags.
+        run: FORGE_IMAGE=fri-forge:check uv run --no-sync pytest -q -p no:cacheprovider tests/forge/test_forge_uid.py
+      - name: The compose fragment parses
+        run: |
+          printf 'test\n' > "$RUNNER_TEMP/placeholder"
+          PROXY_MONTHLY_CAP_MICROS=1 FORGE_CORE_URL=http://core.invalid FORGE_BEARER=placeholder \
+            CODING_KEY_FILE="$RUNNER_TEMP/placeholder" HMAC_SECRET_FILE="$RUNNER_TEMP/placeholder" \
+            docker compose -f ops/forge/compose.yml config --quiet
   integration:
     # The unit, integration and replay suites against the in-repo controller (fri.state), plus the red leg, as
     # scripts/offline-checks.sh runs them locally. Only the red leg needs Gene (a Red bot): it is public, so its
