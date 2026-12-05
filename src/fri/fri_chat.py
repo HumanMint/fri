@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from .fri_history_search import HISTORY_ACTIONS
+from .agent.tools.schema import action_fields, action_union, work_actions
 from .fri_history_search import valid_action as valid_history_action
 from .fri_image_request import MAX_REQUEST
 from .fri_links import EMPTY as LINK_EMPTY
@@ -22,12 +22,12 @@ from .fri_links import link_posts
 from .fri_memory import CATEGORIES
 from .fri_provider import Failover, call, cost_micros, route
 from .fri_responses import KINDS, REACTIONS, acknowledgment_allowed, validate_response
-from .fri_social import SOCIAL_ACTIONS
 from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
 from .fri_times import render as render_times
 from .privacy import clean, model_json
 from .subscription import RESOURCE, SubscriptionError
+from .surface.tools.text import WINDOWS
 
 # Added only when the speaker's own media went unseen (see fri_images.decline); other turns read as before.
 UNSEEN_RULE = """
@@ -66,7 +66,6 @@ CUT_OFF = 'lost the connection mid-reply, so nothing got sent. try me again.'
 FIZZLED = 'that one fizzled on my end, nothing got sent. try again in a sec.'
 IMAGE_LINK = 'couldn’t load that image on my end, so nothing got sent. attach it again.'
 REFUSED = 'gonna pass on that one.'
-WINDOWS = ('recent', 'since_my_last_message', 'pins')  # read_recent: a small batch, a catch-up, the pins.
 
 VOICE = '''You are Fri, a Discord regular and Gene's chat companion. Gene handles the utilities.
 Your pronouns are they/them. If asked, answer briefly. When someone calls you she/he in a
@@ -385,49 +384,14 @@ SCHEMA = {'type': 'object', 'properties': {
           'reaction': {'type': ['string', 'null'], 'enum': [None, *REACTIONS]},
           'reply': {'type': 'string'},
           'request_draft': {'type': ['string', 'null']},
-          'action': {'anyOf': [{'type': 'null'}, {'type': 'object', 'properties': {
-              'kind': {'type': 'string', 'enum': ['learning_overview', 'run_learning', 'gene_diagnose']},
-              'channel_id': {'type': 'string'}}, 'required': ['kind', 'channel_id'],
-              'additionalProperties': False}, {'type': 'object', 'properties': {
-                  'kind': {'type': 'string', 'enum': ['read_recent']}, 'channel_id': {'type': 'string'},
-                  'window': {'type': 'string', 'enum': list(WINDOWS)}},
-                  'required': ['kind', 'channel_id', 'window'], 'additionalProperties': False},
-                  {'type': 'object', 'properties': {
-                  'kind': {'type': 'string', 'enum': ['web_search', 'web_sources', 'web_refine']}, 'query': {'type': 'string'}},
-                  'required': ['kind', 'query'], 'additionalProperties': False},
-                  {'type': 'object', 'properties': {
-                  'kind': {'type': 'string', 'enum': ['image_search']},
-                  'query': {'type': 'string', 'maxLength': MAX_REQUEST}},
-                  'required': ['kind', 'query'], 'additionalProperties': False},
-                  {'type': 'object', 'properties': {'kind': {'type': 'string', 'enum': ['gene_command']},
-                   'action': {'type': 'string'}, 'argument': {'type': 'string'}},
-                   'required': ['kind', 'action', 'argument'], 'additionalProperties': False},
-                  {'type': 'object', 'properties': {'kind': {'type': 'string', 'enum': ['preview_voice']},
-                   'voice_notes': {'type': 'string'}}, 'required': ['kind', 'voice_notes'],
-                   'additionalProperties': False},
-                  {'type': 'object', 'properties': {'kind': {'type': 'string', 'enum': ['clarify']},
-                   'goal': {'type': 'string', 'enum': ['play', 'volume', 'web']},
-                   'question': {'type': 'string'}, 'topic': {'type': 'string'}},
-                   'required': ['kind', 'goal', 'question', 'topic'], 'additionalProperties': False}]},
+          'action': {'anyOf': action_union()},
           'notes': {'type': 'array', 'items': {'type': 'object', 'properties': {
               'category': {'type': 'string', 'enum': list(CATEGORIES)}, 'evidence': {'type': 'string'}},
               'required': ['category', 'evidence'], 'additionalProperties': False}}},
           'required': ['response_kind', 'allow_closing', 'reaction', 'reply', 'request_draft', 'notes', 'action'], 'additionalProperties': False}
 
 
-WORK_ACTIONS = {
-    'work_list': {'work_id': str}, 'work_read': {'work_id': str},
-    'work_save': {'work_id': str, 'version': int, 'title': str, 'body': str, 'state': str},
-    'channel_capabilities': {'channel_id': str},
-    'prepare_post': {'work_id': str, 'version': int, 'channel_id': str},
-}
-WORK_ACTIONS.update(SOCIAL_ACTIONS)
-WORK_ACTIONS.update(HISTORY_ACTIONS)
-for kind, fields in WORK_ACTIONS.items():
-    SCHEMA['properties']['action']['anyOf'].append({'type': 'object', 'properties': {
-        'kind': {'type': 'string', 'enum': [kind]},
-        **{key: {'type': 'integer' if typ is int else 'string'} for key, typ in fields.items()}},
-        'required': ['kind', *fields], 'additionalProperties': False})
+WORK_ACTIONS = work_actions()
 
 
 def valid_work_action(action):
@@ -737,8 +701,7 @@ FLAT_NOTE = ('Kind "none" is no action: choose it for a plain reply or a request
              'chosen kind uses. Every other field is ignored: give it an empty string, 0 or its first option.')
 DRAFT_NOTE = 'null, or a self-contained request of 5 to 4000 characters; null whenever action is set.'
 # Each action kind's own fields, the only ones a flat action keeps.
-ACTION_FIELDS = {kind: set(branch['properties']) for branch in SCHEMA['properties']['action']['anyOf'][1:]
-                 for kind in branch['properties']['kind']['enum']}
+ACTION_FIELDS = action_fields()
 
 
 def flat_action(output):
