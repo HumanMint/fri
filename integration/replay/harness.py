@@ -10,6 +10,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import importlib
+import inspect
 import itertools
 import json
 import os
@@ -456,12 +457,45 @@ class Overwrites:
                 for cid, _ in self.world.denied if cid == self.cid]
 
 
+class Reaction:
+    """One emoji on a message: who added it, in order; `me` is Fri's own."""
+
+    def __init__(self, world, emoji):
+        self.world, self.emoji, self.who = world, emoji, []
+
+    me = property(lambda self: FRI in self.who)
+    count = property(lambda self: len(self.who))
+
+    async def users(self, *, limit=None, after=None):
+        self.world.replay.checkpoint('discord.fetch')
+        self.world.replay.record_json('discord', {'reactors': self.emoji})
+        for user in self.who[:limit]:
+            yield SimpleNamespace(id=user, bot=user == FRI, name=self.world.names.get(user, str(user)),
+                                  display_name=self.world.names.get(user, f'member {user}'))
+
+
+def http_error(status, reason, text):
+    return SimpleNamespace(status=status, reason=reason), text
+
+
 class World:
-    """Fake Discord guild, channels, members and messages with virtual-clock snowflakes."""
+    """Fake Discord guild, channels, members and messages with virtual-clock snowflakes.
+
+    Writes: pin, unpin, edit, delete, reactions and threads act on the stored messages. A write by Fri calls
+    checkpoint(kind) and records its payload in the `discord` sink before it takes effect; a member's own action
+    (`act`) is not Fri's output, so it does neither. Both check the actor's permissions (a Forbidden otherwise).
+    FailNextWrite makes Fri's next write end in an HTTPException, with the effect applied or not."""
 
     def __init__(self, fri, clock, steps, replay, names=NAMES, channels=CHANNELS):
         self.fri, self.clock, self.steps, self.replay, self.names = fri, clock, steps, replay, names
         self.rows, self.labels, self.channels, self.denied = {}, {}, {}, set()
+        self.perms = {}  # (channel, member) -> {flag: bool} set by SetPermission, over the default of all
+        self.pinned = {}  # message id -> pin order; the newest pin is listed first
+        self.threads = {}  # starter message id -> thread id
+        self.edits_stick = False  # Scenario.edits_stick: Fri's own edits change the stored message
+        self.gone = {}  # deleted messages by id
+        self.refusals = []  # (error, kind, actor) for a member action Discord refused
+        self.ambiguous = None  # 'applied' | 'not_applied': how Fri's next write fails
         self.fail_next_delivery = False
         self.last_id = 0
         self.guild = SimpleNamespace(id=GUILD, me=fri.user, unavailable=False, filesize_limit=8 << 20)
@@ -513,8 +547,15 @@ class World:
             return world.rows[mid]
 
         def permissions_for(member):
-            denied = (cid, getattr(member, 'id', None)) in world.denied
-            return discord.Permissions.none() if denied else discord.Permissions.all()
+            return world.permissions(cid, getattr(member, 'id', None))
+
+        async def pins(*, limit=50, before=None, oldest_first=False):
+            world.replay.checkpoint('discord.fetch')
+            world.replay.record_json('discord', {'pins': cid, 'limit': limit})
+            order = sorted((m for m in world.pinned if m in world.rows and world.rows[m].channel.id == cid),
+                           key=world.pinned.get, reverse=not oldest_first)
+            for mid in order[:limit]:
+                yield world.rows[mid]
 
         channel = SimpleNamespace(id=cid, guild=self.guild, parent_id=None, nsfw=False, is_nsfw=lambda: False,
                                   name=name, typing=typing, history=history, permissions_for=permissions_for,
@@ -523,24 +564,21 @@ class World:
             return await world._sent(None, channel, content, kwargs)
 
         channel.fetch_message = fetch_message
+        channel.pins = pins
+        channel.create_thread = AsyncMock(
+            side_effect=lambda *, name, message=None, **kw: self.create_thread(FRI, channel, name, message and message.id))
         channel.send = AsyncMock(side_effect=send)
         self.channels[cid] = channel
         return channel
 
     def message(self, user, text, channel, *, reference=None, label=''):
-        mid = discord.utils.time_snowflake(dt.datetime.fromtimestamp(self.clock.now, dt.timezone.utc))
-        mid = max(mid, self.last_id+1)
-        self.last_id = mid
+        mid = self.snowflake()
         author = SimpleNamespace(id=user, display_name=self.names.get(user, f'member {user}'), bot=user == FRI,
                                  name=self.names.get(user, str(user)))
-        if reference and reference.startswith('@'):  # '@step' targets Fri's reply delivered in that step.
-            step = next(s for s in self.steps if s.label == reference[1:])
-            target = self.rows.get(next(d.message_id for d in step.deliveries if d.kind == 'reply' and not d.failed))
-        else:
-            target = self.rows.get(self.labels.get(reference)) if reference else None
+        target = self.rows.get(self.resolve(reference))
         item = Mock(spec=discord.Message, id=mid, content=text, channel=self.channels[channel],
                     guild=self.guild, author=author, webhook_id=None, attachments=[], embeds=[],
-                    stickers=[], reactions=[], edited_at=None, created_at=discord.utils.snowflake_time(mid),
+                    stickers=[], reactions=[], edited_at=None, pinned=False, created_at=discord.utils.snowflake_time(mid),
                     mentions=[self.fri.user] if f'<@{FRI}>' in text or f'<@!{FRI}>' in text else [],
                     jump_url=f'https://discord.com/channels/{GUILD}/{channel}/{mid}',
                     reference=SimpleNamespace(message_id=target.id, channel_id=channel, resolved=target)
@@ -552,37 +590,191 @@ class World:
             return await self._reacted(item, emoji)
 
         item.reply = AsyncMock(side_effect=respond)
-        async def edit(**kwargs):
-            self.replay.checkpoint('discord.edit')
-            self.replay.record_json('discord', {'edit': mid, **kwargs})
-
         item.add_reaction = AsyncMock(side_effect=reaction)
-        item.edit = AsyncMock(side_effect=edit)
-        item.delete = AsyncMock()
+        item.remove_reaction = AsyncMock(side_effect=lambda emoji, member: self.react(FRI, mid, emoji, remove=member.id))
+        item.edit = AsyncMock(side_effect=lambda **kwargs: self.edit(FRI, mid, kwargs))
+        item.delete = AsyncMock(side_effect=lambda **kwargs: self.delete(FRI, mid))
+        item.pin = AsyncMock(side_effect=lambda **kwargs: self.pin(FRI, mid))
+        item.unpin = AsyncMock(side_effect=lambda **kwargs: self.pin(FRI, mid, pinned=False))
+        item.create_thread = AsyncMock(side_effect=lambda *, name, **kwargs: self.create_thread(FRI, item.channel, name, mid))
         self.rows[mid] = item
         if label:
             self.labels[label] = mid
         return item
 
+    def snowflake(self):
+        mid = max(discord.utils.time_snowflake(dt.datetime.fromtimestamp(self.clock.now, dt.timezone.utc)), self.last_id+1)
+        self.last_id = mid
+        return mid
+
+    def resolve(self, reference):
+        """The id of the message a scenario names: a Say label, or '@step' for Fri's reply delivered in that step."""
+        if not reference:
+            return None
+        if reference.startswith('@'):
+            step = next(s for s in self.steps if s.label == reference[1:])
+            return next(d.message_id for d in step.deliveries if d.kind == 'reply' and not d.failed)
+        return self.labels.get(reference)
+
+    def item(self, mid):
+        """A message as last stored, deleted ones included (their channel and author stay readable)."""
+        return self.rows.get(mid) or self.gone[mid]
+
+    def permissions(self, cid, member):
+        """Everything, unless the channel (or a thread's parent) is denied to the member; SetPermission flags apply last."""
+        chain = []
+        while cid is not None:
+            chain.append(cid)
+            cid = self.channels[cid].parent_id
+        perms = discord.Permissions.none() if any((c, member) in self.denied for c in chain) else discord.Permissions.all()
+        for c in reversed(chain):
+            perms.update(**self.perms.get((c, member), {}))
+        return perms
+
+    def _cross(self, kind, actor, payload):
+        """Fri's boundary: the checkpoint (an Injector may act first), then the payload as sink bytes."""
+        if actor == FRI:
+            self.replay.checkpoint(kind)
+            self.replay.record_json('discord', payload)
+
+    def _settle(self, actor, channel, flags, apply, *, mid=None, own=None, delivery=None):
+        """Refuse without a permission, else apply the effect. Fri's ambiguous failure applies it or not, then raises.
+        An author passes (`own`); a missing message is NotFound; a Delivery is marked failed on any refusal."""
+        try:
+            if actor != own and not any(getattr(self.permissions(channel.id, actor), flag) for flag in flags):
+                raise discord.Forbidden(*http_error(403, 'Forbidden', 'Missing Permissions'))
+            if mid is not None and mid not in self.rows:
+                raise discord.NotFound(*http_error(404, 'Not Found', 'Unknown Message'))
+            mode, self.ambiguous = (self.ambiguous, None) if actor == FRI else (None, self.ambiguous)
+            result = None if mode == 'not_applied' else apply()
+            if mode:
+                raise discord.HTTPException(*http_error(503, 'synthetic', 'synthetic ambiguous failure'))
+            return result
+        except discord.HTTPException:
+            if delivery:
+                delivery.failed = True
+            raise
+
+    def pin(self, actor, mid, pinned=True):
+        item = self.item(mid)
+        self._cross('discord.pin' if pinned else 'discord.unpin', actor, {'pin' if pinned else 'unpin': mid})
+
+        def apply():
+            if pinned and mid not in self.pinned and sum(
+                    self.rows[m].channel is item.channel for m in self.pinned if m in self.rows) >= 50:
+                raise discord.HTTPException(*http_error(400, 'Bad Request', 'Maximum number of pins reached (50)'))
+            item.pinned = pinned
+            self.pinned.pop(mid, None)
+            if pinned:
+                self.pinned[mid] = max(self.pinned.values(), default=0)+1
+        return self._settle(actor, item.channel, ('pin_messages', 'manage_messages'), apply, mid=mid)
+
+    def edit(self, actor, mid, kwargs):
+        item = self.item(mid)
+        self._cross('discord.edit', actor, {'edit': mid, **kwargs})
+
+        def apply():
+            if actor != FRI or self.edits_stick:  # Fri's edits stayed stale before: older scenarios keep that
+                if kwargs.get('content') is not None:
+                    item.content = kwargs['content']
+                item.edited_at = dt.datetime.fromtimestamp(self.clock.now, dt.timezone.utc)
+        return self._settle(actor, item.channel, (), apply, mid=mid, own=item.author.id)
+
+    def delete(self, actor, mid):
+        item = self.item(mid)
+        self._cross('discord.delete', actor, {'delete': mid})
+
+        def apply():
+            self.gone[mid] = self.rows.pop(mid)
+            self.pinned.pop(mid, None)
+        return self._settle(actor, item.channel, ('manage_messages',), apply, mid=mid, own=item.author.id)
+
+    def react(self, actor, mid, emoji, remove=None):
+        """Add the emoji as `actor`; remove=<member id> removes that member's instead (others' needs manage_messages)."""
+        item = self.item(mid)
+        kind = 'discord.unreaction' if remove else 'discord.reaction'
+        self._cross(kind, actor, {'unreact': mid, 'emoji': emoji, 'user': remove} if remove else
+                    {'react': mid, 'emoji': emoji})
+        delivery = None
+        if actor == FRI and not remove:
+            delivery = Delivery('reaction', item.channel.id, mid, emoji)
+            self.replay.current().deliveries.append(delivery)
+
+        def apply():
+            reaction = next((r for r in item.reactions if r.emoji == emoji), None)
+            if remove:
+                if reaction and remove in reaction.who:
+                    reaction.who.remove(remove)
+                    item.reactions[:] = [r for r in item.reactions if r.who]
+            else:
+                if reaction is None:
+                    item.reactions.append(reaction := Reaction(self, emoji))
+                if actor not in reaction.who:
+                    reaction.who.append(actor)
+        return self._settle(actor, item.channel, ('manage_messages',) if remove else ('add_reactions',), apply,
+                            mid=mid, own=remove or None, delivery=delivery)
+
+    def create_thread(self, actor, channel, name, mid=None):
+        """A public thread: the channel's id is the starter message's, else a new snowflake; own history, `parent_id`."""
+        self._cross('discord.thread', actor, {'thread': channel.id, 'message': mid, 'name': name})
+
+        def apply():
+            if not 0 < len(name) <= 100:
+                raise discord.HTTPException(*http_error(400, 'Bad Request', 'Invalid thread name'))
+            if mid in self.threads:
+                raise discord.HTTPException(*http_error(400, 'Bad Request', 'A thread already exists for this message'))
+            tid = mid or self.snowflake()
+            thread = self.add_channel(tid, name)
+            thread.parent_id, thread.owner_id, thread.type = channel.id, actor, discord.ChannelType.public_thread
+            if mid:
+                self.threads[mid] = tid
+            return thread
+        return self._settle(actor, channel, ('create_public_threads',), apply, mid=mid)
+
+    def act(self, step):
+        """A scenario step: a member's own Discord action, or the next-write failure. A refusal is noted, not raised."""
+        if isinstance(step, SetPermission):
+            bad = set(step.flags)-set(discord.Permissions.VALID_FLAGS)
+            if bad:
+                raise ValueError(f'not Discord permission flags: {sorted(bad)}')
+            self.perms.setdefault((step.channel, step.actor), {}).update(step.flags)
+        elif isinstance(step, FailNextWrite):
+            self.ambiguous = 'applied' if step.applied else 'not_applied'
+        else:
+            mid = self.resolve(step.target)
+            if mid is None:
+                raise ValueError(f'{type(step).__name__} names no message: {step.target!r}')
+            try:
+                if isinstance(step, Pin):
+                    self.pin(step.actor, mid, not step.unpin)
+                elif isinstance(step, Edit):
+                    self.edit(step.actor, mid, {'content': step.text})
+                elif isinstance(step, Delete):
+                    self.delete(step.actor, mid)
+                else:
+                    self.react(step.actor, mid, step.emoji, step.actor if step.remove else None)
+            except discord.HTTPException as exc:
+                self.refusals.append((type(exc).__name__, type(step).__name__, step.actor))
+
     async def _sent(self, target, channel, content, kwargs):
-        self.replay.checkpoint('discord.send')
-        self.replay.record_json(
-            'discord', {'send': channel.id, 'reply_to': target.id if target else None, 'content': content, **kwargs})
+        self._cross('discord.send', FRI, {'send': channel.id, 'reply_to': target.id if target else None,
+                                          'content': content, **kwargs})
         delivery = Delivery('reply', channel.id, target.id if target else 0, content or '',
                             view=kwargs.get('view') is not None)
         self.replay.current().deliveries.append(delivery)
         if self.fail_next_delivery:
             self.fail_next_delivery, delivery.failed = False, True
             raise discord.HTTPException(SimpleNamespace(status=503, reason='synthetic'), 'synthetic delivery failure')
-        sent = self.message(FRI, content or '', channel.id, reference=None)
-        delivery.message_id = sent.id
-        return sent
+
+        def apply():
+            sent = self.message(FRI, content or '', channel.id, reference=None)
+            delivery.message_id = sent.id
+            return sent
+        return self._settle(FRI, channel, ('send_messages_in_threads' if channel.parent_id else 'send_messages',),
+                            apply, delivery=delivery)
 
     async def _reacted(self, target, emoji):
-        self.replay.checkpoint('discord.reaction')
-        self.replay.record('discord', json.dumps({'react': target.id, 'emoji': emoji}, sort_keys=True, ensure_ascii=False))
-        self.replay.current().deliveries.append(Delivery('reaction', target.channel.id, target.id, emoji))
-        target.reactions.append(SimpleNamespace(emoji=emoji, me=True))
+        return self.react(FRI, target.id, emoji)
 
 
 @dataclass
@@ -613,8 +805,51 @@ class Deny:
 
 
 @dataclass
+class Pin:
+    """A member pins (or, with unpin, unpins) a message: a Say label or '@step'."""
+    actor: int
+    target: str
+    unpin: bool = False
+
+
+@dataclass
+class Edit:
+    actor: int
+    target: str
+    text: str
+
+
+@dataclass
+class Delete:
+    actor: int
+    target: str
+
+
+@dataclass
+class React:
+    actor: int
+    target: str
+    emoji: str
+    remove: bool = False
+
+
+@dataclass
+class SetPermission:
+    """Set Discord permission flags (name: bool) for a member in a channel; Fri's own (FRI) work the same way."""
+    channel: int
+    actor: int
+    flags: dict
+
+
+@dataclass
+class FailNextWrite:
+    """Fri's next pin, unpin, edit, delete, reaction, thread or send ends in an HTTPException: the effect applied or not."""
+    applied: bool
+
+
+@dataclass
 class Inspect:
-    """Record fn(replay) mid-run, inside the virtual clock, for checks to read later."""
+    """Record fn(replay) mid-run, inside the virtual clock, for checks to read later. An awaitable result is awaited."""
     label: str
     fn: object
 
@@ -637,6 +872,7 @@ class Scenario:
     expected_rejections: list = field(default_factory=list)  # Controller paths allowed to return 4xx.
     names: dict | None = None  # {actor id: invented display name}; default NAMES.
     channels: dict | None = None  # {channel id: name}; default CHANNELS.
+    edits_stick: bool = False  # Fri's own edits change what later reads see (off: older scenarios' bytes stay as they were).
     claude: bool = False  # Claude answers from the script (scripted runs). Off: Claude has no key and fails over.
 
 
@@ -925,6 +1161,7 @@ class Replay:
         fri.chat = Chat(self.subscription, self.transport)
         self.world = World(fri, clock, self.steps, self, NAMES if self.scenario.names is None else self.scenario.names,
                            CHANNELS if self.scenario.channels is None else self.scenario.channels)
+        self.world.edits_stick = self.scenario.edits_stick
         try:
             contract = await fri.api('GET', '/fri/contract')
             if not compatible(contract):
@@ -940,7 +1177,10 @@ class Replay:
                 elif isinstance(action, Deny):
                     self.world.denied.add((action.channel, action.actor))
                 elif isinstance(action, Inspect):
-                    self.inspections[action.label] = action.fn(self)
+                    result = action.fn(self)
+                    self.inspections[action.label] = await result if inspect.isawaitable(result) else result
+                elif isinstance(action, (Pin, Edit, Delete, React, SetPermission, FailNextWrite)):
+                    self.world.act(action)
                 else:
                     label = action.label or f'step-{index}'
                     text = action.text

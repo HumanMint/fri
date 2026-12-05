@@ -1,0 +1,293 @@
+"""The fake Discord's navigation writes (pin, edit, delete, reactions, threads), permissions and ambiguous failures."""
+
+import json
+from types import SimpleNamespace
+
+import discord
+import pytest
+
+from replay.harness import (
+    CONFIGURED,
+    FRI,
+    Delete,
+    Edit,
+    FailNextWrite,
+    Inspect,
+    Pin,
+    React,
+    Replay,
+    Scenario,
+    SetPermission,
+    run,
+)
+from replay.scenarios import ASH, BO, NAVIGATION
+from replay.sched import Injector
+from replay.transcript import lines
+
+FLAGS = ('view_channel', 'read_message_history', 'send_messages', 'send_messages_in_threads', 'add_reactions',
+         'manage_messages', 'pin_messages', 'create_public_threads')
+NONE = {flag: False for flag in FLAGS}
+
+
+def go(tmp_path, body, *steps, injector=None):
+    """Run `body(replay)` as an Inspect step and return (replay, its result)."""
+    out = {}
+
+    async def inspect(replay):
+        out['value'] = await body(replay)
+    replay = Replay(Scenario('nav_unit', 'unit', [*steps, Inspect('go', inspect)], edits_stick=True), tmp_path, injector=injector).run()
+    return replay, out.get('value')
+
+
+def msg(replay, user=BO, text='hello there', label=''):
+    return replay.world.message(user, text, CONFIGURED, label=label)
+
+
+def perms(replay, flags):
+    replay.world.act(SetPermission(CONFIGURED, FRI, flags))
+
+
+async def raised(call):
+    try:
+        await call
+    except discord.HTTPException as exc:
+        return exc
+    return None
+
+
+async def crossed(replay, kind, call):
+    """Run a Fri call; its first event is checkpoint(kind), then its payload reaches the discord sink."""
+    before = len(replay.sched.log)
+    result = await call
+    events = [e for e in replay.sched.log[before:] if e[0] != 'step']
+    assert events[:2] == [('checkpoint', kind), ('sink', 'discord')], events
+    return result, json.loads(replay.streams['discord'][-1][1])
+
+
+def test_every_new_method_checkpoints_then_records_its_payload(tmp_path):
+    async def body(r):
+        own, other = msg(r, FRI, 'own words'), msg(r, BO, 'bo words')
+        ch = other.channel
+        _, p = await crossed(r, 'discord.pin', other.pin())
+        assert p == {'pin': other.id} and other.pinned
+        _, p = await crossed(r, 'discord.unpin', other.unpin())
+        assert p == {'unpin': other.id} and not other.pinned
+        _, p = await crossed(r, 'discord.edit', own.edit(content='own words v2'))
+        assert p == {'content': 'own words v2', 'edit': own.id} and own.content == 'own words v2' and own.edited_at
+        _, p = await crossed(r, 'discord.reaction', other.add_reaction('🔥'))
+        assert p == {'emoji': '🔥', 'react': other.id}
+        _, p = await crossed(r, 'discord.unreaction', other.remove_reaction('🔥', r.world.guild.me))
+        assert p == {'emoji': '🔥', 'unreact': other.id, 'user': FRI} and not other.reactions
+        thread, p = await crossed(r, 'discord.thread', other.create_thread(name='side notes'))
+        assert p == {'message': other.id, 'name': 'side notes', 'thread': CONFIGURED}
+        assert thread.id == other.id and thread.parent_id == CONFIGURED and r.world.channels[thread.id] is thread
+        thread2, p = await crossed(r, 'discord.thread', ch.create_thread(name='loose'))
+        assert p == {'message': None, 'name': 'loose', 'thread': CONFIGURED} and thread2.parent_id == CONFIGURED
+        _, p = await crossed(r, 'discord.delete', own.delete())
+        assert p == {'delete': own.id} and own.id not in r.world.rows
+        await other.pin()
+        pins = [m.id async for m in ch.pins(limit=5)]
+        assert pins == [other.id] and json.loads(r.streams['discord'][-1][1]) == {'limit': 5, 'pins': CONFIGURED}
+        await other.add_reaction('👍')
+        users = [u.id async for u in other.reactions[0].users()]
+        assert users == [FRI] and json.loads(r.streams['discord'][-1][1]) == {'reactors': '👍'}
+        # 'discord.fetch' for both reads
+        assert r.sched.kinds.count('discord.fetch') >= 2
+    go(tmp_path, body)
+
+
+@pytest.mark.parametrize('kind', ['pin', 'unpin', 'edit', 'react', 'delete', 'thread'])
+def test_an_injector_at_the_checkpoint_runs_before_the_effect(kind, tmp_path):
+    """The action withdraws the target message; Fri's call then finds it gone and changes nothing."""
+    calls = {
+        'pin': ('discord.pin', lambda m: m.pin()), 'unpin': ('discord.unpin', lambda m: m.unpin()),
+        'edit': ('discord.edit', lambda m: m.edit(content='changed')),
+        'react': ('discord.reaction', lambda m: m.add_reaction('🔥')),
+        'delete': ('discord.delete', lambda m: m.delete()),
+        'thread': ('discord.thread', lambda m: m.create_thread(name='t'))}
+    point, call = calls[kind]
+    seen = {}
+
+    async def body(r):
+        m = msg(r, FRI, 'fri words', label='target')
+        seen['id'] = m.id
+        seen['error'] = await raised(call(m))
+        return m
+    count = go(tmp_path/'count', body)[0]
+    k = count.sched.kinds.index(point)
+    replay, m = go(tmp_path/'run', body, injector=Injector(
+        ('checkpoint', k), lambda r: r.world.delete(BO, r.world.labels['target'])))
+    assert isinstance(seen['error'], discord.NotFound)
+    assert (m.content, m.pinned, m.reactions, m.id in replay.world.threads) == ('fri words', False, [], False)
+    assert replay.world.item(m.id) is m and m.id not in replay.world.rows
+
+
+def test_ambiguous_failure_applies_the_effect_or_not_then_raises(tmp_path):
+    async def body(r):
+        w = r.world
+        m = msg(r, FRI, 'fri words')
+        other = msg(r, BO, 'bo words')
+        ch = m.channel
+
+        async def attempt(applied, call):
+            w.act(FailNextWrite(applied))
+            error = await raised(call)
+            assert type(error) is discord.HTTPException, error  # ambiguous, not a Forbidden or NotFound
+            assert w.ambiguous is None  # one write only
+            return await ch.fetch_message(m.id)
+
+        assert (await attempt(True, other.pin())) and other.pinned
+        await attempt(True, other.unpin())
+        assert not other.pinned
+        await attempt(False, other.pin())
+        assert not other.pinned
+        await other.pin()
+        await attempt(False, other.unpin())
+        assert other.pinned
+        await attempt(False, m.edit(content='x'))
+        assert m.content == 'fri words' and m.edited_at is None
+        await attempt(True, m.edit(content='x'))
+        assert m.content == 'x' and m.edited_at
+        await attempt(False, other.add_reaction('🔥'))
+        assert not other.reactions
+        await attempt(True, other.add_reaction('🔥'))
+        assert [(x.emoji, x.me) for x in (await ch.fetch_message(other.id)).reactions] == [('🔥', True)]
+        await attempt(False, other.create_thread(name='t'))
+        assert other.id not in w.threads and other.id not in w.channels
+        await attempt(True, other.create_thread(name='t'))
+        assert w.channels[other.id].parent_id == CONFIGURED
+        count = len(w.rows)
+        await attempt(False, ch.send('hi'))
+        assert len(w.rows) == count
+        await attempt(True, ch.send('hi'))
+        assert len(w.rows) == count+1
+        await attempt(False, m.delete())
+        assert (await ch.fetch_message(m.id)) is m
+        w.act(FailNextWrite(True))
+        assert type(await raised(m.delete())) is discord.HTTPException
+        assert (await raised(ch.fetch_message(m.id))).__class__ is discord.NotFound
+        assert m.id not in [x.id async for x in ch.history(limit=50)]
+    go(tmp_path, body)
+
+
+def test_each_write_without_its_permission_is_forbidden_and_changes_nothing(tmp_path):
+    async def body(r):
+        w = r.world
+        own, other = msg(r, FRI, 'own words'), msg(r, BO, 'bo words')
+        ch = other.channel
+        thread = await other.create_thread(name='t')
+        perms(r, NONE)
+        denied = [other.pin(), other.unpin(), other.add_reaction('🔥'), other.remove_reaction('👍', SimpleNamespace(id=ASH)),
+                  other.create_thread(name='u'), ch.create_thread(name='u'), ch.send('hi'), thread.send('hi'),
+                  other.delete(), other.edit(content='x'), own.pin()]
+        for call in denied:
+            error = await raised(call)
+            assert isinstance(error, discord.Forbidden) and error.status == 403, call
+        assert (other.pinned, own.pinned, other.reactions, other.content) == (False, False, [], 'bo words')
+        assert other.id in w.rows and w.threads == {other.id: other.id} and len(w.rows) == 2
+        assert await raised(own.delete()) is None and own.id not in w.rows  # an author may always delete their own
+        for flag in ('pin_messages', 'manage_messages'):  # either one allows a pin
+            perms(r, {**NONE, flag: True})
+            assert await raised(other.pin()) is None and other.pinned
+            assert await raised(other.unpin()) is None and not other.pinned
+        perms(r, {**NONE, 'manage_messages': True})  # another's message: delete, never edit
+        assert await raised(other.edit(content='x')) is not None  # nobody edits another's message
+        assert await raised(other.delete()) is None
+        perms(r, {**NONE, 'add_reactions': True})
+        assert await raised(msg(r).add_reaction('🔥')) is None
+        perms(r, {**NONE, 'send_messages_in_threads': True})
+        assert await raised(thread.send('in thread')) is None
+        assert isinstance(await raised(ch.send('in channel')), discord.Forbidden)
+        perms(r, {**NONE, 'send_messages': True})
+        assert await raised(ch.send('in channel')) is None
+        assert isinstance(await raised(thread.send('in thread')), discord.Forbidden)
+        perms(r, {**NONE, 'create_public_threads': True})
+        assert (await ch.create_thread(name='ok')).parent_id == CONFIGURED
+        # a thread follows its parent's overrides until it has its own
+        assert w.permissions(thread.id, FRI).create_public_threads and not w.permissions(thread.id, FRI).send_messages
+    go(tmp_path, body)
+
+
+def test_a_member_without_the_permission_is_refused_and_the_scenario_goes_on(tmp_path):
+    async def body(r):
+        w = r.world
+        mine, theirs = msg(r, BO, 'bo words', label='mine'), msg(r, ASH, 'ash words', label='theirs')
+        steps = [SetPermission(CONFIGURED, BO, NONE), Pin(BO, 'theirs'), React(BO, 'theirs', '👍'),
+                 Edit(BO, 'theirs', 'x'), Delete(BO, 'theirs'), Edit(BO, 'mine', 'bo words v2'), Delete(ASH, 'mine'),
+                 SetPermission(CONFIGURED, BO, {'add_reactions': True, 'pin_messages': True}),
+                 React(BO, 'theirs', '👍'), Pin(BO, 'theirs'), React(BO, 'theirs', '👍', remove=True),
+                 SetPermission(CONFIGURED, ASH, {'manage_messages': False}), Delete(ASH, 'mine')]
+        for step in steps:
+            w.act(step)
+        assert [(e, s) for e, s, _ in w.refusals] == [('Forbidden', 'Pin'), ('Forbidden', 'React'),
+                                                      ('Forbidden', 'Edit'), ('Forbidden', 'Delete'),
+                                                      ('Forbidden', 'Delete')]
+        assert (mine.content, theirs.pinned, theirs.reactions) == ('bo words v2', True, [])
+        assert mine.id not in w.rows  # Ash has the default all-permissions until the last step
+        with pytest.raises(ValueError, match='not Discord permission flags'):
+            w.act(SetPermission(CONFIGURED, BO, {'pin_message': True}))
+        with pytest.raises(ValueError, match='names no message'):
+            w.act(Pin(BO, 'nothing'))
+        # a member's own action is not Fri's output: no checkpoint and nothing in the discord sink
+        assert 'discord.pin' not in r.sched.kinds and r.streams['discord'] == []
+    go(tmp_path, body)
+
+
+def test_reads_show_the_current_state(tmp_path):
+    async def body(r):
+        w = r.world
+        a, b, c = (msg(r, BO, f'item {i}', label=f'm{i}') for i in range(3))
+        ch = a.channel
+        await a.pin()
+        await c.pin()
+        await b.pin()
+        assert [m.content async for m in ch.pins(limit=2)] == ['item 1', 'item 2']  # newest pinned first
+        await a.add_reaction('🔥')
+        w.act(React(ASH, 'm0', '🔥'))
+        w.act(React(BO, 'm0', '🔥'))
+        w.act(Edit(BO, 'm0', 'item 0, edited'))
+        fetched = await ch.fetch_message(a.id)
+        assert fetched.content == 'item 0, edited' and fetched.edited_at and fetched.pinned
+        assert [(x.emoji, x.me, x.count) for x in fetched.reactions] == [('🔥', True, 3)]
+        assert [u.id async for u in fetched.reactions[0].users()] == [FRI, ASH, BO]
+        assert [u.id async for u in fetched.reactions[0].users(limit=2)] == [FRI, ASH]
+        await a.remove_reaction('🔥', ch.guild.me)
+        assert [(x.me, x.count) for x in (await ch.fetch_message(a.id)).reactions] == [(False, 2)]
+        w.act(Delete(BO, 'm2'))
+        assert isinstance(await raised(ch.fetch_message(c.id)), discord.NotFound)
+        assert [m.id async for m in ch.pins()] == [b.id, a.id] and c.id not in [m.id async for m in ch.history()]
+        # a thread has its own history and its own channel record
+        thread = await b.create_thread(name='b notes')
+        await thread.send('inside')
+        assert [m.content async for m in thread.history()] == ['inside']
+        assert 'inside' not in [m.content async for m in ch.history()]
+        assert thread.name == 'b notes' and w.channels[thread.id] is thread
+    go(tmp_path, body)
+
+
+def test_limits_and_refusals_match_discord(tmp_path):
+    async def body(r):
+        items = [msg(r, BO, f'item {i}') for i in range(51)]
+        for item in items[:50]:
+            await item.pin()
+        assert (await raised(items[50].pin())).status == 400  # a full pin list
+        await items[0].pin()  # already pinned: fine
+        assert (await raised(items[0].create_thread(name=''))).status == 400
+        assert (await raised(items[0].create_thread(name='x'*101))).status == 400
+        await items[0].create_thread(name='x'*100)
+        assert (await raised(items[0].create_thread(name='again'))).status == 400
+        assert isinstance(await raised(r.world.channels[CONFIGURED].fetch_message(1)), discord.NotFound)
+    go(tmp_path, body)
+
+
+def test_the_navigation_scenario_passes_and_two_runs_are_byte_identical(tmp_path):
+    first, second = [], []
+    for out, sub in ((first, 'a'), (second, 'b')):
+        run(NAVIGATION, tmp_path/sub, after=lambda r, out=out: out.extend([lines(r, 'abcdef1'), r.ordered()]))
+    assert first == second
+    report = run(NAVIGATION, tmp_path/'c')
+    assert all(c['passed'] for c in report['checks']) and report['controller_errors'] == []
+    steps = [json.loads(row) for row in first[0][1:]]
+    kinds = {kind for step in steps for kind in step['checkpoints']}
+    assert {'discord.pin', 'discord.unpin', 'discord.edit', 'discord.delete', 'discord.reaction',
+            'discord.thread'} <= kinds
