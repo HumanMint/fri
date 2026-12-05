@@ -29,7 +29,7 @@ from .fri_times import render as render_times
 from .persona.assemble import LegacyTurn, Role, Step, assemble, plain
 from .persona.core import INSTRUCTIONS, VOICE  # noqa: F401 (the old names stay importable)
 from .persona.rules import BESIDE_RULE, CARDS_RULE, SUMMARY_RULE, UNSEEN_RULE  # noqa: F401 (likewise)
-from .privacy import clean
+from .privacy import clean, model_json
 from .subscription import RESOURCE, SubscriptionError
 
 # Allow the 30s connect and 300s read timeouts, but bound streams that keep sending forever.
@@ -546,7 +546,7 @@ def legacy_turn(text, context):
         **({'message_link_cards': context['message_link_cards']} if context.get('message_link_cards') else {}),
         'speaker': context.get('speaker', {}), 'source': context.get('source'),
         'speaker_display_name': context.get('display_name', ''), 'message': text}
-    return LegacyTurn(context, data, shows_links(context))
+    return LegacyTurn(context, data, shows_links(context), model_json)  # looked up here: fri_eval.ascii_baseline swaps it
 
 
 class Payload(dict):

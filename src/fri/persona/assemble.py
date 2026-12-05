@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import enum
 from dataclasses import dataclass
+from typing import Callable
 
 from fri.kernel.evidence import Fixed
-from fri.privacy import model_json
 
 from . import rules
 from .core import CORE
@@ -51,13 +51,14 @@ class LegacyTurn:
 
     context: dict
     data: dict
-    cards: bool = False
+    cards: bool
+    encode: Callable[[object], str]  # the context JSON encoder (privacy.model_json; fri_eval's baseline swaps it)
 
 
-def render(value) -> str:
-    """The one place the context JSON becomes text: the bytes json.dumps gave before, for history and the turn alike.
-    Seam: B's turn context becomes one Readable that this renders with `.map`."""
-    return model_json(value)
+def render(value, encode) -> str:
+    """The one place the context JSON becomes text, for history and the turn alike: the bytes `encode` (model_json)
+    gives, as before. Seam: B's turn context becomes one Readable that this renders with `.map`."""
+    return encode(value)
 
 
 def system_parts(context: dict, cards: bool, provider: str) -> Parts:
@@ -76,16 +77,16 @@ def system_parts(context: dict, cards: bool, provider: str) -> Parts:
     return (Part(Role.system, CORE, cache=True), *(Part(Role.system, rule) for rule in chosen))
 
 
-def history_parts(context: dict) -> Parts:
+def history_parts(context: dict, encode) -> Parts:
     """Item 6: the saved turns as user and assistant messages, the last assistant answer ending a cache breakpoint."""
     parts = []
     for turn in context['turns']:
         response = turn['reply'] if turn.get('response_kind', 'reply') == 'reply' else render({
             'response_decision': turn['response_kind'], 'reaction': turn.get('reaction'),
-            'text_sent': False, 'reaction_delivery': 'unverified'})
+            'text_sent': False, 'reaction_delivery': 'unverified'}, encode)
         parts += [Part(Role.user, render({'message': turn['input'],
                                           'source': turn.get('source', {'kind': 'legacy_unverified'}),
-                                          'message_burst': turn.get('burst', [])})),
+                                          'message_burst': turn.get('burst', [])}, encode)),
                   Part(Role.assistant, response)]
     if parts and isinstance(parts[-1].content, str) and parts[-1].content:
         parts[-1] = Part(Role.assistant, parts[-1].content, cache=True)
@@ -99,4 +100,4 @@ def assemble(step: Step, ctx: LegacyTurn, recalled=None, offered=(), bundles=Non
     context = ctx.context
     system = (Part(Role.system, CORE, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider)
     images = () if step is Step.tool else tuple(context.get('images') or ())
-    return (*system, *history_parts(context), Part(Role.user, render(ctx.data), images=images))
+    return (*system, *history_parts(context, ctx.encode), Part(Role.user, render(ctx.data, ctx.encode), images=images))

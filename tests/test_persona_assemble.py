@@ -85,10 +85,17 @@ def test_a_tool_step_has_the_core_and_the_turn_but_no_voice_notes_rules_or_image
 def test_parity_mode_takes_no_recalled_rows_offered_tools_or_bundles():
     for extra in ({'recalled': ('x',)}, {'offered': ('x',)}, {'bundles': ('x',)}):
         with pytest.raises(ValueError):
-            assemble(Step.single, LegacyTurn({'turns': []}, {}), provider='chatgpt', **extra)
+            assemble(Step.single, LegacyTurn({'turns': []}, {}, False, str), provider='chatgpt', **extra)
 
 
 def test_nothing_outside_persona_builds_request_text_from_the_core():
     stray = [path.relative_to(SRC).as_posix() for path in SRC.rglob('*.py')
              if 'persona' not in path.relative_to(SRC).parts and 'INSTRUCTIONS +' in path.read_text(encoding='utf-8')]
     assert stray == []
+
+
+def test_the_turn_is_encoded_by_the_encoder_it_carries():
+    """fri_eval.ascii_baseline swaps fri_chat.model_json; the adapter reads it at call time and persona uses it."""
+    context = {'turns': [{'input': 'hi', 'reply': 'yo'}]}
+    parts = assemble(Step.tool, LegacyTurn(context, {'message': 'x'}, False, lambda value: 'ENC'), provider='chatgpt')
+    assert [plain(p) for p in parts[1:]] == ['ENC', 'yo', 'ENC']
