@@ -1,14 +1,23 @@
+import importlib.util
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.store import Store
 
 from fri.reviews import request_reference
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.store import Store
+
+# Needs Red (and Gene's Red-side module), which Fri's venv lacks; it runs in a Red venv.
+collect_ignore = [] if importlib.util.find_spec('redbot') else ['test_runtime_controls.py']
+
+
+def pytest_configure(config):
+    config.addinivalue_line('markers', 'red: needs a real Red bot; runs in the red leg (Gene venv)')
+
 
 gene_test_config = TemporaryDirectory(prefix='gene-test-config-')
 os.environ['XDG_CONFIG_HOME'] = gene_test_config.name
@@ -30,7 +39,7 @@ def inside_maintenance_window(monkeypatch):
     store dates with the real clock. Real rows always fall on an earlier day than the window, so a test's own
     deployments never use up that day (a fixed date broke every test with two deployments once it arrived)."""
     try:
-        import gene.maintenance
+        import fri.state.maintenance
     except ImportError:
         return
     import datetime as dt
@@ -39,7 +48,7 @@ def inside_maintenance_window(monkeypatch):
     def window():  # Worked out on every call, so a test running across midnight stays a day ahead.
         zone = ZoneInfo('America/Los_Angeles')
         return dt.datetime.combine(dt.datetime.now(zone).date()+dt.timedelta(days=1), dt.time(4, 5), zone).timestamp()
-    monkeypatch.setattr(gene.maintenance, 'clock', window)
+    monkeypatch.setattr(fri.state.maintenance, 'clock', window)
 
 
 @pytest.fixture

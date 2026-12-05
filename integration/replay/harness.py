@@ -28,14 +28,14 @@ import aiohttp
 import discord
 import httpx
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_agent_store import AgentStore
-from gene.fri_mentions import BREADCRUMB_REPLY
 
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
 from fri.fri_protocol import compatible
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_agent_store import AgentStore
+from fri.state.fri_mentions import BREADCRUMB_REPLY
 
 GUILD, OWNER, FRI = 123, 10, 99
 WORKSHOP, CONFIGURED, GAMING, OUTSIDE = 456, 1, 2, 8

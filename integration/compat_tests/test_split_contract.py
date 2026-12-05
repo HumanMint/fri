@@ -6,13 +6,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from gene import fri_agent_store, reviews
 
 from fri.fri import Fri
 from fri.fri_agent_settings import DEFAULTS, RANGES
 from fri.fri_errors import ControllerRejected
 from fri.fri_protocol import CAPABILITIES, PROTOCOL, compatible, contract
 from fri.reviews import REVIEW_ID, request_reference
+from fri.state import fri_agent_store, reviews
 
 
 class Session:

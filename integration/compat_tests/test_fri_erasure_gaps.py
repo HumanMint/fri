@@ -111,7 +111,8 @@ def test_a_post_from_before_its_author_removed_a_note_is_no_reply_target_either(
     import datetime as dt
 
     import discord
-    from gene.fri_memory_store import edit, entries, save
+
+    from fri.state.fri_memory_store import edit, entries, save
 
     async def scenario():
         fri, agent, store, *_, message, calls, rows = environment(monkeypatch, tmp_path, channel_id=1)

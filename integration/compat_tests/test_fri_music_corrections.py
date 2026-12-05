@@ -459,7 +459,7 @@ FIX = 'not the one, i meant join us for a bite'
     ('wrong song, Stand By "…" No More', 'Stand By No More', True),
 ])
 def test_fri_and_gene_hold_the_same_correction_rule(text, argument, expected):
-    from gene.gene_controls import correction as genes  # The controller this Fri is pinned to.
+    from fri.state.gene_controls import correction as genes  # The controller this Fri is pinned to.
     assert correction(text, argument) is expected
     assert genes(text, argument) is expected
 
@@ -483,9 +483,8 @@ def correction_source(module):
 
 def test_fri_and_gene_share_the_correction_code_word_for_word():
     """Fri's copy of correction() and its helpers is Gene's, character for character, so the rule can't drift."""
-    from gene import gene_controls as genes  # The controller this Fri is pinned to.
-
     from fri import gene_controls as fris
+    from fri.state import gene_controls as genes  # The controller this Fri is pinned to.
     ours = correction_source(fris)
     assert {'correction', 'replacement', 'grounded_song', 'quoted_title', 'REFUSED', 'WITHDRAWN', 'TRAILING'} <= set(ours)
     assert ours == correction_source(genes)

@@ -32,7 +32,7 @@ def gene_clock(offset):
 def removes_a_note(w, offset, at, user='30'):
     """Member `user` removes a profile note through My memory, the panel press sent at `at` on Discord's clock, with
     Gene's clock `offset` seconds off Discord's while it carries it out."""
-    from gene.fri_memory_store import edit, entries, save
+    from fri.state.fri_memory_store import edit, entries, save
     with w.store.connection() as db:
         save(db, '123', 'server', user, ('games', 'I like Minecraft'), REAL() - 60, provenance=[])
     conversation = f'private:{DM}'

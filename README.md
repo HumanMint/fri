@@ -100,7 +100,7 @@ boundaries.
 uv sync --frozen
 uv run --no-sync pytest -q && uv run --no-sync ruff check .
 GENE_REPO=../gene scripts/offline-checks.sh setup   # once per pinned Gene commit
-scripts/offline-checks.sh check                     # everything, against the real controller, network denied
+scripts/offline-checks.sh check                     # every leg, against the in-repo controller (Gene only for the red leg), network denied
 ```
 
 [docs/contributing.md](docs/contributing.md) explains the integration pin, the offline checks, CI and

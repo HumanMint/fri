@@ -12,8 +12,6 @@ import httpx
 import pytest
 from discord.gateway import DiscordWebSocket
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import AgentStore
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_chat import response_event
@@ -23,6 +21,8 @@ from fri.fri import Fri
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat
 from fri.fri_presence import Presence, valid_line
+from fri.state.api import create_app
+from fri.state.fri_agent_store import AgentStore
 
 LINES = ['gene has the aux again', 'minecraft menu looking familiar', 'one more song apparently', 'meme queue looking questionable']
 

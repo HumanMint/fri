@@ -4,8 +4,11 @@ Fri is the Discord companion. Gene's controller remains the only deployment auth
 The companion has no shell, SSH, Docker, GitHub or worker/deployer credentials.
 
 - Python 3.11; `uv sync --frozen`, `uv run pytest`, `uv run ruff check .`.
-- Full offline verification (unit, real-controller integration, replay, ruff): `scripts/offline-checks.sh setup`
-  once, then `scripts/offline-checks.sh`. Reviewers use the same script.
+- Full offline verification (unit, state, integration and replay against the in-repo controller, red, ruff):
+  `scripts/offline-checks.sh setup` once, then `scripts/offline-checks.sh`. Only the red leg (tests marked
+  `red`, which need a real Red bot) uses a Gene checkout; `setup fri` and `check unit state integration ruff`
+  don't. Gene's ported controller tests live in `integration/state`, so `uv run pytest` stays fast.
+  Reviewers use the same script.
 - Scratch space (owner, 2026-11-24): remove each review or experiment worktree or clone when its task
   ends, keeping only logs, results and evidence. Share one dependency cache (uv's default cache;
   reuse an existing environment through `UV_PROJECT_ENVIRONMENT` when the lockfile matches) instead
