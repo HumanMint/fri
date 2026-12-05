@@ -9,7 +9,7 @@ from . import feedback as commands
 from .agent.tools import Effect, registry, runner
 from .agent.tools.executor import UNAVAILABLE, Executor, bind, turn_audience
 from .agent.tools.records import ToolCall, ToolResult, Transcript, wrap_step
-from .agent.tools.specs import WEB_REFINE
+from .agent.tools.text import WEB_REFINE
 from .fri_chat import ChatResult
 from .fri_errors import ControllerRejected, TurnUnreachable
 from .fri_images import require_current as require_current_images
