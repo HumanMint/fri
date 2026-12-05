@@ -6,11 +6,11 @@ the layer's check before every write and again when a withdrawal removes sources
 
 What they read from an item (B's `MemoryItem`, not on trunk yet): `layer`, `kind`, `subject`,
 `audience`, `body`, `sources`, `writer`, `expires`. Each source pairs a `SourceRef` (`.ref`) with its
-author's `UserId` (`.author`, or `None`) and has an `.audience`. Authors are the `.author` of the
-`message` sources (minus Fri's own, `fri_id`); `member` refs give no authorship. The time of a `message`
-ref comes from its snowflake id. Neither is read from text.
-shortcut: `.audience` on a source is this module's assumption about B's `MemoryItem`; B matches it
-or this changes, when B lands.
+author's `UserId` (`.author`, or `None`) and has an `.audience`: per I-5, the audience of the
+`Readable` the source was read as when the row was written, filled by the store from the evidence
+and never recomputed wider. Authors are the `.author` of the `message` sources (minus Fri's own,
+`fri_id`); `member` refs give no authorship. The time of a `message` ref comes from its snowflake
+id. Neither is read from text.
 
 Rules every layer shares: the row's audience is never wider than the narrowest source
 audience; no quote marks (a row holds Fri's paraphrase, never someone else's words); no
