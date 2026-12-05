@@ -13,7 +13,11 @@ from typing import Callable
 from fri.kernel.evidence import Fixed
 
 from . import rules
-from .core import CORE
+from .core import CORE, core_for
+
+# Off: every turn gets the whole core, today's bytes. On: a tool section only when one of its tools is offered. Stays off
+# until B's per-turn offers (I-4) feed `offered` and an eval with and without the change has run.
+SEND_OFFERED_SECTIONS_ONLY = False
 
 
 class Step(enum.Enum):
@@ -61,7 +65,7 @@ def render(value, encode) -> str:
     return encode(value)
 
 
-def system_parts(context: dict, cards: bool, provider: str) -> Parts:
+def system_parts(context: dict, cards: bool, provider: str, core: Fixed = CORE) -> Parts:
     """Items 1-3: the core, the per-turn rules in today's order, the owner's voice notes, then on Claude the paragraph
     that only its requests carry (it follows the voice notes, as it always did)."""
     chosen = [rules.CARDS] if cards else []
@@ -74,7 +78,7 @@ def system_parts(context: dict, cards: bool, provider: str) -> Parts:
         chosen.append(rules.voice_notes(context['voice_notes']))
     if provider == 'claude':
         chosen.append(rules.CLAUDE)
-    return (Part(Role.system, CORE, cache=True), *(Part(Role.system, rule) for rule in chosen))
+    return (Part(Role.system, core, cache=True), *(Part(Role.system, rule) for rule in chosen))
 
 
 def history_parts(context: dict, encode) -> Parts:
@@ -94,10 +98,12 @@ def history_parts(context: dict, encode) -> Parts:
 
 
 def assemble(step: Step, ctx: LegacyTurn, recalled=None, offered=(), bundles=None, *, provider: str) -> Parts:
-    """Parity mode: today's request parts. `recalled`, `offered` and `bundles` are for C-5b and refused until then."""
-    if recalled or offered or bundles:
-        raise ValueError('parity mode takes no recalled rows, offered tools or bundles')
+    """Parity mode: today's request parts. `recalled` and `bundles` are for C-5b and refused until then; `offered` only
+    matters while SEND_OFFERED_SECTIONS_ONLY is on."""
+    if recalled or bundles:
+        raise ValueError('parity mode takes no recalled rows or bundles')
     context = ctx.context
-    system = (Part(Role.system, CORE, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider)
+    core = core_for(offered) if SEND_OFFERED_SECTIONS_ONLY else CORE
+    system = (Part(Role.system, core, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider, core)
     images = () if step is Step.tool else tuple(context.get('images') or ())
     return (*system, *history_parts(context, ctx.encode), Part(Role.user, render(ctx.data, ctx.encode), images=images))
