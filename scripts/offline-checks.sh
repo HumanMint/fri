@@ -321,7 +321,7 @@ check() {
       integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
         "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' integration/compat_tests integration/replay ;;
       red) suite red run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
-        "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider -m red integration/compat_tests integration/state ;;
+        env FRI_RED_LEG=1 "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider -m red integration/compat_tests integration/state ;;
       ruff) suite ruff run '' 1 "$FRI_VENV/bin/ruff" check --no-cache . ;;
     esac
   done
