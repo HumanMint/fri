@@ -114,7 +114,7 @@ def test_canary_reaches_provider_and_rows_and_unsent_one_nowhere(tmp_path):
     canary = replay.canaries['ask']
     assert canary == canary_token('canary_ask', 'ask') and canary in replay.step('ask').text
     sinks = replay.sinks()
-    assert {'provider', 'discord', 'rows', 'files'} == set(sinks)
+    assert {'provider', 'discord', 'controller', 'commits', 'rows', 'files'} == set(sinks)
     assert any(canary.encode() in body for _, body in sinks['provider'])
     leaks = replay.leaks([canary])
     assert any(sink == 'provider' for sink, _ in leaks)
@@ -122,6 +122,14 @@ def test_canary_reaches_provider_and_rows_and_unsent_one_nowhere(tmp_path):
     assert replay.leaks([canary], after=len(replay.sched.sequence)) == []  # Strictly after the last step.
     assert replay.leaks([canary_token('canary_ask', 'never-sent')]) == []
     assert replay.leaks([canary_token('canary_ask', 'never-sent')], after=0) == []
+
+
+def test_controller_requests_are_a_sink(tmp_path):
+    replay = counted(ASK, tmp_path)
+    canary = replay.canaries['ask']
+    bodies = [json.loads(body) for _, body in replay.sinks()['controller']]
+    assert any(canary in json.dumps(body['json']) for body in bodies if body['path'] == '/chat/turn')
+    assert ('controller', next(position for position, body in replay.sinks()['controller'] if canary in body)) in replay.leaks([canary])
 
 
 def test_sinks_callable_mid_run_and_canary_text_is_in_discord_sink(tmp_path):
