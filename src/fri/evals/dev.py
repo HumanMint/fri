@@ -231,8 +231,12 @@ class Dev:
         if self.unpriced or self.dispatched != self.resolved:  # A call still pending at exit is unpriced too.
             print('dev eval: a call could not be priced; its reservation stays counted this month', file=sys.stderr, flush=True)
             return
+        now = datetime.now(UTC)
+        if (now.year, now.month) != self.month:  # A refund belongs to the reservation's month only.
+            print('dev eval: the UTC month changed during the run; its reservation stays counted', file=sys.stderr, flush=True)
+            return
         try:
-            self.write({'at': datetime.now(UTC).isoformat(timespec='seconds'), 'kind': 'settle', 'suite': self.suite,
+            self.write({'at': now.isoformat(timespec='seconds'), 'kind': 'settle', 'suite': self.suite,
                         'bundle': self.options.bundle, 'run_id': self.run_id, 'total_micros': self.total,
                         'calls': self.calls, 'model': self.model, 'cases': self.cases,
                         'complete': self.finished and not self.capped and not self.violations and not self.degraded
@@ -267,11 +271,13 @@ def guard_for(library, dev):
         def __init__(self, inner, ceiling):
             self.inner, self.ceiling, self.model, self.usage, self.buffer, self.data, self.done = inner, ceiling, None, {}, b'', [], False
             self.seen = set()  # What a complete call showed: the input counters, the final output count, the stop.
+            self.broken = False  # A bare CR line end or a malformed counter: the meter can't vouch for the usage.
 
         def scan(self, chunk):
             """Whole SSE events, as the SDK reads them: `data:` lines joined with a newline up to a blank line."""
             *lines, self.buffer = (self.buffer + chunk).split(b'\n')
             for line in (line.removesuffix(b'\r') for line in lines):
+                self.broken |= b'\r' in line  # A bare CR also ends an SSE line; the meter splits on LF only.
                 if line.startswith(b'data:'):
                     self.data.append(line[5:].removeprefix(b' '))
                 elif not line and self.data:
@@ -284,7 +290,9 @@ def guard_for(library, dev):
                 kind, body = event.get('type'), event.get('message') or event
                 if kind in ('message_start', 'message_delta'):
                     self.model = body.get('model') or self.model
-                    shown = {USAGE_KEYS[k]: v for k, v in (body.get('usage') or {}).items() if k in USAGE_KEYS and whole(v, 0)}
+                    counters = {k: v for k, v in (body.get('usage') or {}).items() if k in USAGE_KEYS and v is not None}
+                    self.broken |= not all(whole(v, 0) for v in counters.values())
+                    shown = {USAGE_KEYS[k]: v for k, v in counters.items() if whole(v, 0)}
                     self.usage |= shown
                     self.seen |= {kind + ':' + key for key in shown}
                 self.seen.add(kind)
@@ -294,7 +302,7 @@ def guard_for(library, dev):
         def settle(self):
             if not self.done:
                 self.done = True
-                final = {'message_start:fresh', 'message_delta:output', 'message_stop'} <= self.seen
+                final = {'message_start:fresh', 'message_delta:output', 'message_stop'} <= self.seen and not self.broken
                 dev.settle(self.model if self.usage else None, self.usage, final, self.ceiling)
 
         async def __aiter__(self):
@@ -321,7 +329,7 @@ def guard_for(library, dev):
                 raise Blocked('dev eval stopped', request=request)
             api = host == ANTHROPIC_HOST and request.url.scheme == 'https'
             if api:
-                now, limit = datetime.now(UTC), ceiling(request)
+                limit, now = ceiling(request), datetime.now(UTC)  # The month is read last, just before sending.
                 if (now.year, now.month) != dev.month:  # The reservation counts in its own month only.
                     dev.lose('the UTC month changed since this run reserved its cap')
                 elif limit is None:
@@ -411,6 +419,9 @@ def session(options, suite, *, provider, grader, claude_model=None, record=None)
     if names := openai_credentials(os.environ):
         raise SystemExit('--dev never uses OpenAI or the ChatGPT plan, and refuses to start with its credentials '
                          f'configured: unset {", ".join(names)}')
+    if proxies := sorted(n for n in os.environ if n.upper() in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY')):
+        # The SDK mounts these proxies ahead of the guarded transport, so a proxied call would skip the meter.
+        raise SystemExit(f'--dev refuses to start with a proxy configured: unset {", ".join(proxies)}')
     if provider == 'chatgpt' or (grader or {}).get('provider') == 'chatgpt':
         raise SystemExit('--dev answers and grades on Claude only; the ChatGPT plan is never used')
     if suite not in DEV_SUITES:
@@ -440,7 +451,8 @@ def session(options, suite, *, provider, grader, claude_model=None, record=None)
                 stack.enter_context(patch.object(library.AsyncClient, '__init__',
                                                  guarded(library, library.AsyncClient.__init__, inner)))
         stack.enter_context(patch.dict(os.environ, {'FRI_DATA': str(Path(root) / 'data')}))
-        for module in (fri_chat, fri_agent_model):  # The checked key, not the file again: it can't be swapped mid-start.
+        # The checked key, not the file again: it can't be swapped mid-start (the evaluator's own presence checks too).
+        for module in (fri_chat, fri_agent_model, *filter(None, [sys.modules.get('fri.fri_eval')])):
             stack.enter_context(patch.object(module, 'claude_key', lambda: key))
         if httpx2 is not None:  # The grader catches the SDK's own transport errors in dev runs only.
             stack.enter_context(patch.object(fri_agent_model, 'EXTRA_HTTP_ERRORS', (httpx2.HTTPError,)))
