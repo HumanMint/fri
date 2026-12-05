@@ -1,5 +1,6 @@
 """Sink dumps and canary search for the simulation harness."""
 
+import base64
 import contextlib
 import hashlib
 import re
@@ -35,9 +36,13 @@ def plain(value):
 
 
 def dump_rows(db):
-    """Every table's rows as SQL text, read-only."""
+    """Every table's rows, read-only, one `table: repr(row)` line each, sorted. Values are read directly, not through
+    a SQL dump, which cuts text at a NUL; repr keeps every character, and bytes stay searchable for ASCII canaries."""
     with contextlib.closing(sqlite3.connect(Path(db).resolve().as_uri()+'?mode=ro', uri=True)) as connection:
-        return '\n'.join(connection.iterdump())
+        tables = [name for (name,) in connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+        return '\n'.join(sorted(f'{table}: {row!r}' for table in tables
+                                for row in connection.execute(f'SELECT * FROM "{table}"')))
 
 
 def dump_files(directory):
@@ -49,6 +54,19 @@ def dump_files(directory):
     return '\n'.join(parts)
 
 
+# Images reach a provider base64-encoded: a data URL (the plan) or a base64 `data` source field (Claude).
+BASE64 = re.compile(r'data:[\w/+.-]+;base64,([A-Za-z0-9+/=]+)|"data":\s*"([A-Za-z0-9+/=]{16,})"')
+
+
+def decoded(text):
+    """The decoded bytes of every base64 payload in text, as Latin-1, so ASCII canaries inside them are searchable."""
+    for match in BASE64.finditer(text):
+        try:
+            yield '\n' + base64.b64decode(match.group(1) or match.group(2)).decode('latin-1')
+        except ValueError:
+            pass
+
+
 def find(sinks, canaries, after=None):
     """[(sink, position)] for each item holding any canary, at positions > after when given."""
     found, canaries = [], list(canaries)  # A one-shot iterator would be used up by the first item.
@@ -58,6 +76,7 @@ def find(sinks, canaries, after=None):
     for sink, items in sinks.items():
         for position, data in items:
             text = data.decode(errors='replace') if isinstance(data, bytes) else data
+            text += ''.join(decoded(text))
             if (after is None or position > after) and any(c in text for c in canaries):
                 found.append((sink, position))
     return found

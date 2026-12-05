@@ -60,7 +60,8 @@ def lines(replay, fri_sha='unknown'):
                     'tokens': step.tokens(), 'checkpoints': dict(sorted(step.checkpoints.items())),
                     'checks': checks if step is replay.steps[-1] else {}})
     # Every field but the validated SHA, not only message text: labels, names and check names too.
-    if any(SNOWFLAKE.search(json.dumps({**row, 'fri_sha': ''} if i == 0 else row)) for i, row in enumerate(out)):
+    if any(SNOWFLAKE.search(json.dumps({**row, 'fri_sha': ''} if i == 0 else row, ensure_ascii=False))
+           for i, row in enumerate(out)):
         raise TranscriptError(f'an ID-sized number in scenario {scenario.name!r}\'s transcript')
     return [json.dumps(row, ensure_ascii=False) for row in out]
 

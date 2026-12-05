@@ -9,6 +9,7 @@ item's position is its index there, and "after the withdrawal" means after the i
 
 import asyncio
 import collections.abc
+import itertools
 import types
 import weakref
 
@@ -75,16 +76,33 @@ class Scheduler:
         self.sequence = []  # (coroutine name, 'send' | 'throw') per step: deterministic, unlike task names
         self.kinds = []  # checkpoint kind per checkpoint
         self.created = weakref.WeakKeyDictionary()  # task -> creation number, for a stable cancel order
+        self._numbers = itertools.count()  # Not len(created): finished tasks leave it, and numbers would repeat.
+        self.agens = weakref.WeakKeyDictionary()  # async generator -> first-iteration number
         self.uncounted = set()  # coroutine names whose steps are harness bookkeeping (the teardown's settle ticks)
         self.paused = False  # True inside an injected action and after the run: no step or checkpoint is counted
         self.stopped = False  # After the run: nothing is recorded either
         self.log = []  # ('step', name, kind) | ('checkpoint', kind) | ('sink', sink) | ('injection', family, k)
         self.injected_at = None  # The injection's own index in log
 
+    async def close_asyncgens(self):
+        """Close live async generators in first-iteration order (the loop's own shutdown uses a weak set's order)."""
+        for agen in sorted(self.agens, key=self.agens.get):
+            try:
+                await agen.aclose()
+            except Exception:  # Like loop.shutdown_asyncgens: a failing finalizer doesn't stop the others.
+                pass
+        await asyncio.get_running_loop().shutdown_asyncgens()
+
     def install(self, loop):
+        first = loop._asyncgen_firstiter_hook  # Called on each generator's first iteration while the loop runs.
+
+        def firstiter(agen):
+            self.agens[agen] = next(self._numbers)
+            first(agen)
+        loop._asyncgen_firstiter_hook = firstiter
         def factory(loop, coro, **kwargs):
             task = asyncio.Task(_Counted(coro, self), loop=loop, **kwargs)
-            self.created[task] = len(self.created)
+            self.created[task] = next(self._numbers)
             return task
         loop.set_task_factory(factory)
 
@@ -110,7 +128,6 @@ class Scheduler:
 
     def step(self, name, kind):
         if not self.paused and name not in self.uncounted:
-            self.replay.observe('files')  # What the previous step wrote, logged before this one (and any injection).
             self._count('step', self.sequence, (name, kind))
 
     def checkpoint(self, kind):
@@ -134,8 +151,5 @@ class Scheduler:
                 raise
             finally:
                 self.paused = False
-            # The action's own state changes, so a later re-write of what it removed is a change, not a repeat.
-            self.replay.observe('rows')
-            self.replay.observe('files')
         log.append(entry)
         self.log.append((family, *entry) if family == 'step' else (family, entry))
