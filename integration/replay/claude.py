@@ -96,10 +96,18 @@ def classify(payload):
     return 'conversation' if 'response_kind' in (schema.get('properties') or {}) else 'internal'
 
 
-def manifest(payload, kind):
-    return {'kind': kind, 'provider': 'claude', 'model': payload.get('model'),
-            'effort': (payload.get('output_config') or {}).get('effort'),
-            'input_chars': len(json.dumps(payload.get('messages', [])))}
+def as_plan(payload):
+    """A Claude request in the plan request's shape, so the harness's manifest reads both the same way."""
+    def part(block):
+        kind = {'text': 'input_text', 'image': 'input_image'}.get(block.get('type'), block.get('type'))
+        return {**block, 'type': kind}
+
+    return {'model': payload.get('model'),
+            'instructions': ''.join(block.get('text', '') for block in payload.get('system') or []),
+            'reasoning': {'effort': (payload.get('output_config') or {}).get('effort')},
+            'input': [{**m, 'content': [part(b) for b in m['content']] if isinstance(m['content'], list)
+                       else m['content']} for m in payload.get('messages', [])],
+            'text': {'format': (payload.get('output_config') or {}).get('format') or {}}}
 
 
 def response(row, payload):

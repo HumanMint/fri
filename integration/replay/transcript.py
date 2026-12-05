@@ -59,11 +59,10 @@ def lines(replay, fri_sha='unknown'):
                     'out': sent, 'stored': route['stored'], 'model_calls': len(step.model),
                     'tokens': step.tokens(), 'checkpoints': dict(sorted(step.checkpoints.items())),
                     'checks': checks if step is replay.steps[-1] else {}})
-    rows = [json.dumps(row, ensure_ascii=False) for row in out]
-    for row in rows:  # Every field, not only message text: labels, names and check names too.
-        if SNOWFLAKE.search(row.replace(fri_sha, '')):
-            raise TranscriptError(f'an ID-sized number in scenario {scenario.name!r}\'s transcript')
-    return rows
+    # Every field but the validated SHA, not only message text: labels, names and check names too.
+    if any(SNOWFLAKE.search(json.dumps({**row, 'fri_sha': ''} if i == 0 else row)) for i, row in enumerate(out)):
+        raise TranscriptError(f'an ID-sized number in scenario {scenario.name!r}\'s transcript')
+    return [json.dumps(row, ensure_ascii=False) for row in out]
 
 
 def write(replay, directory, fri_sha='unknown'):
