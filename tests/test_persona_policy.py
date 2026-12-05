@@ -1,7 +1,8 @@
 """Write-policy validators for the people, lore and self layers (C-2, I-5), table-driven.
 
 `Item` and `Src` stand in for B's `MemoryItem` and its sources, which are not on trunk yet:
-the field names follow I-5 and each source carries `.ref` and `.audience`. Names are invented.
+the field names follow I-5: a source is a `SourceRef` paired with its author's `UserId` (`None`
+when unknown), plus `.audience`. Names are invented.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ CLEAN = "they keep losing to the same boss and call it practice"
 @dataclass(frozen=True)
 class Src:
     ref: SourceRef
+    author: UserId | None
     audience: Audience
 
 
@@ -46,12 +48,11 @@ class Item:
 
 
 def srcs(*authors, day=0, audience=PUB, spread=False):
-    """One message and one author ref per author; `spread` puts each on its own day."""
+    """One message per author, with the author set; `spread` puts each on its own day."""
     out = set()
     for n, author in enumerate(authors):
         ms = EPOCH_MS + (day + (n if spread else 0)) * DAY + 5000 + n
-        out.add(Src(SourceRef("member", str(author)), audience))
-        out.add(Src(SourceRef("message", str((ms - EPOCH_MS) << 22)), audience))
+        out.add(Src(SourceRef("message", str((ms - EPOCH_MS) << 22)), author, audience))
     return frozenset(out)
 
 
@@ -81,12 +82,13 @@ PROSE = ("they don't play ranked anymore", "they do not like horror games",
 
 
 def members(*authors):
-    return frozenset(s for s in srcs(*authors) if s.ref.kind == "member")
+    """Authors with no timestamp: non-numeric message ids, which the span check skips."""
+    return frozenset(Src(SourceRef("message", f"x{n}"), a, PUB) for n, a in enumerate(authors))
 
 
 def messages_at(*offsets_ms, extra=()):
-    """Message sources `offset` ms after the epoch day 3, plus any extra refs."""
-    return frozenset(Src(SourceRef("message", str((DAY * 3 + off) << 22)), PUB) for off in offsets_ms) | frozenset(extra)
+    """Message sources `offset` ms after the epoch day 3 (author Bo), plus any extra refs."""
+    return frozenset(Src(SourceRef("message", str((DAY * 3 + off) << 22)), BO, PUB) for off in offsets_ms) | frozenset(extra)
 
 
 # (expected reason, item or (item, replaced)). Every reason has at least two rows.
@@ -129,7 +131,8 @@ REFUSED = [
     ("other_author", people(sources=srcs(JO, KEV))),
     ("other_author", people(sources=srcs(JO, KEV, FRI))),
     ("not_subjects_own", people(sources=srcs(FRI))),
-    ("not_subjects_own", people(sources=frozenset(s for s in srcs(JO) if s.ref.kind == "message"))),
+    ("not_subjects_own", people(sources=frozenset(s for s in srcs(JO, FRI) if s.author != JO))),
+    ("lore_support", lore(sources=frozenset(s for s in srcs(JO, JO, KEV, ASH, spread=True) if s.author != ASH))),
     ("other_author", people(kind="summary", sources=srcs(KEV))),
     ("source_not_public", people(audience=HIDDEN, sources=srcs(JO, audience=HIDDEN))),
     ("source_not_public", people(kind="summary", audience=DM, sources=srcs(JO, audience=DM))),
@@ -149,9 +152,8 @@ REFUSED = [
     ("lore_support", lore(sources=srcs(JO, KEV, FRI, spread=True))),
     ("lore_span", lore(sources=srcs(JO, KEV, ASH))),
     ("lore_span", lore(sources=members(JO, KEV, ASH) | messages_at(-1000, 1000))),
-    ("lore_span", lore(sources=members(JO, KEV, ASH) | messages_at(0, extra=[Src(SourceRef("message", "not-a-number"), PUB)]))),
-    ("lore_span", lore(sources=frozenset(s for s in srcs(JO, KEV, ASH, spread=True)
-                                         if s.ref.kind == "member"))),
+    ("lore_span", lore(sources=members(JO, KEV, ASH) | messages_at(0, extra=[Src(SourceRef("message", "not-a-number"), BO, PUB)]))),
+    ("lore_span", lore(sources=members(JO, KEV, ASH) | messages_at(0))),
     ("human_life", selfrow(body="when i was a kid i mained healer")),
     ("human_life", selfrow(body="my mom picked this game")),
     ("authority_claim", selfrow(body="i can ban people who spoil it")),
@@ -294,3 +296,51 @@ def test_register_passes_fri_id_to_each_layer():
                     sensitive=lambda text: False, fri_id=FRI)
     assert seen["people"](people(sources=srcs(JO, FRI)), ()) is None
     assert seen["lore"](lore(sources=srcs(JO, KEV, FRI, spread=True)), ()) == "lore_support"
+
+
+def test_a_member_ref_is_not_an_author():
+    refs = frozenset(Src(SourceRef("member", str(a)), None, PUB) for a in (JO, KEV, ASH))
+    assert run(lore(sources=srcs(JO, spread=True) | refs)) == "lore_support"
+    assert run(people(sources=srcs(FRI) | frozenset({Src(SourceRef("member", str(JO)), None, PUB)}))) == "not_subjects_own"
+
+
+def test_normalization_order_and_name_boundaries():
+    assert run(lore(body="Jo\u200b\u0301 joined the raid"), names={"J\u00f3"}) == "member_name"
+    assert run(lore(body="the raid was led by _Kev_"), names={"kev"}) == "member_name"
+    assert run(lore(body="the raid was led by **kev**"), names={"kev"}) == "member_name"
+    assert run(lore(body="kevin led the raid"), names={"kev"}) is None
+
+
+def test_sensitive_sees_straightened_text():
+    sensitive = lambda t: "alzheimer's" in t.casefold()  # noqa: E731
+    assert run(people(body="alzheimer\u2019s was mentioned"), sensitive=sensitive) == "sensitive_topic"
+
+
+@pytest.mark.parametrize("body", ["someone said 'save a spot for me'", "\u2018save a spot\u2019",
+                                  "they said 'don't do it'"])
+def test_paired_single_quotes_are_quotes(body):
+    assert run(people(body=body)) == "quote"
+
+
+@pytest.mark.parametrize("body", ["they don't play ranked", "it's jo's turn, they're late",
+                                  "the players' lobby"])
+def test_apostrophes_are_not_quotes(body):
+    assert run(people(body=body)) is None
+
+
+def test_fri_id_blank_and_canonical():
+    sources = lore(sources=srcs(JO, KEV, FRI, spread=True))
+    kw = dict(sensitive=lambda t: False)
+    assert policy.lore(sources, fri_id="", **kw) == "fri_id_missing"
+    assert policy.lore(sources, fri_id="  ", **kw) == "fri_id_missing"
+    assert policy.people(people(), fri_id="", **kw) == "fri_id_missing"
+    assert policy.lore(sources, fri_id="09", **kw) == "lore_support"
+    seen = {}
+    policy.register(type("P", (), {"register": lambda self, layer, check: seen.update({layer: check})})(),
+                    sensitive=lambda t: False, fri_id=" ")
+    assert seen["lore"](sources, ()) == "fri_id_missing"
+
+
+def test_length_is_on_normalized_text():
+    assert run(people(body="\ufb03" * 41)) == "too_long"
+    assert run(people(body="a" + "\u200b" * 120)) is None

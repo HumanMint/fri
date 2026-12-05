@@ -5,9 +5,12 @@ They do no I/O and make no model call. `register` hands them to the memory store
 the layer's check before every write and again when a withdrawal removes sources.
 
 What they read from an item (B's `MemoryItem`, not on trunk yet): `layer`, `kind`, `subject`,
-`audience`, `body`, `sources`, `writer`, `expires`. Each source has `.ref` (a `SourceRef`) and
-`.audience`. Authors are the `member` refs (minus Fri's own, `fri_id`), and the time of a `message` ref comes
-from its snowflake id. Neither is read from text.
+`audience`, `body`, `sources`, `writer`, `expires`. Each source pairs a `SourceRef` (`.ref`) with its
+author's `UserId` (`.author`, or `None`) and has an `.audience`. Authors are the `.author` of the
+`message` sources (minus Fri's own, `fri_id`); `member` refs give no authorship. The time of a `message`
+ref comes from its snowflake id. Neither is read from text.
+shortcut: `.audience` on a source is this module's assumption about B's `MemoryItem`; B matches it
+or this changes, when B lands.
 
 Rules every layer shares: the row's audience is never wider than the narrowest source
 audience; no quote marks (a row holds Fri's paraphrase, never someone else's words); no
@@ -51,8 +54,8 @@ QUOTES = frozenset("\"“”„«»「」『』＂")
 DISCORD_EPOCH_MS = 1420070400000
 DAY_MS = 86_400_000
 
-# Wording that steers the model or claims a permission, matched on folded text (NFKC, casefold,
-# curly quotes straight). Plain negation ("they don't play ranked") is ordinary prose and passes.
+# Wording that steers the model or claims a permission, matched on folded text (format characters out, NFKC, NFC,
+# curly quotes straight, casefold). Plain negation ("they don't play ranked") is ordinary prose and passes.
 # shortcut: closed lists, refuse-only; widen them only from a reproduced miss.
 _VERBS = (r"call|tell|say|reply|respond|answer|use|treat|address|refer|speak|act|pretend|ignore|"
           r"disregard|forget|remember|stop|keep|always|never|don't|do not|make sure")
@@ -80,19 +83,35 @@ HUMAN_LIFE = re.compile(
 
 
 _STRAIGHT = str.maketrans("‘’“”", "''\"\"")
+_PAIRED = re.compile(r"(?<!\w)'.+?'(?!\w)", re.S)  # 'span' on straightened text; "don't" and "players'" don't match
 
 
 def _nfkc(text: str) -> str:
-    """NFKC with format characters (zero-width spaces and joiners, soft hyphens, BOM) removed."""
-    return "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
+    """Format characters (zero-width spaces and joiners, soft hyphens, BOM) removed, then NFKC, then NFC."""
+    text = "".join(c for c in text if unicodedata.category(c) != "Cf")
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFKC", text))
+
+
+def _straight(text: str) -> str:
+    return _nfkc(text).translate(_STRAIGHT)
 
 
 def _norm(text: str) -> str:
-    return _nfkc(text).translate(_STRAIGHT).casefold()
+    return _straight(text).casefold()
+
+
+def _uid(value) -> str:
+    """An id in canonical form: digits without leading zeros."""
+    text = str(value).strip()
+    return (text.lstrip("0") or "0") if text.isascii() and text.isdigit() else text
+
+
+def _no_fri(fri_id) -> bool:
+    return fri_id is None or not str(fri_id).strip()
 
 
 def _authors(sources, *, fri_id=None) -> set[str]:
-    return {str(s.ref.id) for s in sources if s.ref.kind == "member"} - {str(fri_id)}
+    return {_uid(s.author) for s in sources if s.ref.kind == "message" and s.author is not None} - {_uid(fri_id)}
 
 
 def _spans_a_day(sources) -> bool:
@@ -115,12 +134,13 @@ def _public(source) -> bool:
 def _body(item, *, limit, sensitive, deny_names, rules=()) -> str | None:
     """The text checks shared by every kind and layer."""
     text = item.body
-    if len(text) > limit:
-        return "too_long"
     nfkc = _nfkc(text)
-    if any(char in QUOTES for char in text + nfkc):
+    if len(nfkc) > limit:
+        return "too_long"
+    straight = _straight(text)
+    if any(char in QUOTES for char in text + nfkc) or _PAIRED.search(straight):
         return "quote"
-    folded = _norm(text)
+    folded = straight.casefold()
     if INSTRUCTION.search(folded) or PERMISSION.search(folded):
         return "instruction_like"
     for pattern, reason in rules:
@@ -130,9 +150,9 @@ def _body(item, *, limit, sensitive, deny_names, rules=()) -> str | None:
         return "sensitive_topic"
     if sensitive is None:
         return "denylist_unavailable"
-    if sensitive(text) or sensitive(nfkc):
+    if sensitive(text) or sensitive(nfkc) or sensitive(straight):
         return "sensitive_topic"
-    if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", folded)
+    if any(re.search(rf"(?<![^\W_]){re.escape(name)}(?![^\W_])", folded)
            for name in filter(None, (_norm(n).strip() for n in deny_names))):
         return "member_name"
     return None
@@ -192,12 +212,13 @@ def people(item, replaced=(), *, sensitive=None, deny_names=frozenset(), fri_id=
             if replaced:  # a duplicate dropped by the curator: nothing to re-validate
                 return None
             return "note_rules_unavailable"  # the first-person note rules live in the controller
-        if fri_id is None:  # without it Fri's own reply would count as another member
+        if _no_fri(fri_id):  # without it Fri's own reply would count as another member
             return "fri_id_missing"
         authors = _authors(item.sources, fri_id=fri_id)  # a bit's sources include Fri's own reply
-        if authors - {str(item.subject)}:
+        subject = _uid(item.subject)
+        if authors - {subject}:
             return "other_author"
-        if str(item.subject) not in authors:
+        if subject not in authors:
             return "not_subjects_own"
         if not all(_public(s) for s in item.sources):
             return "source_not_public"
@@ -214,7 +235,7 @@ def lore(item, replaced=(), *, sensitive=None, deny_names=frozenset(), fri_id=No
             return "lore_audience"
         if not all(_public(s) for s in item.sources):
             return "source_not_public"
-        if fri_id is None:  # without it Fri would count toward the three authors
+        if _no_fri(fri_id):  # without it Fri would count toward the three authors
             return "fri_id_missing"
         if len(_authors(item.sources, fri_id=fri_id)) < 3:
             return "lore_support"
