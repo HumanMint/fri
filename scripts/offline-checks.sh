@@ -306,6 +306,7 @@ check() {
     shift
     if "$@" > "$WORK/logs/$name.log" 2>&1; then
       printf '%-12s ok      %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
+      grep '^SKIPPED' "$WORK/logs/$name.log" | sed 's/^/    /' || :  # each skip's reason, from -rs
     else
       printf '%-12s FAILED  %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
       sed 's/^/    /' "$WORK/logs/$name.log" | tail -n 60
@@ -316,8 +317,8 @@ check() {
   for leg in $legs; do
     case $leg in
       unit) suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider tests ;;
-      state) suite state run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
-        "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' integration/state ;;
+      state) suite state run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_STATE_SHARD="${FRI_STATE_SHARD:-}" \
+        "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -p shard -rs -m 'not red' integration/state ;;
       integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
         "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' integration/compat_tests integration/replay ;;
       red) suite red run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
