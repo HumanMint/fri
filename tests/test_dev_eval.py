@@ -195,6 +195,13 @@ def dev_env(tmp_path, monkeypatch):
     return SimpleNamespace(tmp=tmp_path, fake=fake, ledger=tmp_path / 'ledger.jsonl', reports=reports)
 
 
+@pytest.fixture
+def unit_ceiling(monkeypatch):
+    """Each request's ceiling at one micro-dollar, so a test about the running total isn't also about the ceiling
+    (test_dev_eval_r3 covers the ceiling with the real one)."""
+    monkeypatch.setattr(dev_eval, 'ceiling', lambda request: 1)
+
+
 def dev_run(env, suite='pronouns', *, max_usd=5, month_cap=50, record=None, **kwargs):
     options = dev_eval.Options(str(env.ledger), max_usd, month_cap, 'bundle-a')
     try:
@@ -266,7 +273,7 @@ def test_an_estimate_over_max_usd_refuses_before_any_call(dev_env):
     assert not dev_env.fake.requests and not ledger_lines(dev_env)
 
 
-def test_the_estimate_uses_the_median_cost_per_case_in_the_ledger(dev_env):
+def test_the_estimate_uses_the_median_cost_per_case_in_the_ledger(dev_env, unit_ceiling):
     seed(dev_env, total_micros=3_000, cases=3)
     seed(dev_env, total_micros=9_000, cases=3)
     seed(dev_env, total_micros=6_000, cases=3)
@@ -285,7 +292,7 @@ def test_the_monthly_cap_refuses(dev_env):
     assert not dev_env.fake.requests
 
 
-def test_the_run_stops_before_the_next_call_once_the_cap_is_reached(dev_env, capsys):
+def test_the_run_stops_before_the_next_call_once_the_cap_is_reached(dev_env, capsys, unit_ceiling):
     seed(dev_env, total_micros=3, cases=3)  # A tiny estimate, so only the mid-run cap can stop it.
     with pytest.raises(SystemExit, match='incomplete'):
         dev_run(dev_env, max_usd=REPLY_COST * 1.5 / 1e6, record=str(dev_env.tmp / 'run.json'))

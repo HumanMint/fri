@@ -26,6 +26,7 @@ from test_dev_eval import (  # noqa: F401
     no_ambient_controller,
     seed,
     sse,
+    unit_ceiling,
 )
 
 from fri import fri_agent_model, fri_eval
@@ -116,7 +117,7 @@ def test_an_aborted_run_does_not_make_the_next_estimate_free(dev_env):
     assert not dev_env.fake.requests
 
 
-def test_a_run_that_finishes_exactly_at_the_cap_is_complete(dev_env):
+def test_a_run_that_finishes_exactly_at_the_cap_is_complete(dev_env, unit_ceiling):
     seed(dev_env, total_micros=3)
     dev_run(dev_env, max_usd=3 * REPLY_COST / 1e6, record=str(dev_env.tmp / 'run.json'))
     assert len(dev_env.fake.requests) == 3 and ledger_lines(dev_env)[-1]['complete'] is True
@@ -239,7 +240,7 @@ def test_sigterm_in_flight_leaves_the_reservation_standing(dev_env, monkeypatch)
 
 # --- 5. month headroom ----------------------------------------------------------------------------------
 
-def test_the_midrun_cap_is_the_months_remaining_headroom(dev_env):
+def test_the_midrun_cap_is_the_months_remaining_headroom(dev_env, unit_ceiling):
     seed(dev_env, total_micros=3)
     seed(dev_env, suite='sass', total_micros=49_999_000, cases=22)
     with pytest.raises(SystemExit, match='incomplete'):

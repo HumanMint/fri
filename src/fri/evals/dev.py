@@ -23,7 +23,7 @@ from unittest.mock import patch
 
 import httpx
 
-from .. import fri_agent_model
+from .. import fri_agent_model, fri_chat
 from ..fri_chat import claude_key
 from ..fri_provider import PRICES, cost_micros
 from ..subscription import SubscriptionError
@@ -91,7 +91,8 @@ def parse_ledger(data):
                                      or run_id not in reserved or run_id in settled):
                 raise ValueError
         except (ValueError, KeyError, TypeError):
-            raise SystemExit(f'Dev ledger line {number} is unreadable or invalid; fix or move the ledger') from None
+            raise SystemExit(f'Dev ledger line {number} is unreadable or invalid; the earlier lines are intact. '
+                             'Fix that line or move the ledger') from None
         (reserved if kind == 'reserve' else settled).add(run_id)
         rows.append({**row, 'at': at})
     return rows
@@ -135,9 +136,17 @@ def preflight(suite, options, rows, now):
 
 def open_ledger(path):
     """The ledger opened for append and locked for the whole run, so two runs can't claim the same allowance."""
+    parent = Path(path).parent
+    made = [directory for directory in (parent, *parent.parents) if not directory.exists()]
     try:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        parent.mkdir(parents=True, exist_ok=True)
         handle = open(path, 'a+b')
+        for directory in {parent, *(created.parent for created in made)}:  # The new names must outlive a crash too.
+            fd = os.open(directory, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
     except OSError:
         raise SystemExit('--dev cannot open its spend ledger for append') from None
     try:
@@ -162,7 +171,8 @@ class Dev:
         self.cases, self.cap, self.total, self.calls, self.model = None, math.inf, 0, 0, None
         self.violations, self.capped, self.finished, self.unpriced, self.degraded = [], False, False, False, False
         self.url, self.client_args, self.controller = 'http://' + CONTROLLER_HOST, {}, None
-        self.handle, self.tail = None, b''
+        self.handle, self.tail, self.month = None, b'', None
+        self.dispatched, self.resolved, self.outstanding = 0, 0, 0  # Calls sent, calls priced in full, ceilings still unpriced.
 
     def require_priced(self, *models):
         for model in models:
@@ -174,9 +184,11 @@ class Dev:
         self.violations.append(reason)
         self.unpriced = True
 
-    def settle(self, model, usage, final):
-        """One response's cost, once: whatever usage its stream showed, even if the stream then failed."""
+    def settle(self, model, usage, final, ceiling):
+        """One response's cost, once: whatever usage its stream showed, even if the stream then failed. Only a stream
+        read to its end, with whole integer usage, counts as resolved: the run may refund its reservation on those alone."""
         self.calls += 1
+        self.outstanding -= ceiling
         known = priced(model) if model else None
         if known is None:
             self.lose('a response used a model with no known price' if model else
@@ -184,16 +196,14 @@ class Dev:
             return
         self.total += cost_micros(known, usage.get('fresh', 0), usage.get('output', 0), usage.get('read', 0),
                                   usage.get('written', 0)) or 0
-        if not final:
-            self.lose('a response stream ended before its end, so its cost may be incomplete')
+        if final:
+            self.resolved += 1
+        else:
+            self.lose('a response stream ended before its end or without whole usage, so its cost may be incomplete')
 
     def check(self):
         if self.violations:
             raise SystemExit('Dev eval stopped: ' + '; '.join(dict.fromkeys(self.violations)))
-
-    @property
-    def reached(self):
-        return self.total >= self.cap
 
     def record_fields(self):
         return {'run_id': self.run_id, 'mode': 'dev', **({'incomplete': True} if self.capped or not self.finished else {})}
@@ -208,15 +218,17 @@ class Dev:
 
     def reserve(self):
         """No durable row, no spend: the run's cap is on disk before its first call."""
+        now = datetime.now(UTC)
+        self.month = now.year, now.month
         try:
-            self.write({'at': datetime.now(UTC).isoformat(timespec='seconds'), 'kind': 'reserve', 'run_id': self.run_id,
+            self.write({'at': now.isoformat(timespec='seconds'), 'kind': 'reserve', 'run_id': self.run_id,
                         'suite': self.suite, 'bundle': self.options.bundle, 'reserved_micros': self.cap})
         except OSError:
             raise SystemExit('--dev cannot write its reservation row to the spend ledger; nothing was sent') from None
 
     def finish(self):
         """The settling row, only when every call was priced and the write succeeds; otherwise the reservation stands."""
-        if self.unpriced:
+        if self.unpriced or self.dispatched != self.resolved:  # A call still pending at exit is unpriced too.
             print('dev eval: a call could not be priced; its reservation stays counted this month', file=sys.stderr, flush=True)
             return
         try:
@@ -230,6 +242,20 @@ class Dev:
                   file=sys.stderr, flush=True)
 
 
+def ceiling(request):
+    """The most a request can cost, in micro-dollars, or None if it can't be worked out. A token is never shorter than
+    one byte of the body, so the body's length prices the input, at the dearest rate it could be billed (cache writes);
+    the output is priced at `max_tokens`."""
+    try:
+        sent = json.loads(request.content)
+        price_in, price_out, price_read, price_write = PRICES[priced(sent['model'])]
+        if not whole(sent['max_tokens'], 1):
+            return None
+        return math.ceil(len(request.content) * max(price_in, price_read, price_write) + sent['max_tokens'] * price_out)
+    except (ValueError, KeyError, TypeError, AttributeError, RuntimeError):  # A body not read, a model with no price.
+        return None
+
+
 def guard_for(library, dev):
     """A transport of `library` (httpx or httpx2) that lets only Anthropic's API through, the controller too when the
     wrapped transport is the controller's own, refuses everything after any violation and the API once the run's spend
@@ -238,29 +264,38 @@ def guard_for(library, dev):
         """A request the dev run refused to send."""
 
     class Metered(library.AsyncByteStream):
-        def __init__(self, inner):
-            self.inner, self.model, self.usage, self.stopped, self.buffer, self.done = inner, None, {}, False, b'', False
+        def __init__(self, inner, ceiling):
+            self.inner, self.ceiling, self.model, self.usage, self.buffer, self.data, self.done = inner, ceiling, None, {}, b'', [], False
+            self.seen = set()  # What a complete call showed: the input counters, the final output count, the stop.
 
         def scan(self, chunk):
+            """Whole SSE events, as the SDK reads them: `data:` lines joined with a newline up to a blank line."""
             *lines, self.buffer = (self.buffer + chunk).split(b'\n')
-            for line in lines:
-                if not line.startswith(b'data:'):
-                    continue
-                try:
-                    event = json.loads(line[5:])
-                    kind, body = event.get('type'), event.get('message') or event
-                    if kind in ('message_start', 'message_delta'):
-                        self.model = body.get('model') or self.model
-                        self.usage |= {USAGE_KEYS[k]: v for k, v in (body.get('usage') or {}).items()
-                                       if k in USAGE_KEYS and whole(v, 0)}
-                    self.stopped = self.stopped or kind == 'message_stop'
-                except (ValueError, AttributeError):
-                    continue
+            for line in (line.removesuffix(b'\r') for line in lines):
+                if line.startswith(b'data:'):
+                    self.data.append(line[5:].removeprefix(b' '))
+                elif not line and self.data:
+                    self.event(b'\n'.join(self.data))
+                    self.data = []
+
+        def event(self, data):
+            try:
+                event = json.loads(data)
+                kind, body = event.get('type'), event.get('message') or event
+                if kind in ('message_start', 'message_delta'):
+                    self.model = body.get('model') or self.model
+                    shown = {USAGE_KEYS[k]: v for k, v in (body.get('usage') or {}).items() if k in USAGE_KEYS and whole(v, 0)}
+                    self.usage |= shown
+                    self.seen |= {kind + ':' + key for key in shown}
+                self.seen.add(kind)
+            except (ValueError, AttributeError):
+                pass
 
         def settle(self):
             if not self.done:
                 self.done = True
-                dev.settle(self.model if self.usage else None, self.usage, self.stopped)
+                final = {'message_start:fresh', 'message_delta:output', 'message_stop'} <= self.seen
+                dev.settle(self.model if self.usage else None, self.usage, final, self.ceiling)
 
         async def __aiter__(self):
             try:
@@ -285,29 +320,40 @@ def guard_for(library, dev):
             if dev.violations:
                 raise Blocked('dev eval stopped', request=request)
             api = host == ANTHROPIC_HOST and request.url.scheme == 'https'
-            if api and dev.reached:
-                dev.capped = True
-                raise Blocked('dev spend cap reached', request=request)
+            if api:
+                now, limit = datetime.now(UTC), ceiling(request)
+                if (now.year, now.month) != dev.month:  # The reservation counts in its own month only.
+                    dev.lose('the UTC month changed since this run reserved its cap')
+                elif limit is None:
+                    dev.lose('a request arrived whose cost ceiling could not be worked out')
+                elif dev.total + dev.outstanding + limit > dev.cap:  # Spend can't pass the reservation: this call might.
+                    dev.capped = True
+                    raise Blocked('dev spend cap reached', request=request)
+                if dev.violations:
+                    raise Blocked('dev eval stopped', request=request)
             if not api and not (host == CONTROLLER_HOST and self.inner is dev.controller):
                 dev.violations.append(f'a request to {host or "an unknown host"} was refused')
                 raise Blocked('dev eval refuses this host', request=request)
             if api:
                 request.headers['accept-encoding'] = 'identity'  # The meter reads the wire bytes: they must be plain SSE.
+            if api:
+                dev.dispatched, dev.outstanding = dev.dispatched + 1, dev.outstanding + limit
             try:
                 response = await self.inner.handle_async_request(request)
             except BaseException:  # Cancelled, terminated or cut off after sending: it may have been billed unseen.
                 if api:
                     dev.lose('a request ended without a response, so its cost could not be established')
                 raise
-            if api and response.status_code != 200:
+            if api and response.status_code != 200:  # An error response bills nothing: resolved with no usage.
                 dev.degraded = True
+                dev.resolved, dev.outstanding = dev.resolved + 1, dev.outstanding - limit
             if api and response.status_code == 200:
                 if hasattr(response, '_content'):  # Already read: its stream can't be metered.
                     dev.lose('a response arrived unmetered, so its cost could not be established')
                     raise Blocked('dev eval cannot meter this response', request=request)
                 if response.headers.get('content-encoding', 'identity').lower() != 'identity':
                     dev.lose('a response arrived compressed, so its cost could not be established')
-                response.stream = Metered(response.stream)
+                response.stream = Metered(response.stream, limit)
             return response
 
         async def aclose(self):
@@ -394,6 +440,8 @@ def session(options, suite, *, provider, grader, claude_model=None, record=None)
                 stack.enter_context(patch.object(library.AsyncClient, '__init__',
                                                  guarded(library, library.AsyncClient.__init__, inner)))
         stack.enter_context(patch.dict(os.environ, {'FRI_DATA': str(Path(root) / 'data')}))
+        for module in (fri_chat, fri_agent_model):  # The checked key, not the file again: it can't be swapped mid-start.
+            stack.enter_context(patch.object(module, 'claude_key', lambda: key))
         if httpx2 is not None:  # The grader catches the SDK's own transport errors in dev runs only.
             stack.enter_context(patch.object(fri_agent_model, 'EXTRA_HTTP_ERRORS', (httpx2.HTTPError,)))
         dev.controller, token = start_controller(root)  # Before the ledger exists: a failed start leaves nothing.

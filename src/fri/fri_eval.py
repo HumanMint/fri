@@ -809,7 +809,7 @@ def arguments(argv=None):
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument('--suite', choices=('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'continuity', 'endings', 'images', 'image-sharing', 'image-sharing-detailed', 'requests', 'loops', 'times', 'memory', 'recall', 'stills', 'sass', 'friend', 'model-text'), default='voice')
-    parser.add_argument('--baseline', action='store_true', help='ASCII-escape model input, for comparison')
+    parser.add_argument('--baseline', '--b', action='store_true', help='ASCII-escape model input, for comparison')
     parser.add_argument('--provider', choices=('claude', 'chatgpt'),
                         help="Answer replies on this provider alone (default: the controller's model_provider)")
     parser.add_argument('--claude', dest='provider', action='store_const', const='claude', help='Same as --provider claude')

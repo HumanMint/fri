@@ -28,6 +28,7 @@ from test_dev_eval import (  # noqa: F401
     release_run,
     seed,
     sse,
+    unit_ceiling,
 )
 
 from fri import fri_eval
@@ -154,7 +155,7 @@ def test_the_estimate_uses_only_settled_complete_runs(dev_env):
 
 # --- B1 -------------------------------------------------------------------------------------------------
 
-def test_a_compressed_response_is_never_requested_and_never_goes_unmetered(dev_env, monkeypatch):
+def test_a_compressed_response_is_never_requested_and_never_goes_unmetered(dev_env, monkeypatch, unit_ceiling):
     class GzipWire(httpx2.AsyncByteStream):
         async def __aiter__(self):
             yield gzip.compress(sse(REPLY, REPLY_TOKENS).encode())
@@ -185,26 +186,29 @@ def test_an_offset_timestamp_counts_in_the_utc_month(dev_env, monkeypatch):
             return cls(2026, 12, 1, 12, tzinfo=UTC).astimezone(tz)
 
     monkeypatch.setattr(dev_eval, 'datetime', Clock)
-    seed(dev_env, suite='sass', at='2026-11-30T18:00:00-08:00', total_micros=49_999_000)
+    seed(dev_env, suite='sass', at='2026-11-30T18:00:00-08:00', total_micros=49_999_000)  # 02:00 UTC on 12-01: December.
     seed(dev_env, at='2026-12-01T11:00:00+00:00', total_micros=3)
-    try:
+    seed(dev_env, at='2026-11-30T23:00:00+00:00', total_micros=777)  # November.
+    assert dev_eval.month_total(dev_eval.parse_ledger(dev_env.ledger.read_bytes()), Clock.now(UTC)) == 49_999_003
+    with pytest.raises(SystemExit, match='cap'):  # The month has 997 left: not even one call's ceiling.
         dev_run(dev_env)
-    except SystemExit:
-        pass
-    assert 49_999_003 + len(dev_env.fake.requests) * REPLY_COST <= 50_000_000 + REPLY_COST
+    assert not dev_env.fake.requests
+    assert [row['reserved_micros'] for row in ledger_lines(dev_env) if row['kind'] == 'reserve'][-1] == 997
 
 
 # --- B3 -------------------------------------------------------------------------------------------------
 
 def test_an_orderly_append_failure_does_not_restore_allowance(dev_env, monkeypatch):
-    seed(dev_env, total_micros=3)
-    fail_writes_after(monkeypatch, 0)
-    for _ in range(2):
+    seed(dev_env, total_micros=3, cases=3)  # A cheap history, so the up-front estimate lets a small cap start.
+    fail_writes_after(monkeypatch, 1)  # The reservation is written; every settling write fails.
+    for _ in range(3):
         try:
-            dev_run(dev_env, month_cap=0.001)
+            dev_run(dev_env, max_usd=0.5, month_cap=1)
         except (OSError, SystemExit):
             pass
-    assert len(dev_env.fake.requests) * REPLY_COST + 3 <= 1000 + REPLY_COST
+    assert [row['kind'] for row in ledger_lines(dev_env)].count('settle') == 1  # Only the seed's own.
+    assert len(dev_env.fake.requests) == 6  # Two runs spent; the third found the month's allowance still counted.
+    assert 6 * REPLY_COST // 3 + 3 <= month_total(dev_env) <= 1_000_000
 
 
 # --- B4 -------------------------------------------------------------------------------------------------
