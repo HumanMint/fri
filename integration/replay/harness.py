@@ -10,15 +10,22 @@ import contextlib
 import datetime as dt
 import hashlib
 import importlib
+import itertools
 import json
 import os
 import pkgutil
+import random
 import re
+import secrets
+import sqlite3
 import sys
 import tempfile
 import threading
 import time
 import types
+import uuid
+import weakref
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,9 +40,14 @@ from gene.config import Settings
 from gene.fri_agent_store import AgentStore
 from gene.fri_mentions import BREADCRUMB_REPLY
 
+from fri import fri_agent_model, fri_chat, fri_panel
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
 from fri.fri_protocol import compatible
+
+from . import claude
+from .sched import Scheduler
+from .sinks import EXACT, canary_token, dump_files, dump_rows, find, plain
 
 GUILD, OWNER, FRI = 123, 10, 99
 WORKSHOP, CONFIGURED, GAMING, OUTSIDE = 456, 1, 2, 8
@@ -43,6 +55,14 @@ TOKEN = 'fri-' + 'x' * 32
 BASE = 'http://controller.replay'
 ADMISSION = ('/agent/admit', '/chat/mentions/admit', '/chat/operations/admit')
 NAMES = {OWNER: 'owner', 20: 'bo', 30: 'ash', 40: 'kit'}
+# A fixed virtual start keeps prompts (timestamps, float digits) byte-identical from run to run.
+START = dt.datetime(2026, 6, 15, 12, tzinfo=dt.timezone.utc).timestamp()
+CREDENTIAL_ENV = re.compile(r'^(JPCALL_|TWILIO_|OPENAI_|ANTHROPIC_|CLAUDE_|CODEX_)|KEY|TOKEN|SECRET|PASSWORD|AUTH|SESSION|COOKIE',
+                            re.I)
+SETTLE_TICKS = 2000  # Loop iterations the teardown runs Fri's remaining tasks before it cancels them.
+SETTLE = 1.0  # Real seconds the teardown waits while every remaining task waits on a thread or a real timer.
+SETTLE_ROUNDS = 10  # Rounds of settle-then-cancel before a run that keeps starting tasks fails.
+CHANNELS = {WORKSHOP: 'workshop', CONFIGURED: 'general', GAMING: 'gaming', OUTSIDE: 'memes'}
 # Exact neutral placeholders stored instead of a reply (fri.py:237, :342-346, :393; Gene's mention
 # breadcrumb). Full matches only: a changed wording fails loudly rather than passing as neutral.
 PLACEHOLDERS = (
@@ -150,6 +170,10 @@ class Step:
     model: list = field(default_factory=list)
     deliveries: list = field(default_factory=list)
     actions: list = field(default_factory=list)  # Executed tools, including early-return ones.
+    t: float = 0.0  # Virtual seconds since the run started.
+    text: str = ''
+    reply_to: str = ''
+    checkpoints: Counter = field(default_factory=Counter)  # I/O boundaries crossed, by kind.
 
     def conversation(self):
         return [m for m in self.model if m['kind'] == 'conversation']
@@ -318,27 +342,41 @@ def _stream(output, payload):
 class ModelTransport(httpx.AsyncBaseTransport):
     """Records every provider request; answers from a script or forwards to a live transport."""
 
+    replay = None  # Set by Replay; receives checkpoints and the request-body sink.
+
     def __init__(self, steps, script=None, live=None, max_calls=None):
         self.steps, self.live, self.max_calls = steps, live, max_calls
         self.script = {kind: list(rows) for kind, rows in (script or {}).items()}
-        self.calls = 0
+        self.calls, self.refusal = 0, None
 
     async def handle_async_request(self, request):
-        payload = json.loads(await request.aread() or b'{}')
-        kind = classify(request, payload)
+        self.replay.checkpoint('provider')
+        body = await request.aread()
+        payload = json.loads(body or b'{}')
+        on_claude = claude.is_claude(request)
+        kind = claude.classify(payload) if on_claude else classify(request, payload)
         if self.max_calls is not None and self.calls >= self.max_calls:
             raise BudgetExhausted('replay model budget exhausted', request=request)
+        self.replay.record('provider', body)  # After the budget fence: an over-budget request goes nowhere.
         self.calls += 1
-        self.steps[-1].model.append(manifest(payload, kind))
+        self.replay.current().model.append({**manifest(claude.as_plan(payload), kind), 'provider': 'claude'} if on_claude
+                                    else manifest(payload, kind))
+        if on_claude and self.live is not None:
+            self.refusal = UnscriptedCall('a live replay never calls Claude')
+            raise self.refusal
         if self.live is not None:
             return await self.live.handle_async_request(request)
         rows = self.script.get(kind) or []
-        if not rows:
-            raise UnscriptedCall(f'unscripted {kind} model call in step {self.steps[-1].label!r}')
+        if not rows or (on_claude and kind == 'web'):  # Claude's web search has no scripted format: refuse it.
+            # Kept as well as raised: Fri treats any Claude failure as a failed reply, which would hide it.
+            self.refusal = UnscriptedCall(f'unscripted {kind} model call in step {self.replay.current().label!r}')
+            raise self.refusal
         row = rows.pop(0)
         self.last_payload = payload  # Lets a scripted callable assert what the model was shown.
         if callable(row):  # A scripted response may change the world mid-turn, e.g. an erasure.
             row = row(self.replay)
+        if on_claude:
+            return claude.response(row, payload)
         if kind == 'web':
             return _stream([{'id': 'ws_1', 'type': 'web_search_call', 'status': 'completed'},
                             {'id': 'msg_1', 'type': 'message', 'content': [{
@@ -365,12 +403,14 @@ class _Response:
 class ControllerSession:
     """aiohttp-shaped adapter: Fri.api's real headers and error mapping run unchanged."""
 
-    def __init__(self, client, steps):
-        self.client, self.steps = client, steps
+    def __init__(self, client, steps, replay):
+        self.client, self.steps, self.replay = client, steps, replay
 
     @contextlib.asynccontextmanager
     async def _exchange(self, method, url, payload, headers):
         path = url.removeprefix(BASE)
+        self.replay.checkpoint('controller')
+        self.replay.record('controller', json.dumps({'method': method, 'path': path, 'json': payload}, sort_keys=True, ensure_ascii=False))
         response = self.client.request(method, path, json=payload, headers=headers)
         call = Call(method, path, response.status_code, sorted(payload or {}))
         body = response.json() if response.headers.get('content-type', '').startswith('application/json') else {}
@@ -382,9 +422,9 @@ class ControllerSession:
             call.saved = {'model': payload.get('model') or '', 'clarification': payload.get('clarification'),
                           'retained': self._retained(payload)}
         if path == '/chat/usage/report' and payload:
-            call.tokens = payload.get('counters') or {}
+            call.tokens = dict(payload.get('counters') or {})  # A copy: the caller may reuse its dict.
             call.inference = payload.get('status') or 'unknown'
-        self.steps[-1].controller.append(call)
+        self.replay.current().controller.append(call)
         yield _Response(response)
 
     def request(self, method, url, *, json=None, headers=None):
@@ -419,23 +459,32 @@ class Overwrites:
 class World:
     """Fake Discord guild, channels, members and messages with virtual-clock snowflakes."""
 
-    def __init__(self, fri, clock, steps):
-        self.fri, self.clock, self.steps = fri, clock, steps
+    def __init__(self, fri, clock, steps, replay, names=NAMES, channels=CHANNELS):
+        self.fri, self.clock, self.steps, self.replay, self.names = fri, clock, steps, replay, names
         self.rows, self.labels, self.channels, self.denied = {}, {}, {}, set()
         self.fail_next_delivery = False
         self.last_id = 0
         self.guild = SimpleNamespace(id=GUILD, me=fri.user, unavailable=False, filesize_limit=8 << 20)
         self.guild.default_role = SimpleNamespace(id=GUILD)  # Deny(channel, GUILD) restricts a channel.
-        self.guild.fetch_channel = AsyncMock(side_effect=lambda cid: self.channels[cid])
+        self.guild.fetch_channel = AsyncMock(side_effect=self.fetch_channel)
         self.guild.fetch_member = AsyncMock(side_effect=self.member)
-        self.guild.fetch_roles = AsyncMock(return_value=[])
-        for cid, name in ((WORKSHOP, 'workshop'), (CONFIGURED, 'general'), (GAMING, 'gaming'), (OUTSIDE, 'memes')):
+        self.guild.fetch_roles = AsyncMock(side_effect=self.fetch_roles)
+        for cid, name in channels.items():
             self.add_channel(cid, name)
         fri.get_channel = lambda cid: self.channels.get(cid)
         fri.get_guild = lambda gid: self.guild if gid == GUILD else None
 
+    async def fetch_channel(self, cid):
+        self.replay.checkpoint('discord.fetch')
+        return self.channels[cid]
+
+    async def fetch_roles(self):
+        self.replay.checkpoint('discord.fetch')
+        return []
+
     async def member(self, user):
-        return SimpleNamespace(id=user, bot=user == FRI, roles=[], display_name=NAMES.get(user, f'member {user}'))
+        self.replay.checkpoint('discord.fetch')
+        return SimpleNamespace(id=user, bot=user == FRI, roles=[], display_name=self.names.get(user, f'member {user}'))
 
     def add_channel(self, cid, name):
         world = self
@@ -445,6 +494,7 @@ class World:
             yield
 
         async def history(*, limit=100, before=None, after=None, oldest_first=None, around=None):
+            world.replay.checkpoint('discord.fetch')
             items = [m for m in world.rows.values() if m.channel.id == cid]
             if before is not None:
                 items = [m for m in items if m.id < getattr(before, 'id', before)]
@@ -457,6 +507,7 @@ class World:
                 yield item
 
         async def fetch_message(mid):
+            world.replay.checkpoint('discord.fetch')
             if mid not in world.rows or world.rows[mid].channel.id != cid:
                 raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'Unknown Message')
             return world.rows[mid]
@@ -480,8 +531,8 @@ class World:
         mid = discord.utils.time_snowflake(dt.datetime.fromtimestamp(self.clock.now, dt.timezone.utc))
         mid = max(mid, self.last_id+1)
         self.last_id = mid
-        author = SimpleNamespace(id=user, display_name=NAMES.get(user, f'member {user}'), bot=user == FRI,
-                                 name=NAMES.get(user, str(user)))
+        author = SimpleNamespace(id=user, display_name=self.names.get(user, f'member {user}'), bot=user == FRI,
+                                 name=self.names.get(user, str(user)))
         if reference and reference.startswith('@'):  # '@step' targets Fri's reply delivered in that step.
             step = next(s for s in self.steps if s.label == reference[1:])
             target = self.rows.get(next(d.message_id for d in step.deliveries if d.kind == 'reply' and not d.failed))
@@ -501,7 +552,12 @@ class World:
             return await self._reacted(item, emoji)
 
         item.reply = AsyncMock(side_effect=respond)
+        async def edit(**kwargs):
+            self.replay.checkpoint('discord.edit')
+            self.replay.record_json('discord', {'edit': mid, **kwargs})
+
         item.add_reaction = AsyncMock(side_effect=reaction)
+        item.edit = AsyncMock(side_effect=edit)
         item.delete = AsyncMock()
         self.rows[mid] = item
         if label:
@@ -509,9 +565,12 @@ class World:
         return item
 
     async def _sent(self, target, channel, content, kwargs):
+        self.replay.checkpoint('discord.send')
+        self.replay.record_json(
+            'discord', {'send': channel.id, 'reply_to': target.id if target else None, 'content': content, **kwargs})
         delivery = Delivery('reply', channel.id, target.id if target else 0, content or '',
                             view=kwargs.get('view') is not None)
-        self.steps[-1].deliveries.append(delivery)
+        self.replay.current().deliveries.append(delivery)
         if self.fail_next_delivery:
             self.fail_next_delivery, delivery.failed = False, True
             raise discord.HTTPException(SimpleNamespace(status=503, reason='synthetic'), 'synthetic delivery failure')
@@ -520,7 +579,9 @@ class World:
         return sent
 
     async def _reacted(self, target, emoji):
-        self.steps[-1].deliveries.append(Delivery('reaction', target.channel.id, target.id, emoji))
+        self.replay.checkpoint('discord.reaction')
+        self.replay.record('discord', json.dumps({'react': target.id, 'emoji': emoji}, sort_keys=True, ensure_ascii=False))
+        self.replay.current().deliveries.append(Delivery('reaction', target.channel.id, target.id, emoji))
         target.reactions.append(SimpleNamespace(emoji=emoji, me=True))
 
 
@@ -531,6 +592,7 @@ class Say:
     channel: int = CONFIGURED
     label: str = ''
     reply_to: str = ''
+    canary: bool = False  # Append a unique invented token, tracked by Replay.canaries and leaks().
 
 
 @dataclass
@@ -573,12 +635,16 @@ class Scenario:
     script: dict = field(default_factory=dict)
     checks: list = field(default_factory=list)
     expected_rejections: list = field(default_factory=list)  # Controller paths allowed to return 4xx.
+    names: dict | None = None  # {actor id: invented display name}; default NAMES.
+    channels: dict | None = None  # {channel id: name}; default CHANNELS.
+    claude: bool = False  # Claude answers from the script (scripted runs). Off: Claude has no key and fails over.
 
 
 class Replay:
     """One scenario run. Exposes the trace plus the synthetic controller store for checks."""
 
-    def __init__(self, scenario, root, *, live=None, subscription=None, max_calls=None, chat_model=None):
+    def __init__(self, scenario, root, *, live=None, subscription=None, max_calls=None, chat_model=None,
+                 injector=None, start=START):
         """live: a transport instance, or a zero-argument factory (e.g. httpx.AsyncHTTPTransport).
 
         A factory's transport is created and closed inside this run's event loop, so pooled
@@ -586,11 +652,144 @@ class Replay:
         """
         self.scenario, self.root, self.chat_model, self.live = scenario, Path(root), chat_model, live
         self.steps = [Step(0, 'setup', None, None)]
+        # Work after cancel_at lands here: asyncio's order isn't fixed, so it stays out of the transcript but in report().
+        self.cancellation = Step(-1, 'cancellation', None, None)
         self.transport = ModelTransport(self.steps, None if live else scenario.script, None, max_calls)
         self.transport.replay = self
+        if subscription is not None and not live:
+            raise ValueError('a scripted run uses the synthetic subscription; pass subscription= only with live=')
         self.subscription = subscription or SimpleNamespace(access_token=lambda: 'synthetic-plan-token')
         self.mode = 'live' if live else 'scripted'
         self.inspections = {}
+        self.start = start
+        self.sched = Scheduler(self, injector)
+        self.canaries = {}  # step label -> token appended by Say(canary=True)
+        self.streams = {'provider': [], 'controller': [], 'discord': []}  # The exact sinks.
+        self.final = None  # rows and files as they stood when the run ended
+
+    async def settle(self):
+        """Teardown, with capture on, in two phases.
+
+        Settling (counted, an injection target: background work after a reply is where a withdrawn message could
+        still go out): run until no other task is left, one loop iteration per tick and at most SETTLE_TICKS, so a
+        polling loop runs the same number of times in every run. Real time passes only while every other task waits
+        on something outside the loop (a thread, a real timer), up to SETTLE seconds.
+
+        Cancellation (from sched.cancel_at: not counted, not an injection target, in no particular order): cancel what
+        is left and close async generators with asyncio's own shutdown, until nothing is left. Sink writes are still
+        recorded. Work that doesn't finish within SETTLE, or keeps starting for SETTLE_ROUNDS, fails the run."""
+        loop = asyncio.get_running_loop()
+
+        async def tick(delay):
+            done = loop.create_future()
+            loop.call_later(delay, done.set_result, None) if delay else loop.call_soon(done.set_result, None)
+            await done
+
+        def progress():  # Steps resumed by other tasks: this task's own ticks are not counted.
+            return len(self.sched.sequence)
+
+        def others():
+            return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
+
+        self.sched.uncounted.add('Replay._run')
+        ticks = 0
+        while ticks < SETTLE_TICKS and others():
+            before, started = progress(), time.monotonic()
+            await tick(0)
+            while progress() == before and time.monotonic() - started < SETTLE:
+                await tick(0.001)
+            ticks = ticks + 1 if progress() != before else SETTLE_TICKS
+        if untracked := [t for t in others() if t not in self.sched.created]:
+            # asyncio.Task(...) bypasses the counting factory: its steps were never counted.
+            self.sched.error = self.sched.error or RuntimeError(
+                f'{len(untracked)} task(s) were created without the loop\'s task factory')
+        self.sched.cancelling()
+        # A generator first iterated from here on (for example by another one's cleanup) is closed in a later round,
+        # under the same limit; otherwise the runner's own unbounded shutdown would close it after capture.
+        hooks, opened = sys.get_asyncgen_hooks(), weakref.WeakSet()
+        sys.set_asyncgen_hooks(lambda agen: (opened.add(agen), hooks.firstiter(agen)), hooks.finalizer)
+        try:
+            for _ in range(SETTLE_ROUNDS):
+                pending = others()
+                for task in pending:
+                    task.cancel()
+                try:  # Generators' finally blocks can send too; they run while capture is on.
+                    await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), SETTLE)
+                    if others():  # tasks spawned by cleanup first, so no generator is mid-step when shutdown closes it
+                        continue
+                    await asyncio.wait_for(loop.shutdown_asyncgens(), SETTLE)
+                except TimeoutError:
+                    self.sched.error = self.sched.error or RuntimeError(
+                        'teardown did not finish within the settle limit (a task or async generator cleanup kept '
+                        'waiting)')
+                    return
+                if not others() and all(agen.ag_frame is None for agen in opened):  # ag_frame: None once closed
+                    return
+        finally:
+            sys.set_asyncgen_hooks(*hooks)
+        self.sched.error = self.sched.error or RuntimeError(
+            'tasks kept starting at teardown; capture cannot end while work can still reach a sink')
+
+    def current(self):
+        """The step every summary is written to: the last step, or `cancellation` from cancel_at on. Every write to a
+        step goes through here."""
+        return self.steps[-1] if self.sched.cancel_at is None else self.cancellation
+
+    def ordered(self):
+        """What two runs of a scenario must agree on: the log and every exact-sink item before cancellation began."""
+        cut = len(self.sched.log) if self.sched.cancel_at is None else self.sched.cancel_at
+        return self.sched.log[:cut], {sink: [item for item in items if item[0] < cut]
+                                      for sink, items in self.streams.items()}
+
+    def checkpoint(self, kind):
+        """Called by every fake I/O boundary; a pending Injector fires here."""
+        if self.sched.checkpoint(kind):
+            self.current().checkpoints[kind] += 1
+
+    def record_json(self, sink, value):
+        """record() of a Discord payload. A payload the recorder can't serialize fails the run even when it was sent
+        from background work that swallows the error."""
+        try:
+            data = json.dumps(value, default=plain, sort_keys=True, ensure_ascii=False)
+        except TypeError as exc:
+            self.sched.error = self.sched.error or exc
+            raise
+        self.record(sink, data)
+
+    def record(self, sink, data):
+        """Append a sink write to the run's event log. An injected action's own writes are kept too: they come
+        after the injection, so a withdrawal path that sends a canary is a leak like any other."""
+        if (position := self.sched.sink(sink)) is not None:
+            self.streams[sink].append((position, data))
+        else:  # Work the teardown couldn't see (a callback chain) reached a sink after capture ended.
+            self.sched.error = self.sched.error or RuntimeError(f'a {sink} write after capture ended')
+
+    def state_files(self):
+        return dump_files(self.root/'data') + dump_files(self.root/'config')
+
+    def snapshot(self):
+        position, db = self.sched.events, self.root/'controller.sqlite3'
+        return {'rows': [(position, dump_rows(db))] if db.exists() else [],
+                'files': [(position, self.state_files())]}
+
+    def sinks(self):
+        """{sink: [(position, data)]}: the exact sinks as recorded at the boundary (position = index in sched.log), plus
+        `rows` and `files`, the final snapshot of what the run retained (one past the last log entry)."""
+        return {**self.streams, **(self.final or self.snapshot())}
+
+    def leaks(self, canaries, after=None):
+        """[(sink, position)] for each item holding a canary. after='injection' keeps what was logged after the
+        injection's own entry (the action's writes included); a number keeps positions greater than it."""
+        if after == 'injection':
+            if self.sched.injected_at is None:
+                raise RuntimeError('no injection fired in this run')
+            after = self.sched.injected_at
+        return find(self.sinks(), canaries, after)
+
+    def crossings(self, canaries, after=None):
+        """leaks() at the exact sinks only (provider, controller, discord): a canary that crossed a boundary. A rows or
+        files hit is a snapshot of state, not a crossing; use leaks() for both."""
+        return [(sink, position) for sink, position in self.leaks(canaries, after) if sink in EXACT]
 
     def step(self, label):
         return next(step for step in self.steps if step.label == label)
@@ -606,7 +805,7 @@ class Replay:
 
     def run(self):
         real_time = time.time
-        clock = Clock(real_time())
+        clock = Clock(self.start)
         thread = threading.get_ident()
         real_sleep = asyncio.sleep
         # Subscription expiry and refresh bookkeeping persist to disk: keep them on real time.
@@ -617,6 +816,7 @@ class Replay:
 
         async def sleep(delay, result=None):
             if threading.get_ident() == thread:
+                self.checkpoint('sleep')
                 clock.advance(delay)
                 return await real_sleep(0, result)
             return await real_sleep(delay, result)
@@ -626,31 +826,81 @@ class Replay:
                        'GENE_CONTROLLER_URL': BASE, 'FRI_DATA': str(self.root/'data'),
                        'FRI_CHATGPT_AUTH': str(self.root/'unused-session.json'), 'FRI_PRESENCE': 'invisible',
                        'GENE_BOT_ID': '0', 'FRI_CHAT_CHANNEL_ID': '0',
-                       'XDG_CONFIG_HOME': str(self.root/'config')}
+                       'XDG_CONFIG_HOME': str(self.root/'config'),
+                       # No Claude key: a scripted run must never reach a real Claude client, and its requests
+                       # must go through the recorded transport (Fri fails over to it without a key).
+                       'FRI_ANTHROPIC_KEY_FILE': str(self.root/'no-claude-key')}
         with contextlib.ExitStack() as stack:
-            stack.enter_context(patch.dict(os.environ, environment))
+            # No provider or phone credential from the caller's environment reaches Fri (jpcall reads JPCALL_ and
+            # TWILIO_ keys at start-up); clear=True restores the full environment afterwards.
+            kept = {k: v for k, v in os.environ.items() if not CREDENTIAL_ENV.search(k)}
+            stack.enter_context(patch.dict(os.environ, {**kept, **environment}, clear=True))
             stack.enter_context(patch.object(time, 'time', clock))
+            # Randomness (Fri's receipts, component IDs and watch nonces, the controller's tokens, cooldown lengths and
+            # SQLite randomblob() keys) comes from one counter, so two runs of a scenario give the same bytes at every
+            # sink.
+            ids = itertools.count(1)
+
+            def token_bytes(n=None):
+                # Hashed, so every byte varies (a job ID is a UUID's first 12 hex digits) and any length fits.
+                return hashlib.shake_256(b'replay-id:%d' % next(ids)).digest(32 if n is None else n)
+
+            def blob_length(n):  # SQLite's coercion of randomblob(N): NULL, junk and N < 1 give one byte.
+                if isinstance(n, (str, bytes)):
+                    match = re.match(r'[ \t\n\f\r\v]*[+-]?[0-9]+', n if isinstance(n, str) else n.decode('latin-1'))
+                    n = int(match.group()) if match else 0
+                return int(max(n or 0, 1)) if n == n else 1  # max() first: -inf and NaN have no int
+
+            real_connect = sqlite3.connect
+
+            def connect(*args, **kwargs):
+                connection = real_connect(*args, **kwargs)
+                connection.create_function('randomblob', 1, lambda n: token_bytes(blob_length(n)))
+                return connection
+            if self.mode == 'scripted':  # Never in a live run: predictable tokens there would be a real fault.
+                stack.enter_context(patch.object(uuid, 'uuid4', lambda: uuid.UUID(bytes=token_bytes(16), version=4)))
+                stack.enter_context(patch.object(secrets, 'token_bytes', token_bytes))
+                stack.enter_context(patch.object(secrets, 'token_hex', lambda n=None: token_bytes(n).hex()))
+                stack.enter_context(patch.object(secrets, 'token_urlsafe', lambda n=None: token_bytes(n).hex()))
+                stack.enter_context(patch.object(secrets, 'randbits', lambda k: int.from_bytes(token_bytes(k//8+1)) >> (8-k % 8)))
+                stack.enter_context(patch.object(random, 'SystemRandom', lambda *a: random.Random(token_bytes(16))))
+                stack.enter_context(patch.object(sqlite3, 'connect', connect))
+            # Fail closed: no replay reads a Claude credential or builds a real Claude client. A scripted run's
+            # Claude requests go through the recorded transport via the stand-in SDK; a live one never tries Claude.
+            key = 'scripted' if self.scenario.claude and self.mode == 'scripted' else None
+            for module in (fri_chat, fri_agent_model, fri_panel):
+                stack.enter_context(patch.object(module, 'claude_key', lambda: key))
+            real_sdk = sys.modules.get('anthropic')  # patch.dict would also drop every module imported meanwhile.
+            sys.modules['anthropic'] = claude
+            stack.callback(lambda: sys.modules.__setitem__('anthropic', real_sdk) if real_sdk
+                           else sys.modules.pop('anthropic', None))
+            stack.enter_context(patch.object(claude, 'transport', self.transport))
             stack.enter_context(patch.object(asyncio, 'sleep', sleep))
             stack.enter_context(patch.object(fri.subscription, 'time', subscription_time))
             stack.enter_context(patch.object(Actions, 'execute', self._spy(Actions.execute)))
             for item in clock_patches(clock):
                 stack.enter_context(item)
-            asyncio.run(self._run(clock))
+            with asyncio.Runner() as runner:
+                self.sched.install(runner.get_loop())  # Before the main task exists, so it is counted too.
+                runner.run(self._run(clock))
+            self.sched.reraise()
+            if self.transport.refusal:
+                raise self.transport.refusal
+            self.final = self.snapshot()
             self.results = self.evaluate()  # Store reads purge by TTL, so judge on the virtual clock.
+            self.sched.reraise()  # A check that wrote to a sink after capture ended.
         return self
 
     def _spy(self, execute):
-        steps = self.steps
-
         async def spy(actions, action):
             kind = action.get('kind') if isinstance(action, dict) else None
             try:
                 receipt = await execute(actions, action)
             except (Exception, asyncio.CancelledError) as exc:  # The runner's timeout cancels the tool.
-                steps[-1].actions.append({'kind': kind, 'outcome': type(exc).__name__})
+                self.current().actions.append({'kind': kind, 'outcome': type(exc).__name__})
                 raise
             outcome = next((key for key in ('blocked', 'uncertain') if key in receipt), 'returned')
-            steps[-1].actions.append({'kind': kind, 'outcome': outcome})
+            self.current().actions.append({'kind': kind, 'outcome': outcome})
             return receipt
         return spy
 
@@ -669,11 +919,12 @@ class Replay:
             self.store.select_chat_model(model, effort, str(OWNER))
         self.fri = fri = Fri()
         fri._connection.user = SimpleNamespace(id=FRI, display_name='Fri', bot=True, name='fri')
-        fri.session = ControllerSession(self.client, self.steps)
+        fri.session = ControllerSession(self.client, self.steps, self)
         owned = callable(self.live) and not isinstance(self.live, httpx.AsyncBaseTransport)
         self.transport.live = self.live() if owned else self.live
         fri.chat = Chat(self.subscription, self.transport)
-        self.world = World(fri, clock, self.steps)
+        self.world = World(fri, clock, self.steps, self, NAMES if self.scenario.names is None else self.scenario.names,
+                           CHANNELS if self.scenario.channels is None else self.scenario.channels)
         try:
             contract = await fri.api('GET', '/fri/contract')
             if not compatible(contract):
@@ -691,14 +942,24 @@ class Replay:
                 elif isinstance(action, Inspect):
                     self.inspections[action.label] = action.fn(self)
                 else:
-                    self.steps.append(Step(index, action.label or f'step-{index}', action.actor, action.channel))
-                    event = self.world.message(action.actor, action.text, action.channel,
+                    label = action.label or f'step-{index}'
+                    text = action.text
+                    if action.canary:
+                        self.canaries[label] = canary = canary_token(self.scenario.name, label)
+                        text = f'{text} {canary}'
+                    self.steps.append(Step(index, label, action.actor, action.channel,
+                                           t=round(clock.now-self.start, 3), text=text, reply_to=action.reply_to))
+                    event = self.world.message(action.actor, text, action.channel,
                                                reference=action.reply_to, label=action.label)
                     await fri.on_message(event)
                     await asyncio.gather(*fri.usage_deliveries)  # Sent off the reply's path: count it with its step.
                     clock.advance(1)
         finally:
             await fri.close()
+            # Work still running (a re-answer, a queued withdrawal) can reach a sink while it finishes: keep recording
+            # until no task is left. What outlives SETTLE is cancelled, and its cancellation handling is recorded too.
+            await self.settle()
+            self.sched.stop()  # Harness cleanup from here on (the live transport, evaluate's reads) is not recorded.
             if owned:
                 await self.transport.live.aclose()
 
@@ -717,7 +978,8 @@ class Replay:
 
     def report(self):
         steps = [step.report() for step in self.steps]
-        calls = [(s.label, c) for s in self.steps for c in s.controller]
+        every = [*self.steps, self.cancellation]  # Totals count cancellation's work too; only `steps` leaves it out.
+        calls = [(s.label, c) for s in every for c in s.controller]
         return {'scenario': self.scenario.name, 'mode': self.mode, 'synthetic': True,
                 'model_calls': self.transport.calls, 'unused_script': self.transport.unused(),
                 'controller_errors': [c.path for _, c in calls if c.status >= 500],
@@ -727,8 +989,8 @@ class Replay:
                 'rejected_saves': [label for label, c in calls if c.rejected],
                 'inference_failures': [[label, c.inference] for label, c in calls
                                        if c.inference and c.inference != 'completed'],
-                'prompt_versions': sorted({m['prompt_version'] for s in self.steps for m in s.model}),
-                'tokens': {key: sum(s['tokens'][key] for s in steps) for key in ('input_tokens', 'output_tokens')},
+                'prompt_versions': sorted({m['prompt_version'] for s in every for m in s.model}),
+                'tokens': {key: sum(s.tokens()[key] for s in every) for key in ('input_tokens', 'output_tokens')},
                 'steps': steps, 'checks': self.results}
 
 
@@ -744,9 +1006,17 @@ def failures(reports):
             [f'unused scripted {kind} responses: {count}' for kind, count in report['unused_script'].items()]]
 
 
-def run(scenario, root=None, **kwargs):
-    """Run one scenario and return its JSON-serializable report (checks evaluated in place)."""
+def run(scenario, root=None, *, after=None, **kwargs):
+    """Run one scenario and return its JSON-serializable report (checks evaluated in place).
+
+    after(replay) is called once the run ends, while its temporary directory still exists.
+    """
+    def finish(directory):
+        replay = Replay(scenario, directory, **kwargs).run()
+        if after:
+            after(replay)
+        return replay.report()
     if root is not None:
-        return Replay(scenario, root, **kwargs).run().report()
+        return finish(root)
     with tempfile.TemporaryDirectory(prefix='fri-replay-') as directory:
-        return Replay(scenario, directory, **kwargs).run().report()
+        return finish(directory)
