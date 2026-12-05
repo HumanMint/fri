@@ -207,7 +207,7 @@ def a_view(*items):
 def test_a_canary_in_a_button_label_and_an_embed_field_reaches_the_hook_and_the_call():
     async def scenario():
         seen = []
-        dt.record.append(lambda eff, rendered: seen.append(rendered))
+        dt.record.append(lambda meta, rendered: seen.append(rendered))
         try:
             transport()
             m = a_message()
@@ -347,9 +347,9 @@ def embed_url(url, urls=()):
     return m, send("message.reply", m, {"embeds": [{"title": Fixed("t"), "url": url}]})
 
 
-def test_an_embed_url_must_be_fixed_or_from_a_receipt():
-    m, _ = embed_url(Fixed("https://example.invalid/a"))
-    assert m.reply.await_args.kwargs["embed"].url == "https://example.invalid/a"
+def test_an_embed_url_must_be_from_a_receipt():
+    with pytest.raises(policy.Refused):  # shortcut: Fixed URLs are refused until seal records formatted paths
+        embed_url(Fixed("https://example.invalid/a"))
     with pytest.raises(policy.Refused):
         embed_url(canary("https://example.invalid/free"))
     m, _ = embed_url(canary("https://example.invalid/r"), urls=("https://example.invalid/r",))
@@ -398,15 +398,15 @@ def test_a_flagless_edit_goes_out_only_when_the_live_target_is_suppressed():
 
 def test_the_record_hook_sees_only_the_rendered_strings():
     seen = []
-    dt.record.append(lambda eff, rendered: seen.append((eff, rendered)))
+    dt.record.append(lambda meta, rendered: seen.append((meta, rendered)))
     try:
         transport(Mock(owner_id=OWNER, http=Mock(token="SECRET-TOKEN")))
         send("message.reply", a_message(), {"content": Fixed("hello")})
     finally:
         dt.record.clear()
-    (eff, rendered), = seen
+    (meta, rendered), = seen
     assert rendered == {"op": "message.reply", "content": "hello", "embeds": [], "components": []}
-    assert "SECRET-TOKEN" not in repr(rendered) + repr(eff.payload)
+    assert "SECRET-TOKEN" not in repr(rendered) + repr(meta)
 
 
 def test_a_plain_str_leaf_is_refused_before_anything_is_sent():

@@ -25,6 +25,10 @@ class History:
     def __getattr__(self, name):
         return getattr(self.channel, name)
 
+    @property
+    def __class__(self):  # it stands in for the channel it wraps
+        return self.channel.__class__
+
     async def fetch_message(self, message_id):
         await asyncio.sleep(0)
         if self.before:

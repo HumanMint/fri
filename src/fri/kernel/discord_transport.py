@@ -60,28 +60,68 @@ def everyone_can_read(channel, fetched=None) -> bool:
     return True
 
 
-def audience_of_target(target, fetched=None, *, owner_id=None) -> Audience:
-    """Who may read what is said in `target` (a channel, thread or DM), from the live object.
+_client = None  # The client `make_transport` was given: the gateway cache and the owner every audience reads.
+# shortcut: one entry per DM channel and per thread Fri has resolved, never evicted; bound the maps if DM or thread
+# volume grows (A).
+_dm_members: dict[int, str] = {}  # DM channel ID -> member ID, filled only from the trusted sources in `_dm_member`
+_thread_parents: dict[int, int] = {}  # thread ID -> parent ID, for threads that later leave the cache
 
-    A DM is bound to its member (the owner's DM is `Audience.owner`); a guild channel or thread is
-    a CHANNEL audience with `everyone_can_read` from the function above. Anything else (a target
-    that is neither) is `Refused`: there is no audience to check a write against.
+
+def threads_under(parent_id) -> list[int]:
+    """Threads this module has resolved under that parent, cached or not (see `fri_scope`)."""
+    return [t for t, p in _thread_parents.items() if p == parent_id]
+
+
+def _dm_member(channel, message=None) -> str | None:
+    """The member of a DM, from trusted gateway data: the channel's recipient, the client's cached DM
+    for that ID, or the author of `message` when that isn't Fri (a DM has two participants). A gateway
+    builds a DM channel with no recipient, so what is found is remembered for the channel's later ops."""
+    user = getattr(channel, "recipient", None)
+    if user is None:
+        cached = _cached(channel.id)
+        user = getattr(cached, "recipient", None) if isinstance(cached, discord.DMChannel) else None
+    fri = getattr(getattr(_client, "user", None), "id", None)
+    author = getattr(message, "author", None)
+    if user is None and author is not None and fri is not None and str(author.id) != str(fri):
+        user = author
+    if user is not None:
+        _dm_members[channel.id] = str(user.id)
+    return _dm_members.get(channel.id)
+
+
+def _cached(channel_id):
+    get = getattr(_client, "get_channel", None)
+    return get(channel_id) if callable(get) else None
+
+
+def audience_of_target(target, fetched=None, *, message=None) -> Audience:
+    """Who may read what is said in `target` (a guild channel, a thread or a DM), from the live object.
+
+    A guild channel or thread is looked up in the installed client's cache by ID and the cached object
+    answers (the given one only when the cache has none); it is a CHANNEL audience with `everyone_can_read`
+    from the function above. A DM is bound to its member (see `_dm_member`; `message` is the one being
+    written to, when there is one); the owner (the client's `owner_id`) has `Audience.owner`. Anything
+    else (a `Member`, a `User`, a fake) is `Refused`: there is no audience to check a write against.
     A private interaction response is the member's own (`Audience.own`): that op is E-4b's.
     """
-    if getattr(target, "guild", None) is None:
-        recipient = getattr(target, "recipient", None)
-        if not isinstance(target, discord.DMChannel) or recipient is None:
+    if isinstance(target, discord.DMChannel):
+        member = _dm_member(target, message)
+        if member is None:
             raise Refused("no audience for this target")
-        member = UserId(str(recipient.id))
-        if owner_id is not None and str(owner_id) == str(member):
-            return Audience.owner(member)
-        return Audience.dm(member, ConversationId(f"private:{target.id}"))
+        if str(getattr(_client, "owner_id", None)) == member:
+            return Audience.owner(UserId(member))
+        return Audience.dm(UserId(member), ConversationId(f"private:{target.id}"))
+    if not isinstance(target, (discord.abc.GuildChannel, discord.Thread)):
+        raise Refused("no audience for this target")
+    cached = _cached(target.id)
+    if isinstance(cached, (discord.abc.GuildChannel, discord.Thread)):
+        target = cached
+    parent_id = getattr(target, "parent_id", None)
+    if isinstance(target, discord.Thread) and isinstance(parent_id, int):
+        _thread_parents[target.id] = parent_id
     return Audience.channel(
         ConversationId(f"public:{target.id}"), everyone_can_read=everyone_can_read(target, fetched)
     )
-
-
-_client = None  # The client `make_transport` was given: the gateway cache `audience_of` reads.
 
 
 def audience_of(channel_id: ChannelId) -> Audience:
@@ -106,7 +146,7 @@ def audience_of(channel_id: ChannelId) -> Audience:
     if channel is None:
         return narrowest
     try:
-        return audience_of_target(channel, owner_id=getattr(client, "owner_id", None))
+        return audience_of_target(channel)
     except Refused:
         return narrowest
 
@@ -119,7 +159,8 @@ def message_text(message) -> str:
 
     def embed_text(embed) -> list[str]:
         d = embed.to_dict()
-        parts = [d.get("title"), d.get("description"), (d.get("footer") or {}).get("text")]
+        parts = [(d.get("provider") or {}).get("name"), (d.get("author") or {}).get("name"), d.get("title"),
+                 d.get("description"), (d.get("footer") or {}).get("text")]
         parts += [p for f in d.get("fields", ()) for p in (f.get("name"), f.get("value"))]
         return [p for p in parts if p]
 
@@ -142,58 +183,74 @@ def _ids(message) -> tuple[MessageId, UserId, ChannelId]:
     )
 
 
-def cached_message(message, *, value=message_text, owner_id=None) -> Readable:
-    """A message from the gateway cache, as evidence (no await, so no retry)."""
+class _Absent(Exception):
+    """The read gave nothing usable: that evidence is absent."""
+
+
+def cached_message(message, *, value=message_text, held_back=None) -> Readable | None:
+    """A message from the gateway cache, as evidence (no await, so no retry). A message `held_back`
+    (the erase-cutoff test of `fetch_message`) is absent."""
     message_id, author_id, channel_id = _ids(message)
+    if held_back is not None and held_back(message_id, author_id):
+        return None
     return from_cache(
         value(message),
         message_id,
         author_id,
         channel_id,
-        lambda: audience_of_target(message.channel, owner_id=owner_id),
+        lambda: audience_of_target(message.channel, message=message),
     )
 
 
-async def fetch_message(
-    channel, message_id, *, value=message_text, held_back=None, owner_id=None
-) -> Readable | None:
+async def fetch_message(channel, message_id, *, value=message_text, held_back=None) -> Readable | None:
     """Fetch one message by ID. `held_back(message_id, author_id) -> bool` is the caller's erase
     cutoff test (`fri_memory.before_erasure` on the author's cutoff): a held-back message is
-    absent. discord.py's errors (`NotFound`, `Forbidden`) propagate, as at call sites today."""
+    absent, as is one with another ID or channel than asked for, or none. discord.py's errors
+    (`NotFound`, `Forbidden`) propagate, as at call sites today."""
 
     async def fetch():
         message = await channel.fetch_message(message_id)
-        mid, author_id, _ = _ids(message)
+        if message is None:
+            raise _Absent
+        mid, author_id, channel_id = _ids(message)
+        if mid != MessageId(str(message_id)) or channel_id != ChannelId(str(channel.id)):
+            raise _Absent
         held = held_back is not None and held_back(mid, author_id)
         return (None if held else value(message)), author_id  # `message_text` is never None
 
-    got = await fenced_fetch(
-        MessageId(str(message_id)),
-        ChannelId(str(channel.id)),
-        lambda: audience_of_target(channel, owner_id=owner_id),
-        fetch,
-    )
+    try:
+        got = await fenced_fetch(
+            MessageId(str(message_id)),
+            ChannelId(str(channel.id)),
+            lambda: audience_of_target(channel),
+            fetch,
+        )
+    except _Absent:
+        return None
     return None if got is None or got.value is None else got
 
 
-async def scan_messages(
-    channel, messages, *, value=message_text, held_back=None, owner_id=None
-) -> tuple[Readable, ...] | None:
+async def scan_messages(channel, messages, *, value=message_text, held_back=None) -> tuple[Readable, ...] | None:
     """Scan history, pins or search pages: `messages()` is an async callable returning the
-    discord.py messages. Each is wrapped except one `held_back` holds (older than its author's erase
-    cutoff), so a message from before a forget-me is not wrapped fresh."""
+    discord.py messages (none: absent). Each is wrapped except one `held_back` holds (older than
+    its author's erase cutoff, so a message from before a forget-me is not wrapped fresh), and one
+    from another channel than the scanned one, which is dropped."""
 
     async def scan():
+        rows = await messages()
+        if rows is None:
+            raise _Absent
         out = []
-        for message in await messages():
-            mid, author_id, _ = _ids(message)
-            if held_back is None or not held_back(mid, author_id):
+        for message in rows:
+            mid, author_id, channel_id = _ids(message)
+            if channel_id == ChannelId(str(channel.id)) and not (held_back and held_back(mid, author_id)):
                 out.append((mid, author_id, value(message)))
         return out
 
-    return await fenced_scan(
-        ChannelId(str(channel.id)), lambda: audience_of_target(channel, owner_id=owner_id), scan
-    )
+    try:
+        return await fenced_scan(ChannelId(str(channel.id)), lambda: audience_of_target(channel), scan)
+    except _Absent:
+        return None
 
 
 # ---- names, from the gateway cache (sync, no fence) --------------------------------------------
@@ -209,11 +266,11 @@ def member_name(member) -> Readable:
     return _named(member.display_name, {ref}, Audience.server())
 
 
-def channel_name(channel, *, owner_id=None) -> Readable:
+def channel_name(channel) -> Readable:
     """A channel or thread name: source `channel`, with the audience of that channel, so a
     restricted channel's name is refused in an open channel's payload."""
     ref = SourceRef("channel", str(channel.id))
-    return _named(channel.name, {ref}, audience_of_target(channel, owner_id=owner_id))
+    return _named(channel.name, {ref}, audience_of_target(channel))
 
 
 def role_name(role) -> Readable:
@@ -223,12 +280,14 @@ def role_name(role) -> Readable:
 
 # ---- the transport (D-004): what is written to Discord, and where -------------------------------
 
-# Called as hook(effect, rendered) just before each request, with the strings that go out (content,
-# embeds, components); F's simulation records them. Never the token or headers.
+# Called as hook(meta, rendered) before the last check, with plain data (effect ID, action, audience) and the
+# strings that go out (content, embeds, components); F's simulation records them. Never the token, headers,
+# the effect or a handle.
 record: list = []
 
 _URL_FIELDS = (("url",), ("image", "url"), ("thumbnail", "url"), ("author", "url"),
                ("author", "icon_url"), ("footer", "icon_url"))
+_BEHAVIOR = {"message.send": {"delete_after"}, "message.reply": {"delete_after"}}  # handle keys per op
 _MENTION_KEYS = frozenset({"everyone", "users", "roles", "replied_user"})
 _ALLOWED = {  # the payload keys each op takes; anything else is refused, never sent
     "message.send": {"content", "embeds", "components", "reply_to", "allowed_mentions",
@@ -260,15 +319,19 @@ def _mentions(payload) -> discord.AllowedMentions:
 
 
 def _embeds(effect, urls_from_receipts) -> list[dict]:
+    """Every embed URL must equal a receipt URL, and no readable path may sit above it.
+    shortcut: Fixed embed URLs are refused until seal records formatted paths (A); upgrade when Fri needs one."""
     out = []
     for i, embed in enumerate(effect.payload.get("embeds", ())):
         for field in _URL_FIELDS:
             node = embed
             for key in field:
-                node = node.get(key) if hasattr(node, "get") else None
-            if node is not None and ("embeds", i, *field) in effect.readable_paths:
-                if node not in urls_from_receipts:
-                    raise Refused("an embed link must come from a tool receipt or be fixed")
+                node = node.get(key) if isinstance(node, Mapping) else None
+            if node is None:
+                continue
+            path = ("embeds", i, *field)
+            if type(node) is not str or node not in urls_from_receipts or any(path[:n] in effect.readable_paths for n in range(1, len(path))):
+                raise Refused("an embed link must be a tool receipt's link")
         out.append(thaw(embed))
     return out
 
@@ -287,6 +350,7 @@ def _view(effect, view, patterns) -> list[dict]:
     comps = {c.get("custom_id"): (i, c) for i, c in enumerate(effect.payload.get("components", ()))}
     seen, shown = set(), []
     for item in view.children:
+        item = item.item if isinstance(item, discord.ui.DynamicItem) else item  # the one discord.py serializes
         cid = getattr(item, "custom_id", None)
         if getattr(item, "url", None):
             raise Refused("a link button has no payload url")
@@ -334,15 +398,27 @@ def make_transport(client, component_ids, *, receipt_urls=lambda: ()):
             raise Refused("the payload has a key this op does not send")
         target = effect.handles[0]
         view = next((h for h in effect.handles[1:] if isinstance(h, discord.ui.View)), None)
-        extra = next((h for h in effect.handles[1:] if isinstance(h, dict)), {})
+        behavior = next((h for h in effect.handles[1:] if isinstance(h, dict)), {})
+        if not set(behavior) <= _BEHAVIOR.get(op, set()) or not all(
+                type(v) in (int, float) for v in behavior.values()):
+            raise Refused("a handle carries only a number for delete_after")
         channel = target if op == "message.send" else target.channel
-        readable_body = ("content",) in effect.readable_paths
+        message = None if op == "message.send" else target
+
+        def destination():
+            return audience_of_target(channel, message=message)
+
+        destination()  # a target that is no channel is refused before anything is built or recorded
+        body = payload.get("content")
+        if "content" in payload and type(body) is not str:
+            raise Refused("the body is one text leaf")
+        readable_body = any(path[:1] == ("content",) for path in effect.readable_paths)
         args, kwargs, shown_embeds = [], {}, []
         if "content" in payload:
             if op == "message.edit":
-                kwargs["content"] = payload["content"]
+                kwargs["content"] = body
             else:
-                args.append(payload["content"])
+                args.append(body)
         if "embeds" in payload:
             shown_embeds = _embeds(effect, set(receipt_urls()))
             embeds = [discord.Embed.from_dict(e) for e in shown_embeds]
@@ -362,7 +438,7 @@ def make_transport(client, component_ids, *, receipt_urls=lambda: ()):
             components = []
         if "reply_to" in payload:
             kwargs["reference"] = channel.get_partial_message(int(payload["reply_to"]))
-        kwargs.update(extra)  # behavior, e.g. delete_after
+        kwargs.update(behavior)  # delete_after, checked above
         if op in ("message.send", "message.reply"):
             if readable_body and payload.get("suppress_embeds") is not True:
                 raise Refused("a body with member text needs suppressed embeds")
@@ -375,15 +451,18 @@ def make_transport(client, component_ids, *, receipt_urls=lambda: ()):
                 raise Refused("the edit target's embeds are not known to be suppressed")
         elif "suppress" in payload:
             kwargs["suppress"] = payload["suppress"]
+        elif op == "message.edit" and "content" not in payload and isinstance(target, discord.Message):
+            kwargs["suppress"] = target.flags.suppress_embeds  # an embed-only edit keeps the message's flag
         method = {"message.send": "send", "message.reply": "reply", "message.edit": "edit",
                   "message.delete": "delete", "reaction.add": "add_reaction"}[op]
         call = getattr(target, method)
-        # Nothing awaits before this point; the request is the only await.
-        recheck(audience_of_target(channel, owner_id=getattr(client, "owner_id", None)))
         rendered = {"op": op, "content": payload.get("content"), "embeds": shown_embeds,
                     "components": components}
+        meta = {"effect_id": effect.effect_id, "action": effect.action, "audience": effect.audience}
         for hook in list(record):
-            hook(effect, rendered)
+            hook(meta, rendered)
+        # The hooks are done and nothing awaits from here: the last check, then the one request.
+        recheck(destination())
         return DiscordReceipt(effect.effect_id, op, await call(*args, **kwargs))
 
     return transport

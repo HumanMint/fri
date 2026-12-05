@@ -18,6 +18,10 @@ class FakeChannel:
         self.view, self.history, self.nsfw = view, history, nsfw
         self.overwrites = {"role": discord.PermissionOverwrite(view_channel=False)} if deny else {}
 
+    @property
+    def __class__(self):  # isinstance(fake, discord.abc.GuildChannel), as a Mock(spec=...) does
+        return discord.TextChannel
+
     def is_nsfw(self):
         return self.nsfw
 

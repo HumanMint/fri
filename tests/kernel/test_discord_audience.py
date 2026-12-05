@@ -16,8 +16,9 @@ def test_a_dm_is_bound_to_its_member():
     assert not everyone_can_read(dm())
 
 
-def test_the_owners_dm_is_the_owner_audience():
-    assert audience_of_target(dm(51, OWNER), owner_id=OWNER) == Audience.owner(UserId(str(OWNER)))
+def test_the_owners_dm_is_the_owner_audience(monkeypatch):
+    monkeypatch.setattr(dt, "_client", SimpleNamespace(owner_id=OWNER, get_channel=lambda i: None))
+    assert audience_of_target(dm(51, OWNER)) == Audience.owner(UserId(str(OWNER)))
 
 
 def test_a_channel_everyone_can_read():

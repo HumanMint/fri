@@ -11,7 +11,7 @@ only to restricted; over-approximating is cheap, missing one isn't. `notify` is 
 import discord
 
 from .kernel import epochs
-from .kernel.discord_transport import everyone_can_read
+from .kernel.discord_transport import everyone_can_read, threads_under
 from .kernel.ids import ChannelId
 
 
@@ -22,9 +22,11 @@ async def notify(channel_id):
 
 
 def _family(channel):
-    """The channel and the threads under it: a parent's change reaches its threads."""
+    """The channel and the threads under it: a parent's change reaches its threads, including ones that left
+    the cache (archived) whose evidence is still out there; the transport remembers those."""
     guild = getattr(channel, 'guild', None)
-    return [channel.id, *(t.id for t in getattr(guild, 'threads', ()) if t.parent_id == channel.id)]
+    return [channel.id, *(t.id for t in getattr(guild, 'threads', ()) if t.parent_id == channel.id),
+            *threads_under(channel.id)]
 
 
 async def _tell(ids):
@@ -37,7 +39,7 @@ async def channel_updated(before, after):
     category's overwrites reach every channel and thread in it, whether or not Discord sends their updates."""
     if isinstance(after, discord.CategoryChannel):
         if before.overwrites != after.overwrites:
-            await _tell(i for child in after.channels for i in _family(child))
+            await _tell([after.id, *(i for child in after.channels for i in _family(child))])
     elif everyone_can_read(before) != everyone_can_read(after):
         await _tell(_family(after))
 
@@ -48,7 +50,7 @@ async def role_updated(before, after):
     if not after.is_default() or before.permissions == after.permissions:
         return
     channels = [*after.guild.channels, *after.guild.threads]
-    await _tell(c.id for c in channels if not isinstance(c, discord.CategoryChannel) and not everyone_can_read(c))
+    await _tell(c.id for c in channels if not everyone_can_read(c))
 
 
 async def channel_removed(channel):

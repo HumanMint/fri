@@ -46,7 +46,8 @@ async def out(op, target, *, event, audience=None, view=None, delete_after=None,
     action = 'discord.'+op
     channel = target if op == 'message.send' else target.channel
     effect = policy.authorize(
-        UserId(str(_client.user.id)), action, audience or audience_of_target(channel, owner_id=_client.owner_id), payload,
+        UserId(str(_client.user.id)), action,
+        audience or audience_of_target(channel, message=None if op == 'message.send' else target), payload,
         offered=frozenset({action}), effect_id=policy.effect_id(str(event), action, payload),
         handles=(target, *([view] if view is not None else []),
                  *([{'delete_after': delete_after}] if delete_after is not None else [])))
