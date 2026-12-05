@@ -18,6 +18,7 @@ from aiohttp import web
 
 from fri_forge import token as tokens
 
+CAPS = ("SETUID", "SETGID", "CHOWN", "KILL")  # what the forge container keeps; see ops/forge/compose.yml
 KEY = "canary-key-" + secrets.token_hex(16)
 SECRET = secrets.token_bytes(32)
 BEARER = "canary-bearer-" + secrets.token_hex(16)
@@ -80,7 +81,11 @@ class Upstream:
         self.forbidden = forbidden if forbidden is not None else []
         self.git_root = git_root
         self.usage = (100, 50)
-        self.mode = "ok"  # ok | hang | error | nousage
+        self.mode = "ok"  # ok | hang | error | nousage | pings
+        self.queries: list[str] = []
+        self.reply_headers: dict[str, str] = {}
+        self.delay = 0.0  # seconds a model request waits before it is answered
+        self.gate = threading.Event()  # mode "pings": the stream resumes once this is set
         self.stream_split = True
         app = web.Application(client_max_size=10 * 1024 * 1024)
         app.router.add_route("POST", "/a/v1/messages", self.messages)
@@ -93,6 +98,7 @@ class Upstream:
     def _record(self, request: web.Request, body: bytes, keyed: bool = True) -> None:
         headers = dict(request.headers)
         self.requests.append((request.method, request.path, headers, body))
+        self.queries.append(request.query_string)
         if keyed and headers.get("x-api-key") != KEY:
             self.violations.append(f"{request.path}: no key")
         if not keyed and KEY in json.dumps(headers):  # the coding key goes to the model API only
@@ -103,15 +109,31 @@ class Upstream:
     async def messages(self, request: web.Request) -> web.StreamResponse:
         body = await request.read()
         self._record(request, body)
+        if self.delay:
+            await asyncio.sleep(self.delay)
         if self.mode == "hang":
             await asyncio.sleep(3)  # longer than the proxy's test timeout
         if self.mode == "error":
-            return web.json_response({"type": "error", "error": {"type": "overloaded_error"}}, status=529)
+            return web.json_response({"type": "error", "error": {"type": "overloaded_error"}}, status=529,
+                                     headers=self.reply_headers)
         want = json.loads(body)
         tokens_in, tokens_out = self.usage
         usage = {"input_tokens": tokens_in, "output_tokens": tokens_out}
         if request.path.endswith("count_tokens"):
-            return web.json_response({"input_tokens": tokens_in})
+            return web.json_response({"input_tokens": tokens_in}, headers=self.reply_headers)
+        if want.get("stream") and self.mode == "pings":
+            start = {"type": "message_start", "message": {"id": "m", "model": want["model"],
+                                                          "usage": {"input_tokens": tokens_in, "output_tokens": 1}}}
+            out = web.StreamResponse(headers={"Content-Type": "text/event-stream", **self.reply_headers})
+            await out.prepare(request)
+            await out.write(f"event: message_start\ndata: {json.dumps(start)}\n\n".encode()
+                            + b'event: ping\ndata: {"type": "ping"}\n\n')
+            while not self.gate.is_set():  # a quiet stretch with only pings, as a long tool call makes
+                await asyncio.sleep(0.01)
+            tail = [{"type": "message_delta", "delta": {}, "usage": {"output_tokens": tokens_out}},
+                    {"type": "message_stop"}]
+            await out.write("".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in tail).encode())
+            return out
         if want.get("stream"):
             events = [
                 {"type": "message_start", "message": {"id": "m", "model": want["model"],
@@ -122,7 +144,7 @@ class Upstream:
             if self.mode == "nousage":
                 events = events[:2]
             raw = "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
-            out = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+            out = web.StreamResponse(headers={"Content-Type": "text/event-stream", **self.reply_headers})
             await out.prepare(request)
             cut = len(raw) // 2 if self.stream_split else len(raw)
             await out.write(raw[:cut])
@@ -133,7 +155,7 @@ class Upstream:
                  "content": [{"type": "text", "text": "ok"}], "usage": usage}
         if self.mode == "nousage":
             del reply["usage"]
-        return web.json_response(reply)
+        return web.json_response(reply, headers=self.reply_headers)
 
     async def git(self, request: web.Request) -> web.Response:
         body = await request.read()

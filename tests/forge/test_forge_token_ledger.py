@@ -64,15 +64,16 @@ def test_the_ledger_replays_to_the_same_totals(tmp_path):
     assert reloaded.reserve("aaaaaaaaaaaa", "2026-12", 1, 6) > second
 
 
-def test_a_torn_last_line_is_ignored_but_a_corrupt_middle_line_fails_closed(tmp_path):
+def test_a_torn_last_line_is_cut_off_but_a_corrupt_middle_line_fails_closed(tmp_path):
     path = tmp_path / "ledger"
     ledger = Ledger(path)
     ledger.reserve("aaaaaaaaaaaa", "2026-12", 500, 1)
     with open(path, "ab") as f:
         f.write(b'{"ev":"settle","id":')
     assert Ledger(path).totals("aaaaaaaaaaaa").spent == 500
+    assert path.read_bytes().endswith(b"\n")  # the torn bytes are gone
     with open(path, "ab") as f:
-        f.write(b'\n{"ev":"close","job":"aaaaaaaaaaaa"}\n')
+        f.write(b'{"ev":"settle","id":\n{"ev":"close","job":"aaaaaaaaaaaa"}\n')
     with pytest.raises(LedgerError):
         Ledger(path)
 

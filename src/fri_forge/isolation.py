@@ -1,0 +1,126 @@
+"""Running candidate code as another uid (D-forge §3 step 4).
+
+The wrapper is root inside its container, with only the capabilities this module needs: SETUID and SETGID
+to start a process as the agent uid, CHOWN to hand it the tree, KILL to end its process group. Everything the
+agent writes, and every check (pytest imports the candidate's tests and any `conftest.py`), runs as that uid:
+it can't read the wrapper's or PID 1's `/proc/<pid>/environ` (where the forge bearer is) or memory, can't
+write `.git`, and can write only the tree and its own HOME. The tree's top directory stays root's and sticky,
+so the agent can add entries but can't rename or remove `.git`. With no uid (tests, a developer's machine)
+everything runs as the caller.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import signal
+import stat
+import subprocess
+import tempfile
+import time
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Callable, Iterator, Sequence
+
+
+class IsolationError(Exception):
+    """Something in the tree can't safely change hands: the job fails closed."""
+
+
+def _chown_tree(top: Path, uid: int, gid: int, *, top_too: bool, skip: tuple[str, ...] = (),
+                strict: bool = False) -> None:
+    """Give `top`'s whole subtree to uid:gid, never following a symlink. Directories end up readable and
+    searchable by the new owner, files readable and writable, so the one who takes the tree back can always
+    read it. `strict` (when giving the agent files) refuses a file with other hard links: chowning it would
+    change its other names too, and one of them could be in `.git`. Taking files back needs no such check."""
+    def fix(path: str, mode: int) -> None:
+        os.lchown(path, uid, gid)
+        if not stat.S_ISLNK(mode):
+            os.chmod(path, mode | (0o755 if stat.S_ISDIR(mode) else 0o600))
+
+    if top_too:
+        fix(str(top), os.lstat(top).st_mode)
+    stack = [top]
+    while stack:
+        with os.scandir(stack.pop()) as entries:
+            children = list(entries)
+        for entry in children:
+            if entry.name in skip and os.path.dirname(entry.path) == str(top):
+                continue
+            info = entry.stat(follow_symlinks=False)
+            plain = not stat.S_ISDIR(info.st_mode) and not stat.S_ISLNK(info.st_mode)
+            if strict and plain and info.st_nlink > 1:
+                raise IsolationError("a file in the tree has more than one name")
+            fix(entry.path, info.st_mode)
+            if stat.S_ISDIR(info.st_mode):
+                stack.append(Path(entry.path))
+
+
+def hand_over(tree: Path, uid: int | None) -> None:
+    """Before a stage: everything but `.git` is the agent uid's; the top directory is root's, sticky and open."""
+    if uid is None:
+        return
+    os.chmod(tree, 0o1777)
+    _chown_tree(tree, uid, uid, top_too=False, skip=(".git",), strict=True)
+
+
+def take_back(tree: Path, uid: int | None) -> None:
+    """After a stage, the agent being gone: everything is the wrapper's again, whatever modes the agent set."""
+    if uid is None:
+        return
+    _chown_tree(tree, os.geteuid(), os.getegid(), top_too=False, skip=(".git",))
+
+
+@contextmanager
+def stage_home(parent: Path, uid: int | None) -> Iterator[tuple[Path, Path]]:
+    """A fresh, empty HOME and its own temp dir for one stage, gone when the stage ends, so nothing a stage
+    writes there (a token a CLI cached, say) is readable by the next."""
+    parent.mkdir(exist_ok=True)
+    home = Path(tempfile.mkdtemp(prefix="h", dir=parent))
+    scratch = Path(f"{home}-tmp")
+    scratch.mkdir()
+    try:
+        if uid is not None:
+            for path in (home, scratch):
+                _chown_tree(path, uid, uid, top_too=True)
+        yield home, scratch
+    finally:
+        for path in (home, scratch):
+            if uid is not None:
+                _chown_tree(path, os.geteuid(), os.getegid(), top_too=True)
+            shutil.rmtree(path, ignore_errors=True)
+
+
+def kill_group(pid: int) -> None:
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def run_group(argv: Sequence[str], *, cwd: Path, env: dict[str, str], uid: int | None, deadline: float,
+              stdin: str | None = None, tick: Callable[[], None] | None = None, tick_every: float = 30,
+              merge_stderr: bool = False) -> tuple[int, str]:
+    """(exit status, output) of a command in its own session as `uid`. `tick` runs every `tick_every` seconds
+    while it works (a heartbeat); it may raise to withdraw the job. `deadline` is a `time.monotonic()` time.
+    The whole process group is killed on a timeout, on any exception, and when the command is done, so
+    nothing it started outlives the stage."""
+    who = {} if uid is None else {"user": uid, "group": uid, "extra_groups": []}
+    proc = subprocess.Popen(
+        list(argv), cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT if merge_stderr else subprocess.DEVNULL, text=True, start_new_session=True, **who)
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("time limit")
+            try:
+                out, _ = proc.communicate(stdin, timeout=min(tick_every, remaining) if tick else remaining)
+                return proc.returncode, out
+            except subprocess.TimeoutExpired:
+                stdin = None  # the prompt goes in once; waiting again takes no input
+                if tick:
+                    tick()
+    finally:
+        kill_group(proc.pid)
+        proc.poll() is None and proc.wait()

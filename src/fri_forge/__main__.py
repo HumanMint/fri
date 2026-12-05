@@ -36,13 +36,16 @@ def read_secret(path: str) -> str:
 
 def forge_config(env: Mapping[str, str]) -> tuple[JobClient, ForgeConfig]:
     bearer = env["FORGE_BEARER"]
-    deny = Path(env["FORGE_DENY_NAMES_FILE"]).read_text().split() if env.get("FORGE_DENY_NAMES_FILE") else ()
+    deny = tuple(name.strip() for name in Path(env["FORGE_DENY_NAMES_FILE"]).read_text().splitlines()
+                 if name.strip()) if env.get("FORGE_DENY_NAMES_FILE") else ()
     uid = int(env["FORGE_AGENT_UID"]) if env.get("FORGE_AGENT_UID") else None
+    if hasattr(os, "geteuid") and os.geteuid() == 0 and not uid:
+        raise SystemExit("refusing to run as root without FORGE_AGENT_UID: the agent and the checks need their own uid")
     client = JobClient(env["FORGE_CORE_URL"], bearer, env.get("FORGE_VERSION", "forge/1"))
     return client, ForgeConfig(
         Path(env.get("FORGE_WORK_DIR", "/work")), env["FORGE_PROXY_URL"], claude_command,
         shortcuts.has_credentials, shortcuts.clean, shortcuts.check_spec,
-        tuple(deny), (bearer,), agent_uid=uid)
+        deny, (bearer,), agent_uid=uid)
 
 
 def proxy_app(env: Mapping[str, str]) -> web.Application:

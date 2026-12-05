@@ -14,11 +14,14 @@ FROM dependencies AS runtime
 COPY src ./src
 RUN chmod -R a+rX /app/src
 RUN uv sync --frozen --no-cache
-RUN useradd --uid 10001 --create-home forge && mkdir /work && chown 10001:10001 /work
+# The wrapper runs as root with only the four capabilities the compose file grants (SETUID, SETGID, CHOWN,
+# KILL) under no-new-privileges; the agent and every check run as this other uid, which can't read the
+# wrapper's or PID 1's environment (where the bearer is), write .git, or write outside its tree and HOME.
+RUN useradd --uid 10002 --no-create-home --shell /usr/sbin/nologin agent && mkdir /work
 # A candidate's checks never reach a package index.
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 UV_OFFLINE=1 \
-    FORGE_WORK_DIR=/work
+    FORGE_WORK_DIR=/work FORGE_AGENT_UID=10002
 ARG FRI_RELEASE_SHA
 LABEL org.opencontainers.image.revision=$FRI_RELEASE_SHA
-USER 10001:10001
+USER 0:0
 CMD ["python", "-m", "fri_forge", "forge"]

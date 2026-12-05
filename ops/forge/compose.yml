@@ -1,7 +1,9 @@
 # The forge and its egress proxy. Nothing here is deployed by this repository: enabling the forge, its
 # key, its bearer and its spending limits are the owner's decisions. The forge's only peer is the proxy, on
 # a network with no route out; the proxy relays the four job-API routes to fri-core and forwards the
-# allowlisted model and git requests.
+# allowlisted model and git requests. The forge wrapper is root with four capabilities and nothing else, so
+# it can start the agent and every check as another uid (the image's FORGE_AGENT_UID); that uid can't read
+# the wrapper's or PID 1's environment, where the bearer is, or write outside its tree and HOME.
 name: fri-forge
 services:
   proxy:
@@ -41,10 +43,11 @@ services:
     networks: [forge-internal]
     restart: unless-stopped
     init: true
-    user: "10001:10001"
+    user: "0:0"
     read_only: true
-    tmpfs: ["/tmp:rw,nosuid,size=512m", "/work:rw,nosuid,uid=10001,size=2g"]
+    tmpfs: ["/tmp:rw,nosuid,mode=0755,size=64m", "/work:rw,nosuid,mode=0755,size=2g"]
     cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, KILL]
     security_opt: ["no-new-privileges:true"]
     pids_limit: 256
     mem_limit: 2g

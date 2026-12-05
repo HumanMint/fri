@@ -53,22 +53,28 @@ class ProxyConfig:
 
 
 def route(method: str, path: str, query: str, upstream: Upstreams) -> tuple[str, str] | None:
-    """(route name, upstream URL) for an allowlisted method and path, else None."""
+    """(route name, upstream URL) for an allowlisted method and path, else None. The only queries that pass:
+    the Claude Code CLI's own `beta=true` on the two model routes (forwarded as it is), and the two fixed
+    ones git's smart HTTP uses. Any other query, on any route, is refused."""
     exact = {("POST", "/anthropic/v1/messages"): ("messages", "/v1/messages"),
              ("POST", "/anthropic/v1/messages/count_tokens"): ("count", "/v1/messages/count_tokens")}
     if (method, path) in exact:
         name, tail = exact[(method, path)]
-        return name, upstream.anthropic + tail
-    if (method, path) == ("GET", "/receipt"):
-        return "receipt", ""
-    if (method, path) == ("POST", "/close"):
-        return "close", ""
+        return (name, upstream.anthropic + tail + ("?beta=true" if query else "")) if query in ("", "beta=true") else None
     git = re.fullmatch(r"/github/HumanMint/(fri|gene)\.git/(info/refs|git-upload-pack)", path)
     if git:
         if (method, git[2], query) in (("GET", "info/refs", "service=git-upload-pack"),
                                        ("POST", "git-upload-pack", "")):
             return "git", f"{upstream.github}/HumanMint/{git[1]}.git/{git[2]}" + (f"?{query}" if query else "")
         return None
+    if query:
+        return None
+    if (method, path) == ("GET", "/receipt"):
+        return "receipt", ""
+    if (method, path) == ("GET", "/refusals"):
+        return "refusals", ""
+    if (method, path) == ("POST", "/close"):
+        return "close", ""
     if upstream.core and (method, path) == ("POST", "/core/forge/claim"):
         return "core", upstream.core + path[len("/core"):]
     job = _JOB_ROUTE.fullmatch(path)
@@ -77,27 +83,89 @@ def route(method: str, path: str, query: str, upstream: Upstreams) -> tuple[str,
     return None
 
 
+# What the Claude Code CLI's retry logic reads, passed back as the upstream sent it. Nothing else is.
+_REPLY = ("x-should-retry", "retry-after", "request-id")
+
+
+def reply_headers(upstream_headers, default_type: str) -> dict[str, str]:
+    kept = {k: v for k, v in upstream_headers.items() if k.lower() in _REPLY or k.lower().startswith("anthropic-ratelimit-")}
+    return {"Content-Type": upstream_headers.get("Content-Type", default_type), **kept}
+
+
 def refuse(status: int, reason: str, message: str) -> web.Response:
     return web.json_response({"type": "error", "error": {"type": reason, "message": message}}, status=status)
 
 
+TEXT_LIKE = frozenset({"text", "tool_use", "tool_result", "thinking", "redacted_thinking"})
+_NAME = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
+
+
+def describe(value) -> str:
+    """A refused value as a reader can use it without it carrying text: a short identifier as it is, anything
+    else (free text, a list, a number) as its class."""
+    return value if isinstance(value, str) and _NAME.fullmatch(value) else f"<{type(value).__name__}>"
+
+
+def _content(content, allowed: frozenset[str], where: str) -> str | None:
+    """None for content whose size in bytes bounds its size in tokens; else the reason. Image and document
+    blocks are priced by pixels and pages, and the server-side tool blocks by their tools, so none is allowed."""
+    if isinstance(content, str):
+        return None
+    if not isinstance(content, list):
+        return f"bad_body: {where}=<{type(content).__name__}>"
+    for i, block in enumerate(content):
+        here = f"{where}[{i}]"
+        if not isinstance(block, dict) or not isinstance(block.get("type"), str):
+            return f"bad_body: {here}=<{type(block).__name__}>" if not isinstance(block, dict) else f"bad_body: {here}.type"
+        if block["type"] not in allowed:
+            return f"content_not_allowed: {here}.type={describe(block['type'])}"
+        if block["type"] == "tool_result" and block.get("content") is not None:
+            problem = _content(block["content"], frozenset({"text"}), here + ".content")
+            if problem:
+                return problem
+    return None
+
+
 def check_body(raw: bytes, cfg: ProxyConfig, counting: bool) -> tuple[int, str | None]:
-    """(max_tokens, None) for an acceptable messages body, else (0, reason). No server-side tools, no MCP."""
+    """(max_tokens, None) for an acceptable messages body, else (0, "code: field=value class"). No server-side
+    tools, no MCP, no content but text. The reason names the refused field and its value's class, never
+    text from the body. The gateway docs advise passing `anthropic-*` body fields through; this proxy
+    deliberately doesn't, for cost and egress control."""
     try:
         body = json.loads(raw)
     except ValueError:
-        return 0, "bad_body"
-    if not isinstance(body, dict) or body.get("model") not in cfg.models:
-        return 0, "model_not_allowed"
+        return 0, "bad_body: not JSON"
+    if not isinstance(body, dict):
+        return 0, f"bad_body: body=<{type(body).__name__}>"
+    model = body.get("model")
+    if not isinstance(model, str) or model not in cfg.models:
+        return 0, f"model_not_allowed: model={describe(model)}"
     tools = body.get("tools") or []
-    if "mcp_servers" in body or not isinstance(tools, list) or any(
-            not isinstance(t, dict) or t.get("type", "custom") != "custom" for t in tools):
-        return 0, "tool_not_allowed"
+    if "mcp_servers" in body:
+        return 0, "tool_not_allowed: mcp_servers"
+    if not isinstance(tools, list):
+        return 0, f"tool_not_allowed: tools=<{type(tools).__name__}>"
+    for i, tool in enumerate(tools):
+        if not isinstance(tool, dict):
+            return 0, f"tool_not_allowed: tools[{i}]=<{type(tool).__name__}>"
+        if tool.get("type", "custom") != "custom":
+            return 0, f"tool_not_allowed: tools[{i}].type={describe(tool['type'])}"
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        return 0, f"bad_body: messages=<{type(messages).__name__}>"
+    for i, message in enumerate(messages):
+        if not isinstance(message, dict):
+            return 0, f"bad_body: messages[{i}]=<{type(message).__name__}>"
+    problem = _content(body["system"], frozenset({"text"}), "system") if "system" in body else None
+    for i, message in enumerate(messages):
+        problem = problem or _content(message.get("content"), TEXT_LIKE, f"messages[{i}].content")
+    if problem:
+        return 0, problem
     if counting:
         return 0, None
     limit = body.get("max_tokens")
     if type(limit) is not int or limit <= 0:
-        return 0, "bad_body"
+        return 0, f"bad_body: max_tokens=<{type(limit).__name__}>"  # a class only, whatever it holds
     return limit, None
 
 
@@ -180,8 +248,7 @@ class Proxy:
     async def handle(self, request: web.Request) -> web.StreamResponse:
         matched = route(request.method, request.path, request.query_string, self.cfg.upstream)
         if matched is None:
-            self._log("refused", "-", 403)
-            return refuse(403, "not_allowed", "route not allowed")
+            return self._not_allowed(request)
         name, url = matched
         if name == "core":  # fri-core authenticates the forge bearer itself; the proxy only relays
             return await self._relay(request, name, url, headers=("authorization", "content-type", "x-lease", "x-sha256"))
@@ -191,7 +258,8 @@ class Proxy:
         try:
             if not header.startswith("Bearer "):
                 raise tokens.TokenError("missing")
-            claims = tokens.verify(self.cfg.secret, header[7:], None if name == "receipt" else self.cfg.clock())
+            claims = tokens.verify(self.cfg.secret, header[7:],
+                                   None if name in ("receipt", "refusals") else self.cfg.clock())
         except tokens.TokenError as exc:
             self._log(name, "-", 401)
             return refuse(401, "token_" + exc.reason, "token refused")
@@ -199,6 +267,9 @@ class Proxy:
         if request.headers.get("X-Fri-Job", job) != job:
             self._log(name, job, 403)
             return refuse(403, "wrong_job", "token is for another job")
+        if name == "refusals":  # what the wrapper reads to fail a job on its first policy refusal
+            totals = self.ledger.totals(job)
+            return web.json_response({"count": totals.policy_refusals, "last": totals.last_policy})
         if name == "receipt":
             totals = self.ledger.totals(job)
             return web.json_response(tokens.sign_receipt(self.cfg.secret, {
@@ -218,13 +289,45 @@ class Proxy:
             log.error("route=%s job=%s ledger failure", name, job)
             return refuse(503, "ledger", "ledger unavailable")
 
+    def _policy(self, name: str, job: str, problem: str) -> web.Response:
+        """A refusal for what the request asked, recorded for the wrapper and named for whoever reads it."""
+        code = problem.partition(":")[0]
+        self.ledger.refuse_policy(job, problem, int(self.cfg.clock()))
+        self._log(name, job, 403)
+        return refuse(400 if code == "bad_body" else 403, code, problem)
+
+    def _not_allowed(self, request: web.Request) -> web.Response:
+        """A request off the allowlist. One that is a model route with a query the CLI shouldn't send is named
+        and recorded (when its token is good); everything else is the plain refusal."""
+        if request.method == "POST" and request.path in ("/anthropic/v1/messages", "/anthropic/v1/messages/count_tokens"):
+            header = request.headers.get("Authorization", "")
+            try:
+                claims = tokens.verify(self.cfg.secret, header[7:], self.cfg.clock()) if header.startswith("Bearer ") else None
+            except tokens.TokenError:
+                claims = None
+            if claims and not self.ledger.totals(claims.job).closed and not self.ledger.broken:
+                pairs = ",".join(f"{describe(k)}={describe(v)}" for k, v in list(request.query.items())[:3]) or "?"
+                try:
+                    return self._policy("refused", claims.job, f"query_not_allowed: query {pairs}")
+                except LedgerError:
+                    pass
+        self._log("refused", "-", 403)
+        return refuse(403, "not_allowed", "route not allowed")
+
     async def _model(self, request: web.Request, name: str, url: str, claims: tokens.Claims):
         cfg, job = self.cfg, claims.job
         raw = await request.read()
+        # The job may have ended, or the token expired, while the body arrived: check again, with no await
+        # between this and the reservation.
+        if self.ledger.totals(job).closed:
+            self._log(name, job, 403)
+            return refuse(403, "job_finished", "job is finished")
+        if cfg.clock() >= claims.expires:
+            self._log(name, job, 401)
+            return refuse(401, "token_expired", "token refused")
         max_tokens, problem = check_body(raw, cfg, counting=name == "count")
         if problem:
-            self._log(name, job, 403)
-            return refuse(403 if problem != "bad_body" else 400, problem, "request refused")
+            return self._policy(name, job, problem)
         model = json.loads(raw)["model"]
         worst = 0 if name == "count" else worst_case(cfg, model, raw, max_tokens)
         month = time.strftime("%Y-%m", time.gmtime(cfg.clock()))
@@ -247,8 +350,7 @@ class Proxy:
         try:
             async with up:
                 status = up.status
-                out = web.StreamResponse(status=status, headers={
-                    "Content-Type": up.headers.get("Content-Type", "application/json")})
+                out = web.StreamResponse(status=status, headers=reply_headers(up.headers, "application/json"))
                 await out.prepare(request)
                 tap = UsageTap("event-stream" in up.headers.get("Content-Type", ""))
                 async for chunk in up.content.iter_chunked(8192):
@@ -258,7 +360,9 @@ class Proxy:
                 if status >= 300:
                     cost = 0  # an error response isn't billed
                 elif tap.final:
-                    cost = min(actual_cost(cfg, tap.model if tap.model in cfg.prices else model, tap.usage), worst)
+                    cost = actual_cost(cfg, tap.model if tap.model in cfg.prices else model, tap.usage)
+                    if cost > worst:  # the byte bound was wrong: record the truth, so a later request is capped by it
+                        log.warning("route=%s job=%s bound_exceeded worst=%d actual=%d", name, job, worst, cost)
         except (aiohttp.ClientError, asyncio.TimeoutError, ConnectionResetError):
             tap = None  # a broken stream keeps the worst case unless the error status says it wasn't billed
         try:

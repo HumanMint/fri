@@ -8,16 +8,15 @@ import json
 import logging
 import os
 import shutil
-import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable, Mapping
+from typing import Callable, Iterable, Mapping, Sequence
 
 import httpx
 
-from . import repair
+from . import isolation, repair
 from .client import Job, JobClient
 from .gate import GateRefused, Policy, check_commit, check_worktree, kernel_globs
 from .gitpolicy import Credentials, changed_in_checkout, git
@@ -35,6 +34,11 @@ INSTRUCTIONS = (
 
 class Cancelled(Exception):
     pass
+
+
+class PolicyRefused(Exception):
+    """The proxy refused a request for what it asked (a tool, a content block, a model, a query): the CLI sends
+    something this forge doesn't allow, and asking again won't change that."""
 
 
 @dataclass(frozen=True)
@@ -71,6 +75,16 @@ class ProxyHandle:
         except (httpx.HTTPError, ValueError):
             return None  # fri-core fails closed on a missing receipt
 
+    def refusal(self) -> str | None:
+        """The reason for the first request the proxy refused for what it asked, if any."""
+        try:
+            reply = self._http.get("/refusals")
+            reply.raise_for_status()
+            body = reply.json()
+            return str(body["last"]) if body.get("count") else None
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return None
+
     def close(self) -> None:
         try:
             self._http.post("/close")
@@ -82,25 +96,31 @@ class ProxyHandle:
 class Run:
     def __init__(self, job: Job, client: JobClient, cfg: ForgeConfig):
         self.job, self.client, self.cfg = job, client, cfg
-        self.root = cfg.work_dir / job.id / "tree"
-        self.home = cfg.work_dir / job.id / "home"
+        self.base = cfg.work_dir / job.id
+        self.root = self.base / "tree"
         self.proxy = ProxyHandle(cfg.proxy_url, job.proxy_token, cfg.transport)
         self.deadline = time.monotonic() + job.minutes * 60
         self.attempts = 0
         self.last_checks = {"tests": "fail", "lint": "fail", "gate": "not run"}
 
     # -- reporting -------------------------------------------------------------------------------
-    def scrub(self, text: str) -> str:
+    def redact(self, text: str) -> str:
         for secret in (self.job.proxy_token, *self.cfg.secrets):
             text = text.replace(secret, "[REDACTED]")
-        return self.cfg.clean(text, 2000)
+        return text
+
+    def scrub(self, text: str) -> str:
+        return self.cfg.clean(self.redact(text), 2000)
 
     def finish(self, outcome: str, gate: str, summary: str = "", candidate: dict | None = None) -> str:
-        checks = {**self.last_checks, "gate": gate}
+        """Every string the agent could have shaped (a gate reason, a path, a diff stat, the summary) is scrubbed
+        of the job token and the forge bearer, and cleaned, before it goes to fri-core."""
+        checks = {k: self.scrub(v) for k, v in {**self.last_checks, "gate": gate}.items()}
         body = {"outcome": outcome, "checks": checks, "summary": self.scrub(summary),
                 "spend": {"proxy_receipt": self.proxy.receipt()}, "attempts": self.attempts}
         if candidate:
-            body["candidate"] = candidate
+            body["candidate"] = {**candidate, "paths": [self.redact(p) for p in candidate["paths"]],
+                                 "diff_stat": self.scrub(candidate["diff_stat"])}
         self.client.finish(self.job, body)
         return outcome
 
@@ -112,7 +132,6 @@ class Run:
     def workspace(self) -> Policy:
         job, cfg = self.job, self.cfg
         self.root.mkdir(parents=True)
-        self.home.mkdir()
         git(self.root, "init", "-q")
         if cfg.fetch:
             cfg.fetch(self.root, job)
@@ -128,6 +147,26 @@ class Run:
         return Policy(job.base_sha, (*job.allowed_paths, *frozen_paths),
                       tuple(kernel_globs(self.root, job.base_sha, job.repo)), cfg.credentials)
 
+    def stage(self, argv, env: dict[str, str], *, deadline: float, stdin: str | None = None,
+              tick=None, merge_stderr: bool = False) -> tuple[int, str]:
+        """One command as the agent uid, in the tree, with its own empty HOME. The tree is handed over for the
+        command and taken back after it, whatever happens to it."""
+        cfg = self.cfg
+        with isolation.stage_home(self.base / "homes", cfg.agent_uid) as (home, scratch):
+            isolation.hand_over(self.root, cfg.agent_uid)
+            try:
+                return isolation.run_group(
+                    argv, cwd=self.root, env={**env, "HOME": str(home), "TMPDIR": str(scratch)},
+                    uid=cfg.agent_uid, deadline=deadline, stdin=stdin, tick=tick,
+                    tick_every=cfg.heartbeat_every, merge_stderr=merge_stderr)
+            finally:
+                isolation.take_back(self.root, cfg.agent_uid)
+
+    def refused(self) -> None:
+        reason = self.proxy.refusal()
+        if reason:
+            raise PolicyRefused(f"proxy refused a request: {reason}")
+
     def run_agent(self, stage: str, attempt: int, diagnostics: str, policy: Policy) -> str:
         job, cfg = self.job, self.cfg
         allowed = [p for p, _ in job.frozen_tests] if stage == "reproduce" else list(policy.allowed)
@@ -135,46 +174,38 @@ class Run:
             INSTRUCTIONS, f"Allowed paths: {json.dumps(allowed)}",
             f"<task>{json.dumps(dict(job.spec))}</task>",
             f"<diagnostics>{json.dumps(diagnostics)}</diagnostics>" if diagnostics else ""])
-        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home),
+        env = {"PATH": os.environ.get("PATH", ""),
                "ANTHROPIC_BASE_URL": f"{cfg.proxy_url}/anthropic", "ANTHROPIC_AUTH_TOKEN": job.proxy_token,
-               "FORGE_STAGE": stage, "FORGE_ATTEMPT": str(attempt), "DISABLE_AUTOUPDATER": "1",
-               "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", **cfg.agent_env}
-        extra = {} if cfg.agent_uid is None else {"user": cfg.agent_uid, "group": cfg.agent_uid}
-        proc = subprocess.Popen(list(cfg.agent_command(job, stage, attempt)), cwd=self.root, env=env,
-                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                text=True, start_new_session=True, **extra)
-        try:
-            while True:
-                remaining = self.deadline - time.monotonic()
-                if remaining <= 0:
-                    raise TimeoutError("time limit")
-                try:
-                    out, _ = proc.communicate(prompt, timeout=min(cfg.heartbeat_every, remaining))
-                    break
-                except subprocess.TimeoutExpired:
-                    self.beat(stage)
-        except BaseException:
-            proc.kill()
-            proc.wait()
-            raise
-        if proc.returncode:
-            raise RuntimeError(f"the agent exited with status {proc.returncode}")
+               "FORGE_STAGE": stage, "FORGE_ATTEMPT": str(attempt), "DISABLE_TELEMETRY": "1",
+               "DISABLE_ERROR_REPORTING": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+               "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1", **cfg.agent_env}
+
+        def tick() -> None:  # a refused request ends the stage now, not when the CLI gives up
+            self.beat(stage)
+            self.refused()
+        code, out = self.stage(list(cfg.agent_command(job, stage, attempt)), env, deadline=self.deadline,
+                               stdin=prompt, tick=tick)
+        self.refused()
+        if code:
+            raise RuntimeError(f"the agent exited with status {code}")
         return out
 
+    def check(self, argv: Sequence[str]) -> tuple[int, str]:
+        """One check, as the agent uid with an empty environment but PATH: no token, no bearer."""
+        env = {"PATH": os.environ.get("PATH", ""), "PYTHONDONTWRITEBYTECODE": "1", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+        try:
+            code, out = self.stage(list(argv), env, deadline=time.monotonic() + self.cfg.check_timeout, merge_stderr=True)
+        except TimeoutError:
+            return 124, "timed out"
+        return code, out[-3000:]
+
     def run_checks(self) -> tuple[bool, str]:
-        """pytest and ruff in a subprocess whose environment holds no token and no bearer."""
-        env = {"PATH": os.environ.get("PATH", ""), "HOME": str(self.home), "PYTHONDONTWRITEBYTECODE": "1",
-               "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+        """pytest and ruff, each in its own stage."""
         notes = []
         for name, argv in self.cfg.check_commands.items():
-            try:
-                done = subprocess.run(list(argv), cwd=self.root, env=env, capture_output=True, text=True,
-                                      timeout=self.cfg.check_timeout)
-                ok, tail = done.returncode == 0, (done.stdout + done.stderr)[-3000:]
-            except subprocess.TimeoutExpired:
-                ok, tail = False, "timed out"
-            self.last_checks[name] = "pass" if ok else "fail"
-            if not ok:
+            code, tail = self.check(argv)
+            self.last_checks[name] = "pass" if code == 0 else "fail"
+            if code:
                 notes.append(f"{name} failed:\n{tail}")
         return all(v == "pass" for k, v in self.last_checks.items() if k != "gate"), "\n".join(notes)
 
@@ -203,11 +234,8 @@ class Run:
         pinned = {p: s for p, s in job.frozen_tests if s}
         if any(repair.digest(saved[p]) != s for p, s in pinned.items()):
             raise GateRefused("The regression test does not match its frozen digest")
-        done = subprocess.run([*self.cfg.check_commands["tests"], *paths], cwd=self.root, capture_output=True, text=True,
-                              timeout=self.cfg.check_timeout,
-                              env={"PATH": os.environ.get("PATH", ""), "HOME": str(self.home),
-                                   "PYTHONDONTWRITEBYTECODE": "1", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"})
-        if not repair.reproduction_failed(done.returncode, done.stdout + done.stderr):
+        code, output = self.check([*self.cfg.check_commands["tests"], *paths])
+        if not repair.reproduction_failed(code, output):
             raise GateRefused("No valid failing regression on the unchanged base")
         frozen = {p: repair.digest(saved[p]) for p in paths}
         return Policy(job.base_sha, policy.allowed, policy.kernel, policy.credentials, frozen), saved
@@ -234,7 +262,7 @@ class Run:
         if job.kind == "repair":
             try:
                 policy, saved = self.reproduce(policy)
-            except (GateRefused, RuntimeError, TimeoutError) as exc:
+            except (GateRefused, PolicyRefused, RuntimeError, TimeoutError) as exc:
                 return self.finish("needs_attention", str(exc))
         diagnostics, summary, gate = "", "", "not run"
         for attempt in range(1, job.attempts + 1):
@@ -242,6 +270,8 @@ class Run:
             self.beat("agent")
             try:
                 summary = self.run_agent("build", attempt, diagnostics, policy)
+            except PolicyRefused as exc:  # asking again changes nothing: fail now, with the reason
+                return self.finish("needs_attention", str(exc))
             except (RuntimeError, TimeoutError) as exc:
                 diagnostics, gate = str(exc), str(exc)
                 if self.proxy_capped():
@@ -261,6 +291,11 @@ class Run:
                 continue
             self.beat("checks")
             ok, diagnostics = self.run_checks()
+            if ok and job.kind == "repair":  # the frozen test must pass, not be skipped or expected to fail
+                code, output = self.check([*self.cfg.check_commands["tests"], *(p for p, _ in job.frozen_tests)])
+                if not repair.passed_cleanly(code, output):
+                    ok, diagnostics = False, f"the regression test did not pass cleanly:\n{output[-1500:]}"
+                    self.last_checks["tests"] = "fail"
             if ok:
                 break
         else:

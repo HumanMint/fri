@@ -21,6 +21,8 @@ class JobTotals:
     spent: int = 0  # settled spend plus open reservations
     requests: int = 0
     cap_refusals: int = 0
+    policy_refusals: int = 0  # requests refused for what they asked (a tool, a block, a model, a query)
+    last_policy: str | None = None
     closed: bool = False
 
 
@@ -40,16 +42,12 @@ class Ledger:
             raise LedgerError(f"ledger unreadable: {type(exc).__name__}") from None
 
     def _load(self, data: bytes) -> None:
-        lines = data.split(b"\n")
-        for number, line in enumerate(lines):
-            if not line:
-                continue
-            try:
-                self._apply(json.loads(line))
-            except (ValueError, KeyError, TypeError):
-                if number == len(lines) - 1:  # a torn last line was never fsync'd, so never forwarded
-                    break
-                raise
+        whole = data.rfind(b"\n") + 1
+        for line in data[:whole].split(b"\n"):
+            if line:
+                self._apply(json.loads(line))  # a bad line before the end fails closed
+        if whole < len(data):  # a tail with no newline was never fsync'd, so never forwarded: cut it off
+            os.ftruncate(self._fd, whole)
 
     def _apply(self, e: dict) -> None:
         job = self.jobs.setdefault(e["job"], JobTotals())
@@ -66,6 +64,9 @@ class Ledger:
             self.months[month] += e["micros"] - reserved
         elif kind == "cap":
             job.cap_refusals += 1
+        elif kind == "policy":
+            job.policy_refusals += 1
+            job.last_policy = e["reason"]
         elif kind == "close":
             job.closed = True
         else:
@@ -75,7 +76,12 @@ class Ledger:
         if self.broken:
             raise LedgerError("ledger broken")
         try:
-            os.write(self._fd, json.dumps(event, sort_keys=True, separators=(",", ":")).encode() + b"\n")
+            line = memoryview(json.dumps(event, sort_keys=True, separators=(",", ":")).encode() + b"\n")
+            while line:  # a short write is finished, never left as a torn line in the middle of the file
+                written = os.write(self._fd, line)
+                if written <= 0:
+                    raise OSError("no progress")
+                line = line[written:]
             os.fsync(self._fd)
         except OSError as exc:
             self.broken = True
@@ -96,6 +102,10 @@ class Ledger:
 
     def refuse_cap(self, job: str, at: int) -> None:
         self._write({"ev": "cap", "job": job, "at": at})
+
+    def refuse_policy(self, job: str, reason: str, at: int) -> None:
+        if self.totals(job).policy_refusals < 3:  # the first is what the wrapper acts on; a flood fills no disk
+            self._write({"ev": "policy", "job": job, "reason": reason[:200], "at": at})
 
     def close(self, job: str, at: int) -> None:
         self._write({"ev": "close", "job": job, "at": at})

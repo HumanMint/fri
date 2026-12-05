@@ -37,6 +37,11 @@ def git(root: Path, *args: str, raw: bool = False, env: Mapping[str, str] | None
     return result.stdout if raw else result.stdout.strip()
 
 
+def git_z(root: Path, *args: str) -> list[str]:
+    """The NUL-separated fields of a `-z` command. Never stripped: a file name may start or end with whitespace."""
+    return git(root, *args, "-z", raw=True).decode().split("\0")
+
+
 def under(path: str, prefixes: Iterable[str]) -> bool:
     return any(path.startswith(p if p.endswith("/") else p + "/") or path == p for p in prefixes)
 
@@ -66,8 +71,8 @@ def _check_text(name: str, data: bytes, credentials: Credentials) -> None:
 
 def changed_in_checkout(root: Path) -> list[str]:
     """Tracked changes and every untracked file, ignored ones included: an ignore rule hides nothing."""
-    tracked = git(root, "diff", "--name-only", "--no-renames", "-z", "HEAD").split("\0")
-    untracked = git(root, "ls-files", "--others", "-z").split("\0")
+    tracked = git_z(root, "diff", "--name-only", "--no-renames", "HEAD")
+    untracked = git_z(root, "ls-files", "--others")
     return sorted({p for p in tracked + untracked if p})
 
 
@@ -94,7 +99,7 @@ def changed_in_commit(root: Path, base: str, sha: str) -> list[tuple[str, str]]:
     if not SHA.fullmatch(base) or not SHA.fullmatch(sha):
         raise ValueError("Invalid SHA")
     git(root, "merge-base", "--is-ancestor", base, sha)
-    fields = git(root, "diff", "--raw", "--no-renames", "--no-abbrev", "-z", base, sha).split("\0")
+    fields = git_z(root, "diff", "--raw", "--no-renames", "--no-abbrev", base, sha)
     return [(meta.split()[1], name) for meta, name in zip(fields[0::2], fields[1::2])]
 
 

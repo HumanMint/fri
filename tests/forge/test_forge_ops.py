@@ -2,7 +2,7 @@ import re
 from pathlib import Path
 
 import pytest
-from forge_fakes import job_for
+from forge_fakes import CAPS, job_for
 
 from fri_forge import __main__ as entry
 from fri_forge.client import Job
@@ -22,7 +22,7 @@ def test_the_forges_only_peer_is_the_proxy_on_a_network_with_no_route_out():
     assert re.search(r"^  forge-internal:\n    internal: true", text, re.M)
     assert re.search(r"networks: \[forge-internal, egress\]", proxy) and "egress" not in forge
     assert "internal" not in re.search(r"^  egress:.*$", text, re.M).group(0)
-    for banned in ("ports:", "volumes:", "secrets:", "env_file", "docker.sock", "network_mode", "privileged"):
+    for banned in ("ports:", "volumes:", "secrets:", "env_file", "docker.sock", "network_mode", "privileged", "pid:"):
         assert banned not in forge, banned
     assert "ports:" not in proxy and "docker.sock" not in proxy
 
@@ -35,21 +35,46 @@ def test_the_forge_holds_only_its_bearer_and_the_proxy_holds_the_key_as_a_file()
     assert not re.search(r"(?i)api_key|ANTHROPIC|sk-", (OPS / "compose.yml").read_text())
 
 
-@pytest.mark.parametrize("name", ["forge", "proxy"])
-def test_both_containers_run_unprivileged_and_read_only(name):
-    block = service(name)
+def test_the_proxy_runs_unprivileged_and_read_only():
+    block = service("proxy")
     for line in ('user: "10001:10001"', "read_only: true", "cap_drop: [ALL]", '"no-new-privileges:true"',
                  "pids_limit:", "mem_limit:", "cpus:"):
         assert line in block, line
+    assert "cap_add" not in block
 
 
-@pytest.mark.parametrize("name", ["Dockerfile.forge", "Dockerfile.proxy"])
-def test_the_images_run_as_the_unprivileged_user_and_bake_in_no_secret(name):
+def test_the_forge_is_root_with_four_capabilities_and_nothing_else_so_the_agent_can_be_another_uid():
+    block = service("forge")
+    for line in ('user: "0:0"', "read_only: true", "cap_drop: [ALL]", '"no-new-privileges:true"',
+                 "pids_limit:", "mem_limit:", "cpus:", "init: true"):
+        assert line in block, line
+    assert re.findall(r"cap_add: \[(.*?)\]", block) == [", ".join(CAPS)]
+    # No world-writable place for the agent but its tree and HOME, which the wrapper makes under /work.
+    assert re.search(r'"/work:rw,nosuid,mode=0755', block) and re.search(r'"/tmp:rw,nosuid,mode=0755', block)
+    assert "uid=" not in block
+
+
+@pytest.mark.parametrize("name,user", [("Dockerfile.forge", "USER 0:0"), ("Dockerfile.proxy", "USER 10001:10001")])
+def test_the_images_name_their_user_and_bake_in_no_secret(name, user):
     text = (OPS / name).read_text()
-    assert "USER 10001:10001" in text and "FROM python:3.11-slim-bookworm" in text
+    assert user in text and "FROM python:3.11-slim-bookworm" in text
     assert not re.search(r"(?im)^(ENV|ARG)\s+\S*(KEY|TOKEN|SECRET|BEARER)", text)
     assert "uv sync --frozen" in text and "COPY src" in text
     assert "UV_OFFLINE=1" in text or name.endswith("proxy")
+
+
+def test_the_forge_image_has_its_agent_uid_and_the_wrapper_refuses_to_run_as_root_without_it(monkeypatch):
+    text = (OPS / "Dockerfile.forge").read_text()
+    assert "useradd --uid 10002" in text and "FORGE_AGENT_UID=10002" in text
+    env = {"FORGE_BEARER": "b", "FORGE_CORE_URL": "http://p/core", "FORGE_PROXY_URL": "http://p"}
+    monkeypatch.setattr(entry.os, "geteuid", lambda: 0)
+    with pytest.raises(SystemExit, match="FORGE_AGENT_UID"):
+        entry.forge_config(env)
+    with pytest.raises(SystemExit, match="FORGE_AGENT_UID"):
+        entry.forge_config({**env, "FORGE_AGENT_UID": "0"})
+    client, cfg = entry.forge_config({**env, "FORGE_AGENT_UID": "10002"})
+    client.close()
+    assert cfg.agent_uid == 10002
 
 
 def test_the_claude_command_is_file_tools_only_and_the_tier_map_picks_the_model():
@@ -73,7 +98,7 @@ def test_the_entry_point_wires_the_proxy_from_files_and_the_forge_from_its_envir
     with pytest.raises(KeyError):
         entry.proxy_app({k: v for k, v in env.items() if k != "PROXY_KEY_FILE"})
     client, cfg = entry.forge_config({"FORGE_BEARER": "test-bearer", "FORGE_CORE_URL": "http://proxy:8080/core",
-                                      "FORGE_PROXY_URL": "http://proxy:8080"})
+                                      "FORGE_PROXY_URL": "http://proxy:8080", "FORGE_AGENT_UID": "10002"})
     assert cfg.secrets == ("test-bearer",) and cfg.work_dir == Path("/work")
     client.close()
     assert entry.main([]) == 2
