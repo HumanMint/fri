@@ -1,0 +1,81 @@
+import asyncio
+import threading
+
+import pytest
+
+from fri.kernel import epochs
+from fri.kernel.evidence import ReadSet, SourceRef
+
+M1, M2, M3 = (SourceRef("message", str(i)) for i in (1, 2, 3))
+
+
+def test_validate_names_every_moved_ref(source):
+    rs = ReadSet({(M1, 0), (M2, 0), (M3, 0)})
+    epochs.validate(rs)
+    source.bump([M1, M3])
+    with pytest.raises(epochs.Stale) as e:
+        epochs.validate(rs)
+    assert e.value.refs == {M1, M3}
+    assert epochs.current(M1) == 1 and epochs.current(M2) == 0
+    epochs.validate(ReadSet({(M1, 1)}))  # reading at the new epoch is fine
+
+
+def test_entry_points_are_declared_for_m2():
+    async def go():
+        for name, args in [
+            ("withdraw_turn", (M1,)),
+            ("withdraw_saved", (M1,)),
+            ("withdraw_channel", ("1",)),
+            ("erase_member", ("1", 0)),
+            ("memory_off", ("1", "all")),
+            ("remove_note", (M1,)),
+            ("clear_summary", ("1",)),
+            ("narrow_consent", ("1", "here")),
+            ("pause", ()),
+            ("withdraw_message", ("1",)),
+            ("clear_member_growth", ("1", M1)),
+        ]:
+            with pytest.raises(NotImplementedError):
+                await getattr(epochs, name)(*args)
+
+    asyncio.run(go())
+    with pytest.raises(NotImplementedError):
+        epochs.derived_ids(None)
+
+
+def test_admission_is_one_lock():
+    assert isinstance(epochs.admission, asyncio.Lock)
+
+
+def test_thread_ownership_must_exist_before_any_read(monkeypatch):
+    monkeypatch.setattr(epochs, "_thread", None)
+    with pytest.raises(RuntimeError, match="no event-loop thread"):
+        epochs.current(M1)
+    with pytest.raises(RuntimeError, match="no event-loop thread"):
+        epochs.validate(ReadSet())  # an empty read set doesn't skip the check
+    with pytest.raises(RuntimeError, match="no event-loop thread"):
+        epochs.MemoryEpochs().bump([M1])
+
+
+def test_first_use_on_a_running_loop_records_the_thread(monkeypatch):
+    monkeypatch.setattr(epochs, "_thread", None)
+
+    async def go():
+        epochs.current(M1)
+        assert epochs._thread == threading.get_ident()
+
+    asyncio.run(go())
+
+
+def test_every_reader_asserts_the_thread_at_entry(source):
+    async def go():
+        for call in (
+            lambda: epochs.validate(ReadSet()),
+            lambda: source.current(M1),
+            lambda: epochs.current(M1),
+            lambda: source.bump([M1]),
+        ):
+            with pytest.raises(RuntimeError, match="off the event-loop thread"):
+                await asyncio.to_thread(call)
+
+    asyncio.run(go())
