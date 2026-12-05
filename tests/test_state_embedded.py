@@ -237,8 +237,7 @@ class Runner(runtime.Fri):
         self.tree.sync = lambda **k: asyncio.sleep(0)  # No Discord here.
         self.watcher = SimpleNamespace(due=lambda: False)
         self.health = self.owner_reviews = SimpleNamespace(cancel=lambda: None, start=lambda: None)
-        self.watching = self.sign_in_notice = self.agent = self.session = self.controller = None
-        self.lag = runtime.LoopLag()
+        self.watching = self.sign_in_notice = self.agent = self.session = None
         self.jpcall_calls = self.jpcall_engine = self.jpcall_config = None
         self.capabilities = frozenset()
     def add_view(self, *a, **k): pass
