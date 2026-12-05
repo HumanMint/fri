@@ -167,7 +167,7 @@ def test_dispatch_refuses_a_hand_built_request_with_evidence_that_may_not_reach(
     source, seen, monkeypatch
 ):
     dm_evidence = readable(source, DM1)
-    forged = ProviderRequest(PUB, (dm_evidence,), ReadSet())  # a caller's read set is ignored
+    forged = ProviderRequest(PUB, (dm_evidence,))
     assert forged.read_set == dm_evidence.read_set
     with pytest.raises(Refused):
         asyncio.run(sinks.dispatch(forged))
@@ -546,8 +546,7 @@ def test_a_raising_hook_never_makes_the_commit_look_failed(source, seen, caplog)
     # no error callbacks: it goes to the log
     with caplog.at_level("ERROR"):
         assert asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet()))) == "committed"
-    assert order == ["bad", "after"] and "on_commit hook failed (note)" in caplog.text
-    assert "hook broke" not in caplog.text.split("Traceback")[0]  # no member content in the message
+    assert order == ["bad", "after"] and "bad failed (note): ValueError" in caplog.text
     # with callbacks, they get the error; a broken callback doesn't surface either
     sinks.on_commit_errors.extend(
         [lambda m, e: reported.append((m.kind, str(e))), lambda m, e: 1 / 0]
@@ -620,10 +619,71 @@ def test_dispatch_never_trusts_the_requests_read_set_field(source, seen, monkeyp
     with pytest.raises(epochs.Stale):
         asyncio.run(sinks.dispatch(stale))
     assert not seen["dispatch"]
-    object.__setattr__(stale, "parts", ("raw text",))
-    with pytest.raises(TypeError):
-        asyncio.run(sinks.dispatch(stale))
+    for not_a_part in (("raw text",), (Fixed("x"),)):  # a bare content isn't a Part here
+        object.__setattr__(stale, "parts", not_a_part)
+        with pytest.raises(TypeError):
+            asyncio.run(sinks.dispatch(stale))
     for not_a_tuple in ([Fixed("x")], (p for p in [Fixed("x")])):
         object.__setattr__(stale, "parts", not_a_tuple)
         with pytest.raises(TypeError):
             asyncio.run(sinks.dispatch(stale))
+
+
+def test_a_cancelled_hook_is_a_failed_hook_not_a_cancelled_commit(source, seen):
+    order, reported = [], []
+
+    def cancelled(mutation, receipt):
+        order.append("cancelled")
+        raise asyncio.CancelledError
+
+    sinks.on_commit.extend([cancelled, lambda m, r: order.append("after")])
+    sinks.on_commit_errors.append(lambda m, e: reported.append(type(e)))
+    assert asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet()))) == "committed"
+    assert order == ["cancelled", "after"] and reported == [asyncio.CancelledError]
+    assert len(seen["commit"]) == 1
+
+
+def test_a_failed_hook_is_logged_by_name_and_type_only(source, seen, caplog):
+    def leaky(mutation, receipt):
+        raise ValueError("CANARY member words")
+
+    sinks.on_commit.append(leaky)
+    caught = []
+    with caplog.at_level("DEBUG"):
+        asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet())))
+        sinks.on_commit_errors.extend([lambda m, e: caught.append(e), lambda m, e: 1 / 0])
+        asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet())))
+    assert "leaky failed" in caplog.text and "ValueError" in caplog.text
+    assert "CANARY" not in caplog.text and "Traceback" not in caplog.text
+    assert caplog.records[0].exc_info is None and caplog.records[-1].exc_info is None
+    assert str(caught[0]) == "CANARY member words"  # the callbacks still get the exception
+
+
+def test_a_callback_that_reraises_the_cancel_does_not_cancel_the_commit(source, seen, caplog):
+    def cancelled(mutation, receipt):
+        raise asyncio.CancelledError
+
+    def reraise(mutation, error):
+        raise error
+
+    reported = []
+    sinks.on_commit.append(cancelled)
+    sinks.on_commit_errors.extend([reraise, lambda m, e: reported.append(type(e))])
+    with caplog.at_level("ERROR"):
+        assert asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet()))) == "committed"
+    assert reported == [asyncio.CancelledError]  # the second callback still saw it
+    assert "CancelledError" in caplog.text and "Traceback" not in caplog.text
+
+
+def test_resolving_a_hooks_name_never_raises(source, seen, caplog):
+    class Odd:
+        def __getattr__(self, name):  # any attribute lookup, `__qualname__` included
+            raise RuntimeError("no name")
+
+        def __call__(self, mutation, receipt):
+            raise ValueError("boom")
+
+    sinks.on_commit.append(Odd())
+    with caplog.at_level("ERROR"):
+        assert asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet()))) == "committed"
+    assert "<hook> failed (note): ValueError" in caplog.text

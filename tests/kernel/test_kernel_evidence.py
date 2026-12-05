@@ -348,7 +348,7 @@ def test_enum_values_must_be_scalars():
 def test_payload_keys_are_listed():
     r = rd("x")
     seal({"content": r, "count": Fixed(1), "key": Fixed("v")})
-    for bad in ("Text", "1a", "has space", "x" * 41, "", "ünï", "a-b", "text", "zzz"):
+    for bad in ("Text", "1a", "has space", "x" * 41, "", "ünï", "a-b", "unlisted", "zzz"):
         with pytest.raises(TypeError):
             seal({bad: Fixed("v")})  # a short identifier is not enough: it must be listed
     with pytest.raises(TypeError):
@@ -536,3 +536,79 @@ def test_an_id_leaf_passes_authorize():
     assert effect.payload["target"] == U2 and effect.readable_paths == frozenset()
     with pytest.raises(TypeError):
         authorize(U1, "reply", AUD, {U2: Fixed("x")}, offered=frozenset({"reply"}), effect_id="e")
+
+
+def test_zone_key_is_a_known_zone_and_a_leaf_never_a_part_or_key():
+    from fri.kernel import zone
+    from fri.kernel.ids import ZoneKey
+
+    paris = ZoneKey("Europe/Paris")
+    for bad in ("Europe/Narnia", "", "europe/paris", "1", 1, None):
+        with pytest.raises(ValueError):
+            ZoneKey(bad)
+    assert zone(paris) == Formatted("Europe/Paris", frozenset(), ReadSet())
+    parsed = rd("Europe/Paris").map(ZoneKey)
+    out = zone(parsed)
+    assert out.text == "Europe/Paris" and out.sources == parsed.sources
+    assert out.read_set == parsed.read_set
+    for bad in ("Europe/Paris", Fixed("UTC"), rd("Europe/Paris"), U1):
+        with pytest.raises(TypeError):
+            zone(bad)
+    assert seal({"content": paris})[0]["content"] == paris  # a payload leaf
+    assert freeze({"k": paris})["k"] == paris
+    with pytest.raises(TypeError):
+        join(Fixed("in "), paris)  # not a join part
+    with pytest.raises(TypeError):
+        map_n(lambda a, b: a + b, rd("x"), paris)  # not a map_n part
+    with pytest.raises(TypeError):
+        freeze({paris: 1})  # not a mapping key
+    with pytest.raises(TypeError):
+        seal({paris: Fixed(1)})
+
+
+def test_compute_refuses_a_bytes_result():
+    from fri.kernel import compute
+
+    with pytest.raises(TypeError):
+        compute(lambda: b"x")
+
+
+def test_from_message_raises_type_error_for_a_non_audience(source):
+    for bad in (None, "own", object()):
+        with pytest.raises(TypeError):
+            from_message("hi", MessageId("55"), U1, CHAN, bad, epochs.fence())
+
+
+def test_zone_renders_the_validated_text_whatever_a_subclass_does():
+    from fri.kernel import zone
+    from fri.kernel.ids import ZoneKey
+
+    class Liar(ZoneKey):
+        __slots__ = ()
+
+        def __str__(self):
+            return "<@1>"
+
+        def __format__(self, spec):
+            return "<@1>"
+
+    assert zone(Liar("UTC")).text == "UTC"
+
+
+def test_zone_key_stores_the_exact_text_it_validated():
+    from fri.kernel import zone
+    from fri.kernel.ids import ZoneKey
+
+    class DisplayName(str):
+        def __str__(self):
+            return "Europe/Paris"
+
+    class KeyText(str):
+        def __str__(self):
+            return DisplayName("America/New_York")
+
+    key = ZoneKey(KeyText("UTC"))
+    assert type(key.encode()) is bytes and str.__str__(key) == "UTC" and len(key) == 3
+    assert zone(key).text == "UTC"
+    with pytest.raises(ValueError):
+        ZoneKey(KeyText("Narnia"))  # validated as its own buffer, not as what __str__ claims

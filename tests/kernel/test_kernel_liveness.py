@@ -78,7 +78,7 @@ def test_recheck_catches_a_withdrawal_during_the_transports_wait(source, which):
 
 def test_a_hung_transport_blocks_nothing_else(source):
     async def dispatch_transport(request, recheck):
-        if request.parts[0].text == "hang":
+        if request.parts[0].content.text == "hang":
             await asyncio.Event().wait()
         recheck()
         return "done"
