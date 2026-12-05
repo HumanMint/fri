@@ -81,7 +81,7 @@ def _channel_audience(audience_of: Callable[[ChannelId], Audience | None], conve
     return audience_of(conversation.channel_id) or Audience.channel(conversation, everyone_can_read=False)
 
 
-def _typed(user: str) -> UserId | None:
+def _discord_user(user: str) -> UserId | None:
     """The route takes any string as a user id; an audience needs a Discord one. A string that isn't one has none."""
     try:
         return UserId(user)
@@ -114,7 +114,7 @@ def split_context(response: dict, body, audience: Audience, audience_of):
     `conversation_memory` for each conversation its rows came from. Ids from the response only add to it.
     A selection that moved since the caller computed `audience` raises `Stale` (D-021)."""
     guild, user = str(body.guild_id), str(body.user_id)  # the route's own strings
-    speaker = _typed(user)
+    speaker = _discord_user(user)
     conversation = ConversationId(body.conversation_id)
     if not conversation.private and audience_of(conversation.channel_id) != audience:  # None counts as a difference
         raise Stale(frozenset({SourceRef("channel", conversation.channel_id)}))
