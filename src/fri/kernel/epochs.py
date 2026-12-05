@@ -181,6 +181,8 @@ async def channel_scope_changed(channel_id: ChannelId) -> None:
 
     Nothing to persist, so unlike the other entries it is real today: it bumps and returns
     (an `EpochSource` keeps the counter)."""
+    if type(channel_id) is not ChannelId:
+        raise TypeError("channel_id is a ChannelId")
     _assert_loop_thread()
     _source.bump([SourceRef("channel", channel_id)])
 

@@ -25,8 +25,8 @@ from .ids import ChannelId, MessageId, UserId
 RETRIES = 2  # after the first try: the fetch is repeated, never the turn
 
 
-def _only_edits(moved: FenceMoved) -> bool:
-    return all(ref.kind == "message" for ref in moved.refs)
+def _only_edits(refs) -> bool:
+    return all(ref.kind == "message" for ref in refs)
 
 
 async def fenced_fetch(
@@ -45,7 +45,7 @@ async def fenced_fetch(
         try:
             return from_message(value, message_id, author_id, channel_id, wrap_audience, fence)
         except FenceMoved as moved:
-            if _only_edits(moved):
+            if _only_edits(moved.refs):
                 continue
             return None
     return None
@@ -58,20 +58,22 @@ async def fenced_scan(
 ) -> tuple[Readable, ...] | None:
     """Fence, await `scan()` (triples of message ID, author and value), wrap each. A bump to the
     scanned message meanwhile repeats the scan, at most `RETRIES` times, then the result is absent
-    (`None`); a bump to the channel or to a scanned author makes it absent at once. The fence is
+    (`None`); a bump to the channel or to any scanned author makes it absent at once, even when
+    an edit is also named (all moved refs are collected before deciding). The fence is
     never carried in a read set."""
     for _ in range(1 + RETRIES):
         fence = epochs.fence()
         wrap_audience = audience()  # right after the fence: no await between
         triples = tuple(await scan())
-        try:
-            return tuple(
-                from_message(value, mid, author, channel_id, wrap_audience, fence)
-                for mid, author, value in triples
-            )
-        except FenceMoved as moved:
-            if _only_edits(moved):
-                continue
+        wrapped, moved = [], set()
+        for mid, author, value in triples:  # every moved ref, so an edit can't hide a forget-me
+            try:
+                wrapped.append(from_message(value, mid, author, channel_id, wrap_audience, fence))
+            except FenceMoved as e:
+                moved |= e.refs
+        if not moved:
+            return tuple(wrapped)
+        if not _only_edits(moved):
             return None
     return None
 

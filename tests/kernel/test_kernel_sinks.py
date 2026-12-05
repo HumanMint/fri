@@ -657,3 +657,19 @@ def test_a_failed_hook_is_logged_by_name_and_type_only(source, seen, caplog):
     assert "CANARY" not in caplog.text and "Traceback" not in caplog.text
     assert caplog.records[0].exc_info is None and caplog.records[-1].exc_info is None
     assert str(caught[0]) == "CANARY member words"  # the callbacks still get the exception
+
+
+def test_a_callback_that_reraises_the_cancel_does_not_cancel_the_commit(source, seen, caplog):
+    def cancelled(mutation, receipt):
+        raise asyncio.CancelledError
+
+    def reraise(mutation, error):
+        raise error
+
+    reported = []
+    sinks.on_commit.append(cancelled)
+    sinks.on_commit_errors.extend([reraise, lambda m, e: reported.append(type(e))])
+    with caplog.at_level("ERROR"):
+        assert asyncio.run(sinks.commit(Mutation("note", OWN, {}, ReadSet()))) == "committed"
+    assert reported == [asyncio.CancelledError]  # the second callback still saw it
+    assert "CancelledError" in caplog.text and "Traceback" not in caplog.text

@@ -107,7 +107,7 @@ def _report(mutation: Mutation, hook: Callable, exc: BaseException) -> None:
     for callback in callbacks:
         try:
             callback(mutation, exc)
-        except Exception as failure:
+        except (Exception, asyncio.CancelledError) as failure:
             LOG.error(
                 "on_commit error callback failed (%s): %s", mutation.kind, type(failure).__name__
             )

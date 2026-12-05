@@ -313,3 +313,15 @@ def test_the_audience_is_read_after_the_fence_with_no_await_between(source, monk
     order.clear()
     fenced.from_cache("c", M1, U1, CHAN, audience)
     assert order == ["fence", "audience"]  # from_cache too: the fence first
+
+
+def test_an_edit_cannot_hide_a_later_authors_move_in_a_scan(source):
+    calls = []
+
+    async def scan():
+        calls.append(1)
+        source.bump([R1, A2])  # the first message edited, the second's author erased
+        return [(M1, U1, "a"), (M2, U2, "b")]
+
+    assert asyncio.run(fenced.fenced_scan(CHAN, lambda: PUB, scan)) is None
+    assert len(calls) == 1
