@@ -75,7 +75,7 @@ def test_an_at_mention_waits_on_few_discord_rounds(monkeypatch, tmp_path, case):
         async def respond(_, context):
             seen.setdefault('model', reads.snapshot())
             if case == 'image and tool' and not context.get('action_result'):
-                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': str(channel.id)})
+                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': str(channel.id), 'window': 'recent'})
             return ChatResult(status='completed', reply='that meme is doing a lot of work')
         fri.chat_once.side_effect = respond
         try:

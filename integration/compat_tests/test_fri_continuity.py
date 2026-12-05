@@ -422,7 +422,7 @@ def test_read_history_cannot_be_persisted_as_a_clarification(monkeypatch, tmp_pa
         fri.api = api
         text = 'fri play music. first read recent chat for suggestions'
         fri.chat.respond = AsyncMock(side_effect=[
-            ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1'}),
+            ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'}),
             ChatResult(status='completed', action={'kind': 'clarify', 'goal': 'play', 'topic': '',
                                                  'question': 'what song? '+secret})])
         actual = event(user=20, channel=1, content=text)
