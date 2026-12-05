@@ -55,3 +55,33 @@ are snapshots taken when called (and at the end of the run). `replay.leaks(canar
 `[(sink, position)]` for each item holding a canary; `after=k` keeps positions > k, which is every step
 from step k on when an injector fired before step k. Use `run(scenario, after=fn)` to read a replay
 before its temporary directory is removed.
+
+## Withdrawal simulation (`withdrawal.py`, `liveness.py`)
+Proves that a withdrawal injected at any scheduler step or checkpoint of a scripted turn never lets the withdrawn
+message's canary reach a sink afterwards. Run against today's code it records the baseline every later step is
+compared with; leaks it finds are evidence, not failures.
+
+```
+python -m replay.withdrawal --out FILE [--scenario NAME ...] [--kind KIND ...] [--family step|checkpoint|both] [--jobs N]
+```
+- **Actions** (`ACTIONS`, each `make(label)(replay)`, usable as an `Injector` action): `delete`
+  (`Fri.on_raw_message_delete`), `edit` (`on_raw_message_edit`, the world then shows the edited message),
+  `forget_me` and `memory_off` (the member says it; both are the one `disable` intent today), `channel`
+  (`on_guild_channel_delete`; a permission change withdraws nothing in today's code, so it is no kind) and
+  `red_erase` (the controller's `/privacy/erase` with the runtime credential, as Red sends it).
+- **Scenarios** (`SIMS`): a `Sim(scenario, label, kinds, skipped)`; the withdrawable message is `Say(..., canary=True)`
+  with that label. A kind that cannot apply is left out of `kinds` and named in `skipped`.
+- **Enumerator**: `count(sim)` runs the scenario once (plus a final `Settle`, which advances 120 virtual seconds and
+  lets 50 steps run so queued withdrawal work drains before the sinks are read); `enumerate_points` reruns it once
+  per point from the target's birth (`replay.born[label]`) to the end, per family. A point is `held`, `leaked`
+  (`provider@pos`/`discord@pos` after the point; `rows:<table>`, `files:<path>` in the final state, no allowlist) or
+  `crashed` (exception type). `phase` is before_provider, model_to_send or after_send.
+- **Mutants** (`MUTANTS`): test-process patches that blind one fence: the Fri take-back probe and the controller's
+  pre-delivery check before the first provider request, or after it, and the controller's save refusal. A mutant is
+  caught at the points where it turns `held` into `leaked`.
+- **Liveness** (`liveness.py`): `hang()` provider rows, `HangNextDelivery`, `Say(wait=False)`, `Pump(steps)` and
+  `Inspect` (which may be async). A withdrawal and an unrelated dispatch must finish within `BOUND` steps while
+  another turn hangs; two lock mutants must fail one of them.
+- **Add a scenario**: append a `Sim` to `SIMS` (a feature that writes member data ships its own, per INTERFACES I-11),
+  rerun the CLI with `--summary integration/replay/withdrawal-baseline.json` to refresh the comparison file.
+  `test_withdrawal.py` checks a reduced slice against that file.

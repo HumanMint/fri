@@ -1,0 +1,74 @@
+"""Withdrawal simulation: a reduced matrix against the checked-in baseline summary.
+
+Slice: wd_single_reply x (delete, red_erase) x (step, checkpoint), every point; each mutant the full run caught, on
+the first (scenario, kind, family) it was caught at; the liveness case. The full matrix is
+`python -m replay.withdrawal` (about 5 minutes on 6 workers).
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from replay import liveness
+from replay import withdrawal as w
+from replay.harness import failures, run
+
+SCENARIO, KINDS = 'wd_single_reply', ('delete', 'red_erase')
+
+
+@pytest.fixture(scope='module')
+def baseline():
+    return json.loads((Path(__file__).parent/'withdrawal-baseline.json').read_text())
+
+
+@pytest.mark.parametrize('sim', w.SIMS, ids=lambda sim: sim.scenario.name)
+def test_every_scenario_runs_clean_and_reaches_its_target_without_a_withdrawal(sim):
+    report = run(w.settled(sim.scenario))
+    assert failures([report]) == []
+    assert sim.label in {step['label'] for step in report['steps']} and report['model_calls'] >= 1
+
+
+def test_count_run_is_deterministic():
+    sim = w.sims([SCENARIO])[0]
+    assert w.count(sim) == w.count(sim)
+
+
+def test_slice_reproduces_the_baseline_summary(baseline):
+    sim = w.sims([SCENARIO])[0]
+    counted = w.count(sim)
+    entry = baseline['scenarios'][SCENARIO]
+    assert [counted['steps'], counted['checkpoints'], list(counted['born']), counted['reference']] == [
+        entry['steps'], entry['checkpoints'], entry['born'], entry['reference_sinks']]
+    for kind in KINDS:
+        for family in w.FAMILIES:
+            assert w.summarize(w.enumerate_points(sim, kind, family, counted)) == entry['kinds'][kind][family]
+
+
+@pytest.mark.parametrize('mutant', w.MUTANTS)
+def test_each_mutant_the_full_run_caught_is_caught_in_a_small_case(baseline, mutant):
+    recorded = baseline['mutants'][mutant]
+    if not recorded:
+        pytest.skip(f'{mutant} was caught at no point in the full run (recorded in the baseline, not forced)')
+    name, kinds = next(iter(recorded.items()))
+    kind, families = next(iter(kinds.items()))
+    family, expected = next(iter(families.items()))
+    sim = w.sims([name])[0]
+    counted = w.count(sim)
+    plain = w.enumerate_points(sim, kind, family, counted)
+    assert w.caught(plain, w.enumerate_points(sim, kind, family, counted, mutant)) == expected
+
+
+def test_liveness_and_its_lock_mutants_behave_as_recorded(baseline):
+    assert liveness.run_liveness() == baseline['liveness']
+    for variant in baseline['liveness'].values():
+        assert variant['baseline']['withdrawal_ok'] and variant['baseline']['dispatch_ok']
+        assert all(variant[mutant]['caught'] for mutant in liveness.MUTANTS)
+
+
+def test_the_enumerator_notices_a_leak_it_is_given():
+    """A fence-blind rerun leaks where the plain one held: the comparison the mutants rely on."""
+    plain = [{'k': 1, 'outcome': 'held', 'leaks': []}, {'k': 2, 'outcome': 'leaked', 'leaks': ['provider@3']}]
+    blind = [{'k': 1, 'outcome': 'leaked', 'leaks': ['discord@4']}, {'k': 2, 'outcome': 'leaked', 'leaks': ['provider@3']}]
+    assert w.caught(plain, blind) == [1]
+    assert w.sink_of('controller:/chat/turn@3') == 'controller' and w.sink_of('rows:chat_turns') == 'rows:chat_turns'

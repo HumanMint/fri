@@ -2,6 +2,7 @@
 
 import contextlib
 import hashlib
+import re
 import sqlite3
 
 
@@ -32,6 +33,16 @@ def dump_files(directory):
         if path.is_file():
             parts.append(f'## {path.relative_to(directory)}\n{path.read_text(errors="replace")}')
     return '\n'.join(parts)
+
+
+def canary_rows(dump, canaries):
+    """{table: number of its rows holding a canary} from a SQL dump."""
+    counts = {}
+    for statement in re.split(r'\n(?=INSERT INTO |CREATE |COMMIT)', dump):
+        if statement.startswith('INSERT INTO') and any(canary in statement for canary in canaries):
+            table = statement.split(' ')[2].strip('"')
+            counts[table] = counts.get(table, 0)+1
+    return counts
 
 
 def find(sinks, canaries, after=None):

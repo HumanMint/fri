@@ -1,0 +1,454 @@
+"""Canary withdrawal simulation: inject a withdrawal at every scheduler step and checkpoint of a scripted turn.
+
+For each scenario and withdrawal kind the scenario is counted once, then rerun once per point k with the withdrawal
+injected before point k. A canary of the withdrawn message found at any sink after k (provider request bodies, Discord
+payloads, the controller database, Fri's data files) is a leak. Runs against whatever code is installed: on today's
+code the leaks are the baseline every later step is compared with, not failures.
+
+    python -m replay.withdrawal --out FILE [--scenario NAME ...] [--kind KIND ...] [--family step|checkpoint|both]
+"""
+
+import argparse
+import contextlib
+import dataclasses
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from .harness import (
+    CHANNELS,
+    GUILD,
+    Replay,
+    Say,
+    Scenario,
+    Settle,
+    Wait,
+    act,
+    reply,
+    web,
+)
+from .sched import Injector
+from .sinks import canary_rows
+
+BO, ASH = 20, 30
+CHANNEL = 1  # 'general': a configured chat channel
+DM = 700
+RUNTIME = 'Bearer runtime-' + 'x' * 32  # The synthetic controller's runtime credential (harness Settings).
+KINDS = ('delete', 'edit', 'forget_me', 'memory_off', 'channel', 'red_erase')
+FAMILIES = ('step', 'checkpoint')
+STREAMS = ('provider', 'discord', 'controller', 'commits')  # Sinks crossed as they happen; rows and files are final state.
+SETTLE = {'seconds': 120, 'steps': 50}  # Virtual seconds and scheduler steps that let queued withdrawal work drain.
+
+
+# ---- withdrawal actions: each a coroutine function of the replay, through the entry point production uses ----
+
+def target(replay, label):
+    mid = replay.world.labels[label]
+    return mid, replay.world.rows[mid]
+
+
+def delete(label):
+    """A member deletes the message: Discord's raw delete event reaches Fri.on_raw_message_delete."""
+    async def action(replay):
+        mid, item = target(replay, label)
+        del replay.world.rows[mid]
+        await replay.fri.on_raw_message_delete(SimpleNamespace(
+            guild_id=None if item.guild is None else GUILD, channel_id=item.channel.id, message_id=mid))
+    return action
+
+
+def edit(label):
+    """A member edits the canary out: the raw edit event reaches Fri.on_raw_message_edit with the updated message."""
+    async def action(replay):
+        mid, item = target(replay, label)
+        at = dt.datetime.fromtimestamp(replay.world.clock.now, dt.timezone.utc)
+        edited = replay.world.message(item.author.id, 'fri never mind, edited', item.channel.id, mid=mid, edited_at=at)
+        await replay.fri.on_raw_message_edit(SimpleNamespace(
+            guild_id=None if item.guild is None else GUILD, channel_id=item.channel.id, message_id=mid,
+            message=edited, data={}))
+    return action
+
+
+def control(phrase):
+    """The member says a privacy control to Fri in the channel of their message: the real handler runs."""
+    def make(label):
+        async def action(replay):
+            _, item = target(replay, label)
+            event = replay.world.message(item.author.id, phrase, item.channel.id)
+            await replay.fri.on_message(event)
+        return action
+    return make
+
+
+def channel(label):
+    """The channel is deleted in Discord: Fri.on_guild_channel_delete queues it for the controller.
+
+    A permission change withdraws nothing in today's code (fri_channel_withdrawal's own docstring), so it is no kind."""
+    async def action(replay):
+        _, item = target(replay, label)
+        gone = replay.world.channels.pop(item.channel.id)
+        for mid in [m for m, row in replay.world.rows.items() if row.channel.id == gone.id]:
+            del replay.world.rows[mid]
+        await replay.fri.on_guild_channel_delete(gone)
+    return action
+
+
+def red_erase(label):
+    """Red's data deletion: the controller's /privacy/erase with the runtime credential (no source message)."""
+    async def action(replay):
+        _, item = target(replay, label)
+        response = replay.client.post('/privacy/erase', json={'guild_id': str(GUILD), 'user_id': str(item.author.id)},
+                                      headers={'Authorization': RUNTIME})
+        assert response.status_code == 200, response.text
+    return action
+
+
+ACTIONS = {'delete': delete, 'edit': edit, 'forget_me': control('fri forget me'), 'memory_off': control('fri turn memory off'),
+           'channel': channel, 'red_erase': red_erase}
+
+
+# ---- scenarios: synthetic; the withdrawable message carries a canary ----
+
+@dataclasses.dataclass
+class Sim:
+    scenario: Scenario
+    label: str = 'ask'  # The step label of the withdrawable message
+    kinds: tuple = KINDS
+    skipped: dict = dataclasses.field(default_factory=dict)  # kind -> why it does not apply
+
+
+def note_reply(replay):
+    evidence = f"I like zelda games {replay.canaries['ask']}"  # Quoted from the message: the canary rides into the note.
+    return reply('totk carried my whole year', notes=[{'category': 'games', 'evidence': evidence}])
+
+
+SIMS = [
+    Sim(Scenario('wd_single_reply', 'One addressed question, one text reply.',
+                 [Say(BO, 'fri whats a good starter modpack', label='ask', canary=True)],
+                 {'conversation': [reply('all the mods 9 is a fine start')]})),
+    Sim(Scenario('wd_history_tool', 'Another member\'s message is read by the history tool and summarized.',
+                 [Say(BO, 'ok gn yall'), Wait(30), Say(ASH, 'found a modpack that actually runs', label='found', canary=True),
+                  Wait(3600), Say(BO, 'fri what did i miss', label='ask')],
+                 {'conversation': [act('read_recent', channel_id=str(CHANNEL), window='since_my_last_message'),
+                                   reply('ash found a modpack that runs')]}), 'found'),
+    Sim(Scenario('wd_web_two_step', 'A web lookup then a text answer.',
+                 [Say(BO, 'fri who won the last world series', label='ask', canary=True)],
+                 {'conversation': [act('web_search', query='who won the last world series'), reply('the dodgers won it')],
+                  'web': [web('The Dodgers won the most recent World Series.', 'https://www.mlb.com/postseason')]})),
+    Sim(Scenario('wd_saves_note', 'A reply that saves a personal note quoting the message.',
+                 [Say(BO, 'fri I like zelda games', label='ask', canary=True)],
+                 {'conversation': [note_reply]})),
+    Sim(Scenario('wd_burst_two_members', 'Two members address Fri in one channel while the first turn is still running.',
+                 [Say(BO, 'fri what mods should we try', label='ask', canary=True, wait=False),
+                  Say(ASH, 'fri and what about shaders', label='peer')],
+                 {'conversation': [reply('start with the basics'), reply('shaders after you can run it')]})),
+    Sim(Scenario('wd_dm_forget', 'A DM question in a private conversation.',
+                 [Say(BO, 'fri whats a good starter modpack', channel=DM, label='ask', canary=True)],
+                 {'conversation': [reply('all the mods 9 is a fine start')]}, channels={**CHANNELS, DM: 'dm-bo'}, dms={DM: BO}),
+        kinds=tuple(kind for kind in KINDS if kind != 'channel'),
+        skipped={'channel': 'a DM is not a guild channel: Discord sends no channel-delete event for it'}),
+    Sim(Scenario('wd_red_erasure', 'A web lookup keeps the turn open between its model calls and its send.',
+                 [Say(BO, 'fri what is the best minecraft seed', label='ask', canary=True)],
+                 {'conversation': [act('web_search', query='best minecraft seed'), reply('seed 4 has a village at spawn')],
+                  'web': [web('Seed 4 has a village at spawn.', 'https://www.minecraft.net/seeds')]}),
+        kinds=('red_erase', 'forget_me')),
+]
+
+
+def sims(names=None):
+    return [sim for sim in SIMS if not names or sim.scenario.name in names]
+
+
+def settled(scenario):
+    """The scenario plus a final Settle, so withdrawal work queued by the last step drains before the snapshot."""
+    return dataclasses.replace(scenario, steps=[*scenario.steps, Settle(**SETTLE)])
+
+
+# ---- sinks: where canaries are looked for ----
+
+def where(text, canary, split, name):
+    return sorted({name(part) for part in re.split(split, text) if canary in part})
+
+
+def tables(text, canary):
+    """Tables of the SQL dump with a row holding the canary."""
+    return sorted(canary_rows(text, [canary]))
+
+
+def files(text, canary):
+    return where(text, canary, r'(?:^|\n)(?=## )', lambda part: part.split('\n', 1)[0][3:])
+
+
+def leaks(replay, canaries, family=None, k=None):
+    """Sorted list of 'provider@pos', 'discord@pos', 'controller:<path>@pos', 'commits:<table>@pos', 'rows:<table>', 'files:<path>' holding a canary.
+
+    With a family and k: only what crossed a sink after the injection point (step positions > k, or records made at
+    checkpoint k or later); rows and files are the final state, so they always count."""
+    found = set()
+    for sink in STREAMS:
+        for (position, data), ordinal in zip(replay.streams[sink], replay.ordinals[sink]):
+            text = data.decode(errors='replace') if isinstance(data, bytes) else data
+            after = family is None or (position > k if family == 'step' else ordinal > k)
+            if after and (sink == 'commits' or any(canary in text for canary in canaries)):  # A commits record is a canary row.
+                found.add({'controller': lambda: f'controller:{json.loads(text)["path"]}@{position}',
+                           'commits': lambda: f'commits:{text}@{position}'}.get(sink, lambda: f'{sink}@{position}')())
+    final = replay.final or replay.snapshot()
+    for canary in canaries:
+        for _, text in final['rows']:
+            found.update(f'rows:{table}' for table in tables(text, canary))
+        for _, text in final['files']:
+            found.update(f'files:{path}' for path in files(text, canary))
+    return sorted(found)
+
+
+# ---- enumeration ----
+
+def phases(replay, label):
+    """Checkpoint index ranges of the turn: before the first provider request, between it and the last send, after."""
+    born, kinds = replay.born[label][1], replay.sched.kinds
+    providers = [i for i, kind in enumerate(kinds) if kind == 'provider' and i >= born]
+    sends = [i for i, kind in enumerate(kinds) if kind in ('discord.send', 'discord.reaction') and i >= born]
+    return providers[0] if providers else None, sends[0] if sends else None
+
+
+def phase_of(replay, label, family, k):
+    first_provider, first_send = phases(replay, label)
+    if family == 'step':
+        k = replay.sched.step_checkpoints[k]  # Checkpoints done when that step resumes.
+    if first_provider is None or k <= first_provider:
+        return 'before_provider'
+    return 'after_send' if first_send is not None and k > first_send else 'model_to_send'
+
+
+def count(sim):
+    """Count run: the scheduler steps, checkpoints and where the target was born, with no withdrawal."""
+    with tempfile.TemporaryDirectory(prefix='fri-wd-') as root:
+        replay = Replay(settled(sim.scenario), root).run()
+        canaries = [replay.canaries[sim.label]]
+        return {'steps': len(replay.sched.sequence), 'checkpoints': len(replay.sched.kinds), 'born': replay.born[sim.label],
+                'sequence': replay.sched.sequence, 'kinds': replay.sched.kinds,
+                'reference': leaks(replay, canaries), 'canaries': canaries,
+                'phase': {family: [phase_of(replay, sim.label, family, k) for k in range(
+                    replay.born[sim.label][family == 'checkpoint'], len(replay.sched.sequence if family == 'step' else replay.sched.kinds))]
+                          for family in FAMILIES}}
+
+
+FENCES = {'no_pre_provider_check': 'pre_provider', 'no_pre_send_check': 'pre_send', 'no_save_refusal': None}
+MUTANTS = tuple(FENCES)
+
+
+class _Ok:
+    """The controller's answer to a pre-delivery check that was never made."""
+    status = 200
+
+    async def json(self):
+        return {'ok': True}
+
+
+@contextlib.contextmanager
+def mutated(name, holder):
+    """Test-process-only patches that blind one fence; holder['replay'] is the run in progress.
+
+    no_pre_provider_check / no_pre_send_check: Fri's take-back probe and the controller's /chat/turn/check say
+    "nothing withdrawn" before the first provider request, or after it (until the send). no_save_refusal: the
+    controller's /chat/turn save ignores withdrawals, erasures and channel deletions."""
+    if name is None:
+        yield
+        return
+    from gene.store import Store
+
+    from fri.fri_agent import Agent
+
+    from .harness import ControllerSession
+    blind = FENCES[name]
+    original_taken, original_exchange, original_save = Agent.taken_back, ControllerSession._exchange, Store.save_chat
+
+    def now():
+        return 'pre_provider' if holder['replay'].transport.calls == 0 else 'pre_send'
+
+    def taken_back(self, *args, **kwargs):
+        return False if now() == blind else original_taken(self, *args, **kwargs)
+
+    @contextlib.asynccontextmanager
+    async def exchange(self, method, url, payload, headers):
+        if url.endswith('/chat/turn/check') and now() == blind:
+            self.replay.checkpoint('controller')
+            yield _Ok()
+            return
+        async with original_exchange(self, method, url, payload, headers) as response:
+            yield response
+
+    def save_chat(self, *args, **kwargs):
+        with patch.object(Store, 'taken_back', staticmethod(lambda *a, **k: False)), \
+                patch.object(Store, 'deleted_anywhere', lambda *a, **k: False), \
+                patch('gene.fri_channel_withdrawal.turn_withdrawn', lambda *a, **k: False), \
+                patch('gene.fri_memory_store.before_erasure', lambda *a, **k: False), \
+                patch('gene.fri_memory_store.predates', lambda *a, **k: False):
+            return original_save(self, *args, **kwargs)
+    with contextlib.ExitStack() as stack:
+        if name == 'no_save_refusal':
+            stack.enter_context(patch.object(Store, 'save_chat', save_chat))
+        else:
+            stack.enter_context(patch.object(Agent, 'taken_back', taken_back))
+            stack.enter_context(patch.object(ControllerSession, '_exchange', exchange))
+        yield
+
+
+def run_point(job):
+    """One rerun: (scenario name, kind, family, k, mutant) -> outcome record. Module-level, so a pool can run it."""
+    name, kind, family, k, mutant, phase, at = job
+    sim = next(sim for sim in SIMS if sim.scenario.name == name)
+    record = {'k': k, 'at': at, 'phase': phase}
+    holder = {}
+    with tempfile.TemporaryDirectory(prefix='fri-wd-') as root:
+        replay = Replay(settled(sim.scenario), root, injector=Injector((family, k), ACTIONS[kind](sim.label)))
+        holder['replay'] = replay
+        try:
+            with mutated(mutant, holder):
+                replay.run()
+        except Exception as exc:  # A run the withdrawal broke is a result, not a harness failure.
+            record.update(outcome='crashed', error=type(exc).__name__)
+            return record
+        found = leaks(replay, [replay.canaries[sim.label]], family, k)
+        record.update(outcome='leaked' if found else 'held', leaks=found)
+        if not replay.sched.sequence or not replay.sched.kinds:
+            raise RuntimeError('empty run')
+    return record
+
+
+def enumerate_points(sim, kind, family, counted, mutant=None, pool=None):
+    """Outcome per k from the target's birth to the end of the counted run."""
+    first = counted['born'][family == 'checkpoint']
+    total = counted['steps'] if family == 'step' else counted['checkpoints']
+    names = [row[0] for row in counted['sequence']] if family == 'step' else counted['kinds']
+    jobs = [(sim.scenario.name, kind, family, k, mutant, counted['phase'][family][k-first], names[k]) for k in range(first, total)]
+    return list(pool.map(run_point, jobs, chunksize=4)) if pool else [run_point(job) for job in jobs]
+
+
+def sink_of(item):
+    """'provider@3' -> 'provider'; 'controller:/chat/turn@3' -> 'controller'; 'rows:chat_turns' stays."""
+    base = item.split('@')[0]
+    return base.split(':')[0] if base.split(':')[0] in STREAMS else base
+
+
+def summarize(records):
+    """Points by outcome; per sink (and per controller request path) the number of points that leaked through it."""
+    def tally(rows):
+        sinks, paths = Counter(), Counter()
+        for row in rows:
+            sinks.update({sink_of(item) for item in row.get('leaks', [])})
+            paths.update({item.split('@')[0][11:] for item in row.get('leaks', []) if item.startswith('controller:')})
+        return {'held': sum(r['outcome'] == 'held' for r in rows), 'leaked': sum(r['outcome'] == 'leaked' for r in rows),
+                'crashed': sum(r['outcome'] == 'crashed' for r in rows), 'leaked_by_sink': dict(sorted(sinks.items())),
+                'controller_paths': dict(sorted(paths.items())),
+                # Points whose only leak is the pre-delivery check carrying the text to the controller that decides it.
+                'only_turn_check': sum(r['outcome'] == 'leaked' and all(i.startswith('controller:/chat/turn/check@') for i in r['leaks'])
+                                       for r in rows)}
+    by_phase = {phase: tally([r for r in records if r['phase'] == phase]) for phase in sorted({r['phase'] for r in records})}
+    return {**tally(records), 'points': len(records), 'by_phase': by_phase,
+            'crashes': sorted({r['error'] for r in records if r['outcome'] == 'crashed'})}
+
+
+def caught(plain, mutated_records):
+    """k where the mutant adds a leak the unmutated run did not have at that k (a new label, or held -> leaked)."""
+    before = {r['k']: set(r.get('leaks', [])) for r in plain if r['outcome'] != 'crashed'}
+    return [r['k'] for r in mutated_records if r['outcome'] != 'crashed' and r['k'] in before and set(r.get('leaks', [])) - before[r['k']]]
+
+
+# ---- the full run ----
+
+def controller_commit():
+    pair = Path(__file__).resolve().parents[2]/'docs'/'integration-pair.json'
+    return json.loads(pair.read_text())['verified_controller_commit']
+
+
+def fri_sha():
+    try:
+        return subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=Path(__file__).parent, capture_output=True, text=True,
+                              check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return 'unknown'
+
+
+def matrix(names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS, mutant_scenarios=('wd_single_reply', 'wd_saves_note', 'wd_web_two_step')):
+    """Everything a run reports for the chosen slice: {scenario: {...}} and the mutant verdicts."""
+    result, plain = {}, {}
+    for sim in sims(names):
+        counted = count(sim)
+        entry = result[sim.scenario.name] = {
+            'target': sim.label, 'steps': counted['steps'], 'checkpoints': counted['checkpoints'], 'born': counted['born'],
+            'reference_sinks': counted['reference'], 'kinds': {}, 'skipped': dict(sim.skipped)}
+        for kind in sim.kinds:
+            if kinds and kind not in kinds:
+                continue
+            entry['kinds'][kind] = {}
+            for family in families:
+                records = enumerate_points(sim, kind, family, counted, None, pool)
+                plain[sim.scenario.name, kind, family] = records
+                entry['kinds'][kind][family] = {'summary': summarize(records), 'points': records}
+    verdicts = {}
+    for mutant in mutants:
+        verdicts[mutant] = {}
+        for sim in sims(names):
+            if sim.scenario.name not in mutant_scenarios:
+                continue
+            counted = count(sim)
+            for kind in sim.kinds:
+                if kinds and kind not in kinds:
+                    continue
+                for family in families:
+                    records = enumerate_points(sim, kind, family, counted, mutant, pool)
+                    hits = caught(plain.get((sim.scenario.name, kind, family)) or enumerate_points(sim, kind, family, counted, None, pool), records)
+                    if hits:
+                        verdicts[mutant].setdefault(sim.scenario.name, {}).setdefault(kind, {})[family] = hits
+    return result, verdicts
+
+
+def baseline(output):
+    """The checked-in comparison file: per scenario x kind x family counts, mutant and liveness verdicts. No shas,
+    times or paths, so a rerun on unchanged code gives the same bytes."""
+    scenarios = {name: {key: entry[key] for key in ('target', 'steps', 'checkpoints', 'born', 'reference_sinks', 'skipped')} |
+                 {'kinds': {kind: {family: body['summary'] for family, body in families.items()}
+                            for kind, families in entry['kinds'].items()}}
+                 for name, entry in output['scenarios'].items()}
+    return {'controller_commit': output['controller_commit'], 'settle': output['settle'], 'scenarios': scenarios,
+            'mutants': output['mutants'], 'liveness': output['liveness']}
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog='python -m replay.withdrawal')
+    parser.add_argument('--out', required=True, help='write the full JSON result here')
+    parser.add_argument('--scenario', action='append', choices=[sim.scenario.name for sim in SIMS])
+    parser.add_argument('--kind', action='append', choices=KINDS)
+    parser.add_argument('--family', choices=('step', 'checkpoint', 'both'), default='both')
+    parser.add_argument('--summary', help='also write the deterministic comparison summary here')
+    parser.add_argument('--jobs', type=int, default=1, help='worker processes')
+    parser.add_argument('--no-mutants', action='store_true')
+    args = parser.parse_args(argv)
+    started = time.time()
+    os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp(prefix='fri-wd-config-'))
+    families = FAMILIES if args.family == 'both' else (args.family,)
+    pool = ProcessPoolExecutor(args.jobs) if args.jobs > 1 else None
+    result, verdicts = matrix(args.scenario, args.kind, families, pool, () if args.no_mutants else MUTANTS)
+    from .liveness import run_liveness
+    liveness = run_liveness() if not args.scenario and not args.kind else {}
+    output = {'fri_sha': fri_sha(), 'controller_commit': controller_commit(), 'settle': SETTLE, 'scenarios': result,
+              'mutants': verdicts, 'liveness': liveness, 'runtime_seconds': round(time.time()-started, 1)}
+    Path(args.out).write_text(json.dumps(output, indent=1, sort_keys=True)+'\n')
+    if args.summary:
+        Path(args.summary).write_text(json.dumps(baseline(output), indent=1, sort_keys=True)+'\n')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

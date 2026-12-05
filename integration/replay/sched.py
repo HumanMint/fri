@@ -68,6 +68,7 @@ class Scheduler:
         self.replay, self.injector, self.error = replay, injector, None
         self.sequence = []  # (coroutine name, 'send' | 'throw') per step: deterministic, unlike task names
         self.kinds = []  # checkpoint kind per checkpoint
+        self.step_checkpoints = []  # checkpoints crossed when each step resumed
         self.paused = False  # True inside an injected action and after the run: nothing is counted
 
     def install(self, loop):
@@ -82,6 +83,7 @@ class Scheduler:
 
     def step(self, name, kind):
         if not self.paused:
+            self.step_checkpoints.append(len(self.kinds))
             self._count('step', self.sequence, (name, kind))
 
     def checkpoint(self, kind):
