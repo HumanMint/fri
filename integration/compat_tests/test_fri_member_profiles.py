@@ -125,7 +125,7 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
         fri.chat_once.return_value = ChatResult(status='completed', reply=reply, notes=list(notes))
         event = event or message(cid, text, user, age)
         result = await fri.talk(123, cid, user, text, 'private' if cid == DM else 'public', f'member {user}', event=event)
-        sent = SimpleNamespace(id=event.id+1, content=result.reply, edit=AsyncMock(), reply=AsyncMock())
+        sent = SimpleNamespace(id=event.id+1, content=result.reply, edit=AsyncMock(), reply=AsyncMock(), channel=event.channel)
         saved = await fri.record_turn(result, sent) if result.turn else None
         return result, saved, sent
     return SimpleNamespace(fri=fri, store=store, channels=channels, readable=readable, calls=calls, say=say,
@@ -495,7 +495,9 @@ def test_a_first_profile_notice_that_does_not_fit_is_sent_on_its_own(monkeypatch
             _, saved, sent = await w.say(GENERAL, 'fri I like Minecraft', long, note('I like Minecraft'))
             assert saved['first_memory'] and len(long+FIRST_PROFILE) > 2000
             sent.edit.assert_not_awaited()
-            sent.reply.assert_awaited_once_with(FIRST_PROFILE.strip(), allowed_mentions=NO_MENTIONS)
+            sent.reply.assert_awaited_once()
+            args, kwargs = sent.reply.await_args
+            assert args == (FIRST_PROFILE.strip(),) and kwargs['allowed_mentions'].to_dict() == NO_MENTIONS.to_dict()
         finally:
             await w.fri.close()
     run(scenario)

@@ -5,6 +5,7 @@ import re
 
 import discord
 
+from .kernel.discord_transport import PUBLIC_THREADS as PUBLIC_THREADS  # re-exported: fri_actions reads it here
 from .kernel.discord_transport import everyone_can_read
 
 CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects')  # Gene keeps projects where said.
