@@ -4,7 +4,7 @@ name: checks
 # push to the same pull request cancels its older run; runs on main always finish.
 on:
   push:
-    branches: [main]
+    branches: [main, claude/agent-core]
     paths-ignore: ['**.md']
   pull_request:
     paths-ignore: ['**.md']
@@ -32,6 +32,7 @@ jobs:
       - run: uv sync --frozen
       - run: uv run --no-sync pytest -q
       - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync python scripts/duplicates.py --check
       - run: chmod -R go-rwx src
       - run: docker build -f ops/Dockerfile --target dependencies -t fri-dependencies:check .
       - run: docker build -f ops/Dockerfile --build-arg FRI_RELEASE_SHA=${{ github.sha }} -t fri-runtime:check .
@@ -91,9 +92,16 @@ jobs:
         env:
           GENE_REPO: ${{ runner.temp }}/gene
       - run: scripts/offline-checks.sh check unit integration red ruff
-  state:
+  state-shard:
     # Gene's controller tests, ported to fri.state: no Gene checkout, run in parallel with the integration job.
+    # Split per test across four runners (integration/shard.py), so the leg takes about integration's time.
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    env:
+      FRI_STATE_SHARD: ${{ matrix.shard }}/4
     steps:
       - uses: actions/checkout@v4
         with:
@@ -115,3 +123,11 @@ jobs:
           unshare -rn true
       - run: scripts/offline-checks.sh setup fri
       - run: scripts/offline-checks.sh check state
+
+  state:
+    # One check named `state`, green only when every shard passed.
+    needs: state-shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.state-shard.result }}" = success

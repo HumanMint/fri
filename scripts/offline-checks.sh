@@ -284,8 +284,9 @@ check() {
       need_gene
       [ -f "$READY" ] && [ "$(cat "$READY")" = "$GENE_SHA" ] ||
         die "Gene $GENE_SHA is not prepared; run: scripts/offline-checks.sh setup"
-      # Without Red the red tests would skip and the leg would pass having run nothing.
-      "$GENE_VENV/bin/python" -c 'import redbot' 2>/dev/null ||
+      # Without Red the red tests would skip and the leg would pass having run nothing. -I ignores the caller's
+      # PYTHONPATH and user site, as the leg's own cleared environment does.
+      "$GENE_VENV/bin/python" -I -c 'import redbot' 2>/dev/null ||
         die "the Gene environment $GENE_VENV cannot import redbot, so the red leg would run nothing; run: scripts/offline-checks.sh setup"
       touch "$GENE_DIR" 2>/dev/null || :  # Marks it recently used for prune.
       ;;
@@ -305,6 +306,7 @@ check() {
     shift
     if "$@" > "$WORK/logs/$name.log" 2>&1; then
       printf '%-12s ok      %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
+      grep '^SKIPPED' "$WORK/logs/$name.log" | sed 's/^/    /' || :  # each skip's reason, from -rs
     else
       printf '%-12s FAILED  %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
       sed 's/^/    /' "$WORK/logs/$name.log" | tail -n 60
@@ -315,12 +317,12 @@ check() {
   for leg in $legs; do
     case $leg in
       unit) suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider tests ;;
-      state) suite state run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
-        "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' integration/state ;;
+      state) suite state run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_STATE_SHARD="${FRI_STATE_SHARD:-}" \
+        "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -p shard -rs -m 'not red' integration/state ;;
       integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
         "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' integration/compat_tests integration/replay ;;
       red) suite red run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
-        "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider -m red integration/compat_tests integration/state ;;
+        env FRI_RED_LEG=1 "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider -m red integration/compat_tests integration/state ;;
       ruff) suite ruff run '' 1 "$FRI_VENV/bin/ruff" check --no-cache . ;;
     esac
   done
