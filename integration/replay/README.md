@@ -79,7 +79,8 @@ Teardown has two phases, both with capture on. After the script, Fri closes.
   cancelled and async generators are closed with asyncio's own shutdown, until nothing is left (including
   generators another one's cleanup starts). Steps and
   checkpoints are no longer counted and nothing can be injected. Sink writes are still recorded, in whatever
-  order they happen. Work that doesn't finish within the settle limit, or keeps starting, fails the run.
+  order they happen, and stay out of the transcript (see "What teardown does not promise"). Work that doesn't
+  finish within the settle limit, or keeps starting, fails the run.
 
 A sink write after capture ends fails the run (for example from a chain of loop callbacks, which teardown does
 not wait for, or from a scenario check). So does a task created with `asyncio.Task(...)` instead of the loop's
@@ -110,6 +111,7 @@ or a stated limit.
 | provider, controller, discord | JSON serialization (escaping) | Canaries are ASCII letters, digits and `-`: unchanged. |
 | provider, discord | URL encoding of a canary inside a link | Unchanged, for the same reason. |
 | provider, controller | Fri's own mention (`<@id>`, `<@!id>`) removed wherever it occurs in an addressed message (`fri_context.addressed_content`) | A canary is unchanged. Removal can join the text on either side, so fragments split by Fri's mention become one marker in the sink: `find()` then reports a crossing for text the member never sent whole. Scenarios don't split canaries with mentions. |
+| provider, controller | A message that is only Fri's mention becomes the literal `hey` (`fri_addressing.addressed_text`) | Nothing of the member's text reaches the sink: a canary placed only in such a message never crosses. |
 | discord | `discord.utils.escape_markdown` and `escape_mentions` (a zero-width space inside each mention) on member evidence, summaries, job bodies, owner post previews and request draft previews (`fri.py`, `fri_memory_panel.py`, `fri_panel.py`, `fri_workspace.show_preview`, `previews.pages`) | Unchanged: neither escapes letters, digits or `-`. |
 | discord | request draft previews paginated at 700 characters, breaking at a space or newline when one is in range (`previews.pages`) | A canary inside one long unbroken run can be split across two pages and is then not found: a limit. Scenarios keep spaces around canaries. |
 | provider, controller | `privacy.clean` on member text: credential-shaped text replaced by `[REDACTED]`, NUL removed, clipped (4,000 characters for a chat turn) | A canary in ordinary text is unchanged, digit-only canaries included. Redaction replaces a whole value after a secret name with `:` or `=` (`token: …`, `password=…`) and three dot-separated runs shaped like a Discord bot token (23–28, 6 and 25 or more word characters): a canary there, digits or not, is removed before the sink, so it didn't cross and isn't found. A canary past the clip length is cut. Reach scenarios keep canaries in ordinary text. |
@@ -130,9 +132,19 @@ without a key. A request with no script row, or a Claude web search, fails the r
 
 Use `run(scenario, after=fn)` to read a replay before its temporary directory is removed.
 
+## What teardown does not promise
+Cancellation and generator cleanup run in asyncio's own order, which is not fixed, and no injection point falls there.
+- **The transcript ends at `cancel_at`.** Sends during cancellation are not in a step's deliveries, so they're
+  not in the transcript or the route outcomes. They are in the exact streams, with their log positions, and in
+  `crossings()`; two runs may order them differently.
+- **A generator advanced during its own shutdown.** Tasks spawned by cancelled tasks are drained before
+  asyncio's generator shutdown runs. A task spawned *during* that shutdown that advances a generator first
+  iterated before cancellation can leave the close failed and the generator's cleanup unrun.
+- **A task that keeps swallowing cancellation** can hold teardown past the settle limit, with no end if it never
+  stops: `wait_for` waits for the cancelled work to finish. When that work does finish late, the run fails.
+
 ## Known limits
 - **Callback chains at teardown.** Teardown waits on tasks, not on loop callbacks. A send at the end of a chain still queued when capture ends either lands after capture, which fails the run, or never happens because the loop closed first. Nothing is sent unrecorded; the second case is deferred work the run never did.
-- **Order during cancellation.** Cancellation and generator cleanup run in asyncio's own order, which is not fixed. Writes there are recorded with their log positions, but two runs may order them differently, and no injection point falls there.
 - **Deferred work.** A `leaked` result names the sink and the log position where the canary crossed it, not the task that scheduled the work. Work scheduled before the injection and run after it counts as after the injection.
 - **Controller stream is temporary.** The `controller` stream exists because Fri still calls the controller over
   HTTP. When those routes become in-process `State` calls (category A, step 2), it disappears: the exact stream for

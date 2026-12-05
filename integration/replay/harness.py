@@ -570,7 +570,8 @@ class World:
             'discord', {'send': channel.id, 'reply_to': target.id if target else None, 'content': content, **kwargs})
         delivery = Delivery('reply', channel.id, target.id if target else 0, content or '',
                             view=kwargs.get('view') is not None)
-        self.steps[-1].deliveries.append(delivery)
+        if self.replay.sched.cancel_at is None:  # cleanup sends stay in the exact streams, not the transcript
+            self.steps[-1].deliveries.append(delivery)
         if self.fail_next_delivery:
             self.fail_next_delivery, delivery.failed = False, True
             raise discord.HTTPException(SimpleNamespace(status=503, reason='synthetic'), 'synthetic delivery failure')
@@ -581,7 +582,8 @@ class World:
     async def _reacted(self, target, emoji):
         self.replay.checkpoint('discord.reaction')
         self.replay.record('discord', json.dumps({'react': target.id, 'emoji': emoji}, sort_keys=True, ensure_ascii=False))
-        self.steps[-1].deliveries.append(Delivery('reaction', target.channel.id, target.id, emoji))
+        if self.replay.sched.cancel_at is None:  # cleanup sends stay in the exact streams, not the transcript
+            self.steps[-1].deliveries.append(Delivery('reaction', target.channel.id, target.id, emoji))
         target.reactions.append(SimpleNamespace(emoji=emoji, me=True))
 
 
@@ -713,6 +715,8 @@ class Replay:
                     task.cancel()
                 try:  # Generators' finally blocks can send too; they run while capture is on.
                     await asyncio.wait_for(asyncio.gather(*pending, return_exceptions=True), SETTLE)
+                    if others():  # tasks spawned by cleanup first, so no generator is mid-step when shutdown closes it
+                        continue
                     await asyncio.wait_for(loop.shutdown_asyncgens(), SETTLE)
                 except TimeoutError:
                     self.sched.error = self.sched.error or RuntimeError(
@@ -838,9 +842,9 @@ class Replay:
 
             def blob_length(n):  # SQLite's coercion of randomblob(N): NULL, junk and N < 1 give one byte.
                 if isinstance(n, (str, bytes)):
-                    match = re.match(r'\s*[+-]?\d+', n if isinstance(n, str) else n.decode('latin-1'))
+                    match = re.match(r'[ \t\n\f\r\v]*[+-]?[0-9]+', n if isinstance(n, str) else n.decode('latin-1'))
                     n = int(match.group()) if match else 0
-                return max(int(n or 0), 1)
+                return int(max(n or 0, 1)) if n == n else 1  # max() first: -inf and NaN have no int
 
             real_connect = sqlite3.connect
 

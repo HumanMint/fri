@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -365,9 +366,10 @@ def test_every_send_during_cancellation_is_recorded(tmp_path):
     scenario = Scenario('order', '', [Inspect('spawn', spawn)])
     runs = [counted(scenario, tmp_path/str(i)) for i in range(3)]
     for replay in runs:
-        assert sorted(d.text for s in replay.steps for d in s.deliveries) == ['a', 'b', 'c', 'd']
-        assert [p for p, _ in replay.streams['discord']] and all(
-            p >= replay.sched.cancel_at for p, _ in replay.streams['discord'])
+        sent = [(p, json.loads(body)['content']) for p, body in replay.streams['discord']]
+        assert sorted(text for _, text in sent) == ['a', 'b', 'c', 'd']
+        assert all(p >= replay.sched.cancel_at for p, _ in sent)
+        assert not any(s.deliveries for s in replay.steps)  # the transcript ends at cancel_at
     assert runs[0].ordered() == runs[1].ordered() == runs[2].ordered()
     assert runs[0].sched.sequence == runs[1].sched.sequence == runs[2].sched.sequence
 
@@ -661,7 +663,6 @@ def test_a_finished_direct_task_awaited_by_a_counted_one_fails_the_run(tmp_path)
 def test_encodings_table_matches_what_reaches_the_sinks(tmp_path):
     """Pins the README rows: escaping keeps a canary, redaction removes a credential-shaped one before the
     provider and controller, and a draft preview page break can split one."""
-    from pathlib import Path
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -771,3 +772,93 @@ def test_fris_mention_removal_can_join_a_split_canary(tmp_path):
     replay = counted(Scenario('addressed', '', [Say(BO, f'fri check {token[:8]}<@{FRI}>{token[8:]}')],
                               {'conversation': [reply('okay')]}), tmp_path)
     assert {'provider', 'controller'} <= {sink for sink, _ in replay.crossings([token])}
+
+
+def test_cancellation_sends_leave_one_repeatable_transcript(tmp_path):
+    """Sol r6-1: sends during cancellation come in asyncio's order, so they stay out of the transcript."""
+    def spawn(replay):
+        channel = replay.world.channels[CONFIGURED]
+
+        async def wait_then_send(text):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await channel.send(text)
+
+        return [asyncio.create_task(wait_then_send(f'cleanup {i}')) for i in range(12)]
+
+    scenario = Scenario('cancellation_transcript', '', [Inspect('spawn', spawn)])
+    runs = [counted(scenario, tmp_path/str(i)) for i in range(4)]
+    assert all(r.ordered() == runs[0].ordered() for r in runs)
+    assert all(lines(r) == lines(runs[0]) for r in runs)
+    assert json.loads(lines(runs[0])[1])['out'] == []
+    for r in runs:
+        sent = [(p, json.loads(body)['content']) for p, body in r.streams['discord']]
+        assert sorted(text for _, text in sent) == sorted(f'cleanup {i}' for i in range(12))
+        assert all(p >= r.sched.cancel_at for p, _ in sent)
+
+
+@pytest.mark.parametrize('opened_before_cancellation', [False, True])
+def test_shutdown_closes_a_generator_a_cleanup_task_was_advancing(tmp_path, monkeypatch, opened_before_cancellation):
+    """Sol r6-2: tasks spawned by cancelled tasks drain before generator shutdown, so no close meets a running one."""
+    monkeypatch.setattr('replay.harness.SETTLE', 0.05)
+    token = canary_token('running_generator', 'closed')
+
+    def spawn(replay):
+        channel = replay.world.channels[CONFIGURED]
+
+        async def stream():
+            try:
+                if opened_before_cancellation:
+                    yield 'ready'
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    yield 'aborted'
+            finally:
+                await channel.send(token)
+
+        async def parent():
+            agen = stream()
+            replay.inspections['stream'] = agen
+            if opened_before_cancellation:
+                await anext(agen)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                asyncio.ensure_future(anext(agen))
+
+        return asyncio.create_task(parent())
+
+    scenario = Scenario('running_generator', '', [Inspect('spawn', spawn)])
+    replay = counted(scenario, tmp_path, injector=Injector(('checkpoint', 0), lambda _: None))
+    assert replay.inspections['stream'].ag_frame is None
+    assert [sink for sink, _ in replay.crossings([token], after='injection')] == ['discord']
+
+
+def test_sqlite_randomblob_takes_non_finite_and_non_ascii_sizes_like_sqlite(tmp_path):
+    """Sol r6-3 and its Unicode note: SQLite gives one byte for these; the scripted function must not crash."""
+    def sample(_):
+        with sqlite3.connect(':memory:') as db:
+            return ([db.execute(f'SELECT length(randomblob({arg}))').fetchone()[0] for arg in ('-1e999', "'nan'")]
+                    + [db.execute('SELECT length(randomblob(?))', (v,)).fetchone()[0]
+                       for v in ('\u0663', '\xa03', b'\xa03', float('nan'), float('-inf'))])
+
+    expected = sample(None)
+    assert expected == [1] * 7
+    assert counted(Scenario('randomblob_odd_sizes', '', [Inspect('sample', sample)]), tmp_path).inspections[
+        'sample'] == expected
+
+
+def test_a_mention_only_message_reaches_the_sinks_as_hey(tmp_path):
+    """The encodings table's `hey` row, against today's code path."""
+    replay = counted(Scenario('mention_only', '', [Say(BO, f'<@{FRI}>')], {'conversation': [reply('hello')]}),
+                     tmp_path)
+    turns = [entry['json'] for _, body in replay.streams['controller']
+             if (entry := json.loads(body))['path'] == '/chat/turn']
+    provider = [json.loads(body) for _, body in replay.streams['provider']]
+    assert [turn['input'] for turn in turns] == ['hey']
+    assert [json.loads(payload['input'][-1]['content'])['message'] for payload in provider] == ['hey']
+    readme = (Path(__file__).parent/'README.md').read_text()
+    table = readme.split('### Encodings at the exact sinks', 1)[1].split('A tripwire', 1)[0]
+    assert any('`hey`' in row and 'mention' in row for row in table.splitlines())
