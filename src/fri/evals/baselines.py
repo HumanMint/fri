@@ -8,6 +8,7 @@ a repository). Nothing here calls a model.
 import hashlib
 import json
 import os
+import re
 import statistics
 import uuid
 from datetime import UTC, datetime
@@ -51,15 +52,41 @@ def fixture_file(suite):
     return Path(__file__).resolve().parent / 'fixtures' / (suite + '.json')
 
 
+CANARY = re.compile(r'canary-[0-9a-f]{12}')  # Same shape as integration/replay's canary_token().
+
+
+def held_out_root(suite):
+    return fixture_file(suite).parent / 'held_out' / suite
+
+
 def held_out_files(suite):
     """Files of a held-out suite (I-8 `skill-<intent>`): a folder under fixtures/held_out/, never shown to the drafter."""
-    return sorted(p for p in (fixture_file(suite).parent / 'held_out' / suite).rglob('*') if p.is_file())
+    return sorted(p for p in held_out_root(suite).rglob('*') if p.is_file())
+
+
+def held_out_cases(suite, files):
+    """Each file is {"canary", "cases"}. After decoding, the canary field holds one token, that token appears nowhere
+    else (keys and values included), and no two files share one, so a token can never reach a model or a record."""
+    cases, seen = [], set()
+    for path in files:
+        name = str(path.relative_to(held_out_root(suite)))
+        data = json.loads(path.read_text())
+        token = data.get('canary') if isinstance(data, dict) else None
+        if not isinstance(token, str) or not CANARY.fullmatch(token):
+            raise ValueError(f'{name}: the canary field must hold one canary token')
+        if token in seen:
+            raise ValueError(f'{name}: canary shared with another file')
+        seen.add(token)
+        if CANARY.search(json.dumps({k: v for k, v in data.items() if k != 'canary'}, ensure_ascii=False)):
+            raise ValueError(f'{name}: a canary token outside the canary field')
+        cases += [{'text': case['message'], **case} for case in data['cases']]
+    return cases
 
 
 def fixtures(suite):
     """The suite's cases as plain JSON-able data (tuples become lists)."""
-    if files := held_out_files(suite):  # Each file is {"canary", "cases"}; a case's `message` is what the member says.
-        return [{'text': case['message'], **case} for f in files for case in json.loads(f.read_text())['cases']]
+    if files := held_out_files(suite):
+        return held_out_cases(suite, files)
     if (path := fixture_file(suite)).exists():
         loaded = json.loads(path.read_text())
         return loaded['cases'] if isinstance(loaded, dict) else loaded
@@ -81,10 +108,11 @@ def fixtures(suite):
 
 
 def fixtures_digest(suite):
-    """A held-out suite's digest covers its folder's bytes, so no byte of it can change unseen."""
+    """A held-out suite's digest covers its folder's bytes: a sorted list of (path, sha256 of bytes) pairs, so file
+    boundaries can't collide. Other suites hash their cases, as before."""
     if files := held_out_files(suite):
-        root = fixture_file(suite).parent / 'held_out' / suite
-        return hashlib.sha256(b''.join(f'{f.relative_to(root)}\0'.encode() + f.read_bytes() + b'\0' for f in files)).hexdigest()
+        root = held_out_root(suite)
+        return canonical_digest([[str(f.relative_to(root)), hashlib.sha256(f.read_bytes()).hexdigest()] for f in files])
     return canonical_digest(fixtures(suite))
 
 
@@ -108,6 +136,8 @@ def evaluator_digest():
 
 def key(suite, responder, grader, bundle=None):
     """The I-12 key. `bundle` None leaves the field out, so a run with no bundle keeps its old key_id."""
+    if held_out_files(suite):
+        fixtures(suite)  # A folder the loader rejects has no key either; the digest alone takes any bytes.
     value = {'suite': suite, 'evaluator': evaluator_digest(), 'fixtures': fixtures_digest(suite),
              'responder': responder, 'grader': grader}
     return value | ({'bundle': bundle} if bundle is not None else {})

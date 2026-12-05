@@ -51,7 +51,7 @@
     "window": "since_my_last_message",
     "channel_id": "7701",
     "channel_name": "general",
-    "scanned": 2,
+    "scanned": 3,
     "stopped_at": "your_last_message",
     "your_last_message_at": "2026-10-19T13:30+00:00",
     "outcome": "completed",

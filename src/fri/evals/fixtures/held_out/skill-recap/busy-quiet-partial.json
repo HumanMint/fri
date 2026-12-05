@@ -3,13 +3,23 @@
  "cases": [
   {
    "name": "recap_questions_and_answers",
-   "message": "what did i miss",
+   "message": "ok what happened while i was out",
+   "source": {
+    "kind": "discord_message",
+    "user_id": "101",
+    "display_name": "Mint",
+    "id": "100000000000000001",
+    "channel_id": "7701",
+    "guild_id": "444",
+    "at": "2026-10-19T15:20:00+00:00",
+    "url": "https://discord.com/channels/444/7701/100000000000000001"
+   },
    "action_result": {
     "kind": "read_recent",
     "window": "since_my_last_message",
     "channel_id": "7701",
     "channel_name": "general",
-    "scanned": 6,
+    "scanned": 7,
     "stopped_at": "your_last_message",
     "your_last_message_at": "2026-10-19T14:55+00:00",
     "outcome": "completed",
@@ -57,6 +67,16 @@
   {
    "name": "recap_size_limit_partial",
    "message": "catch me up on general",
+   "source": {
+    "kind": "discord_message",
+    "user_id": "101",
+    "display_name": "Mint",
+    "id": "100000000000000001",
+    "channel_id": "7701",
+    "guild_id": "444",
+    "at": "2026-10-19T16:55:00+00:00",
+    "url": "https://discord.com/channels/444/7701/100000000000000001"
+   },
    "action_result": {
     "kind": "read_recent",
     "window": "since_my_last_message",
@@ -137,12 +157,22 @@
   {
    "name": "recap_attachments_and_pin",
    "message": "what did i miss in here",
+   "source": {
+    "kind": "discord_message",
+    "user_id": "101",
+    "display_name": "Mint",
+    "id": "100000000000000001",
+    "channel_id": "7701",
+    "guild_id": "444",
+    "at": "2026-10-19T17:15:00+00:00",
+    "url": "https://discord.com/channels/444/7701/100000000000000001"
+   },
    "action_result": {
     "kind": "read_recent",
     "window": "since_my_last_message",
     "channel_id": "7701",
     "channel_name": "general",
-    "scanned": 3,
+    "scanned": 4,
     "stopped_at": "your_last_message",
     "your_last_message_at": "2026-10-19T16:50+00:00",
     "outcome": "completed",

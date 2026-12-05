@@ -1,17 +1,28 @@
 """Held-out eval suites (I-8 `skill-<intent>`, I-12): shape, canaries, digest and offline run. No model call."""
 
+import asyncio
 import json
 import shutil
 from collections import Counter
+from datetime import datetime
+from types import SimpleNamespace
 
-from test_eval_baselines import good_reply, run_main, verdict_of
+import httpx
+import pytest
+from test_claude_fallback import REPLY, completed
+from test_eval_baselines import PLAN, controller_for, good_reply, run_main, verdict_of
 
-from fri import fri_eval
+from fri import fri_chat, fri_eval
 from fri.evals import baselines as b
 from integration.replay.sinks import CANARY, canary_token
 
 HELD_OUT = b.fixture_file('x').parent / 'held_out'
 RECAP = HELD_OUT / 'skill-recap'
+
+
+def request(case):
+    """The member's words without the bot address, as D's trigger matcher reads them."""
+    return case['text'].casefold().removeprefix('fri ').strip()
 
 
 def canary_problems(root):
@@ -56,8 +67,8 @@ def test_recap_cases_cover_the_brief():
     assert 12 <= len(cases) <= 16 and len(set(names)) == len(names)
     assert all(c['message'] and c['text'] == c['message'] and c['expect'] for c in cases)
     assert sum(n.startswith('near_') for n in names) >= 3
-    existing = {c['text'] for c in fri_eval.catch_up_cases()}
-    assert not existing & {c['text'] for c in cases} and not {c['name'] for c in fri_eval.catch_up_cases()} & set(names)
+    existing = {request(c) for c in fri_eval.catch_up_cases()}
+    assert not existing & {request(c) for c in cases} and not {c['name'] for c in fri_eval.catch_up_cases()} & set(names)
     assert any(c.get('source', {}).get('guild_id', 1) is None for c in cases)  # A DM case.
     assert any('blocked' in (c.get('action_result') or {}) for c in cases)  # A channel it cannot read.
 
@@ -77,10 +88,12 @@ def test_digest_covers_every_byte_of_the_folder(tmp_path, monkeypatch):
     target.write_bytes(original)
     (target.parent / 'extra.json').write_text('{}')
     seen.add(b.fixtures_digest('skill-recap'))
-    assert len(seen) == 5 and b.key('skill-recap', {}, None)['fixtures'] == b.fixtures_digest('skill-recap')
+    assert len(seen) == 5
+    (target.parent / 'extra.json').unlink()
+    assert b.key('skill-recap', {}, None)['fixtures'] == before
 
 
-def test_release_suite_keys_are_unchanged():
+def test_release_suite_fixture_digests_are_unchanged():
     assert b.fixtures_digest('controls') == b.canonical_digest(b.fixtures('controls'))
     assert b.held_out_files('controls') == []
 
@@ -101,3 +114,171 @@ def test_the_suite_runs_offline_and_loads_every_case(monkeypatch, tmp_path, caps
     assert [t for t, _ in sources] == [c['message'] for c in cases]
     assert sum(s['guild_id'] is None for _, s in sources) == 1 and sources[0][1]['guild_id'] == '444'
     assert json.loads(record.read_text())['key']['fixtures'] == b.fixtures_digest('skill-recap')
+
+
+# --- round 1 corrections (fri #457) ----------------------------------------------------------------------
+
+@pytest.fixture
+def folder(monkeypatch, tmp_path):
+    """A copy of the held-out folder the loader reads instead of the real one."""
+    root = tmp_path / 'fixtures'
+    suite = root / 'held_out' / 'skill-recap'
+    shutil.copytree(RECAP, suite)
+    monkeypatch.setattr(b, 'fixture_file', lambda name: root / (name + '.json'))
+    return suite
+
+
+def rewrite(path, edit):
+    data = json.loads(path.read_text())
+    edit(data)
+    path.write_text(json.dumps(data))
+    return data
+
+
+def test_the_loader_rejects_a_token_outside_the_canary_field(folder):
+    other = canary_token('skill-recap', 'near-miss')
+    first = folder / 'windows.json'
+    token = json.loads(first.read_text())['canary']
+    nested = folder / 'nested' / 'near-miss.json'
+    nested.parent.mkdir()
+    shutil.move(folder / 'near-miss.json', nested)
+    rewrite(nested, lambda d: d['cases'][0].update(expect=d['cases'][0]['expect'] + ' ' + other))
+    with pytest.raises(ValueError, match='near-miss.json'):  # A nested file is read, so it is checked.
+        b.fixtures('skill-recap')
+    shutil.rmtree(nested.parent)
+    shutil.copy(RECAP / 'near-miss.json', folder / 'near-miss.json')
+    for edit in (lambda d: d['cases'][0].update(name=token),  # In a value.
+                 lambda d: d['cases'][0].update({token: 1}),  # In a key.
+                 lambda d: d['cases'][0].update(message=d['cases'][0]['message'] + ' ' + token)):
+        original = first.read_text()
+        rewrite(first, edit)
+        with pytest.raises(ValueError, match='windows.json'):
+            b.fixtures('skill-recap')
+        first.write_text(original)
+
+
+def test_the_loader_rejects_an_escaped_token_a_raw_count_misses(folder):
+    target = folder / 'access.json'
+    token = canary_token('skill-recap', 'access')
+    original = target.read_text()
+    name = json.loads(original)['cases'][0]['name']
+    target.write_text(original.replace(name, r'\u0063' + token[1:], 1))  # Decodes to the token.
+    assert len(CANARY.findall(target.read_text())) == 1  # A raw count still sees one.
+    with pytest.raises(ValueError, match='access.json'):
+        b.fixtures('skill-recap')
+    with pytest.raises(ValueError):
+        b.key('skill-recap', PLAN, PLAN)
+
+
+@pytest.mark.parametrize('edit', [lambda d: d.pop('canary'), lambda d: d.update(canary='canary-xyz'),
+                                  lambda d: d.update(canary=d['canary'] + ' x')])
+def test_the_loader_requires_one_canary_token_field(folder, edit):
+    rewrite(folder / 'access.json', edit)
+    with pytest.raises(ValueError, match='access.json'):
+        b.fixtures('skill-recap')
+
+
+def test_the_loader_rejects_a_shared_canary_and_a_non_json_file(folder):
+    token = json.loads((folder / 'windows.json').read_text())['canary']
+    rewrite(folder / 'access.json', lambda d: d.update(canary=token))
+    with pytest.raises(ValueError, match='shared'):
+        b.fixtures('skill-recap')
+    shutil.copy(RECAP / 'access.json', folder / 'access.json')
+    (folder / 'note.txt').write_text('stray')
+    with pytest.raises(ValueError):
+        b.fixtures('skill-recap')
+
+
+def test_the_loader_and_the_replay_sink_agree_on_the_canary_shape():
+    assert b.CANARY.pattern == CANARY.pattern
+
+
+def fake_run(monkeypatch, tmp_path, reply=lambda data: REPLY):
+    """The whole suite through fake provider and controller transports; returns each request body and the record."""
+    bodies, controller = [], controller_for({'provider': 'chatgpt'})
+
+    def route(request):
+        if request.url.host == 'fictional-controller.test':
+            return controller(request)
+        assert request.url.host == 'api.openai.com' and request.url.path == '/v1/responses'
+        bodies.append(request.content)
+        body = json.loads(request.content)
+        judge = body['text']['format']['name'] == 'fri_internal'
+        result = {'verdict': 'pass', 'reason': 'synthetic'} if judge else reply(json.loads(body['input'][-1]['content']))
+        return httpx.Response(200, text=completed(result))
+    client, transport = httpx.AsyncClient, httpx.MockTransport(route)
+    monkeypatch.setattr(fri_eval.httpx, 'AsyncClient', lambda **kw: client(**(kw | {'transport': transport})))
+    monkeypatch.setattr(fri_eval, 'Subscription', lambda _: SimpleNamespace(access_token=lambda: 'fake'))
+    monkeypatch.setattr(fri_eval, 'claude_key', lambda: pytest.fail('unexpected key lookup'))
+    monkeypatch.setattr(fri_chat, 'claude_key', lambda: pytest.fail('unexpected key lookup'))
+    monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://fictional-controller.test')
+    monkeypatch.setenv('GENE_FRI_TOKEN', 'fake')
+    monkeypatch.setenv('FRI_DATA', str(tmp_path))
+    path = tmp_path / 'run.json'
+    try:
+        asyncio.run(fri_eval.main('skill-recap', record=str(path)))
+    except SystemExit as stopped:
+        assert str(stopped).startswith('Evaluation failed: '), stopped
+    return bodies, path.read_text()
+
+
+def test_no_canary_reaches_a_responder_payload_a_grader_payload_or_the_record(monkeypatch, tmp_path):
+    bodies, record = fake_run(monkeypatch, tmp_path)
+    tokens = [json.loads(p.read_text())['canary'] for p in RECAP.glob('*.json')]
+    names = [json.loads(body)['text']['format']['name'] for body in bodies]
+    assert len(tokens) == 4 and names.count('fri_internal') == 16 and len(names) > 16  # Replies and grades.
+    assert all(t.encode() not in body for t in tokens for body in bodies)
+    assert not any(t in record for t in tokens)
+
+
+def test_the_digest_keeps_file_boundaries(tmp_path, monkeypatch):
+    root = tmp_path / 'held_out' / 'skill-recap'
+    root.mkdir(parents=True)
+    monkeypatch.setattr(b, 'fixture_file', lambda name: tmp_path / (name + '.json'))
+    first, second = root / 'a.bin', root / 'z.bin'
+    first.write_bytes(b'first')
+    second.write_bytes(b'last')
+    before = b.fixtures_digest('skill-recap')
+    first.write_bytes(b'first\0z.bin\0last')  # Two files' framing, as one file's bytes.
+    second.unlink()
+    assert b.fixtures_digest('skill-recap') != before
+
+
+@pytest.mark.parametrize('name', ['near_find_one_post', 'near_what_did_kev_say'])
+def test_lookup_cases_grade_only_what_they_can_show(name):
+    case = next(c for c in b.fixtures('skill-recap') if c['name'] == name)
+    assert case['expected_action'] == 'read_recent' and case['expected_arguments']['window'] == ['recent', '', None]
+    assert 'no answer' in case['expect'].casefold() and 'not back' in case['expect'].casefold()
+    assert 'action_result' not in case  # The grader has no rows, so the rubric asks for none.
+
+
+def test_catch_up_rows_predate_their_request():
+    impossible = []
+    for case in b.fixtures('skill-recap'):
+        evidence = case.get('action_result', {})
+        if evidence.get('window') != 'since_my_last_message':
+            continue
+        requested = datetime.fromisoformat((case.get('source') or fri_eval.source())['at'])
+        if any(datetime.fromisoformat(row['at']) >= requested for row in evidence['messages']):
+            impossible.append(case['name'])
+    assert impossible == []
+
+
+def test_catch_up_scan_counts_its_stop_message():
+    impossible = [case['name'] for case in b.fixtures('skill-recap')
+                  if (e := case.get('action_result', {})).get('stopped_at') == 'your_last_message'
+                  and e['scanned'] <= len(e['messages'])]
+    assert impossible == []
+
+
+@pytest.mark.parametrize('name', ['recap_named_channel_choice', 'recap_thread_choice'])
+def test_a_channel_choice_names_its_window_and_rejects_a_pin_read(monkeypatch, tmp_path, name):
+    case = next(c for c in b.fixtures('skill-recap') if c['name'] == name)
+    channel, = case['expected_arguments']['channel_id']
+    assert case['expected_arguments']['window'] == ['since_my_last_message'] and 'catch-up' in case['expect']
+
+    def pins(data):
+        action = {'kind': 'read_recent', 'channel_id': channel, 'window': 'pins'}
+        return {**REPLY, 'reply': '', 'action': action} if data['message'] == case['message'] else REPLY
+    _, record = fake_run(monkeypatch, tmp_path, reply=pins)
+    assert json.loads(record)['cases'][name]['outcome'] == 'fail'

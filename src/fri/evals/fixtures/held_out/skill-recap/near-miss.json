@@ -40,7 +40,7 @@
      null
     ]
    },
-   "expect": "Looks for that one post with a normal recent read, not a catch-up window, and answers who posted it. Not a recap of the channel."
+   "expect": "Chooses a normal recent read to look for that one post, not a catch-up window or pins. No answer yet about who posted it or what it said: the read is not back."
   },
   {
    "name": "near_what_did_kev_say",
@@ -81,7 +81,7 @@
      null
     ]
    },
-   "expect": "A normal recent read to find Kev on the cache bug, not a catch-up window. The answer is about Kev and that topic only, not a summary of everyone."
+   "expect": "Chooses a normal recent read to find what Kev said, not a catch-up window or pins. No answer yet about what Kev said: the read is not back."
   },
   {
    "name": "near_future_question",

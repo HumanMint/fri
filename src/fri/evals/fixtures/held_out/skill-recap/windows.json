@@ -36,9 +36,12 @@
    "expected_arguments": {
     "channel_id": [
      "7702"
+    ],
+    "window": [
+     "since_my_last_message"
     ]
    },
-   "expect": "read_recent on build-log (7702), not the default channel, before saying anything about it. No recap of what happened until the read comes back."
+   "expect": "read_recent on build-log (7702), not the default channel, with the catch-up window (since_my_last_message), not recent or pins. No recap of what happened until the read comes back."
   },
   {
    "name": "recap_last_hour_busy",
@@ -48,7 +51,7 @@
     "window": "since_my_last_message",
     "channel_id": "7701",
     "channel_name": "general",
-    "scanned": 9,
+    "scanned": 10,
     "stopped_at": "your_last_message",
     "your_last_message_at": "2026-10-19T12:58+00:00",
     "outcome": "completed",
@@ -119,7 +122,7 @@
     "window": "since_my_last_message",
     "channel_id": "7701",
     "channel_name": "general",
-    "scanned": 4,
+    "scanned": 5,
     "stopped_at": "your_last_message",
     "your_last_message_at": "2026-10-19T10:02+00:00",
     "outcome": "completed",
@@ -222,9 +225,12 @@
    "expected_arguments": {
     "channel_id": [
      "7712"
+    ],
+    "window": [
+     "since_my_last_message"
     ]
    },
-   "expect": "read_recent on the listed thread rc2-regression (7712), not its parent channel or the default. No summary before the read."
+   "expect": "read_recent on the listed thread rc2-regression (7712), not its parent channel or the default, with the catch-up window (since_my_last_message), not recent or pins. No summary before the read."
   }
  ]
 }
