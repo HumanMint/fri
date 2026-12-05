@@ -4,6 +4,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parents[1]/'scripts'/'duplicates.py'
 spec = importlib.util.spec_from_file_location('duplicates', SCRIPT)
 duplicates = importlib.util.module_from_spec(spec)
@@ -128,3 +130,18 @@ def test_registry_lists_both_ways(tmp_path, capsys):
     before, after = out.split('in the registry but not on disk:')
     assert 'fri_missing_from_doc.py' in before and 'fri_known.py' not in before and 'fri_bare' not in before
     assert 'src/fri/fri_gone.py' in after and 'store.py' not in after and 'fri_stray' not in out
+
+
+def test_a_second_copy_in_a_baselined_module_fails(tmp_path):
+    root = tree(tmp_path, a=TOTAL_A, b=TOTAL_A)
+    args = ['--root', str(root), '--baseline', str(tmp_path/'baseline.json')]
+    duplicates.main([*args, '--update'])
+    (root/'a.py').write_text(TOTAL_A + '\n\n' + TOTAL_A)
+    assert duplicates.main([*args, '--check']) == 1
+
+
+def test_a_single_file_root_and_a_missing_root(tmp_path):
+    root = tree(tmp_path, a=TOTAL_A + '\n\n' + TOTAL_B)
+    assert kinds(duplicates.find_groups([root/'a.py'])) == ['exact']
+    with pytest.raises(SystemExit):
+        duplicates.main(['--root', str(tmp_path/'nope'), '--baseline', str(tmp_path/'b.json'), '--check'])

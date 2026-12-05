@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .harness import failures, run
 from .scenarios import SCENARIOS
-from .transcript import write
+from .transcript import SHA, write
 
 
 def fri_sha(args):
@@ -59,11 +59,14 @@ def main(argv=None):
     if args.model:
         options['chat_model'] = (args.model, args.effort)
     remaining, reports = args.max_calls, []
+    sha = fri_sha(args) if args.transcripts else None
+    if sha is not None and not SHA.fullmatch(sha):
+        parser.error('--fri-sha must be a hex commit SHA or "unknown"')
     for scenario in selected:
         if remaining is not None and remaining <= 0:
             reports.append({'scenario': scenario.name, 'skipped': 'model budget exhausted'})
             continue
-        after = (lambda replay: write(replay, args.transcripts, fri_sha(args))) if args.transcripts else None
+        after = (lambda replay: write(replay, args.transcripts, sha)) if args.transcripts else None
         report = run(scenario, max_calls=remaining, after=after, **options)
         reports.append(report)
         if remaining is not None:
