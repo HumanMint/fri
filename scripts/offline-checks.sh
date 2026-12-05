@@ -284,8 +284,9 @@ check() {
       need_gene
       [ -f "$READY" ] && [ "$(cat "$READY")" = "$GENE_SHA" ] ||
         die "Gene $GENE_SHA is not prepared; run: scripts/offline-checks.sh setup"
-      # Without Red the red tests would skip and the leg would pass having run nothing.
-      "$GENE_VENV/bin/python" -c 'import redbot' 2>/dev/null ||
+      # Without Red the red tests would skip and the leg would pass having run nothing. -I ignores the caller's
+      # PYTHONPATH and user site, as the leg's own cleared environment does.
+      "$GENE_VENV/bin/python" -I -c 'import redbot' 2>/dev/null ||
         die "the Gene environment $GENE_VENV cannot import redbot, so the red leg would run nothing; run: scripts/offline-checks.sh setup"
       touch "$GENE_DIR" 2>/dev/null || :  # Marks it recently used for prune.
       ;;
