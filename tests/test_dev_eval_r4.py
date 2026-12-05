@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import httpx2
+import pytest
 from test_dev_eval import (
     REPLY_COST,
     dev_env,
@@ -134,3 +135,11 @@ def test_pinned_key_remains_available_when_file_is_removed(dev_env, monkeypatch)
     monkeypatch.setattr(dev_eval, 'start_controller', start)
     dev_run(dev_env)
     assert len(dev_env.fake.requests) == 3
+
+
+@pytest.mark.parametrize('name', ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'])
+def test_dev_refuses_any_proxy_the_client_libraries_would_mount(dev_env, monkeypatch, name):
+    monkeypatch.setenv(name, 'http://proxy.invalid:3128')
+    with pytest.raises(SystemExit, match='proxy'):
+        dev_run(dev_env)
+    assert not dev_env.fake.requests

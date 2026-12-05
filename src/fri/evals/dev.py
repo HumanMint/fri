@@ -15,6 +15,7 @@ import signal
 import statistics
 import sys
 import tempfile
+import urllib.request
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -419,9 +420,10 @@ def session(options, suite, *, provider, grader, claude_model=None, record=None)
     if names := openai_credentials(os.environ):
         raise SystemExit('--dev never uses OpenAI or the ChatGPT plan, and refuses to start with its credentials '
                          f'configured: unset {", ".join(names)}')
-    if proxies := sorted(n for n in os.environ if n.upper() in ('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY')):
-        # The SDK mounts these proxies ahead of the guarded transport, so a proxied call would skip the meter.
-        raise SystemExit(f'--dev refuses to start with a proxy configured: unset {", ".join(proxies)}')
+    if proxies := sorted(s for s, url in urllib.request.getproxies().items() if url and s in ('http', 'https', 'all')):
+        # The client libraries read these (stdlib getproxies) and mount them ahead of the guarded transport,
+        # so a proxied call would skip the meter.
+        raise SystemExit(f'--dev refuses to start with a proxy configured ({", ".join(proxies)}): unset it')
     if provider == 'chatgpt' or (grader or {}).get('provider') == 'chatgpt':
         raise SystemExit('--dev answers and grades on Claude only; the ChatGPT plan is never used')
     if suite not in DEV_SUITES:
