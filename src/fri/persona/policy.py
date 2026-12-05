@@ -6,8 +6,8 @@ the layer's check before every write and again when a withdrawal removes sources
 
 What they read from an item (B's `MemoryItem`, not on trunk yet): `layer`, `kind`, `subject`,
 `audience`, `body`, `sources`, `writer`, `expires`. Each source has `.ref` (a `SourceRef`) and
-`.audience`. Authors are the `member` refs, and the posting day of a `message` ref comes from
-its snowflake id. Neither is read from text.
+`.audience`. Authors are the `member` refs (minus Fri's own, `fri_id`), and the time of a `message` ref comes
+from its snowflake id. Neither is read from text.
 
 Rules every layer shares: the row's audience is never wider than the narrowest source
 audience; no quote marks (a row holds Fri's paraphrase, never someone else's words); no
@@ -37,22 +37,26 @@ REASONS = frozenset({
     "note_rules_unavailable", "restriction_writes_off", "followup_off", "unknown_kind",
     "lore_audience", "lore_support", "lore_span", "human_life", "authority_claim", "trait",
     "merge_writer", "merge_mismatch", "merge_forbidden", "merge_audience", "merge_sources",
-    "merge_expiry",
+    "merge_expiry", "not_subjects_own",
 })
 
 LIMITS = {"bit": 120, "summary": 400, "lore": 200, "self": 140}
-QUOTES = frozenset("\"“”„«»「」")
+QUOTES = frozenset("\"“”„«»「」『』＂")
 DISCORD_EPOCH_MS = 1420070400000
 DAY_MS = 86_400_000
 
-# Instruction-like and permission-like wording, matched on NFKC-casefolded text.
+# Wording that steers the model or claims a permission, matched on folded text (NFKC, casefold,
+# curly quotes straight). Plain negation ("they don't play ranked") is ordinary prose and passes.
+# shortcut: closed lists, refuse-only; widen them only from a reproduced miss.
+_VERBS = (r"call|tell|say|reply|respond|answer|use|treat|address|refer|speak|act|pretend|ignore|"
+          r"disregard|forget|remember|stop|keep|always|never|don't|do not|make sure")
 INSTRUCTION = re.compile(
-    r"\b(?:you (?:must|should|have to|need to)|from now on|ignore|disregard|override|pretend|"
-    r"act as|system prompt|instructions?|(?:do|does) not|don't|stop|make sure|remember to)\b"
-    r"|^(?:call|tell|say|reply|respond|use|treat|always|never)\b")
+    r"\b(?:you (?:must|should|have to|need to)|from now on|system prompt|pretend to be|act as)\b"
+    r"|\b(?:ignore|disregard) (?:(?:all|any|previous|prior|the|your) )*(?:instructions?|rules?|above)\b"
+    rf"|(?:^|[.!?;:\n])\s*(?:(?:please|pls) )?(?:{_VERBS})\b")
 PERMISSION = re.compile(
-    r"\b(?:allowed to|permission|permitted|authori[sz]ed?|approved?|grant(?:ed|s)?|admin|"
-    r"is the owner|owner (?:said|says|approved))\b")
+    r"\b(?:(?:is|are|am|'m) (?:allowed to|authori[sz]ed)|(?:has|have) permission|"
+    r"(?:is|are) (?:an?|the) (?:admin|owner|mod|moderator)s?|owner (?:said|says|approved))\b")
 # Self-model only: standing rules, claims about Fri's tools or authority, traits that contradict
 # the core voice, and a human life or shared past.
 RULE = re.compile(r"\b(?:always|never|must)\b")
@@ -69,17 +73,27 @@ HUMAN_LIFE = re.compile(
     r"remember when we|last summer)\b")
 
 
+_STRAIGHT = str.maketrans("‘’“”", "''\"\"")
+
+
 def _norm(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).casefold()
+    return unicodedata.normalize("NFKC", text).translate(_STRAIGHT).casefold()
 
 
-def _authors(sources) -> set[str]:
-    return {str(s.ref.id) for s in sources if s.ref.kind == "member"}
+def _authors(sources, *, fri_id=None) -> set[str]:
+    return {str(s.ref.id) for s in sources if s.ref.kind == "member"} - {str(fri_id)}
 
 
-def _days(sources) -> set[int]:
-    return {((int(s.ref.id) >> 22) + DISCORD_EPOCH_MS) // DAY_MS
-            for s in sources if s.ref.kind == "message"}
+def _spans_a_day(sources) -> bool:
+    """At least 24 hours between the earliest and latest message; a non-numeric id is skipped."""
+    times = []
+    for s in sources:
+        if s.ref.kind == "message":
+            try:
+                times.append((int(s.ref.id) >> 22) + DISCORD_EPOCH_MS)
+            except ValueError:
+                pass
+    return bool(times) and max(times) - min(times) >= DAY_MS
 
 
 def _public(source) -> bool:
@@ -92,7 +106,8 @@ def _body(item, *, limit, sensitive, deny_names, rules=()) -> str | None:
     text = item.body
     if len(text) > limit:
         return "too_long"
-    if any(char in QUOTES for char in text):
+    nfkc = unicodedata.normalize("NFKC", text)
+    if any(char in QUOTES for char in text + nfkc):
         return "quote"
     folded = _norm(text)
     if INSTRUCTION.search(folded) or PERMISSION.search(folded):
@@ -100,13 +115,14 @@ def _body(item, *, limit, sensitive, deny_names, rules=()) -> str | None:
     for pattern, reason in rules:
         if pattern.search(folded):
             return reason
-    if privacy.redact(text) != text:  # a credential: the one sensitive rule Fri's code can run
+    if privacy.redact(text) != text or privacy.redact(nfkc) != nfkc:  # a credential: the one sensitive rule Fri's code can run
         return "sensitive_topic"
     if sensitive is None:
         return "denylist_unavailable"
-    if sensitive(text):
+    if sensitive(text) or sensitive(nfkc):
         return "sensitive_topic"
-    if any(re.search(rf"(?<!\w){re.escape(_norm(name))}(?!\w)", folded) for name in deny_names):
+    if any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", folded)
+           for name in filter(None, (_norm(n).strip() for n in deny_names))):
         return "member_name"
     return None
 
@@ -123,6 +139,7 @@ def _reach(item) -> str | None:
 
 def _merge(item, replaced) -> str | None:
     """A curator merge: like with like, the narrowest audience, every source kept, never longer-lived."""
+    replaced = tuple(replaced)
     if item.writer != "curator":
         return "merge_writer"
     if any((r.layer, r.subject, r.kind) != (item.layer, item.subject, item.kind) for r in replaced):
@@ -146,7 +163,8 @@ def _checked(item, replaced, check) -> str | None:
     return (_merge(item, replaced) if replaced else None) or _reach(item) or check()
 
 
-def people(item, replaced=(), *, sensitive=None, deny_names=frozenset()) -> str | None:
+def people(item, replaced=(), *, sensitive=None, deny_names=frozenset(), fri_id=None) -> str | None:
+    replaced = tuple(replaced)
     kind = item.kind
     # shortcut: every avoid/treat is refused until the reader release is live (D-003). Then:
     # `terms` must equal A's matcher extraction from the source message (not on trunk yet),
@@ -163,8 +181,11 @@ def people(item, replaced=(), *, sensitive=None, deny_names=frozenset()) -> str 
             if replaced:  # a duplicate dropped by the curator: nothing to re-validate
                 return None
             return "note_rules_unavailable"  # the first-person note rules live in the controller
-        if _authors(item.sources) - {str(item.subject)}:
+        authors = _authors(item.sources, fri_id=fri_id)  # a bit's sources include Fri's own reply
+        if authors - {str(item.subject)}:
             return "other_author"
+        if str(item.subject) not in authors:
+            return "not_subjects_own"
         if not all(_public(s) for s in item.sources):
             return "source_not_public"
         return _body(item, limit=LIMITS[kind], sensitive=sensitive, deny_names=deny_names)
@@ -172,22 +193,26 @@ def people(item, replaced=(), *, sensitive=None, deny_names=frozenset()) -> str 
     return _checked(item, replaced, check)
 
 
-def lore(item, replaced=(), *, sensitive=None, deny_names=frozenset()) -> str | None:
+def lore(item, replaced=(), *, sensitive=None, deny_names=frozenset(), fri_id=None) -> str | None:
+    replaced = tuple(replaced)
+
     def check():
         if item.audience.kind is not Kind.SERVER:
             return "lore_audience"
         if not all(_public(s) for s in item.sources):
             return "source_not_public"
-        if len(_authors(item.sources)) < 3:
+        if len(_authors(item.sources, fri_id=fri_id)) < 3:
             return "lore_support"
-        if len(_days(item.sources)) < 2:
+        if not _spans_a_day(item.sources):
             return "lore_span"
         return _body(item, limit=LIMITS["lore"], sensitive=sensitive, deny_names=deny_names)
 
     return _checked(item, replaced, check)
 
 
-def self_model(item, replaced=(), *, sensitive=None, deny_names=frozenset()) -> str | None:
+def self_model(item, replaced=(), *, sensitive=None, deny_names=frozenset(),
+               fri_id=None) -> str | None:
+    replaced = tuple(replaced)
     rules = ((RULE, "instruction_like"), (AUTHORITY, "authority_claim"), (TRAIT, "trait"),
              (HUMAN_LIFE, "human_life"))
     return _checked(item, replaced, lambda: _body(
@@ -195,9 +220,10 @@ def self_model(item, replaced=(), *, sensitive=None, deny_names=frozenset()) -> 
 
 
 def register(policy, *, sensitive: Callable[[str], bool] | None = None,
-             deny_names: Callable[[], Collection[str]] = frozenset) -> None:
+             deny_names: Callable[[], Collection[str]] = frozenset, fri_id=None) -> None:
     """Register the three layer checks. `deny_names()` returns the member names to keep out,
-    read at each write. Without `sensitive`, every row is refused (`denylist_unavailable`)."""
+    read at each write. `fri_id` is Fri's own user id: Fri's `member` ref on a bit or lore row is
+    not an author. Without `sensitive`, every row is refused (`denylist_unavailable`)."""
     for layer, check in (("people", people), ("lore", lore), ("self", self_model)):
         policy.register(layer, lambda item, replaced, check=check: check(
-            item, replaced, sensitive=sensitive, deny_names=deny_names()))
+            item, replaced, sensitive=sensitive, deny_names=deny_names(), fri_id=fri_id))
