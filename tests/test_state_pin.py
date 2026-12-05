@@ -11,7 +11,6 @@ import fri.state
 
 # Source: Gene commit dfaab9f7b68840f0b0ab9643935b1e74310d5f7a, src/gene/<name>.
 LIFTED = {
-    'api.py': 'a3e91acaa09b92c4a0ff6d07941d5d2dc1284a2341cac504cfbe83fa2ab06475',
     'config.py': '9b2b353dbc2f59baf220dbe96507d72d3c25828bc7e43ac80474e5510dbf7f43',
     'control_api.py': 'befd7adf3a9b28a992f368e86240387b5e4e2e86a64cc9b648bab2e895a077fe',
     'control_store.py': 'bf3ac9146ab0eaaccd6c26173ed341a7f8a2746d863d05c8a1cb3416fb980a4b',
@@ -26,10 +25,8 @@ LIFTED = {
     'fri_memory.py': 'd014370e0963b792cf8cbac26db34fb74bb1fd8ead4543dfd0ccd95200d4a46a',
     'fri_memory_eval.py': 'e438c462735794dee7e7177e5a9a074b09a8c73e3f604c17a4f5fe7ecd8be826',
     'fri_memory_store.py': '75975da25b88c219e16639c756c8fc3198a46b4fd60c6c0068095dbe34c8bfd1',
-    'fri_mentions.py': '78d5f628e686b33302e368e8771e27a0b3cd5365741a825771ed535896c0e9e6',
     'fri_operation_api.py': '69b99d892fe981c40ea874efe1cbd51a398f9b9f130fe2c6305fba779aeb8404',
     'fri_operation_store.py': '41e149aa98c2bf31fe218b37150624b037781c5c1f41e0324158899e0644b429',
-    'fri_pending.py': '24ad5107388efd8734274585e1e251c692ce7379170e4ea0705b3a5384459e94',
     'fri_protocol.py': '8f60d1e43b50a052b3c6d926e539200743a23967b51a3adfe254785184c92aed',
     'fri_reply_checks.py': '3058cb81a49d4e382cf017d98a5efdb56f70b54139004c58e4ee4a01e03f7a1f',
     'fri_research.py': '6365547299e3bdaf8c390f1f7d3b42de0fbdfd9b7a275d209064487c3960a257',
@@ -49,14 +46,20 @@ LIFTED = {
     'reviews.py': 'e2946a6ffc20f05475724bd461246b5dac6e42e1a9d09a01a75d2bb646cd66d2',
     'runtime_state.py': '690a2eda2e2977fb4530b8881b0b2adde2ac09140a272e1d47030a4c92364203',
     'saved_answers.py': '70c97ea3309b9104190646ce131881e57e783b69af15af6ebfb558cf22758bb3',
-    'store.py': '6ce9c481ab7c666cbaf454a2ea7f4b4c0742ef94ab1ef0ba1fd0443df975a64d',
     'web_policy.py': '2b89d0b99bc8f3340d001f9f8c648318e0b50110196f2c7383b4854c891117ee',
 }
 
 
+# Left the list (each was edited by A-3b PR 1, and the change goes to Gene's copy with D-002 step 3):
+#   api.py: A-3b: actor, chat_scope and the /chat/context body (chat_context) are module-level; the route calls the pure read
+#   fri_mentions.py: A-3b: the mention read (context) moved to context_read
+#   fri_pending.py: A-3b: read is split into current (no write) and the TTL delete and clear that stay in read
+#   store.py: A-3b: chat_context and its helpers moved to context_read; the notes' and chat retention are _prune_personal and _prune_chat; the spend-guard audit row is written where cost is recorded
+
+
 def test_the_lifted_controller_modules_are_unchanged():
     root = Path(fri.state.__file__).parent
-    assert len(LIFTED) == 40
+    assert len(LIFTED) == 36
     changed = {name for name, digest in LIFTED.items()
                if hashlib.sha256((root / name).read_bytes()).hexdigest() != digest}
     assert not changed, changed
