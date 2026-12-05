@@ -6,8 +6,10 @@ import uuid
 import discord
 
 from . import feedback as commands
+from .agent.tools import Effect, registry, runner
 from .agent.tools.executor import UNAVAILABLE, Executor, bind, turn_audience
 from .agent.tools.records import ToolCall, ToolResult, Transcript, wrap_step
+from .agent.tools.specs import WEB_REFINE
 from .fri_chat import ChatResult
 from .fri_errors import ControllerRejected, TurnUnreachable
 from .fri_images import require_current as require_current_images
@@ -20,7 +22,6 @@ STEPS, TIMEOUT = Fixed(4), Fixed(300)  # Fri's own numbers.
 STEP_NUMBERS = (Fixed(1), Fixed(2), Fixed(3), Fixed(4))
 MAX_STEPS = STEPS.text
 PREVIEWS = ('settings_preview', 'post_preview', 'social_preview')
-TERMINAL = {'gene_command', 'gene_diagnose', 'run_learning', 'image_search'}
 
 
 async def run(fri, actions, text, context, result):
@@ -67,6 +68,7 @@ async def _run(fri, actions, text, context, result, progress):
     steps, research = progress['steps'], None
     turn_id = context.get('turn_id') or uuid.uuid4().hex
     executor, offered = Executor(turn_id), dict(context['actions'])
+    specs = {spec.name: spec for spec in registry()}
 
     def receipts():
         return [done.evidence for _, done in steps]
@@ -85,8 +87,8 @@ async def _run(fri, actions, text, context, result, progress):
         call = ToolCall(f'{turn_id}:{number}', turn_id, STEP_NUMBERS[number-1], kind,
                         wrap_step({key: value for key, value in action.items() if key != 'kind'}),
                         result.model or context.get('model') or '')
-        # shortcut: no registry on this base, so no spec's args or ref marks to check; B-4's registry() supplies them
-        refusal = executor.check(call, offered, transcript().read_ids)
+        spec = specs.get(kind)
+        refusal = executor.check(call, offered, transcript().read_ids, spec)
         if refusal:
             if steps:
                 return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
@@ -104,7 +106,7 @@ async def _run(fri, actions, text, context, result, progress):
             return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
         progress['active'] = call
         try:
-            receipt = await actions.execute(action)
+            receipt = await (runner(kind)(actions, action) if spec else actions.execute(action))
         except TurnUnreachable:
             raise  # The turn's outage, not this step's (see Actions.fenced).
         except ControllerRejected as exc:
@@ -123,9 +125,9 @@ async def _run(fri, actions, text, context, result, progress):
                 receipt['sources'] = list(dict.fromkeys(receipt['sources']+research['sources']))[:8]
             fresh = {k: receipt[k] for k in ('query', 'answer', 'sources', 'checked_at')}
         if kind == 'web_search' and (fresh or research):
-            offer_after['web_refine'] = {'description': 'If the lookup did not answer the actual question, investigate further '
-                'using public sources. query="". One refinement only; no private context is exported.'}
-        done = _result(call, receipt, executor.effect_id(call), _confirmation(actions, call, receipt), offer_after or None)
+            offer_after['web_refine'] = {'description': WEB_REFINE}
+        effect = None if spec and spec.effect is Effect.READ else executor.effect_id(call)
+        done = _result(call, receipt, effect, _confirmation(actions, call, receipt), offer_after or None)
         steps.append((call, done))
         executor.record(call, done)
         if receipt.get('clarification'):
@@ -148,7 +150,7 @@ async def _run(fri, actions, text, context, result, progress):
         if kind == 'history_search':
             from .fri_history_search import READ_ONLY_AFTER_HISTORY
             offered = {key: value for key, value in offered.items() if key in READ_ONLY_AFTER_HISTORY}
-        if kind in TERMINAL or receipt['outcome'] != Outcome.COMPLETED:
+        if (spec and spec.terminal) or receipt['outcome'] != Outcome.COMPLETED:
             offered = {}
         # Reading private member evidence cannot become a persistent draft or a public post.
         if kind in ('read_recent', 'learning_overview', 'run_learning', 'history_search'):

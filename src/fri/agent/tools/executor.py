@@ -46,14 +46,15 @@ class Executor:
     def check(self, call: ToolCall, offered: Mapping[str, Any], read_ids: frozenset[str], spec: Any = None) -> ToolResult | None:
         """A `rejected` result when the call may not run; otherwise the call is claimed and None comes back.
         `spec` is the registered ToolSpec (its `args` schema and ref marks); without one only the name, the
-        repeat check and the offer apply, as before the registry."""
+        repeat check and the offer apply."""
         effect = self.effect_id(call)
         reason = None if call.name in offered and effect not in self.outcomes else UNAVAILABLE
         reason = reason or (spec is not None and self._arguments(call, spec, offered[call.name], read_ids)) or None
         if reason:
             return self._rejected(call, reason, effect)
         self._authorize(call)
-        self.outcomes[effect] = Outcome.UNCERTAIN  # Claimed: a crash or timeout mid-run leaves it uncertain, never rerun.
+        # Claimed (reads too, as the old fingerprint did): a crash or timeout mid-run leaves it uncertain, never rerun.
+        self.outcomes[effect] = Outcome.UNCERTAIN
         return None
 
     def _authorize(self, call: ToolCall) -> None:
@@ -65,7 +66,7 @@ class Executor:
             self.outcomes[result.effect_id] = result.outcome
 
     def _arguments(self, call, spec, offer, read_ids) -> Fixed | None:
-        fields = spec.args.get('properties', {})
+        fields = spec.args
         if set(call.args) != set(fields):
             return SHAPE
         for name, field in fields.items():

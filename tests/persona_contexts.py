@@ -183,7 +183,7 @@ def tool_follow_up():
             return {'kind': 'gene_command', 'action': action['action'], 'done': True, 'output': 'Nothing is playing.'}
 
     asyncio.run(run(Fri(), Actions(), 'did it work', context,
-                    ChatResult(action={'kind': 'gene_command', 'action': 'queue'})))
+                    ChatResult(action={'kind': 'gene_command', 'action': 'queue', 'argument': ''})))
     return heard[0]
 
 

@@ -26,9 +26,8 @@ class Spec:
     effect: str = 'send'
 
 
-SAY = Spec({'properties': {'text': {'type': 'string'}, 'page': {'type': 'integer'},
-                           'channel_id': {'type': 'string', 'ref': 'channel'},
-                           'message_id': {'type': 'string', 'ref': 'message'}}})
+SAY = Spec({'text': {'type': 'string'}, 'page': {'type': 'integer'},
+            'channel_id': {'type': 'string', 'ref': 'channel'}, 'message_id': {'type': 'string', 'ref': 'message'}})
 OFFER = {'say': {'channels': [{'channel_id': '55', 'name': 'general'}], 'default_channel_id': '55'}}
 GOOD = {'text': 'hi', 'page': 1, 'channel_id': '55', 'message_id': '900'}
 
@@ -127,6 +126,9 @@ class Fri:
         return self.results.pop(0)
 
 
+SAVE = dict(work_id='', version=1, title='t', body='b', state='open')
+
+
 def act(kind, **fields):
     return ChatResult(action={'kind': kind, **fields}, status='completed')
 
@@ -148,8 +150,8 @@ def test_the_loop_keeps_its_offers_and_hands_the_prompt_the_same_receipts():
 
 def test_a_repeated_effect_never_runs_twice():
     actions = Actions([{'version': 2}])
-    fri = Fri(act('work_save', title='t'))
-    result, receipts, _ = loop(actions, fri, act('work_save', title='t'), {'work_save': {}})
+    fri = Fri(act('work_save', **SAVE))
+    result, receipts, _ = loop(actions, fri, act('work_save', **SAVE), {'work_save': {}})
     assert len(actions.ran) == 1 and result.reply == fallback(receipts)
     with pytest.raises(Exception, match='unavailable or already ran'):  # Nothing before it: the member's feedback.
         loop(Actions([]), Fri(), act('nope'), {'work_save': {}})

@@ -42,7 +42,7 @@ def test_outcomes_distinguish_known_refusal_failure_and_uncertainty(value, outco
 @pytest.mark.parametrize('failure', ['rejected', 'transport', 'model', 'deadline', 'active_deadline', 'repeat'])
 def test_confirmed_tool_result_survives_followup_failure_without_reexecution(failure):
     async def scenario():
-        action = {'kind': 'work_save', 'body': 'milk'}
+        action = {'kind': 'work_save', 'work_id': '', 'version': 0, 'title': 'groceries', 'body': 'milk', 'state': 'open'}
         execute = AsyncMock(return_value={'id': 'a'*32, 'version': 2, 'state': 'open'})
         if failure == 'rejected':
             execute.side_effect = ControllerRejected('Saved work changed. Read its latest version.')
@@ -153,7 +153,7 @@ def test_rejected_chat_record_does_not_publish_retrieved_private_read_results(mo
             return {'ok': True}
         fri.api = api
         fri.chat.respond = AsyncMock(side_effect=[
-            ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1'}),
+            ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'}),
             ChatResult(status='completed', reply=private_detail)])
         try:
             actual = event(user=20, channel=1, content='read recent chat')
