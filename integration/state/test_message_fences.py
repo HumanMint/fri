@@ -22,6 +22,7 @@ from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore
 from fri.state.fri_member_summary import erasure_triggers
+from fri.state.read_passes import run_passes
 from fri.state.store import Conflict, Store
 from state.test_fri_endings import source
 from state.test_saved_withdrawal import withdraw_saved
@@ -282,7 +283,7 @@ def test_an_expired_fence_goes_at_the_next_health_check_or_chat_read(world, read
             db.execute('INSERT INTO chat_message_fences(guild_id,message_id,at,deleted,user_id,revision) '
                        'VALUES (?,?,?,1,?,?)', ('123', message, time.time()-controller.WITHDRAWN_SECONDS-1, user,
                                                 revision))
-    store.status() if read == 'status' else store.chat_context('123', 'public:51', '30')
+    store.status() if read == 'status' else run_passes(store)  # A chat read no longer deletes: the maintenance pass does.
     assert fences(store) == []
 
 

@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.fri_protocol import compatible, contract
+from fri.state.read_passes import run_passes
 from fri.state.store import Store
 from state.test_api import headers
 from state.test_fri_endings import source
@@ -114,6 +115,7 @@ def test_a_history_read_retires_an_exchange_whose_summary_lapsed_first(world):
     lapsed(store)
     [turn] = history(client, dependencies=True)['turns']
     assert retired(turn['reply']) and 'summaries' not in turn
+    run_passes(store)  # The read computes the retirement; the pass writes the lapse and it.
     assert summary_generation_now(store) != generation and retired(saved_reply(store))
 
 

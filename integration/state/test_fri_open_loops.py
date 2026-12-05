@@ -4,6 +4,7 @@ import time
 
 from fri.state.fri_social_store import Social
 from fri.state.fri_workspace_store import Workspace
+from fri.state.read_passes import run_passes
 from state.test_fri_social import (
     DM,
     PUBLIC,
@@ -166,7 +167,9 @@ def test_a_send_just_before_expiry_still_stays_a_day_then_goes(store, monkeypatc
     assert [r['state'] for r in loops(store)['reminders']] == ['sent']
     assert [r['state'] for r in social.reminder_list(DM)['items']] == ['sent']
     monkeypatch.setattr('fri.state.fri_social_store.time.time', lambda: now+120+86401)
-    assert loops(store)['reminders'] == [] and stored(store) == 0  # Kept no longer than it shows.
+    assert loops(store)['reminders'] == []
+    run_passes(store)  # The read only leaves it out; the pass deletes it.
+    assert stored(store) == 0  # Kept no longer than it shows.
 
 
 def test_a_reminder_mid_send_outlives_its_expiry_until_it_settles(store, monkeypatch):
@@ -187,4 +190,6 @@ def test_a_send_that_never_reported_back_just_before_expiry_still_stays_a_day(st
     monkeypatch.setattr('fri.state.fri_social_store.time.time', lambda: now+121)
     assert [r['state'] for r in loops(store)['reminders']] == ['uncertain']
     monkeypatch.setattr('fri.state.fri_social_store.time.time', lambda: now+120+86401)
-    assert loops(store)['reminders'] == [] and stored(store) == 0
+    assert loops(store)['reminders'] == []
+    run_passes(store)
+    assert stored(store) == 0
