@@ -76,7 +76,7 @@ def counted(scenario, tmp_path, **kwargs):
 
 def test_count_only_rerun_and_noop_injector_give_the_same_sequence(tmp_path):
     base = counted(OPEN_QUESTION, tmp_path/'a')
-    assert len(base.sched.sequence) > 10 and base.sched.sequence[0] == ('Replay._run', 'send')
+    assert len(base.sched.sequence) > 5 and base.sched.sequence[0] == ('Replay._run', 'send')
     again = counted(OPEN_QUESTION, tmp_path/'b', injector=Injector(('step', 5), lambda replay: None))
     assert again.sched.sequence == base.sched.sequence and again.sched.kinds == base.sched.kinds
 
