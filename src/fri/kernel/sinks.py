@@ -40,6 +40,10 @@ COMMIT_CHECK_TIMEOUT = 5.0
 
 _transport: dict[str, Any] = {"dispatch": None, "send": None, "commit": None}
 
+# Hooks and error callbacks are trusted code, registered at start-up by the kernel, the state layer
+# or a test. The kernel contains what one raises (`Exception`, `CancelledError`): the write still
+# counts and `commit` returns its receipt. It does not defend against a hook built to defeat it,
+# such as one that cancels its own task or whose attributes raise on lookup.
 # Called as hook(mutation, receipt) after each commit; the withdrawal simulation appends here.
 # A hook that raises never makes the committed write look failed: every hook runs, and each error
 # goes to `on_commit_errors` callbacks as (mutation, error), or to the log if there are none.

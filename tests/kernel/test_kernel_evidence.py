@@ -593,3 +593,22 @@ def test_zone_renders_the_validated_text_whatever_a_subclass_does():
             return "<@1>"
 
     assert zone(Liar("UTC")).text == "UTC"
+
+
+def test_zone_key_stores_the_exact_text_it_validated():
+    from fri.kernel import zone
+    from fri.kernel.ids import ZoneKey
+
+    class DisplayName(str):
+        def __str__(self):
+            return "Europe/Paris"
+
+    class KeyText(str):
+        def __str__(self):
+            return DisplayName("America/New_York")
+
+    key = ZoneKey(KeyText("UTC"))
+    assert type(key.encode()) is bytes and str.__str__(key) == "UTC" and len(key) == 3
+    assert zone(key).text == "UTC"
+    with pytest.raises(ValueError):
+        ZoneKey(KeyText("Narnia"))  # validated as its own buffer, not as what __str__ claims

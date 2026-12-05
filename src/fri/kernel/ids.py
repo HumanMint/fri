@@ -61,7 +61,7 @@ class ZoneKey(_Id):
 
     def __new__(cls, value: str) -> ZoneKey:
         # the exact str the buffer holds, so a str subclass can't pass on a lying __eq__
-        raw = str.__new__(str, value) if isinstance(value, str) else None
+        raw = str.__str__(value) if isinstance(value, str) else None  # exact copy, no subclass code
         if raw is None or raw not in _zones():
             raise ValueError("invalid ZoneKey")
         return str.__new__(cls, raw)

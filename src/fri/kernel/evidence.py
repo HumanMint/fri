@@ -11,7 +11,12 @@ Stated limits, accepted by the council (C-2): a closure over other evidence give
 without that parent; bools, `None` and enums are provenance-free (they say which one, never free
 text); an ID is any run of digits, so it says which one by convention, not by type; and a
 provider library's own rate-limit wait (discord.py's) happens inside its call, where the
-transport cannot `recheck`."""
+transport cannot `recheck`.
+
+Hooks and error callbacks are trusted code, registered at start-up by the kernel, the state layer
+or a test. The kernel contains what one raises (`Exception`, `CancelledError`): the write still
+counts and `commit` returns its receipt. It does not defend against a hook built to defeat it,
+such as one that cancels its own task or whose attributes raise on lookup."""
 
 from __future__ import annotations
 
@@ -160,8 +165,9 @@ def from_message(
     `from_cache` in `fenced.py` do this; no one else calls it). It carries three sources, each at
     its epoch: the message, its author (`member`) and its channel (`channel`), so a forget-me or a
     change of the channel's scope while the turn is in flight makes it stale. It raises
-    `FenceMoved` if any of the three was bumped after the fence was taken; the caller retries the
-    fetch, not the turn, at most twice, and after that the evidence is absent. The fence is never
+    `FenceMoved` if any of the three was bumped after the fence was taken. The fenced helpers retry
+    the fetch (not the turn, at most twice) only when every moved ref is a `message` ref (an edit);
+    a moved `member` or `channel` gives no evidence at once. The fence is never
     carried in a read set. Known limit: a fetch that starts after the edit event and still gets old
     content can't be detected locally."""
     from . import epochs  # epochs imports this module
