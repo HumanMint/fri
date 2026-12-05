@@ -188,7 +188,8 @@ choose_isolation() {
     SANDBOX=(/usr/bin/sandbox-exec -p "$PROFILE")
   elif [ "$(uname)" = Linux ] && command -v unshare >/dev/null && unshare -rn true 2>/dev/null; then
     ISOLATION='unshare -rn + python-guard'
-    SANDBOX=(unshare -rn)
+    # A new netns starts with loopback down; the embedded controller is reached on loopback.
+    SANDBOX=(unshare -rn sh -c '/usr/sbin/ip link set lo up 2>/dev/null || /sbin/ip link set lo up 2>/dev/null; exec "$@"' sh)
   else
     die 'no OS-level network sandbox is available here (sandbox-exec / unshare -rn). Run inside an outer
 network-denied sandbox and set OFFLINE_ISOLATION=python to accept the Python-only guard as best effort.'
