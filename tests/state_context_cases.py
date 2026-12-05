@@ -10,6 +10,7 @@ read with. Everything is invented: ids, words and times.
 
 import itertools
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -35,6 +36,8 @@ from state_world import (  # noqa: E402
     src,
 )
 
+from fri.state.embed import Controller  # noqa: E402  the real one, as state_world has it: conftest swaps the module's name per test
+
 T0 = 1_796_400_000.0
 DAY = 86400
 FLAG_NAMES = ('profiles', 'summaries', 'sources', 'dependencies')
@@ -42,6 +45,7 @@ FLAGS = [dict(zip(FLAG_NAMES, on)) for on in itertools.product((False, True), re
 ALL = FLAGS[-1]
 DM = 'private:900'
 GOLDEN = Path(__file__).parent / 'golden' / 'state_context.json'
+ANSWER_KEY = re.compile(r'turn:[0-9a-f]{32}')
 CLAIM_MONTH = time.time()  # the spend guard's month is the real one: `time.gmtime()` doesn't go through `time.time`
 
 
@@ -57,14 +61,23 @@ class Clock:
         return self.now
 
 
+_ids = itertools.count(1)
+
+
+def reset_ids():
+    """Each store counts its ids from 1, so a case's bytes don't depend on which cases were built before it."""
+    global _ids
+    _ids = itertools.count(1)
+
+
 class Frozen:
     """T0 as the clock, uuids that count, and the world's source times shifted to T0."""
 
     def __enter__(self):
-        self.clock, self.count = Clock(), itertools.count(1)
+        self.clock = Clock()
         self.patches = [
             patch.object(time, 'time', self.clock),
-            patch.object(uuid, 'uuid4', lambda: SimpleNamespace(hex=f'{next(self.count):032x}')),
+            patch.object(uuid, 'uuid4', lambda: SimpleNamespace(hex=f'{next(_ids):032x}')),
             patch.object(state_world, 'SHIFT', T0 - state_world.NOW),
         ]
         for p in self.patches:
@@ -303,6 +316,7 @@ def cases():
 
 def build(root: Path, name, builder, conversation, frozen):
     """The case's store, in a folder of its own, and the controller that serves it."""
+    reset_ids()
     folder = Path(tempfile.mkdtemp(dir=root))
     controller, client, store = make(folder)
     seed(store, client, conversation)
@@ -316,6 +330,7 @@ def scope(conversation, **flags):
 
 def mention_case(root):
     """A valid mention invitation for the member, with an expired research receipt and a note past its time."""
+    reset_ids()
     folder = Path(tempfile.mkdtemp(dir=root))
     controller, client, store = make(folder)
     controller.app.state.agent.update({'enabled': True}, 0, '9')
@@ -335,30 +350,27 @@ def expired_mention(root):
 
 
 def route(client, **request):
+    """What the route answered. A saved reply's answer key is a random blob the database makes (`randomblob`), so it's one
+    fixed word here; whether a reply has one, and where, is still in the bytes."""
     from state_world import raw
     answer = raw(client, **request)
-    return {'status': answer.status_code, 'text': answer.text}
+    return {'status': answer.status_code, 'text': ANSWER_KEY.sub('turn:KEY', answer.text)}
 
 
 def record():
+    """Every response, each on a store built fresh: the old handler wrote as it read, so a second read of the same store
+    wouldn't be the first's."""
     out = {}
     root = Path(tempfile.mkdtemp())
     try:
         with Frozen():
             for name, (builder, conversation, flag_sets) in cases().items():
-                folder, controller, client, store = build(root, name, builder, conversation, None)
-                base = folder / 'ctx.sqlite3'
                 for flags in flag_sets:
-                    copy = Path(tempfile.mkdtemp(dir=root)) / 'ctx.sqlite3'
-                    shutil.copy(base, copy)
-                    _, c2, _ = open_copy(copy)
-                    out.setdefault(name, {})[flag_key(flags)] = route(c2, **scope(conversation, **flags))
+                    _, _, client, _ = build(root, name, builder, conversation, None)
+                    out.setdefault(name, {})[flag_key(flags)] = route(client, **scope(conversation, **flags))
             for name, factory in (('mention', mention_case), ('mention_expired', expired_mention)):
-                folder, controller, client, store, request = factory(root)
-                copy = Path(tempfile.mkdtemp(dir=root)) / 'ctx.sqlite3'
-                shutil.copy(folder / 'ctx.sqlite3', copy)
-                _, c2, _ = open_copy(copy)
-                out[name] = {flag_key({}): route(c2, **request)}
+                _, _, client, _, request = factory(root)
+                out[name] = {flag_key({}): route(client, **request)}
     finally:
         shutil.rmtree(root, ignore_errors=True)
     GOLDEN.write_text(json.dumps(out, indent=1, sort_keys=True) + '\n')
@@ -371,7 +383,6 @@ def open_copy(path):
 
     from fri.state.api import create_app
     from fri.state.config import Settings
-    from fri.state.embed import Controller
     settings = Settings(Path(path), GUILD, '9', 'runtime-' + 'x' * 32, 'worker-' + 'x' * 32, 'deploy-' + 'x' * 32,
                         workshop_channel_id='50', fri_token=FRI, agent_channels=f'{CHANNEL},{OTHER_CHANNEL},557',
                         test_guild_id='777', test_channel_id='78')
