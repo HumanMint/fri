@@ -56,5 +56,7 @@ class Allowlist:
             await send({'type': 'http.response.body', 'body': b''})
             return
         if scope['type'] == 'websocket':
-            return  # The controller serves none; closing the handshake refuses it.
+            await receive()
+            await send({'type': 'websocket.close'})  # The controller serves none.
+            return
         await self.app(scope, receive, send)
