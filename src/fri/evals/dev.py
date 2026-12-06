@@ -119,12 +119,12 @@ def month_total(rows, now):
                and (row['at'].astimezone(UTC).year, row['at'].astimezone(UTC).month) == (now.year, now.month))
 
 
-def preflight(suite, options, rows, now):
+def preflight(suite, options, rows, now, *, w2=False):
     for name in ('max_usd', 'month_cap'):
         if not (isinstance(getattr(options, name), (int, float)) and math.isfinite(getattr(options, name))
                 and 0 < getattr(options, name) <= MAX_LIMIT_USD):
             raise SystemExit(f'--{name.replace("_", "-")} must be a number above 0 and at most {MAX_LIMIT_USD:g}')
-    cases = len(options.selected) if options.selected else case_count(suite)
+    cases = 16 if w2 else len(options.selected) if options.selected else case_count(suite)
     guess, cap = estimate(suite, cases, rows), round(options.max_usd * 1_000_000)
     if guess > cap:
         raise SystemExit(f'Dev eval refused: estimated ${guess/1e6:.2f} for {cases} {suite} cases is over '
@@ -404,7 +404,7 @@ def terminated(signum, frame):
 
 
 @contextlib.contextmanager
-def session(options, suite, *, provider, grader, claude_model=None, record=None):
+def session(options, suite, *, provider, grader, claude_model=None, record=None, w2=False):
     """Refuse unsafe starts, then yield the Dev for one run. Its ledger line is written however the run ends."""
     for name in ('GENE_CONTROLLER_URL', 'GENE_FRI_TOKEN'):
         if name in os.environ:
@@ -458,7 +458,7 @@ def session(options, suite, *, provider, grader, claude_model=None, record=None)
         if record and Path(record).exists() and os.path.samefile(record, ledger):
             raise SystemExit('--record and the spend ledger are the same file')
         dev.tail = data[-1:]
-        dev.cases, guess, dev.cap = preflight(suite, options, parse_ledger(data), datetime.now(UTC))
+        dev.cases, guess, dev.cap = preflight(suite, options, parse_ledger(data), datetime.now(UTC), w2=w2)
         dev.reserve()
         try:
             stack.callback(signal.signal, signal.SIGTERM, signal.signal(signal.SIGTERM, terminated))

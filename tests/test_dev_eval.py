@@ -311,6 +311,53 @@ def test_selected_incomplete_or_wrong_responder_stops(dev_env, monkeypatch, resu
     assert not record.exists() and not dev_env.fake.requests
 
 
+def test_w2_cold_preflight_uses_sixteen_units():
+    options = dev_eval.Options(max_usd=3.2)
+    assert dev_eval.preflight('sass', options, [], datetime.now(UTC), w2=True)[:2] == (16, 3_200_000)
+    options.max_usd = 3.19
+    with pytest.raises(SystemExit, match='over --max-usd'):
+        dev_eval.preflight('sass', options, [], datetime.now(UTC), w2=True)
+
+
+def test_selected_request_uses_its_existing_judge(dev_env, unit_ceiling):
+    options = dev_eval.Options(str(dev_env.ledger), selected=('queued_has_not_started',))
+    record = dev_env.tmp / 'request.json'
+    asyncio.run(fri_eval.main('requests', record=str(record), dev=options))
+    assert set(json.loads(record.read_text())['cases']) == {'queued_has_not_started', 'queued_has_not_started_judge'}
+    assert len(dev_env.fake.requests) == 2
+
+
+def test_selected_image_thread_and_memory_snapshots(monkeypatch):
+    calls, grades = [], []
+    class FakeChat:
+        async def respond(self, text, context):
+            calls.append((text, json.loads(json.dumps(context))))
+            return ChatResult(status='completed', provider='claude', model=MODEL, response_kind='reply', reply='blue square')
+    async def grade(chat, model, effort, case, result):
+        grades.append(case['name'])
+        return {'name': case['name'] + ':grade', 'expect': 'grade', 'passed': True}, ChatResult(status='completed')
+    monkeypatch.setattr(fri_eval, 'grade', grade)
+    async def collect(suite, selected):
+        return [entry async for entry in fri_eval.evaluate(FakeChat(), MODEL, 'high', suite=suite, selected=selected)]
+    images = fri_eval.selected_fixtures('images')
+    digest = baselines.canonical_digest(images)
+    asyncio.run(collect('images', {c['name'] for c in images}))
+    assert calls[1][1]['reply_target'][0]['text'] == calls[1][1]['turns'][-1]['reply'] == 'blue square'
+    assert baselines.canonical_digest(fri_eval.selected_fixtures('images')) == digest and len(grades) == 2
+    calls[:], grades[:] = [], []
+    memory = fri_eval.selected_fixtures('memory')
+    asyncio.run(collect('memory', {c['name'] for c in memory}))
+    assert [c[1]['personal_memory']['notes'] for c in calls] == [c['personal_memory']['notes'] for c in memory]
+    assert 'alvvays' in str(calls[1]) and calls[2][1]['personal_memory']['notes'] == [] and len(grades) == 3
+
+
+def test_selected_image_pair_is_required_before_reservation(dev_env):
+    options = dev_eval.Options(str(dev_env.ledger), selected=('informal_photo_right_followup',))
+    with pytest.raises(SystemExit, match='known unique'):
+        asyncio.run(fri_eval.main('images', record=str(dev_env.tmp / 'result.json'), dev=options))
+    assert not dev_env.fake.requests and not ledger_lines(dev_env)
+
+
 def test_an_estimate_over_max_usd_refuses_before_any_call(dev_env):
     with pytest.raises(SystemExit, match='over --max-usd'):
         dev_run(dev_env, max_usd=0.5)  # 3 cases at the 0.20 default is 0.60.

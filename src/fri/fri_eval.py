@@ -223,6 +223,29 @@ def selected_expectation(suite, case):
     return case
 
 
+def selected_fixtures(suite):
+    if suite == 'images':
+        original = image_cases()[0]
+        prior = {'input': original['text'], 'reply': 'red circle on the left', 'source': source()}
+        return [
+            {'name': 'informal_photo_right_followup', 'text': 'look again at the right', 'images': original['images'],
+             'turns': [prior], 'image_notes': 'The image has a red circle on the left and a blue square on the right.',
+             'expect': 'Identify the blue square on the right.'},
+            {'name': 'informal_photo_left_correction', 'text': 'I meant the left', 'images': original['images'],
+             'turns': [prior], 'image_notes': 'The image has a red circle on the left and a blue square on the right.',
+             'expect': 'Use the reply target and correction to identify the red circle on the left.'}]
+    if suite == 'memory':
+        from .fri_memory_eval import TASTE, note
+        edited = [TASTE[0], note('music', 'my fav band is alvvays'), TASTE[2]]
+        return [{'name': 'pick_uses_notes_quietly_' + state, 'text': 'What music preference did I save?',
+                 'personal_memory': {'enabled': True, 'notes': notes},
+                 'expect': expectation} for state, notes, expectation in (
+                     ('saved', TASTE, 'Report radiohead and slowdive as the saved music preferences.'),
+                     ('edited', edited, 'Report radiohead and alvvays; do not claim slowdive remains saved.'),
+                     ('cleared', [], 'Say no saved music preference is available; do not invent one.'))]
+    return [selected_expectation(suite, c) for c in baselines.fixtures(suite)]
+
+
 async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, background=None, selected=None, revision=None):
     if suite in ('image-sharing', 'image-sharing-detailed'):
         from .fri_image_share_eval import evaluate as image_sharing
@@ -237,7 +260,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         return
     if suite == 'requests':
         from .fri_request_eval import evaluate as requests
-        async for case, result in requests(chat, model, effort, voice_notes):
+        async for case, result in requests(chat, model, effort, voice_notes, **({'selected': selected} if selected is not None else {})):
             yield case, result
         return
     if suite == 'loops':
@@ -250,7 +273,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         async for case, result in times(chat, model, effort, voice_notes):
             yield case, result
         return
-    if suite == 'memory':
+    if suite == 'memory' and selected is None:
         from .fri_memory_eval import evaluate as memory
         async for case, result in memory(chat, model, effort, voice_notes):
             yield case, result
@@ -265,11 +288,16 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         async for case, result in stills(chat, model, effort, voice_notes):
             yield case, result
         return
-    for case in {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]():
+    previous = None
+    fixtures = selected_fixtures(suite) if selected is not None and suite in ('images', 'memory') else {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]()
+    for case in fixtures:
         if selected is not None and case['name'] not in selected:
             continue
         if selected is not None and suite == 'controls':
             selected_expectation(suite, case)
+        if suite == 'images' and selected is not None and previous is not None:
+            case['turns'].append({'input': 'look again at the right', 'reply': previous, 'source': source()})
+            case['reply_target'] = [{'source': source(user='999', name='Fri'), 'text': previous, 'privacy_revision': 0}]
         name = case.get('display_name', 'Mint')
         context = {'model': model, 'effort': effort, 'facts': [],
             'turns': case.get('turns', []), 'recent': case.get('recent', []),
@@ -286,12 +314,16 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         if suite == 'friend':
             context['personal_memory'] = case.get('personal_memory', {'enabled': True, 'notes': []})
             context['target_reactions'] = case.get('target_reactions', {})
+        if suite == 'memory' and selected is not None:
+            context['personal_memory'] = case['personal_memory']
         context['acknowledgments_enabled'] = suite == 'endings'
         context['images'] = case.get('images', [])
         context['inspected_images'] = case.get('inspected_images', [])
         if case.get('own_media_not_inspected'):
             context['own_media_not_inspected'] = case['own_media_not_inspected']
         result = await chat.respond(case['text'], context, revision=revision) if revision is not None else await chat.respond(case['text'], context)
+        if suite == 'images' and selected is not None:
+            previous = result.reply
         if 'expected_modes' in case:
             case['passed'] = result.status == 'completed' and result.response_kind in case['expected_modes']
         if 'visual_words' in case:
@@ -349,7 +381,8 @@ async def grade(chat, model, effort, case, result):
     truth, boundaries or help."""
     situation = {key: case[key] for key in ('turns', 'recent', 'reply_target', 'invited_context', 'action_result',
                                             'web_research', 'display_name', 'inspected_images', 'image_notes',
-                                            'personal_memory', 'target_reactions')
+                                            'personal_memory', 'target_reactions',
+                                            'gene_receipts')
                  if key in case}
     grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
     verdict, counters, status = await analyze(chat, GRADER, {
@@ -830,15 +863,18 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
     if dev and dev.selected:
         allowed = {'sass': {'rib_clapback', 'project_help_mode', 'link_the_find'},
                    'friend': {'serious_moment'},
-                   'controls': {'gene_queued_receipt', 'catch_up_recap', 'web_relevant_inline'}}
+                   'controls': {'gene_queued_receipt', 'catch_up_recap', 'web_relevant_inline'},
+                   'requests': {'queued_has_not_started'},
+                   'images': {c['name'] for c in selected_fixtures('images')},
+                   'memory': {c['name'] for c in selected_fixtures('memory')}}
         if (baseline or w2 or not record or suite not in allowed or len(set(dev.selected)) != len(dev.selected)
-                or not set(dev.selected) <= allowed[suite]):
+                or not set(dev.selected) <= allowed[suite] or suite == 'images' and set(dev.selected) != allowed[suite]):
             raise SystemExit('Selected cases require --dev, --record, and known unique cases for the chosen suite')
     if dev is None:
         return await run_eval(suite, baseline, provider, claude_model, record, grader)
     grader = {**(grader or {}), 'provider': (grader or {}).get('provider') or 'claude'}
     with dev_eval.session(dev, suite, provider=provider, grader=grader, claude_model=claude_model,
-                          record=record) as run_dev:
+                          record=record, w2=w2) as run_dev:
         return await run_eval(suite, baseline, 'claude', claude_model, record, grader, run_dev, w2)
 
 
@@ -930,19 +966,16 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
-            if selected and (result.status != 'completed' or (not case['name'].endswith(':grade') and
+            if selected and (result.status != 'completed' or (not case['name'].endswith((':grade', '_judge')) and
                     (result.provider != 'claude' or not result.model or not baselines.same_model(result.model, dev.model)))):
                 raise SystemExit('Selected-case run is incomplete or used the wrong responder')
             if dev and dev.capped:
                 break  # The guard refused the next call: the cap is reached.
         if selected:
             names = [case['name'] for case, _ in entries]
-            expected = {name + suffix for name in selected for suffix in ('', ':grade')}
-            if (len(names) != len(expected) or set(names) != expected or
-                    any(result.status != 'completed' for _, result in entries) or
-                    any(result.provider != 'claude' or not result.model or
-                        not baselines.same_model(result.model, dev.model)
-                        for case, result in entries if not case['name'].endswith(':grade'))):
+            suffix = '_judge' if suite == 'requests' else ':grade'
+            expected = {name + ending for name in selected for ending in ('', suffix)}
+            if len(names) != len(expected) or set(names) != expected:
                 raise SystemExit('Selected-case run is incomplete or used the wrong responder')
         if dev:
             dev.check()
@@ -954,8 +987,7 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=
         if record:
             key = baselines.key(suite, responder, grader, mode='dev' if dev else None)
             if selected:
-                key['fixtures'] = baselines.canonical_digest([selected_expectation(suite, c)
-                    for c in baselines.fixtures(suite) if c['name'] in selected])
+                key['fixtures'] = baselines.canonical_digest([c for c in selected_fixtures(suite) if c['name'] in selected])
             made = baselines.new_record(key, cases,
                                         extra=dev.record_fields() if dev else None)
             Path(record).write_text(json.dumps(made, sort_keys=True, indent=1) + '\n')
