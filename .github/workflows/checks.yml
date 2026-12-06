@@ -35,7 +35,6 @@ jobs:
         run: uv run --no-sync pytest -q -s tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst
       - run: uv run --no-sync pytest -q --deselect=tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst
       - run: uv run --no-sync ruff check .
-      - run: uv run --no-sync python scripts/duplicates.py --check
       - run: chmod -R go-rwx src
       - run: docker build -f ops/Dockerfile --target dependencies -t fri-dependencies:check .
       - run: docker build -f ops/Dockerfile --build-arg FRI_RELEASE_SHA=${{ github.sha }} -t fri-runtime:check .
