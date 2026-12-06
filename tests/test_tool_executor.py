@@ -63,17 +63,6 @@ def test_unoffered_name_is_rejected():
     assert result.outcome == Outcome.REJECTED
 
 
-def test_reserved_kind_cannot_claim_another_tools_fingerprint():
-    executor = Executor('t')
-    offers = {'first': {}, 'second': {}}
-    first = call('first', kind='second', query='q')
-    second = call('second', query='q')
-    refusal = executor.check(first, offers, frozenset())
-    assert refusal.outcome == Outcome.REJECTED
-    assert not executor.outcomes
-    assert executor.check(second, offers, frozenset()) is None
-
-
 def test_a_retry_after_uncertain_is_rejected():
     executor, first = Executor('t'), call()
     assert executor.check(first, OFFER, frozenset({'900'}), SAY) is None

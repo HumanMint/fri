@@ -22,13 +22,11 @@ class Effect(StrEnum):
 class Verify(StrEnum):
     NONE = 'none'  # Only for a read.
     RECEIPT = 'receipt'  # The sink's or the controller's receipt is the proof.
-    REFETCH = 'refetch'  # The tool reads Discord back after acting.
 
 
 class Scope(StrEnum):
     OWN = 'own'
     CHANNEL = 'channel'
-    SERVER = 'server'
     OWNER = 'owner'
     GENE = 'gene'
     WEB = 'web'
