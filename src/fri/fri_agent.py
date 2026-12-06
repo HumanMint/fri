@@ -624,6 +624,14 @@ class Agent:
         Gene's error posts stay until they expire, so a quick delete can't hide one from the repair
         investigation."""
         ids, now = {int(i) for i in ids}, time.monotonic()
+        for i in ids:
+            if i not in self.delivered:
+                if len(self.delivered) >= MAX_DELIVERED:
+                    oldest = next(iter(self.delivered))
+                    self.arrived.pop(oldest, None)
+                    self.edits.pop(oldest, None)
+                    del self.delivered[oldest]
+                self.delivered[i] = now
         for window in list(self.passes):  # Every one, for a running learning pass to leave out (fri #325).
             window.taken(ids)
         def handled(i):
@@ -2592,13 +2600,27 @@ class Agent:
         if result.settings_preview:
             result.reply = view.content
         echo, key = result.echo, (message.channel.id, message.author.id)
+        async def read_guard():
+            actions = getattr(result, 'read_actions', None)
+            revisions = {int(i): self.forgotten.get(int(i), 0) for i in drew | {author} if i.isdigit()}
+            if actions and actions.sources and not actions.sources <= set(await actions.channels(fresh=True, around=True)):
+                missed('source access changed')
+                return False
+            if any(self.forgotten.get(i, 0) != revision for i, revision in revisions.items()):
+                missed('author privacy changed')
+                return False
+            if taken_back() or dms_off():
+                missed(taken_back() or 'dms off')
+                return False
+            return True
         # Discord can show the reply before its send call returns, so the member may answer from
         # then on. Their next message waits through delivery and recording.
         recorded = self.recording[key] = asyncio.Event()
         sent = None
         try:
             sent = await send_reply(message, result, view=view, mention_author=False, allowed_mentions=NO_MENTIONS,
-                                    suppress_embeds=True, still=standing)
+                                    suppress_embeds=True, still=standing,
+                                    read_guard=read_guard if getattr(result, 'read_actions', None) else None)
             if invitation:
                 invitation.delivered()  # An outside answer's receipt lasts from here (see Invitation.answered).
             if sent is None:  # Nothing was delivered, so nothing is recorded as said.

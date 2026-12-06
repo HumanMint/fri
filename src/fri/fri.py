@@ -610,6 +610,12 @@ class Fri(discord.Client):
                     await self.api('POST', '/chat/turn/check', {**fence['turn'], 'provenance': turn_provenance(
                         context, fence['turn']['user_id'], fence['actions']), **self.summary_generation(
                             context, also=again)})
+            if fence and fence.get('erased') and await fence['erased']():
+                raise AuthorErased()
+            actions = (fence or {}).get('actions')
+            if actions and actions.sources:
+                if not actions.sources <= set(await actions.channels(fresh=True, around=True)):
+                    raise GateClosed('source access changed')
             # A message its author edited or deleted since the live view was copied: its old words stay out.
             # A row read again after that, as an edited message answered again is, holds what it says now.
             # So does one the live view no longer holds as copied: pushed out by newer lines while the turn
@@ -688,9 +694,10 @@ class Fri(discord.Client):
             # wait on Discord and Gene, and the owner can turn DMs off meanwhile.
             if fence and fence.get('dms') and not fence['dms']():
                 raise GateClosed('dms off')
-            # Their own erasures here, after every wait above, Gene's turn check included (fri #265). It reads nothing.
-            if fence and fence.get('erased') and await fence['erased']():
+            if fence and fence.get('erased_now') and fence['erased_now']():
                 raise AuthorErased()
+            if actions and actions.sources and self.agent and any(mid in self.agent.unsent for mid in read):
+                raise GateClosed('read changed')
             # Last, with nothing to wait on before the request: a short line from the member that joined the turn
             # by now is answered with it instead, and one after this is answered on its own (see Continuation).
             if fence and fence.get('commit') and not fence['commit']():
@@ -1043,6 +1050,7 @@ class Fri(discord.Client):
                     # `read`: Gene's revision too, for a model request a tool makes of its own (see Actions.fenced).
                     context['fence']['erased'] = lambda read=False: self.agent.erasure(
                         user_id, forgotten, context['revision'] if read else None)
+                    context['fence']['erased_now'] = lambda: self.agent.forgotten.get(user_id, 0) != forgotten
                 if self.agent and visibility == 'private' and source.kind == 'discord_message':
                     async def gate():  # A DM's own gates: its author still a member, as Discord has it now, and DMs on.
                         if closed := await self.agent.dm_closed(user_id):
@@ -1179,6 +1187,7 @@ class Fri(discord.Client):
                         self.still_open(context)
                     except commands.UserFeedbackCheckFailure:
                         return ChatResult(reply=unrecorded(receipts), status='completed')
+                    result.read_actions = actions
                     return result
                 if context.get('gene_receipts') and not await actions.valid(outage=True, sending=True):
                     raise commands.UserFeedbackCheckFailure('my access changed mid-check. ask again.')
@@ -1188,6 +1197,7 @@ class Fri(discord.Client):
                 await self.echoes_standing(context)
                 await self.api('POST', '/chat/turn/check', result.turn)
                 self.still_open(context)
+                result.read_actions = actions
                 return result
         finally:
             self.busy.discard(user_id)

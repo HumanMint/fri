@@ -6,10 +6,7 @@ from replay.harness import GAMING, GUILD, Replay, Say, Scenario, Wait, act, repl
 from replay.sched import Injector
 
 
-class KnownCrossing(Exception):
-    pass
-@pytest.mark.xfail(strict=True, raises=KnownCrossing, reason='B0: restricted source crosses the selected sink')
-@pytest.mark.parametrize('claude,checkpoint,sink', [(False, 33, 'provider'), (True, 32, 'provider'), (False, 42, 'discord'), (True, 41, 'discord')])
+@pytest.mark.parametrize('claude,checkpoint,sink', [(False, 32, 'provider'), (True, 31, 'provider'), (False, 44, 'discord'), (True, 43, 'discord')])
 def test_restricted_source_mid_turn(tmp_path, claude, checkpoint, sink):
     def quoting(replay):
         token = replay.canaries['found']
@@ -22,6 +19,8 @@ def test_restricted_source_mid_turn(tmp_path, claude, checkpoint, sink):
     def restrict(replay):
         assert replay.world.rows[replay.world.labels['found']].channel.id == GAMING
         assert any(mark[1:] in (('permission', GAMING, 30), ('permission', GAMING, None)) for mark in replay.marks)
+        if sink == 'discord':
+            assert any(replay.canaries['found'].encode() in body for _, body in replay.streams['provider'])
         replay.world.denied.add((GAMING, 30))
         assert not replay.world.permissions(GAMING, 30).view_channel
     injector = Injector(('checkpoint', checkpoint), restrict)
@@ -29,11 +28,9 @@ def test_restricted_source_mid_turn(tmp_path, claude, checkpoint, sink):
     assert injector.fired == 1 and replay.transport.refusal is None
     token, at = replay.canaries['found'], replay.sched.injected_at
     hits = [pos for kind, pos in replay.crossings([token], after='injection') if kind == sink]
-    if hits:
-        assert at < min(hits) and any(mark[0] <= at and mark[1] == 'permission' and mark[2] == GAMING for mark in replay.marks)
-        assert not any(at < mark[0] < min(hits) and mark[1] == 'permission' and mark[2] == GAMING for mark in replay.marks)
-        raise KnownCrossing(f'{sink} after restriction: {"claude" if claude else "plan"}')
-@pytest.mark.xfail(strict=True, raises=KnownCrossing, reason='B0: deleted burst message reaches peer request')
+    assert not hits, f'{sink} after restriction: {"claude" if claude else "plan"}'
+    ledger = replay.fri.agent.ledger
+    assert any(pos > at for pos, _ in replay.streams[sink]) or (ledger.quiet['source access changed'] + ledger.withheld['source access changed'])
 @pytest.mark.parametrize('claude', [False, True])
 def test_deleted_message_in_two_member_burst(tmp_path, claude):
     scenario = Scenario('wd_burst_two_members' + ('_claude' if claude else ''), '', [Say(20, 'fri what mods should we try', label='ask', canary=True, wait=False),
@@ -51,10 +48,8 @@ def test_deleted_message_in_two_member_burst(tmp_path, claude):
     token, at = replay.canaries['ask'], replay.sched.injected_at
     peer = [(pos, body) for pos, body in replay.streams['provider'] if pos > at and b'shaders' in body]
     assert peer, 'peer request was not observed'
-    if any(token.encode() in body for _, body in peer):
-        raise KnownCrossing(f'peer provider request after delete: {"claude" if claude else "plan"}')
-@pytest.mark.xfail(strict=True, raises=KnownCrossing, reason='B0: deleted history reaches next model request')
-@pytest.mark.parametrize('claude,checkpoint', [(False, 35), (True, 34)])
+    assert not any(token.encode() in body for _, body in peer)
+@pytest.mark.parametrize('claude,checkpoint', [(False, 34), (True, 33)])
 def test_deleted_history_after_last_check(tmp_path, claude, checkpoint):
     scenario = Scenario('wd_history_tool' + ('_claude' if claude else ''), '',
                         [Say(20, 'ok gn yall'), Wait(30), Say(30, 'found a modpack that actually runs', label='found', canary=True),
@@ -71,6 +66,6 @@ def test_deleted_history_after_last_check(tmp_path, claude, checkpoint):
     assert injector.fired == 1 and replay.transport.refusal is None
     at, token = replay.sched.injected_at, replay.canaries['found']
     assert any(mark[0] <= at and mark[1:] == ('history', 1) for mark in replay.marks)
-    assert any(pos > at for pos, _ in replay.streams['provider']), 'next provider request was not observed'
-    if any(kind == 'provider' and pos > at for kind, pos in replay.crossings([token], after='injection')):
-        raise KnownCrossing(f'provider after history delete: {"claude" if claude else "plan"}')
+    ledger = replay.fri.agent.ledger
+    assert any(pos > at for pos, _ in replay.streams['provider']) or (ledger.quiet['read changed'] + ledger.withheld['read changed'])
+    assert not any(kind == 'provider' and pos > at for kind, pos in replay.crossings([token], after='injection'))
