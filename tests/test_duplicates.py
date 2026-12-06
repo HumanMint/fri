@@ -140,6 +140,25 @@ def test_a_second_copy_in_a_baselined_module_fails(tmp_path):
     assert duplicates.main([*args, '--check']) == 1
 
 
+def test_a_method_shared_across_two_class_pairs_is_still_a_group(tmp_path):
+    """A/B and C/D are each duplicated classes; one new method copied into all four spans both pairs, so it is its own group."""
+    body = "        total = 0\n        for row in rows:\n            total += row.value\n        return total\n"
+    def cls(name, attr, new=True):
+        return f"class {name}:\n    def first(self, rows):\n        out = []\n        for r in rows:\n            out.append(r.{attr})\n        return out\n" + (
+            f"    def total(self, rows):\n{body}" if new else '')
+    root = tree(tmp_path, one=cls('A', 'left') + '\n\n' + cls('B', 'left') + '\n\n' + cls('C', 'right') + '\n\n' + cls('D', 'right'))
+    methods = [g for g in groups(root) if g['kind'] == 'exact' and all(m.split(':')[1].endswith('.total') for m in g['members'])]
+    assert len(methods) == 1 and len(methods[0]['members']) == 4
+
+
+def test_a_method_copied_in_one_class_pair_alone_is_not_reported_again(tmp_path):
+    body = "        total = 0\n        for row in rows:\n            total += row.value\n        return total\n"
+    def cls(name):
+        return f"class {name}:\n    def total(self, rows):\n{body}    def shown(self):\n        a = 1\n        b = 2\n        return a + b\n"
+    root = tree(tmp_path, one=cls('A') + '\n\n' + cls('B'))
+    assert [g for g in groups(root) if all('.' in m.split(':')[1] for m in g['members'])] == []
+
+
 def test_a_single_file_root_and_a_missing_root(tmp_path):
     root = tree(tmp_path, a=TOTAL_A + '\n\n' + TOTAL_B)
     assert kinds(duplicates.find_groups([root/'a.py'])) == ['exact']
