@@ -161,20 +161,22 @@ def test_inference_free_closing_does_not_charge_social_allowance(monkeypatch, tm
 
 
 @red
-@pytest.mark.parametrize('voice_allowed', [True, False])
-def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_checks(monkeypatch, tmp_path, controls_api, voice_allowed):  # noqa: F811
+@pytest.mark.parametrize('voice_allowed,explicit', [(True, False), (False, False), (True, True)])
+def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_checks(monkeypatch, tmp_path, controls_api, voice_allowed, explicit):  # noqa: F811
     from compat_tests.red import runtime
     async def scenario():
         client, controls = controls_api
-        pending = arm(controls.store)
+        pending = None if explicit else arm(controls.store)
         client.app.state.agent.update({'enabled': True}, 0, '10')
-        for _ in range(21):
-            client.app.state.agent.admit('20', 'public', '123')
+        if not explicit:
+            for _ in range(21):
+                client.app.state.agent.admit('20', 'public', '123')
         fri, _, _, _ = harness(monkeypatch, tmp_path)
         bot, runner, cog, _, member, channel, calls, message = await runtime()
-        message.id, message.content = int(control_body()['source']['id']), 'Sad Machine'
+        message.id, message.content = int(control_body()['source']['id']), 'fri play Sad Machine' if explicit else 'Sad Machine'
         original = copy.copy(message)
-        original.id, original.content = int(pending['source']['id']), pending['request_text']
+        if pending:
+            original.id, original.content = int(pending['source']['id']), pending['request_text']
         original.author = message.author = member
         member.voice = SimpleNamespace(channel=SimpleNamespace(id=8)) if voice_allowed else None
         channel.fetch_message = AsyncMock(side_effect=lambda mid: original if mid == original.id else message)
@@ -189,22 +191,25 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
         cog.api = lambda method, path, value=None: api(method, path, value, 'runtime')
         fri.chat.respond = AsyncMock(side_effect=[
             ChatResult(status='completed', action={'kind': 'gene_command', 'action': 'play', 'argument': 'Sad Machine'}),
+            ChatResult(status='completed', reply='Now playing by Imaginary Artist at 9:99.') if explicit else
             ChatResult(status='failed', error='final reply disconnected')])
         async def deliver(_):
             claim = controls.poll(['play'])
-            assert claim and claim['continuation']['source']['id'] == str(original.id)
+            assert claim and (explicit or claim['continuation']['source']['id'] == str(original.id))
             outcome = await runner.execute(cog, claim)
             controls.finish(claim['id'], claim['lease'], outcome)
         try:
             with patch('fri.fri_actions.asyncio.sleep', new=deliver):
                 result = await fri.talk(123, 1, 20, message.content, 'public', event=message)
-            assert '/agent/admit' not in paths
+            assert ('/agent/admit' in paths) == explicit
             first_context = fri.chat.respond.await_args_list[0].args[1]
-            assert set(first_context['actions']) == {'gene_command'}
-            assert set(first_context['actions']['gene_command']['commands']) == {'play'}
+            if not explicit:
+                assert set(first_context['actions']) == {'gene_command'}
+            assert 'play' in first_context['actions']['gene_command']['commands']
             if voice_allowed:
                 assert len(calls) == 1 and calls[0][1] == 'Sad Machine'
-                assert 'Track Enqueued' in result.reply and 'playing' not in result.reply
+                assert result.reply == ('gene returned:\nTrack Enqueued\nSad Machine\n'
+                                        '04:10 until track playback: #2 in queue')
             else:
                 assert not calls and 'rejected' in result.reply.casefold()
             assert Store(controls.store.path).chat_context('123', 'public:1', '20')['pending'] is None

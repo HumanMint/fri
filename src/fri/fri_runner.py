@@ -13,8 +13,9 @@ from .agent.tools.text import WEB_REFINE
 from .fri_chat import ChatResult
 from .fri_errors import ControllerRejected, TurnUnreachable
 from .fri_images import require_current as require_current_images
-from .fri_outcomes import Outcome, fallback
+from .fri_outcomes import Outcome, fallback, queued_ack
 from .fri_outcomes import receipt as tool_receipt
+from .gene_controls import requested
 from .kernel.evidence import Fixed
 from .kernel.ids import UserId
 
@@ -175,4 +176,7 @@ async def _run(fri, actions, text, context, result, progress):
             return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
     if result.action:
         return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
+    if (result.status == 'completed' and result.response_kind == 'reply' and result.reply
+            and queued_ack(receipts()) and not actions.pending and requested(actions.message, 'play')):
+        result.reply = fallback(receipts())
     return result, receipts(), research

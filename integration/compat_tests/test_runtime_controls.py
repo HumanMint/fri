@@ -52,7 +52,9 @@ async def runtime():
         @commands.cooldown(1, 60, commands.BucketType.user)
         async def play(self, ctx, *, query: str):
             calls.append((ctx.author, query, ctx.message.id))
-            await ctx.send(embed=discord.Embed(title='Track Enqueued', description=query))
+            embed = discord.Embed(title='Track Enqueued', description=query)
+            embed.set_footer(text='04:10 until track playback: #2 in queue')
+            await ctx.send(embed=embed)
 
         @commands.command(name='pause')
         async def pause(self, ctx):
