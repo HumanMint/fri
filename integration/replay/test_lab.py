@@ -486,3 +486,57 @@ def test_r2_a_listener_that_was_there_first_does_not_make_a_new_child_ready():
             with Controller(['serve'], url, popen=lambda argv, **kw: launched.append(argv) or FakeProcess(), pause=0):
                 raise AssertionError('entered')
     assert launched == []  # nothing was started beside it
+
+
+# ---- round 3
+
+def chain(error):
+    """Every exception reachable through __cause__ and __context__."""
+    seen, todo = [], [error]
+    while todo:
+        item = todo.pop()
+        if item is not None and item not in seen:
+            seen.append(item)
+            todo += [item.__cause__, item.__context__]
+    return seen
+
+
+def no_path_in(error, marker='/opt/synthetic'):
+    return all(marker not in f'{item!s} {item!r} {item.args}' for item in chain(error))
+
+
+class HeldWrite(FakeDiscord):
+    """A POST that stops inside the transport until released."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.entered, self.release, self.posts = asyncio.Event(), asyncio.Event(), 0
+
+    async def __call__(self, token, method, path, body):
+        if method == 'POST':
+            self.posts += 1
+            self.entered.set()
+            await self.release.wait()
+        return await super().__call__(token, method, path, body)
+
+
+def test_r3_a_write_in_flight_finishes_before_a_newer_check_begins_and_no_write_starts_after_a_refusal(tmp_path):
+    async def body():
+        fake = HeldWrite()
+        harness = Lab(environment(tmp_path), fake)
+        await harness.start('puppet1')
+        bot = harness.bots['puppet1']
+        write = asyncio.ensure_future(bot.send('555', 'hi'))
+        await fake.entered.wait()
+        fake.servers[TOKENS['puppet1']] = [LAB, OTHER, THIRD]
+        newer = asyncio.ensure_future(bot.check())
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert fake.calls.count(('GET', '/users/@me/guilds')) == 1, 'the newer check began while a write was in flight'
+        await caught(bot.send('555', 'late'))  # its check is pending: this write never starts
+        fake.release.set()
+        await write
+        assert (await caught(newer)).args and fake.calls.count(('GET', '/users/@me/guilds')) == 2
+        await caught(bot.send('555', 'after'))
+        assert fake.posts == 1
+    asyncio.run(body())

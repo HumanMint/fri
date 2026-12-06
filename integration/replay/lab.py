@@ -15,6 +15,7 @@ nothing here is run against Discord by a test. The guards are in code:
 - The harness stops only the controller it started, through its own Popen handle (terminate, then wait).
 """
 
+import asyncio
 import logging
 import re
 import socket
@@ -71,24 +72,33 @@ class Bot:
         self.role, self._token, self._call, self._lab_id, self._record, self.dropped = role, token, call, lab_id, record, 0
         self._authorized = False  # Set only by a passed check(), cleared by any refusal.
         self._generation = 0  # Which check() is the latest: an older one's answer is never applied.
+        self._writing = asyncio.Lock()  # Held across each authorized REST call: a check waits for a write in flight.
         self._secrets = secrets  # Every configured token and file path (shared with the Lab; read live).
 
     def __repr__(self):
         return f'Bot({self.role})'
 
-    async def _rest(self, op, method, path, body=None):
-        """Every REST call. Only the server-list call needs no passed check; any failure is a fixed-text refusal."""
-        if path != GUILDS and not self._authorized:
-            raise LabRefused(f'{self.role}: {op} refused, the server-list check has not passed')
+    async def _send(self, op, method, path, body=None):
         try:
             return await self._call(self._token, method, path, body)
         except Exception:  # A LabRefused from the transport too: its text is the transport's, not ours.
             pass  # No `from exc`: a transport error may quote the token, the request or the server ID.
         raise LabRefused(f'{self.role}: {op} failed')
 
+    async def _rest(self, op, method, path, body=None):
+        """Every REST call but the check's own. The pass is read under the lock a check waits on, so a call in flight
+        ends before a newer check begins, and none starts once that check is pending or has refused."""
+        refused = LabRefused(f'{self.role}: {op} refused, the server-list check has not passed')
+        if not self._authorized:  # A pending or refused check: refuse now, don't queue behind a write in flight.
+            raise refused
+        async with self._writing:
+            if not self._authorized:
+                raise refused
+            return await self._send(op, method, path, body)
+
     async def servers(self):
         """(how many servers, whether the Lab server is one of them): the IDs never leave this method."""
-        data = await self._rest('server list', 'GET', GUILDS)
+        data = await self._send('server list', 'GET', GUILDS)
         return len(data), sum(str(server['id']) == self._lab_id for server in data) == 1
 
     async def check(self):
@@ -96,6 +106,8 @@ class Bot:
         self._authorized = False
         self._generation += 1
         mine = self._generation
+        async with self._writing:  # A write that started under the last pass ends first; none starts meanwhile.
+            pass
         try:
             count, has_lab = await self.servers()
         except Exception:  # No `from exc`: a transport error may quote the request.
