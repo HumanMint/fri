@@ -10,6 +10,7 @@ import discord
 import pytest
 
 from compat_tests.test_fri_actions import harness
+from compat_tests.test_fri_mentions import TextChannel
 from fri import feedback as commands
 from fri.fri_chat import ChatResult
 from fri.fri_notices import ReplyInProgress, WaitingNotices, notice_text
@@ -18,7 +19,7 @@ IDS = itertools.count(100000000000000001)
 
 
 def event(user=10):
-    channel = SimpleNamespace(id=456, typing=Mock(return_value=AsyncMock()), permissions_for=lambda _: discord.Permissions.all())
+    channel = TextChannel(id=456, typing=Mock(return_value=AsyncMock()), permissions_for=lambda _: discord.Permissions.all())
     guild = SimpleNamespace(id=123, fetch_channel=AsyncMock(return_value=channel), fetch_roles=AsyncMock(return_value=[]))
     channel.guild = guild  # A guild channel, so the kernel resolves its audience.
     message = SimpleNamespace(id=next(IDS), author=SimpleNamespace(id=user, display_name='Member'), guild=guild,

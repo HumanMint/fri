@@ -13,8 +13,8 @@ import pytest
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_actions import harness
+from compat_tests.test_fri_mentions import TextChannel, environment
 from compat_tests.test_fri_mentions import burst as burst_of
-from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_runtime import configured, event
 from compat_tests.test_gene_controls import control_body, controls_api  # noqa: F401
 from fri.fri import patiently
@@ -1318,7 +1318,7 @@ IDS = itertools.count(1)
 def message(content='fri you there?', channel=456, guild=123, user=11, **changes):
     """A fresh Discord message each time: the agent ignores a second delivery of the same ID."""
     where = SimpleNamespace(id=guild) if guild else None
-    place = (SimpleNamespace(id=channel, guild=where) if where else
+    place = (TextChannel(id=channel, guild=where) if where else
              Mock(spec=discord.DMChannel, guild=None, id=channel, recipient=SimpleNamespace(id=user)))  # Shapes the kernel can resolve.
     value = SimpleNamespace(id=next(IDS), guild=where,
         channel=place, author=SimpleNamespace(id=user, bot=False, display_name='friend'),
