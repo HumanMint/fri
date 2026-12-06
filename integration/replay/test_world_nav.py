@@ -735,3 +735,20 @@ def test_fetched_channel_permissions_survive_deletion_but_io_returns_404(tmp_pat
             await channel.fetch_message(123)
         assert error.value.status == 404
     Replay(Scenario('deleted_channel', '', [Inspect('test', inspect)]), tmp_path).run()
+
+
+def test_edit_of_purged_message_in_deleted_channel_records_attempt_and_refuses(tmp_path):
+    async def body(replay):
+        world = replay.world
+        sent = msg(replay, FRI, 'before')
+        world.channels.pop(sent.channel.id)
+        world.rows.pop(sent.id)
+        before = list(replay.streams['discord'])
+        with pytest.raises(discord.NotFound) as error:
+            await sent.edit(content='after')
+        assert error.value.status == 404
+        assert sent.id not in world.rows and sent.id not in world.gone
+        assert sent.content == 'before'
+        assert len(replay.streams['discord']) == len(before) + 1
+        assert json.loads(replay.streams['discord'][-1][1]) == {'edit': sent.id, 'content': 'after'}
+    go(tmp_path, body)
