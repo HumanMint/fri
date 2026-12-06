@@ -273,11 +273,12 @@ def persistent_buttons():
 class Fri(discord.Client):
     controller = lag = None  # Set by setup_hook: the embedded controller, and the loop-lag ticker.
 
-    def __init__(self):
+    def __init__(self, *, env=None, jpcall=True):
+        env = os.environ if env is None else env
         self.jpcall_engine = self.jpcall_calls = None
         try:
             from .jpcall.discord_runtime import load_config
-            self.jpcall_config = load_config()
+            self.jpcall_config = load_config() if jpcall else None
             jpcall_enabled = self.jpcall_config is not None and self.jpcall_config.enabled
         except Exception as exc:
             LOG.warning('jpcall disabled: %s', type(exc).__name__)
@@ -287,17 +288,17 @@ class Fri(discord.Client):
         intents.voice_states = jpcall_enabled
         intents.guilds = intents.guild_messages = intents.dm_messages = True
         intents.message_content = True
-        visibility = discord.Status.online if os.getenv('FRI_PRESENCE') == 'online' else discord.Status.invisible
+        visibility = discord.Status.online if env.get('FRI_PRESENCE') == 'online' else discord.Status.invisible
         super().__init__(intents=intents, status=visibility,
                          allowed_mentions=NO_MENTIONS, max_messages=None)
         self.bot = self
-        self.guild_id = int(os.environ['GENE_GUILD_ID'])
-        self.owner_id = int(os.environ['GENE_OWNER_ID'])
-        self.workshop_id = int(os.environ['GENE_WORKSHOP_CHANNEL_ID'])
-        self.url = os.getenv('GENE_CONTROLLER_URL', 'http://controller:8787').rstrip('/')
-        self.token = os.environ['GENE_FRI_TOKEN']
-        self.data = Path(os.getenv('FRI_DATA', '/data'))
-        self.chat = Chat(Subscription(os.getenv('FRI_CHATGPT_AUTH', '/auth/session.json')))
+        self.guild_id = int(env['GENE_GUILD_ID'])
+        self.owner_id = int(env['GENE_OWNER_ID'])
+        self.workshop_id = int(env['GENE_WORKSHOP_CHANNEL_ID'])
+        self.url = env.get('GENE_CONTROLLER_URL', 'http://controller:8787').rstrip('/')
+        self.token = env['GENE_FRI_TOKEN']
+        self.data = Path(env.get('FRI_DATA', '/data'))
+        self.chat = Chat(Subscription(env.get('FRI_CHATGPT_AUTH', '/auth/session.json')))
         self.tree = FriTree(self)
         self.busy = Busy()
         self.waiting_notices = WaitingNotices(self.busy)
@@ -346,18 +347,25 @@ class Fri(discord.Client):
     def first_memory(self, saved):
         return '\n\n'+self.first_alone(saved).text
 
-    async def setup_hook(self):
-        self.lag = LoopLag()
-        self.lag.start()
+    async def _start_controller(self, env=None, *, retry_unreachable=True):
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
         from .state.embed import Controller
         # Any failure here ends the cold start: Controller.start stops what it began, then close() runs.
-        self.controller = await Controller.start()
+        self.controller = await Controller.start() if env is None else await Controller.start(env)
         self.url = self.controller.url
-        contract = await patiently(self, lambda: self.api('GET', '/fri/contract'))
+
+        async def read_contract():
+            return await self.api('GET', '/fri/contract')
+
+        contract = await patiently(self, read_contract) if retry_unreachable else await read_contract()
         if not compatible(contract):
             raise RuntimeError('unsupported gene controller contract; fri did not start')
         self.capabilities = frozenset(contract['capabilities'])
+
+    async def setup_hook(self):
+        self.lag = LoopLag()
+        self.lag.start()
+        await Fri._start_controller(self)
         from .fri_agent import Agent
         install_discord(self)
         self.agent = Agent(self)

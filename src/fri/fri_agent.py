@@ -232,7 +232,10 @@ class Rechecks:
 
 
 class Agent:
-    def __init__(self, fri):
+    lab_message = None  # The isolated Lab may admit one checked Discord event by object identity.
+
+    def __init__(self, fri, *, env=None):
+        env = os.environ if env is None else env
         self.fri = fri
         self.state = {'config': dict(DEFAULTS), 'version': 0, 'channels': [], 'history_channels': []}
         self.recent = defaultdict(lambda: deque(maxlen=30))
@@ -283,8 +286,8 @@ class Agent:
         self.ambient_replies = {}  # channel: its ambient reply still going after attention moved on.
         self.members = {}
         self.thread_starters = {}  # Thread ID -> the post it was opened on, or None (see fri_conversation.opened_on).
-        self.gene_id = int(os.getenv('GENE_BOT_ID', '0'))
-        self.dedicated = int(os.getenv('FRI_CHAT_CHANNEL_ID', '0'))
+        self.gene_id = int(env.get('GENE_BOT_ID', '0'))
+        self.dedicated = int(env.get('FRI_CHAT_CHANNEL_ID', '0'))
         self.slots = asyncio.Semaphore(1)
         self.report_lock = asyncio.Lock()
         self.control_queue = []  # Owner settings requests in arrival order; only the first prepares a preview.
@@ -354,10 +357,11 @@ class Agent:
         calls = getattr(self.fri, 'jpcall_calls', None)
         return calls is not None and calls.posting_in(channel)
 
-    async def start(self):
+    async def start(self, *, background=True):
         self.state = await self.fri.api('GET', '/agent/state')
-        self.saved_turns.retry()  # Withdrawals the controller hadn't taken before a restart (fri #215).
-        self.heartbeat.start()
+        if background:
+            self.saved_turns.retry()  # Withdrawals the controller hadn't taken before a restart (fri #215).
+            self.heartbeat.start()
 
     def close(self):
         self.heartbeat.cancel()
@@ -1814,11 +1818,12 @@ class Agent:
         erasures = self.erased.get(message.author.id, 0)  # The owner settings fence ignores cache resets.
         if getattr(message, 'webhook_id', None) or message.author.id == self.fri.user.id:
             return
+        bot = message.author.bot and message is not self.lab_message
         if message.id in self.rerunning and self.erased_since(message):  # Answered again as edited (see rerun).
             return self.miss(message, 'author privacy changed')
         dm = message.guild is None
         if dm:
-            if message.author.bot:
+            if bot:
                 return
             if not self.config['support_dms']:
                 return self.forward_dropped(message, 'dms off')  # Counted, like a forward at any later gate.
@@ -1849,12 +1854,12 @@ class Agent:
         # Fri's own channel answers every line, except while a call posts there: the group's talk is about the call.
         # A privacy control there keeps its usual path.
         dedicated = channel == self.dedicated and (not self.calling(channel) or self.memory_control(message, None))
-        if not dm and not message.author.bot:
+        if not dm and not bot:
             self.continuations.heard(message)  # Someone else's line here ends another's continuation window.
         if started_a_thread(message):  # Its text is the thread's name, not their words: not for the live view,
             return self.miss(message, 'thread notice')  # attention or a reply (fri #179).
         raw = message.content
-        if message.author.bot:
+        if bot:
             if message.author.id != self.gene_id or message.guild.id != self.fri.guild_id:
                 return
             raw += '\n'+'\n'.join(str(e.to_dict()) for e in message.embeds)
@@ -1862,7 +1867,7 @@ class Agent:
                 return
         text = clean(raw, 4000)
         if not text:
-            if not message.author.bot and not dm and self.config['enabled'] and media(message):
+            if not bot and not dm and self.config['enabled'] and media(message):
                 # An uncaptioned meme or pic still belongs in the live view, or "the memes above" is empty.
                 profile = await self.profile(parent, message.author.id)
                 # Deleted or edited while the profile read waited: like a text post, it stays out.
@@ -1915,7 +1920,7 @@ class Agent:
             self.forget(message.author.id, erased=privacy == 'disable')
             forgotten = self.forgotten.get(message.author.id, 0)  # Their own request isn't an erasure since.
         observed = None  # The author's privacy revision as first read for this message.
-        if not dm and not message.author.bot:
+        if not dm and not bot:
             if (profile := await self.incoming(message, invitation, parent, forgotten, control=bool(privacy))) is None:
                 return
             if not privacy and self.forgotten.get(message.author.id, 0) != forgotten:
@@ -1933,7 +1938,7 @@ class Agent:
                     'revision': profile.get('revision', 0), 'gene_error': False,
                     **({'attachments': media(message)} if media(message) else {})})
                 self.ensure_memes().heard(message)  # A second laugh at a line in a chat meme channel.
-        elif message.author.bot:
+        elif bot:
             self.recent[channel].append({'id': str(message.id), 'user_id': str(message.author.id),
                 'name': 'Gene', 'text': text[:1800], 'at': time.time(), 'gene_error': True})
             return
@@ -1952,7 +1957,8 @@ class Agent:
                 return self.miss(message, 'author privacy changed')
             if not privacy and before_erasure(message.id, getattr(observed, 'erased_at', 0)):
                 return self.miss(message, PREDATES)
-        if not dm and gene_command(message.content) and not explicit_mention(message, self.fri.user.id):
+        if (not dm and message is not self.lab_message and gene_command(message.content) and
+                not explicit_mention(message, self.fri.user.id)):
             # "!play …", "!stop": Red runs them and answers itself. Not Fri's turn, even in a follow-up window or
             # Fri's own channel, and not attention's pick either. Its row above still shows what was asked.
             self.answer_directly(message)
@@ -1977,7 +1983,7 @@ class Agent:
         active = (self.active.get((channel, message.author.id), 0) > sent or
                   # One a line they added began takes another without Fri's name only on the same terms.
                   gathering is not None and (not gathering.continued or directed is not None or self.line(message, text)))
-        if not active and directed is None and not dm and not message.author.bot:
+        if not active and directed is None and not dm and not bot:
             pending = await self.fri.api('POST', '/chat/pending', {
                 'guild_id': str(message.guild.id), 'user_id': str(message.author.id),
                 'channel_id': str(parent), 'conversation_id': 'public:'+str(channel)})

@@ -217,9 +217,9 @@ class Dev:
         os.fsync(self.handle.fileno())
         self.tail = b'\n'
 
-    def reserve(self):
+    def reserve(self, now=None):
         """No durable row, no spend: the run's cap is on disk before its first call."""
-        now = datetime.now(UTC)
+        now = now if now is not None else datetime.now(UTC)
         self.month = now.year, now.month
         try:
             self.write({'at': now.isoformat(timespec='seconds'), 'kind': 'reserve', 'run_id': self.run_id,
@@ -242,6 +242,7 @@ class Dev:
                         'calls': self.calls, 'model': self.model, 'cases': self.cases,
                         'complete': self.finished and not self.capped and not self.violations and not self.degraded
                         and self.calls > 0})
+            return True
         except OSError:
             print('dev eval: the settling row could not be written; its reservation stays counted this month',
                   file=sys.stderr, flush=True)

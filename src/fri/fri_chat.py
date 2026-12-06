@@ -526,6 +526,7 @@ class Chat:
         self.force_provider = None  # Evals only (fri_eval --provider): that provider alone answers, no failover.
         self.claude_chat_model = ''  # Evals only: the controller's Claude reply model, which contexts there lack.
         self.claude_spend_guard = False  # Evals get this from status instead of /chat/context.
+        self.lab_reply_budget = None  # Bound only to the isolated one-shot Lab Chat.
 
     def latched(self):
         """Why Claude is skipped right now, and until when (wall clock), or None."""
@@ -535,6 +536,8 @@ class Chat:
         return None
 
     async def headers(self):
+        if self.lab_reply_budget is not None:
+            raise Failover('auth')
         token = await asyncio.to_thread(self.subscription.access_token)
         return {'Authorization': 'Bearer ' + token}
 
@@ -574,8 +577,9 @@ class Chat:
 
         config = {'claude_chat_model': self.claude_chat_model, **context, 'claude_spend_guard': spend_guarded()}
         order = route(config, context['model'], context['effort'])
-        if self.force_provider:
-            order = [choice for choice in order if choice[0] == self.force_provider]
+        provider = 'claude' if self.lab_reply_budget is not None else self.force_provider
+        if provider:
+            order = [choice for choice in order if choice[0] == provider]
         fence = context.get('fence') or {}
         result, _ = await call(order, attempt, fence.get('record'))
         if result is None:  # Nothing was sent: Claude alone was asked, and it's unavailable.
@@ -685,7 +689,10 @@ class Chat:
             raise Failover('spend_guard')
         if latch := self.latched():
             raise Failover(latch['reason'])
-        key = claude_key()
+        budget = self.lab_reply_budget
+        key = budget.claim() if budget is not None else claude_key()
+        if budget is not None and key is None:
+            raise Failover('spend_guard')
         if key is None:  # Like a refused key: skipped a while, and the owner hears why (see Fri.owner_reviews).
             self.claude_off = (time.monotonic() + CLAUDE_LATCH, 'auth', time.time())
             raise Failover('auth')
@@ -702,11 +709,17 @@ class Chat:
             except ValueError:
                 result.error = IMAGE_LINK
                 return result
+            if budget is not None:
+                request.pop('betas', None)
+                request.pop('fallbacks', None)
+                if not budget.covers(request):
+                    raise Failover('spend_guard')
             opened, finished = False, False
             try:
+                sdk_args = (budget.sdk_args() if budget is not None else
+                            {'http_client': anthropic.DefaultAsyncHttpxClient(trust_env=False)})
                 async with asyncio.timeout(MODEL_DEADLINE), anthropic.AsyncAnthropic(
-                        api_key=key, max_retries=0,
-                        http_client=anthropic.DefaultAsyncHttpxClient(trust_env=False)) as client:
+                        api_key=key, max_retries=0, **sdk_args) as client:
                     async with client.beta.messages.stream(**request) as stream:
                         opened = True
                         async for event in stream:
@@ -715,7 +728,7 @@ class Chat:
                         message = await stream.get_final_message()
                 break
             except Exception as exc:  # Any failure (API, a dropped or malformed stream) is a failed reply, never a dead turn.
-                if (not opened and not flat and isinstance(exc, anthropic.BadRequestError) and
+                if (budget is None and not opened and not flat and isinstance(exc, anthropic.BadRequestError) and
                         ('grammar is too large' in str(exc) or 'too complex' in str(exc))):
                     # The offered actions' grammar is too large: flat, once, after the turn's full checks again.
                     flat, payload = True, await cleared()
@@ -747,4 +760,7 @@ class Chat:
             return result
         result.status, result.error = 'completed', ''
         output = ''.join(block.text for block in message.content if block.type == 'text')
-        return parse_reply(result, flat_action(output) if flat else output, context)
+        result = parse_reply(result, flat_action(output) if flat else output, context)
+        if budget is not None and result.status == 'completed' and result.reply:
+            budget.completed(result.model)
+        return result

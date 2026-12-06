@@ -49,7 +49,7 @@ class GatewayClosed(Exception):
 async def discord_call(token, method, path, body=None):  # Not run by any test: the one door to the network.
     import aiohttp
     async with aiohttp.ClientSession() as session, session.request(
-            method, 'https://discord.com/api/v10'+path, json=body,
+            method, 'https://discord.com/api/v10'+path, json=body, allow_redirects=False,
             headers={'Authorization': 'Bot '+token}) as response:
         if response.status >= 300:
             raise LabRefused(f'Discord answered {response.status} to {method}')  # Never the path or the body.
