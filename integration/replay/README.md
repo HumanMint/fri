@@ -52,20 +52,6 @@ has its own channel with history, `parent_id`, an entry in the parent's `.thread
   gateway events.
 - `NAVIGATION` in `scenarios.py` uses every capability; `test_world_nav.py` covers each method.
 
-## The Lab (`lab.py`, live half; tested against fakes only)
-A private server with three dev bots, run live only by coordinators E or F. The code enforces: a bot's REST server
-list is checked before any other call (dev Fri and puppet 2: exactly the Lab server; puppet 1: exactly two, one the
-Lab; only the count is kept), a refused token gets no gateway session, puppets are REST-only, events from other
-servers are dropped before a handler or log line, every write re-checks its channel is in the Lab server (and refuses text that holds the Lab server ID or a token),
-every other REST call is refused until a check has passed (a refusal clears the pass), only the dev bot opens a gateway
-and takes its server from the checked bot, every exception that leaves the module is a fixed-text `LabRefused` with
-no cause chain (a missing config file names its variable, never its path), and the harness stops only the controller
-it started (`terminate()`, then `wait`), handing its endpoint over only after a readiness probe succeeds while the
-child is alive. Four environment variables hold
-file paths (`FRI_LAB_DEV_TOKEN_FILE`, `FRI_LAB_PUPPET1_TOKEN_FILE`, `FRI_LAB_PUPPET2_TOKEN_FILE`,
-`FRI_LAB_GUILD_ID_FILE`); a bot with no path is not started and its scenarios are skipped. The gateway session
-itself is a callable the caller passes to `connect_dev`; no discord.py binding is written here.
-
 ## Run it
 From `integration/`: `python -m replay [--scenario NAME] [--report FILE]`. Add `--transcripts DIR` (and
 optionally `--fri-sha SHA`) for one transcript per scenario. Tests: `pytest integration/replay`.
