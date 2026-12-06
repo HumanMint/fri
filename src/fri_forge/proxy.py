@@ -271,13 +271,11 @@ class Proxy:
     async def handle(self, request: web.Request) -> web.StreamResponse:
         # The query as it was sent: what the request line holds, not what a parser makes of it.
         matched = route(request.method, request.path, request.raw_path.partition("?")[2], self.cfg.upstream)
-        if matched is None:
-            return self._not_allowed(request)
-        name, url = matched
+        name, url = matched or ("refused", "")
         if name == "core":  # fri-core authenticates the forge bearer itself; the proxy only relays
             return await self._relay(request, name, url, headers=("authorization", "content-type", "x-lease", "x-sha256"))
         if self.ledger.broken:
-            return refuse(503, "ledger", "ledger unavailable")
+            return refuse(503, "ledger", "ledger unavailable") if matched else self._not_allowed(request, None)
         header = request.headers.get("Authorization", "")
         try:
             if not header.startswith("Bearer "):
@@ -285,12 +283,19 @@ class Proxy:
             claims = tokens.verify(self.cfg.secret, header[7:],
                                    None if name in ("receipt", "refusals") else self.cfg.clock())
         except tokens.TokenError as exc:
+            if not matched:  # off the allowlist and unauthenticated: the plain refusal, no ledger lookup
+                return self._not_allowed(request, None)
             self._log(name, "-", 401)
             return refuse(401, "token_" + exc.reason, "token refused")
         job = claims.job
         if request.headers.get("X-Fri-Job", job) != job:
             self._log(name, job, 403)
             return refuse(403, "wrong_job", "token is for another job")
+        # The one place the first refusal is terminal: whatever the route, matched or not, before it is looked at.
+        if name not in ("receipt", "refusals", "close") and self._job_refused(name, job):
+            return refuse(403, "job_refused", "an earlier request was refused")
+        if not matched:
+            return self._not_allowed(request, claims)
         if name == "refusals":  # what the wrapper reads to fail a job on its first policy refusal
             totals = self.ledger.totals(job)
             field, code = totals.first_policy or (None, None)
@@ -323,23 +328,16 @@ class Proxy:
         self._log(name, job, 403)
         return refuse(400 if code == "bad_body" else 403, code, problem)
 
-    def _not_allowed(self, request: web.Request) -> web.Response:
+    def _not_allowed(self, request: web.Request, claims: tokens.Claims | None) -> web.Response:
         """A request off the allowlist. One that is a model route with a query the CLI shouldn't send is named
         and recorded (when its token is good); everything else is the plain refusal."""
-        if request.method == "POST" and request.path in ("/anthropic/v1/messages", "/anthropic/v1/messages/count_tokens"):
-            header = request.headers.get("Authorization", "")
+        if (claims and request.method == "POST" and request.path in ("/anthropic/v1/messages", "/anthropic/v1/messages/count_tokens")
+                and not self.ledger.totals(claims.job).closed):
+            pairs = ",".join(f"{describe(k)}={describe(v)}" for k, v in list(request.query.items())[:3]) or "?"
             try:
-                claims = tokens.verify(self.cfg.secret, header[7:], self.cfg.clock()) if header.startswith("Bearer ") else None
-            except tokens.TokenError:
-                claims = None
-            if claims and not self.ledger.totals(claims.job).closed and not self.ledger.broken:
-                if self._job_refused("refused", claims.job):  # the first refusal is terminal, whatever follows it
-                    return refuse(403, "job_refused", "an earlier request was refused")
-                pairs = ",".join(f"{describe(k)}={describe(v)}" for k, v in list(request.query.items())[:3]) or "?"
-                try:
-                    return self._policy("refused", claims.job, f"query_not_allowed: query {pairs}")
-                except LedgerError:
-                    pass
+                return self._policy("refused", claims.job, f"query_not_allowed: query {pairs}")
+            except LedgerError:
+                pass
         self._log("refused", "-", 403)
         return refuse(403, "not_allowed", "route not allowed")
 
@@ -362,8 +360,6 @@ class Proxy:
 
     async def _model(self, request: web.Request, name: str, url: str, claims: tokens.Claims):
         cfg, job = self.cfg, claims.job
-        if self._job_refused(name, job):  # the wrapper ends the job on the first; nothing more is forwarded
-            return refuse(403, "job_refused", "an earlier request was refused")
         raw = await request.read()
         if ended := self._ended(name, claims):
             return ended

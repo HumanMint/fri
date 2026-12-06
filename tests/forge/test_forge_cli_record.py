@@ -4,13 +4,13 @@ allowlist, the version as N.N.N, and nothing at all otherwise. Nothing here runs
 import json
 
 import pytest
-from cli_record import shape, structure, write
+from cli_record import shape, write
 
 HEADERS = {"anthropic-version": "2023-06-01", "anthropic-beta": "claude-code-20250219,effort-2025-11-24"}
 BODY = json.dumps({"model": "claude-sonnet-5-5", "max_tokens": 64, "stream": True, "tools": [{"name": "Read"}],
                    "system": [{"type": "text", "text": "UNIQUE-PROMPT-TEXT"}],
                    "messages": [{"role": "user", "content": [{"type": "text", "text": "UNIQUE-MEMBER-TEXT"}]}],
-                   "thinking": {"type": "adaptive", "note": "free text with spaces"}}).encode()
+                   "thinking": {"type": "adaptive", "display": "omitted"}}).encode()
 
 
 def one(route="/anthropic/v1/messages?beta=true", method="POST"):
@@ -26,7 +26,7 @@ def test_valid_metadata_is_written_and_carries_no_text(tmp_path):
     write(out, "2.1.337", [one()], [fake_side(one())], 44)
     text = out.read_text()
     assert json.loads(text)["cli_version"] == "2.1.337"
-    assert "UNIQUE" not in text and "free text" not in text and '"<str>"' in text
+    assert "UNIQUE" not in text
     recorded = json.loads(text)["requests"][0]
     assert recorded["max_tokens"] == 64 and recorded["stream"] is True and recorded["body_bytes"] == len(BODY)
     assert recorded["tool_types"] == ["<absent>"] and recorded["system_blocks"] == ["text"]
@@ -64,7 +64,3 @@ def test_the_two_header_values_written_down_must_look_like_what_they_are(tmp_pat
         write(out, "2.1.337", [item], [], 44)
     assert not out.exists()
 
-
-def test_structure_keeps_config_and_drops_any_text():
-    assert structure({"type": "adaptive", "budget": 3, "on": True, "note": "Some prose, here.", "Odd Key": "x"}) == {
-        "type": "adaptive", "budget": 3, "on": True, "note": "<str>", "<key>": "x"}

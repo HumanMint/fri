@@ -38,19 +38,27 @@ API_VERSION = re.compile(r"\d{4}-\d{2}-\d{2}")
 BETAS = re.compile(r"[a-z0-9-]+(,[a-z0-9-]+)*")
 
 
-def structure(value, depth: int = 0):
-    """A config value without its text: booleans, numbers and enum-like words stay, any other string is `<str>`."""
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
-    if isinstance(value, str):
-        return value if ENUM.fullmatch(value) else "<str>"
-    if depth > 5:
-        return "<deep>"
-    if isinstance(value, list):
-        return [structure(item, depth + 1) for item in value[:20]]
-    if isinstance(value, dict):
-        return {(k if ENUM.fullmatch(k) else "<key>"): structure(v, depth + 1) for k, v in sorted(value.items())[:20]}
-    return "<other>"
+UNKNOWN = "<unknown>"  # what a key or value outside CONFIG becomes; `validate` refuses a shape that holds one
+# The values the recorder may write down for each config field: a set of strings, `int`, a list of one spec, or a dict.
+# Anything else in the CLI's request is not recorded, and the recorder refuses to write until a person adds it here.
+CONFIG = {
+    "thinking": {"type": {"adaptive", "enabled", "disabled"}, "display": {"omitted"}, "budget_tokens": int},
+    "output_config": {"effort": {"low", "medium", "high"}},
+    "context_management": {"edits": [{"type": {"clear_thinking_20251015"}, "keep": {"all"}}]}}
+
+
+def structure(value, spec):
+    """A config value as `spec` allows it: a string only if it is in the field's set, an unknown key or any
+    other value as UNKNOWN. Never the text of a value outside the vocabulary."""
+    if isinstance(spec, set):
+        return value if isinstance(value, str) and value in spec else UNKNOWN
+    if spec is int:
+        return value if type(value) is int else UNKNOWN
+    if isinstance(spec, list) and isinstance(value, list):
+        return [structure(item, spec[0]) for item in value[:20]]
+    if isinstance(spec, dict) and isinstance(value, dict):
+        return {(k if k in spec else UNKNOWN): structure(v, spec.get(k)) for k, v in sorted(value.items())[:20]}
+    return UNKNOWN
 
 
 def block_types(content) -> list[str]:
@@ -79,14 +87,19 @@ def shape(method: str, raw_path: str, headers, body: bytes, status: int | None =
         "system_blocks": block_types(parsed["system"]) if "system" in parsed else None,
         "messages": [{"role": m.get("role") if m.get("role") in ("user", "assistant") else "<role>",
                       "blocks": block_types(m.get("content"))} for m in messages],
-        **{key: structure(parsed[key]) for key in ("thinking", "output_config", "context_management") if key in parsed},
+        **{key: structure(parsed[key], spec) for key, spec in CONFIG.items() if key in parsed},
         "model": parsed.get("model"), "stream": parsed.get("stream"), **({"status": status} if status else {})}
 
 
 def validate(shapes: list[dict], prefix: str) -> None:
     """Refuses a shape the proxy's allowlist would not pass: its route (method, path and query against the
-    proxy's own rules) and the two header values written down. Raises ValueError; nothing is written then."""
+    proxy's own rules), a 2xx status, the two header values written down, and config from the closed vocabulary.
+    Raises ValueError; nothing is written then."""
     for item in shapes:
+        if not (type(item.get("status")) is int and 200 <= item["status"] < 300):
+            raise ValueError("a recorded response is not a 2xx")
+        if UNKNOWN in json.dumps([item.get(key) for key in CONFIG]):
+            raise ValueError("a recorded config field holds a key or value outside the allowed vocabulary")
         path, _, query = (prefix + item["route"]).partition("?")
         if route(item["method"], path, query, Upstreams()) is None:
             raise ValueError("a recorded request is off the proxy's allowlist")
@@ -117,7 +130,12 @@ class Fake:
 
     async def handle(self, request: web.Request) -> web.StreamResponse:
         body = await request.read()
-        self.seen.append(shape(request.method, request.raw_path, {k.lower(): v for k, v in request.headers.items()}, body))
+        reply = await self.reply(request, body)
+        self.seen.append(shape(request.method, request.raw_path, {k.lower(): v for k, v in request.headers.items()},
+                               body, reply.status))
+        return reply
+
+    async def reply(self, request: web.Request, body: bytes) -> web.StreamResponse:
         if request.path.endswith("count_tokens"):
             return web.json_response({"input_tokens": 12})
         if request.path != "/v1/messages":
@@ -143,14 +161,15 @@ class Fake:
         return out
 
 
-def main(binary: str, scratch: str, fixture: str) -> int:
+def main(binary: str, scratch: str, fixture: str, run=subprocess.run) -> int:
+    """`run` is `subprocess.run`; a test passes a faked CLI runner."""
     scratch_dir = Path(scratch).resolve()
     shutil.rmtree(scratch_dir, ignore_errors=True)
     home, work = scratch_dir / "home", scratch_dir / "work"
     home.mkdir(parents=True)
     work.mkdir()
-    version = subprocess.run(["env", "-i", f"HOME={home}", "PATH=/usr/bin:/bin", binary, "--version"],
-                             capture_output=True, text=True, timeout=60, check=True).stdout.split()[0]
+    version = run(["env", "-i", f"HOME={home}", "PATH=/usr/bin:/bin", binary, "--version"],
+                  capture_output=True, text=True, timeout=60, check=True).stdout.split()[0]
 
     fake, proxied = Fake(), []
     cfg = ProxyConfig(secret=SECRET, api_key="test-key-" + secrets.token_hex(8), prices=shortcuts.PRICES,
@@ -174,14 +193,20 @@ def main(binary: str, scratch: str, fixture: str) -> int:
     command = ["env", "-i", *env, binary, "-p", "--output-format", "text", "--model", "claude-sonnet-5-5",
                "--max-turns", "2", "--tools", TOOLS, "--allowedTools", TOOLS, "--permission-mode", "dontAsk"]
     try:
-        run = subprocess.run(command, input="reply with the word ok", cwd=work, capture_output=True, text=True, timeout=120)
-        print("cli exit", run.returncode, "| reply chars", len(run.stdout), "| stderr chars", len(run.stderr))
+        try:
+            done = run(command, input="reply with the word ok", cwd=work, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            done = None
+        print("cli exit", done and done.returncode, "| reply chars", done and len(done.stdout), "| stderr chars", done and len(done.stderr))
         receipt = ledger.totals(JOB)
         print("proxy saw", [(r["method"], r["route"], r["status"]) for r in proxied])
         print("fake saw", [(r["method"], r["route"]) for r in fake.seen])
     finally:
         proxy.stop()
         fake.server.stop()
+    if done is None or done.returncode != 0:
+        print("STOP: the CLI timed out or exited non-zero; nothing recorded")
+        return 1
     asked = [r for r in proxied if r["route"].startswith("/anthropic/v1/messages")]
     if not asked or [r["route"][len("/anthropic"):] for r in asked] != [r["route"] for r in fake.seen]:
         print("STOP: the fake did not see each request the CLI made; nothing recorded")

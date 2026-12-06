@@ -73,6 +73,13 @@ def headers(shape: dict) -> dict:
             "content-type": "application/json"}
 
 
+def succeeded(reply, shape: dict) -> bool:
+    """A stream is read to its `message_stop`; a reply to a request that didn't ask for one is a JSON message."""
+    if shape["stream"]:
+        return reply.status_code == 200 and b"message_stop" in reply.content
+    return reply.status_code == 200 and b"message_stop" not in reply.content and reply.json()["type"] == "message"
+
+
 def model_requests(fixture: dict) -> list[dict]:
     return [r for r in fixture["requests"] if r["route"].startswith("/anthropic/")]
 
@@ -106,7 +113,7 @@ def test_each_recorded_cli_request_passes_and_settles(w, fixture, shape):
     token = mint(JOB)
     reply = send(w, shape["method"], shape["route"], token=token, body=None, content=encode(rebuild(shape)),
                  headers=headers(shape))
-    assert reply.status_code == 200 and b"message_stop" in reply.content
+    assert succeeded(reply, shape)
     (method, path, seen, _), = [r for r in w.upstream.requests if r[1].startswith("/a/")]
     seen = {k.lower(): v for k, v in seen.items()}
     assert (method, path) == ("POST", "/a" + shape["route"][len("/anthropic"):].partition("?")[0])
@@ -120,6 +127,15 @@ def test_each_recorded_cli_request_passes_and_settles(w, fixture, shape):
     assert receipt["spent_micros"] == paid < worst_case(w.cfg, shape["model"], encode(rebuild(shape)), shape["max_tokens"])
     assert receipt["requests"] == 1 and receipt["cap_refusals"] == 0
     assert send(w, "GET", "/refusals", token=token, body=None).json()["count"] == 0
+
+
+def test_a_recording_with_stream_false_is_replayed_as_a_json_reply(w):
+    _, shape = cases()[0].values
+    shape = {**shape, "stream": False}
+    reply = send(w, shape["method"], shape["route"], token=mint(JOB), body=None, content=encode(rebuild(shape)),
+                 headers=headers(shape))
+    assert b'"stream":false' in encode(rebuild(shape)) and succeeded(reply, shape)
+    assert not succeeded(reply, {**shape, "stream": True})  # and the stream check would have refused it
 
 
 @pytest.mark.parametrize("fixture,shape", cases())
