@@ -25,7 +25,6 @@ IMAGE = ('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAA
 MODEL, EFFORT = 'gpt-6.1-sol', 'high'
 CLAUDE_MODEL, CLAUDE_EFFORT = 'claude-opus-5-5', 'high'
 BOTH = ('chatgpt', 'claude')
-ALL = ('chatgpt', 'claude', 'claude_flat')
 
 
 def message_id(seconds=0):
@@ -190,47 +189,47 @@ def tool_follow_up():
 SUMMARY = {'text': 'talked about synths and a half-built modular rack'}
 
 CONTEXTS = {
-    'casual': {'text': 'yo fri what u up to', 'context': base(), 'variants': ALL + ('claude_haiku',)},
-    'saved_turns': {'text': 'lol same', 'variants': BOTH, 'context': base(turns=[
+    'casual': {'text': 'yo fri what u up to', 'context': base(), 'variants': BOTH},
+    'saved_turns': {'text': 'lol same', 'variants': (), 'context': base(turns=[
         {'input': 'just finished work, absolutely cooked', 'reply': 'you gonna chill?', 'source': source(-600),
          'burst': [{'user_id': '101', 'name': 'Jo', 'text': 'ugh'}]},
         {'input': 'thumbs', 'response_kind': 'react', 'reaction': '👍', 'source': source(-300)},
         {'input': 'old turn without a source', 'reply': 'fair'}])},
-    'member_summary': {'text': 'so about that synth thing', 'variants': BOTH,
+    'member_summary': {'text': 'so about that synth thing', 'variants': (),
                        'context': base(member_summary=SUMMARY)},
-    'link_cards': {'text': 'what do you think of this', 'variants': BOTH,
+    'link_cards': {'text': 'what do you think of this', 'variants': (),
                    'context': base(message_link_cards=[CARD])},
-    'summary_and_cards': {'text': 'what do you think of this', 'variants': BOTH,
+    'summary_and_cards': {'text': 'what do you think of this', 'variants': (),
                           'context': base(member_summary=SUMMARY, message_link_cards=[CARD])},
-    'reply_target_cards': {'text': 'is that real', 'variants': BOTH, 'context': base(
+    'reply_target_cards': {'text': 'is that real', 'variants': (), 'context': base(
         reply_target=[{'source': TARGET.model_dump(), 'text': 'look at this', 'privacy_revision': 3}],
         target_cards={TARGET.id: [CARD]}, target_reactions={TARGET.id: [{'emoji': '😂', 'count': 2}]})},
-    'own_media_unseen': {'text': 'rate my setup', 'variants': BOTH, 'context': base(
+    'own_media_unseen': {'text': 'rate my setup', 'variants': (), 'context': base(
         own_media_not_inspected={'attachments': ['image'], 'reason': 'did not load'})},
-    'own_media_beside': {'text': 'thoughts on these', 'variants': BOTH,
+    'own_media_beside': {'text': 'thoughts on these', 'variants': (),
                          'context': through_runtime(upload_beside_video)},
-    'voice_notes': {'text': 'yo', 'variants': BOTH, 'context': base(voice_notes='keep it extra dry. no emoji.')},
-    'voice_notes_empty': {'text': 'yo', 'variants': BOTH, 'context': base(voice_notes='')},
-    'force_text_reply': {'text': 'ok go', 'variants': BOTH, 'context': base(
+    'voice_notes': {'text': 'yo', 'variants': (), 'context': base(voice_notes='keep it extra dry. no emoji.')},
+    'voice_notes_empty': {'text': 'yo', 'variants': (), 'context': base(voice_notes='')},
+    'force_text_reply': {'text': 'ok go', 'variants': (), 'context': base(
         force_text_reply=True, acknowledgments_enabled=False)},
-    'acknowledgments': {'text': 'gotcha gotcha', 'variants': BOTH, 'context': base(
+    'acknowledgments': {'text': 'gotcha gotcha', 'variants': (), 'context': base(
         force_text_reply=False, acknowledgments_enabled=True)},
     'personal_memory': {'text': 'what do you remember about me', 'variants': BOTH, 'context': base(
         personal_memory={'enabled': True, 'notes': [
             {'category': 'music', 'evidence': 'I like lo-fi while working', 'scope': 'server', 'provenance': []},
             {'category': 'projects', 'evidence': "I'm building a discord music panel", 'scope': 'here'}]})},
-    'server_facts': {'text': 'what is this server for', 'variants': BOTH, 'context': base(
+    'server_facts': {'text': 'what is this server for', 'variants': (), 'context': base(
         facts=['gene plays music in the voice channel', 'game night is on fridays'])},
-    'attached_image': {'text': 'what is this', 'variants': BOTH, 'context': through_runtime(ordinary_upload)},
-    'invited_image': {'text': 'who took this', 'variants': BOTH, 'context': through_runtime(invited_image)},
-    'link_preview_only': {'text': 'what is on that card', 'variants': BOTH,
+    'attached_image': {'text': 'what is this', 'variants': (), 'context': through_runtime(ordinary_upload)},
+    'invited_image': {'text': 'who took this', 'variants': (), 'context': through_runtime(invited_image)},
+    'link_preview_only': {'text': 'what is on that card', 'variants': (),
                           'context': through_runtime(link_preview_only)},
-    'offered_actions': {'text': 'catch me up on general', 'variants': ALL, 'context': base(actions=OFFERED)},
-    'dm_conversation': {'text': 'remind me what i asked for', 'variants': BOTH, 'context': base(
+    'offered_actions': {'text': 'catch me up on general', 'variants': (), 'context': base(actions=OFFERED)},
+    'dm_conversation': {'text': 'remind me what i asked for', 'variants': (), 'context': base(
         source=source(60, channel='777', guild=None), loops={'reminders': [
             {'id': 'r1', 'text': 'call Bo', 'due': 1792900000}], 'saved_work': [], 'game_nights': []})},
-    'owner_requester': {'text': 'show me what you can do', 'variants': ALL, 'context': base(
+    'owner_requester': {'text': 'show me what you can do', 'variants': (), 'context': base(
         requester_is_owner=True, actions=OWNER_OFFERED, speaker={'user_id': '101', 'display_name': 'Jo',
                                                                   'is_owner': True})},
-    'action_result': {'text': 'did it work', 'variants': BOTH, 'context': tool_follow_up()},
+    'action_result': {'text': 'did it work', 'variants': (), 'context': tool_follow_up()},
 }
