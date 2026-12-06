@@ -20,7 +20,8 @@ def lines(replay, fri_sha='unknown'):
     """The transcript's JSON lines for a finished run. Raises TranscriptError rather than leak an ID."""
     scenario = replay.scenario
     names = NAMES if scenario.names is None else scenario.names
-    channels = CHANNELS if scenario.channels is None else scenario.channels
+    # Threads made during the run are labelled `<parent label>/thread<n>` by the fake Discord.
+    channels = {**(CHANNELS if scenario.channels is None else scenario.channels), **replay.world.thread_labels}
 
     def label(table, key, what):
         if key is None:
