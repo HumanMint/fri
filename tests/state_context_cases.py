@@ -46,7 +46,7 @@ ALL = FLAGS[-1]
 DM = 'private:900'
 GOLDEN = Path(__file__).parent / 'golden' / 'state_context.json'
 ANSWER_KEY = re.compile(r'turn:[0-9a-f]{32}')
-CLAIM_MONTH = time.time()  # the spend guard's month is the real one: `time.gmtime()` doesn't go through `time.time`
+CLAIM_MONTH = T0  # this month: the read takes its month from the clock
 
 
 def flag_key(flags):
@@ -289,6 +289,33 @@ def plans(store, client):
     plan(store, 'p-over', 'open', slot=T0 - 3 * 3600 - 700)
 
 
+def claimed_lapsed(store, client):  # a claimed reminder whose lease ran out, on a summary that lapsed (Sol round 1, finding 2)
+    summary_boundary(-1)(store, client)
+    reminder(store, 'r-lapsed-claim', 'claimed', body='remind me about sam', lease_until=T0 - 1, due=T0 - 5)
+    sql(store, 'INSERT INTO fri_reminder_dependencies(reminder_id,guild_id,user_id,generation,revision) VALUES (?,?,?,0,0)',
+        'r-lapsed-claim', GUILD, FRIEND)
+
+
+def reminder_ties(store, client):  # same due time: the order they were saved in, not their ids' (finding 8)
+    reminder(store, 'z-first', 'scheduled', body='first saved', due=T0 + 60)
+    reminder(store, 'a-second', 'scheduled', body='second saved', due=T0 + 60)
+
+
+def reminder_tie_five(store, client):  # seven on one due time: which five fit is the tie's call
+    for id in 'gfedcba':
+        reminder(store, 'r-' + id, 'scheduled', body='saved ' + id, due=T0 + 60)
+
+
+def ties(store, client):  # rows that share a sort key in facts, notes and drafts: the base's tie-break, whatever it was
+    from fri.state.fri_memory import MAX_NOTES
+    many(store, *[('INSERT INTO memories VALUES (?,?,?,?,?,?)', f'm{n:02d}', GUILD, f'tied fact {n:02d}', '', '9', T0)
+                  for n in range(22, 0, -1)])
+    many(store, *[('INSERT INTO personal_notes(guild_id,channel_id,user_id,category,evidence,at) VALUES (?,?,?,?,?,?)',
+                   GUILD, CONVERSATION, USER, f'c{n:02d}', f'tied note {n:02d}', T0 - 5) for n in range(MAX_NOTES + 3, 0, -1)])
+    for id in 'gfedcba':
+        work(store, 'w-' + id, 'tied draft ' + id, updated=T0 - 5)
+
+
 # --- the cases ------------------------------------------------------------------------------------------------------
 
 def cases():
@@ -311,6 +338,8 @@ def cases():
         'reminders': (reminders, DM, one), 'reminder_lapsed_dependency': (reminder_lapsed_dependency, DM, one),
         'reminder_held_dependency': (reminder_held_dependency, DM, one), 'workspace': (workspace, CONVERSATION, one),
         'workspace_dm': (workspace, DM, one),
+        'reminder_claimed_lapsed': (claimed_lapsed, DM, one), 'reminder_ties': (reminder_ties, DM, one),
+        'reminder_tie_five': (reminder_tie_five, DM, one), 'ties': (ties, CONVERSATION, one),
     }
 
 
@@ -357,7 +386,7 @@ def route(client, **request):
     return {'status': answer.status_code, 'text': ANSWER_KEY.sub('turn:KEY', answer.text)}
 
 
-def record():
+def record(only=None):
     """Every response, each on a store built fresh: the old handler wrote as it read, so a second read of the same store
     wouldn't be the first's."""
     out = {}
@@ -365,14 +394,18 @@ def record():
     try:
         with Frozen():
             for name, (builder, conversation, flag_sets) in cases().items():
+                if only and name not in only:
+                    continue
                 for flags in flag_sets:
                     _, _, client, _ = build(root, name, builder, conversation, None)
                     out.setdefault(name, {})[flag_key(flags)] = route(client, **scope(conversation, **flags))
-            for name, factory in (('mention', mention_case), ('mention_expired', expired_mention)):
+            for name, factory in (() if only else (('mention', mention_case), ('mention_expired', expired_mention))):
                 _, _, client, _, request = factory(root)
                 out[name] = {flag_key({}): route(client, **request)}
     finally:
         shutil.rmtree(root, ignore_errors=True)
+    if only:  # added to what is there: the rest was recorded before and stays as it was
+        out = {**json.loads(GOLDEN.read_text()), **out}
     GOLDEN.write_text(json.dumps(out, indent=1, sort_keys=True) + '\n')
     print(f'recorded {sum(len(v) for v in out.values())} responses for {len(out)} cases')
 
@@ -391,4 +424,4 @@ def open_copy(path):
 
 
 if __name__ == '__main__':
-    record()
+    record(sys.argv[1:] or None)
