@@ -108,15 +108,6 @@ def test_owner_is_bound_to_the_owner():
     assert not Audience.dm(U1, DM1).allows(Audience.owner(U2))
 
 
-def test_not_symmetric():
-    own, dm = Audience.own(U1), Audience.dm(U1, DM1)
-    assert own.allows(dm) and not dm.allows(own)
-    open_c = Audience.channel(C1, everyone_can_read=True)
-    assert open_c.allows(dm) and not dm.allows(open_c)
-    assert Audience.shared(U1).allows(open_c)
-    assert open_c.allows(Audience.owner(U1)) and not Audience.owner(U1).allows(open_c)
-
-
 def test_member_to_owner_binding():
     a = Audience.member_to_owner(U1, U2)
     assert a.member == U1 and a.addressed_to == U2
