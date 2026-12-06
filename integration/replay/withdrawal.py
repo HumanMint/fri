@@ -568,7 +568,7 @@ MUTANT_SCENARIOS = ('wd_single_reply', 'wd_single_reply_claude', 'wd_saves_note'
 
 def fresh(sha, commit, digest):
     return {'fri_sha': sha, 'controller_commit': commit, 'controller_digest': digest, 'settle': SETTLE, 'scenarios': {}, 'mutant_runs': {},
-            'liveness': {}, 'seconds': {}, 'runtime_seconds': 0}
+            'liveness': {}, 'seconds': {}, 'runtime_seconds': 0, 'units': []}
 
 
 def load(path, sha, commit, digest):
@@ -620,12 +620,33 @@ class Progress:
         print(f'{self.done}/{self.total} {label} {time.time()-self.began:.0f}s', file=sys.stderr, flush=True)
 
 
-def run(state, path, names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS, liveness=False):
+def unit_list(names=None, kinds=None, mutants=MUTANTS, liveness=False):
+    plain = [(sim, kind) for sim in sims(names) for kind in sim.kinds if not kinds or kind in kinds]
+    return ([('plain', sim, kind) for sim, kind in plain] +
+            [(mutant, sim, kind) for mutant in mutants for sim, kind in plain
+             if sim.scenario.name in MUTANT_SCENARIOS] + ([('liveness', None, None)] if liveness else []))
+
+
+def shard_spec(value):
+    try:
+        index, total = (int(part) for part in value.split('/'))
+        if not 0 <= index < total:
+            raise ValueError
+        return index, total
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError('shard must be i/n with 0 <= i < n') from exc
+
+
+def run(state, path, names=None, kinds=None, families=FAMILIES, pool=None, mutants=MUTANTS, liveness=False, shard=None):
     """Run every (scenario, kind, family), mutant and liveness unit the state does not hold yet, saving after each."""
-    chosen = sims(names)
-    units = [(sim, kind, family) for sim in chosen for kind in sim.kinds if not kinds or kind in kinds for family in families]
-    mutated_units = [(mutant, sim, kind, family) for mutant in mutants for sim, kind, family in units
-                     if sim.scenario.name in MUTANT_SCENARIOS]
+    assigned = unit_list(names, kinds, mutants, liveness)
+    if shard:
+        index, total = shard
+        assigned = [unit for position, unit in enumerate(assigned) if position % total == index]
+    units = [(sim, kind, family) for tag, sim, kind in assigned if tag == 'plain' for family in families]
+    mutated_units = [(tag, sim, kind, family) for tag, sim, kind in assigned
+                     if tag not in ('plain', 'liveness') for family in families]
+    liveness = any(tag == 'liveness' for tag, _, _ in assigned)
     progress, counts = Progress(len(units)+len(mutated_units)+bool(liveness)), {}
 
     def counted(sim):
@@ -656,6 +677,11 @@ def run(state, path, names=None, kinds=None, families=FAMILIES, pool=None, mutan
         _, ran = plain(sim, kind, family)
         if ran:
             save(path, state)
+        if family == families[-1]:
+            key = f'plain/{sim.scenario.name}/{kind}'
+            if key not in state['units']:
+                state['units'].append(key)
+                save(path, state)
         progress.step(f'{sim.scenario.name}/{kind}/{family}' + ('' if ran else ' (kept)'))
     for mutant, sim, kind, family in mutated_units:
         runs = state['mutant_runs'].setdefault(mutant, {}).setdefault(sim.scenario.name, {}).setdefault(kind, {})
@@ -666,6 +692,11 @@ def run(state, path, names=None, kinds=None, families=FAMILIES, pool=None, mutan
             runs[family] = caught(records, enumerate_points(sim, kind, family, c, mutant, pool))
             state['seconds'][f'{mutant}/{sim.scenario.name}/{kind}/{family}'] = round(time.time()-began, 1)
             save(path, state)
+        if family == families[-1]:
+            key = f'{mutant}/{sim.scenario.name}/{kind}'
+            if key not in state['units']:
+                state['units'].append(key)
+                save(path, state)
         progress.step(f'{mutant}/{sim.scenario.name}/{kind}/{family}' + ('' if ran else ' (kept)'))
     if liveness:
         ran = not state['liveness']
@@ -675,9 +706,64 @@ def run(state, path, names=None, kinds=None, families=FAMILIES, pool=None, mutan
             state['liveness'] = run_liveness()
             state['seconds']['liveness'] = round(time.time()-began, 1)
             save(path, state)
+        if 'liveness' not in state['units']:
+            state['units'].append('liveness')
+            save(path, state)
         progress.step('liveness' + ('' if ran else ' (kept)'))
     state['runtime_seconds'] = round(state['runtime_seconds']+time.time()-progress.began, 1)
     save(path, state)
+
+
+def merge(paths, names=None, kinds=None, families=FAMILIES, mutants=MUTANTS, liveness=True):
+    """Combine completed shards, rejecting disagreement or missing assigned units."""
+    if not paths:
+        raise ValueError('no shard files')
+    states = [json.loads(Path(path).read_text()) for path in paths]
+    identity = ('fri_sha', 'controller_commit', 'controller_digest', 'settle')
+    if states[0].get('fri_sha') == 'unknown' or any(not states[0].get(key) for key in identity):
+        raise ValueError('missing shard identity')
+    if any(any(state.get(key) != states[0][key] for key in identity) for state in states[1:]):
+        raise ValueError('mixed shard identities or settle settings')
+    merged = fresh(*(states[0][key] for key in identity[:3]))
+    merged['settle'] = states[0]['settle']
+
+    def combine(dst, src, label):
+        for key, value in src.items():
+            if key not in dst:
+                dst[key] = value
+            elif isinstance(value, dict) and isinstance(dst[key], dict):
+                combine(dst[key], value, f'{label}/{key}')
+            elif dst[key] != value:
+                raise ValueError(f'conflicting duplicate {label}/{key}')
+
+    for state in states:
+        for unit in state.get('units', []):
+            if unit not in merged['units']:
+                merged['units'].append(unit)
+        scenarios = {name: entry for name, entry in state['scenarios'].items() if 'skipped_scenario' not in entry}
+        combine(merged['scenarios'], scenarios, 'scenarios')
+        combine(merged['mutant_runs'], state['mutant_runs'], 'mutant_runs')
+        combine(merged['liveness'], state['liveness'], 'liveness')
+        merged['seconds'].update(state['seconds'])
+        merged['runtime_seconds'] += state['runtime_seconds']
+    for tag, sim, kind in unit_list(names, kinds, mutants, liveness):
+        unit = 'liveness' if tag == 'liveness' else f'{tag}/{sim.scenario.name}/{kind}'
+        if unit not in merged['units']:
+            raise ValueError(f'missing unit {unit}')
+        if tag == 'liveness':
+            if not merged['liveness']:
+                raise ValueError('missing liveness')
+            continue
+        name = sim.scenario.name
+        for family in families:
+            try:
+                if tag == 'plain':
+                    merged['scenarios'][name]['kinds'][kind][family]
+                else:
+                    merged['mutant_runs'][tag][name][kind][family]
+            except KeyError as exc:
+                raise ValueError(f'missing unit {tag}/{name}/{kind}/{family}') from exc
+    return merged
 
 
 def baseline(out):
@@ -695,7 +781,9 @@ def baseline(out):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='python -m replay.withdrawal')
-    parser.add_argument('--out', required=True, help='the full JSON result; written after every unit and resumed from')
+    parser.add_argument('--shard', type=shard_spec)
+    parser.add_argument('--merge', nargs='+', metavar='FILE', help='merge: OUT IN...')
+    parser.add_argument('--out', help='the full JSON result; written after every unit and resumed from')
     parser.add_argument('--scenario', action='append', choices=[sim.scenario.name for sim in SIMS])
     parser.add_argument('--kind', action='append', choices=tuple(ACTIONS))
     parser.add_argument('--family', choices=('step', 'checkpoint', 'both'), default='both')
@@ -705,8 +793,30 @@ def main(argv=None):
     parser.add_argument('--no-mutants', action='store_true')
     parser.add_argument('--liveness', action='store_true', help='also the liveness case (default only with no --scenario/--kind)')
     args = parser.parse_args(argv)
+    if args.merge and not args.out:
+        if len(args.merge) < 2:
+            parser.error('--merge requires OUT and at least one input')
+        args.out, args.merge = args.merge[0], args.merge[1:]
+    if not args.out:
+        parser.error('--out is required when not merging')
     if args.summary and aliased(args.out, args.summary):
         parser.error('--summary is the same file as --out: the summary would overwrite the resumable evidence')
+    if args.merge:
+        if any(aliased(args.out, path) or args.summary and aliased(args.summary, path) for path in args.merge):
+            parser.error('merge inputs cannot also be outputs')
+        if args.shard:
+            parser.error('--shard and --merge cannot be combined')
+        try:
+            families = FAMILIES if args.family == 'both' else (args.family,)
+            state = merge(args.merge, args.scenario, args.kind, families,
+                          () if args.no_mutants else tuple(args.mutant or MUTANTS),
+                          args.liveness or not args.scenario and not args.kind)
+        except (OSError, ValueError, KeyError) as exc:
+            parser.error(str(exc))
+        save(args.out, state)
+        if args.summary:
+            Path(args.summary).write_text(json.dumps(baseline(output(state)), indent=1, sort_keys=True)+'\n')
+        return 0
     os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp(prefix='fri-wd-config-'))
     families = FAMILIES if args.family == 'both' else (args.family,)
     with open(args.out+'.lock', 'w') as lock:  # One writer for the whole load/run/save; a second invocation refuses.
@@ -717,7 +827,7 @@ def main(argv=None):
         state = load(args.out, fri_sha(), controller_commit(), controller_digest())
         pool = ProcessPoolExecutor(args.jobs) if args.jobs > 1 else None
         run(state, args.out, args.scenario, args.kind, families, pool, () if args.no_mutants else tuple(args.mutant or MUTANTS),
-            args.liveness or not args.scenario and not args.kind)
+            args.liveness or not args.scenario and not args.kind, args.shard)
         if args.summary:
             Path(args.summary).write_text(json.dumps(baseline(output(state)), indent=1, sort_keys=True)+'\n')
     return 0
