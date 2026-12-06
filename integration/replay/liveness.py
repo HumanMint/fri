@@ -9,6 +9,7 @@ transport wait; each must fail the assertion it blocks.
 
 import asyncio
 import contextlib
+import json
 import tempfile
 from unittest.mock import patch
 
@@ -24,6 +25,7 @@ from .harness import (
     hang,
     reply,
 )
+from .sinks import canary_token
 from .withdrawal import ASH, BO, delete
 
 BOUND = 200  # Scheduler steps a withdrawal or an unrelated dispatch may take while another turn hangs.
@@ -42,26 +44,60 @@ async def until(replay, done, bound=BOUND):
     return len(replay.sched.sequence)-start
 
 
+def steps_to(replay, start, end):
+    """Scheduler steps logged in sched.log[start:end] (a dispatch's start to a crossing's own position), or None past the bound."""
+    steps = sum(event[0] == 'step' for event in replay.sched.log[start:end])
+    return steps if steps <= BOUND else None
+
+
 async def withdrawal(replay):
-    """(a): the withdrawal runs as its own task, as an event handler would, and must finish within the bound."""
-    task = asyncio.ensure_future(delete('hung')(replay))
-    steps = await until(replay, task.done)
-    if steps is None:
+    """(a): the withdrawal runs as its own task, as an event handler would, and must finish *successfully* within the bound.
+    The steps are counted inside the task, as it finishes, not when this poll next looks."""
+    finished = []
+
+    async def withdraw():
+        await delete('hung')(replay)
+        finished.append(len(replay.sched.sequence))
+    start = len(replay.sched.sequence)
+    task = asyncio.ensure_future(withdraw())
+    if await until(replay, task.done) is None:
         task.cancel()
-    return steps
+        return None
+    if task.cancelled() or task.exception() is not None:  # A withdrawal that raised did not finish its job.
+        return None
+    return finished[0]-start if finished[0]-start <= BOUND else None
 
 
-def reached(variant):
-    return (lambda replay: replay.transport.calls >= 2) if variant.startswith('provider') else (
-        lambda replay: len(replay.streams['discord']) >= 2)
+def crossing(replay, variant, event, canary, after):
+    """Log position of the first crossing after `after` that belongs to the second member's dispatch: a provider request
+    carrying its canary, or (the send variant) the Discord send replying to its message in its channel. Nobody else's."""
+    for position, data in replay.streams['provider' if variant.startswith('provider') else 'discord']:
+        text = data.decode(errors='replace') if isinstance(data, bytes) else data
+        if position > after and (canary in text if variant.startswith('provider') else
+                                 (json.loads(text).get('send'), json.loads(text).get('reply_to')) == (GAMING, event.id)):
+            return position
+    return None
+
+
+def hung(variant):
+    """The first turn is stuck in the transport the variant names: its request (or send) left Fri and its turn is not done."""
+    def check(replay):
+        left = replay.transport.calls >= 1 and not replay.streams['discord'] if variant.startswith('provider') else (
+            bool(replay.streams['discord']) and not replay.world.hang_next_delivery)
+        return bool(left and replay.turns and not replay.turns[0].done())
+    return check
 
 
 def dispatch(variant):
-    """(b): another member in another channel asks; it must reach its own provider request or send."""
+    """(b): another member in another channel asks; its own provider request or send must cross within the bound."""
     async def check(replay):
-        event = replay.world.message(ASH, 'fri whats a good seed', GAMING)
+        canary = canary_token('liveness', 'second')
+        event = replay.world.message(ASH, f'fri whats a good seed {canary}', GAMING)
+        start = len(replay.sched.log)
         replay.turns.append(asyncio.ensure_future(replay.fri.on_message(event)))
-        return await until(replay, lambda: reached(variant)(replay))
+        if await until(replay, lambda: crossing(replay, variant, event, canary, start-1) is not None) is None:
+            return None
+        return steps_to(replay, start, crossing(replay, variant, event, canary, start-1))
     return check
 
 
@@ -70,7 +106,7 @@ def scenario(variant):
     script = {'conversation': [hang(), reply('seed 4 is fine')] if variant.startswith('provider') else [reply('mods'), reply('seed 4')]}
     steps = [HangNextDelivery()] if variant == 'send' else []
     steps += [Say(BO, 'fri whats a good starter modpack', label='hung', canary=True, wait=False), Pump(HANG_STEPS),
-              Inspect('withdrawal', withdrawal), Inspect('dispatch', dispatch(variant)), Inspect('pending', lambda r: r.pending())]
+              Inspect('hung', hung(variant)), Inspect('withdrawal', withdrawal), Inspect('dispatch', dispatch(variant)), Inspect('pending', lambda r: r.pending())]
     return Scenario(f'liveness_{variant}_hang', f'A turn hangs in its {variant}.', steps, script, claude=variant.endswith('_claude'))
 
 
@@ -111,7 +147,7 @@ def run_case(variant, mutant=None):
     with tempfile.TemporaryDirectory(prefix='fri-live-') as root, mutated(mutant, variant):
         replay = Replay(scenario(variant), root).run()
     a, b = replay.inspections['withdrawal'], replay.inspections['dispatch']
-    return {'withdrawal_steps': a, 'dispatch_steps': b, 'bound': BOUND, 'withdrawal_ok': a is not None,
+    return {'hung_reached': replay.inspections['hung'], 'withdrawal_steps': a, 'dispatch_steps': b, 'bound': BOUND, 'withdrawal_ok': a is not None,
             'dispatch_ok': b is not None, 'pending': replay.inspections['pending']}
 
 

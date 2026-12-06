@@ -55,11 +55,11 @@ def dump_files(directory):
 
 
 def canary_rows(dump, canaries):
-    """{table: number of its rows holding a canary} from a SQL dump."""
+    """{table: number of its rows holding a canary} from `dump_rows()` text: one `table: repr(row)` line per row."""
     counts = {}
-    for statement in re.split(r'\n(?=INSERT INTO |CREATE |COMMIT)', dump):
-        if statement.startswith('INSERT INTO') and any(canary in statement for canary in canaries):
-            table = statement.split(' ')[2].strip('"')
+    for line in dump.split('\n'):
+        table, _, row = line.partition(': ')
+        if row and any(canary in row for canary in canaries):
             counts[table] = counts.get(table, 0)+1
     return counts
 

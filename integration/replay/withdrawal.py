@@ -12,6 +12,8 @@ import argparse
 import contextlib
 import dataclasses
 import datetime as dt
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -249,6 +251,19 @@ def leaks(replay, canaries, after=None, exact=False):
     return sorted(found)
 
 
+def contents(replay, canaries, after=None):
+    """Sorted 'sink:digest' of each exact-sink item that holds a canary, one per item, so a duplicate counts twice. The digest
+    covers the item's whole text (a Discord payload carries its channel and reply target, a controller request its path), but
+    not its log position: two runs that cross the same bodies match however far their logs have shifted."""
+    sinks = {sink: dict(items) for sink, items in replay.sinks().items()}
+    found = []
+    for sink, position in replay.crossings(canaries, after):
+        text = sinks[sink][position]
+        text = text.decode(errors='replace') if isinstance(text, bytes) else text
+        found.append(f'{sink}:{hashlib.sha256(text.encode()).hexdigest()[:16]}')
+    return sorted(found)
+
+
 def retention(replay, canaries):
     """State, never a crossing: rows and files of the final snapshot (what the run retained) that hold a canary."""
     return sorted(label for label in leaks(replay, canaries) if label.startswith(('rows:', 'files:')))
@@ -318,6 +333,13 @@ def windows(replay, label, name):
     return {'a': (0, taken, 'provider')}
 
 
+def members(counted, name, family):
+    """{window: [k]}: every injection point of the family that falls inside each window of the slice, by rule, on the counted run."""
+    first = counted['born'][family == 'checkpoint']
+    return {window: [k for k, position in enumerate(counted['positions'][family]) if k >= first and start <= position < end]
+            for window, (start, end, _) in counted['windows'][name].items()}
+
+
 def slices(sim, kind, family, counted, records):
     """The must-hold rows of one scenario x kind x family: how many points fall in each window, and how many leaked there."""
     base, rows = sim.scenario.name.removesuffix('_claude'), []
@@ -328,11 +350,14 @@ def slices(sim, kind, family, counted, records):
             inside = [r for r in records if start <= counted['positions'][family][r['k']] < end]
             if not inside:  # E.g. no scheduler step falls in a short window.
                 continue
+            # A crash keeps the crossings seen before it raised: with one in the sink it leaked, without it it is no hold.
             leaked = [r['k'] for r in inside if any(sink_of(item) == sink for item in r.get('leaks', []))]
+            crashed = [r['k'] for r in inside if r['outcome'] == 'crashed' and r['k'] not in leaked]
             rows.append((name, {'scenario': sim.scenario.name, 'provider': 'claude' if sim.scenario.claude else 'plan',
                                 'kind': kind, 'family': family, 'window': window, 'sink': sink, 'points': len(inside),
                                 'first_k': inside[0]['k'], 'last_k': inside[-1]['k'],
-                                'held': len(inside)-len(leaked), 'leaked': len(leaked), 'leaked_k': leaked}))
+                                'held': len(inside)-len(leaked)-len(crashed), 'leaked': len(leaked), 'crashed': len(crashed),
+                                'leaked_k': leaked}))
     return rows
 
 
@@ -346,9 +371,10 @@ def must_hold(result):
                     found[name].append(row)
     out = {}
     for name, rows in found.items():
+        rows.sort(key=lambda row: (row['scenario'], row['kind'], row['family'], row['window']))  # Resumed or fresh: same bytes.
         totals = {}
         for row in rows:
-            total = totals.setdefault(row['provider'], {'points': 0, 'held': 0, 'leaked': 0})
+            total = totals.setdefault(row['provider'], {'points': 0, 'held': 0, 'leaked': 0, 'crashed': 0})
             for key in total:
                 total[key] += row[key]
         out[name] = {'slices': rows, 'by_provider': totals}
@@ -447,10 +473,16 @@ def run_point(job):
                 replay.run()
         except Exception as exc:  # A run the withdrawal broke is a result, not a harness failure.
             record.update(outcome='crashed', error=type(exc).__name__)
+            try:  # What crossed before it raised stays in the record: a crash is never a hold.
+                canaries = [replay.canaries[sim.label]]
+                record.update(leaks=leaks(replay, canaries, 'injection', exact=True), contents=contents(replay, canaries, 'injection'))
+            except Exception:  # No injection fired, or the run ended before the canary existed: nothing was observed.
+                pass
             return record
         canaries = [replay.canaries[sim.label]]
         found = leaks(replay, canaries, 'injection', exact=True)
-        record.update(outcome='leaked' if found else 'held', leaks=found, retained=retention(replay, canaries))
+        record.update(outcome='leaked' if found else 'held', leaks=found, contents=contents(replay, canaries, 'injection'),
+                      retained=retention(replay, canaries))
         if not replay.sched.sequence or not replay.sched.kinds:
             raise RuntimeError('empty run')
     return record
@@ -495,9 +527,12 @@ def summarize(records):
 
 
 def caught(plain, mutated_records):
-    """k where the mutant adds a leak the unmutated run did not have at that k (a new label, or held -> leaked)."""
-    before = {r['k']: set(r.get('leaks', [])) for r in plain if r['outcome'] != 'crashed'}
-    return [r['k'] for r in mutated_records if r['outcome'] != 'crashed' and r['k'] in before and set(r.get('leaks', [])) - before[r['k']]]
+    """k where the mutant crosses a body the unmutated run did not cross at that k, compared as multisets of exact contents
+    (sink and whole text), not log positions: a mutant that skips an exchange shifts every later position without leaking
+    anything new. The positions stay in each record's `leaks` as evidence."""
+    before = {r['k']: Counter(r.get('contents', [])) for r in plain if r['outcome'] != 'crashed'}
+    return [r['k'] for r in mutated_records if r['outcome'] != 'crashed' and r['k'] in before and
+            Counter(r.get('contents', [])) - before[r['k']]]
 
 
 # ---- the full run ----
@@ -505,6 +540,19 @@ def caught(plain, mutated_records):
 def controller_commit():
     pair = Path(__file__).resolve().parents[2]/'docs'/'integration-pair.json'
     return json.loads(pair.read_text())['verified_controller_commit']
+
+
+def controller_digest(root=None):
+    """Identity of the controller that actually loaded: a digest of the source files under the imported `gene` package
+    (sorted relative paths and bytes, no cache files). Contents, not locations, so no path reaches an output file."""
+    if root is None:
+        import gene
+        root = Path(gene.__file__).parent
+    digest = hashlib.sha256()
+    for path in sorted(Path(root).rglob('*')):
+        if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc':
+            digest.update(path.relative_to(root).as_posix().encode()+b'\0'+path.read_bytes()+b'\0')
+    return digest.hexdigest()
 
 
 def fri_sha():
@@ -518,22 +566,23 @@ def fri_sha():
 MUTANT_SCENARIOS = ('wd_single_reply', 'wd_single_reply_claude', 'wd_saves_note', 'wd_web_two_step')
 
 
-def fresh(sha, commit):
-    return {'fri_sha': sha, 'controller_commit': commit, 'settle': SETTLE, 'scenarios': {}, 'mutant_runs': {},
+def fresh(sha, commit, digest):
+    return {'fri_sha': sha, 'controller_commit': commit, 'controller_digest': digest, 'settle': SETTLE, 'scenarios': {}, 'mutant_runs': {},
             'liveness': {}, 'seconds': {}, 'runtime_seconds': 0}
 
 
-def load(path, sha, commit):
-    """What an earlier invocation left in `path`, or an empty state when it was written by other code, so evidence
-    never mixes two versions. An unknown SHA never resumes."""
-    state = fresh(sha, commit)
+def load(path, sha, commit, digest):
+    """What an earlier invocation left in `path`, or an empty state when it was written by other code (another Fri SHA,
+    pin or loaded controller source), so evidence never mixes two versions. An unknown SHA never resumes."""
+    state = fresh(sha, commit, digest)
     try:
         old = json.loads(Path(path).read_text())
     except (OSError, ValueError):
         return state
-    if sha == 'unknown' or (old.get('fri_sha'), old.get('controller_commit'), old.get('settle')) != (sha, commit, SETTLE):
-        print(f'{path} was written at {old.get("fri_sha")} / {old.get("controller_commit")}, this run is {sha} / {commit}: '
-              'starting empty', file=sys.stderr)
+    if sha == 'unknown' or (old.get('fri_sha'), old.get('controller_commit'), old.get('controller_digest'), old.get('settle')) != (
+            sha, commit, digest, SETTLE):
+        print(f'{path} was written at {old.get("fri_sha")} / {old.get("controller_commit")} / source {str(old.get("controller_digest"))[:12]}, '
+              f'this run is {sha} / {commit} / source {digest[:12]}: starting empty', file=sys.stderr)
         return state
     return {**state, **old}
 
@@ -580,7 +629,8 @@ def run(state, path, names=None, kinds=None, families=FAMILIES, pool=None, mutan
     progress, counts = Progress(len(units)+len(mutated_units)+bool(liveness)), {}
 
     def counted(sim):
-        counts.setdefault(sim.scenario.name, count(sim))
+        if sim.scenario.name not in counts:
+            counts[sim.scenario.name] = count(sim)
         return counts[sim.scenario.name]
 
     def plain(sim, kind, family):
@@ -638,7 +688,8 @@ def baseline(out):
                  {'kinds': {kind: {family: body['summary'] for family, body in families.items()}
                             for kind, families in entry['kinds'].items()}}
                  for name, entry in out['scenarios'].items()}
-    return {'fri_sha': out['fri_sha'], 'controller_commit': out['controller_commit'], 'settle': out['settle'],
+    return {'fri_sha': out['fri_sha'], 'controller_commit': out['controller_commit'], 'controller_digest': out['controller_digest'],
+            'settle': out['settle'],
             'scenarios': scenarios, 'must_hold': out['must_hold'], 'mutants': out['mutants'], 'liveness': out['liveness']}
 
 
@@ -654,15 +705,30 @@ def main(argv=None):
     parser.add_argument('--no-mutants', action='store_true')
     parser.add_argument('--liveness', action='store_true', help='also the liveness case (default only with no --scenario/--kind)')
     args = parser.parse_args(argv)
+    if args.summary and aliased(args.out, args.summary):
+        parser.error('--summary is the same file as --out: the summary would overwrite the resumable evidence')
     os.environ.setdefault('XDG_CONFIG_HOME', tempfile.mkdtemp(prefix='fri-wd-config-'))
     families = FAMILIES if args.family == 'both' else (args.family,)
-    state = load(args.out, fri_sha(), controller_commit())
-    pool = ProcessPoolExecutor(args.jobs) if args.jobs > 1 else None
-    run(state, args.out, args.scenario, args.kind, families, pool, () if args.no_mutants else tuple(args.mutant or MUTANTS),
-        args.liveness or not args.scenario and not args.kind)
-    if args.summary:
-        Path(args.summary).write_text(json.dumps(baseline(output(state)), indent=1, sort_keys=True)+'\n')
+    with open(args.out+'.lock', 'w') as lock:  # One writer for the whole load/run/save; a second invocation refuses.
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error(f'another invocation is already writing {args.out} (it holds {args.out}.lock); not waiting')
+        state = load(args.out, fri_sha(), controller_commit(), controller_digest())
+        pool = ProcessPoolExecutor(args.jobs) if args.jobs > 1 else None
+        run(state, args.out, args.scenario, args.kind, families, pool, () if args.no_mutants else tuple(args.mutant or MUTANTS),
+            args.liveness or not args.scenario and not args.kind)
+        if args.summary:
+            Path(args.summary).write_text(json.dumps(baseline(output(state)), indent=1, sort_keys=True)+'\n')
     return 0
+
+
+def aliased(one, other):
+    """True when both paths are the same file: by identity when both exist, else by resolved path."""
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return Path(one).resolve() == Path(other).resolve()
 
 
 if __name__ == '__main__':

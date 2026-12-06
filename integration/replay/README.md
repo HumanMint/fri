@@ -183,22 +183,32 @@ python -m replay.withdrawal --out FILE [--scenario NAME ...] [--kind KIND ...] [
 - **Enumerator**: `count(sim)` runs the scenario once (plus a final `Settle`, which advances 120 virtual seconds and
   lets 50 steps run so queued withdrawal work drains before the sinks are read); `enumerate_points` reruns it once
   per point from the target's birth (`replay.born[label]`) to the end, per family. A point is `held`, `leaked` (what `replay.crossings(canaries, after='injection')` finds at the exact sinks:
-  `provider@pos`, `discord@pos`, `controller:<path>@pos`; no allowlist) or `crashed` (exception type). State is reported
-  apart and never counts as a crossing: `retained` lists the `rows:<table>` / `files:<path>` that held the canary at
-  some point after the injection (a row committed and purged again counts), `retained_at_end` those that still hold it
-  when the run ends. `phase` is
+  `provider@pos`, `discord@pos`, `controller:<path>@pos`; no allowlist) or `crashed` (exception type). A crashed run keeps
+  the crossings it observed before it raised (`leaks`), so a crash is never a hold: the must-hold slices count one that
+  crossed the window's sink as leaked and the rest as `crashed`, apart from `held`. State is reported apart and never
+  counts as a crossing: `retained` is the single field, the `rows:<table>` / `files:<path>` of the **final snapshot** that
+  hold the canary when the run ends (the snapshot reads every table, one `table: repr(row)` line per row, and
+  `canary_rows` parses that format; a row committed and purged again mid-run is no longer visible, only the controller
+  write that made it). Each record also keeps `contents`: one digest of the whole text per crossing, which is what the
+  mutant comparison uses; the positions in `leaks` are evidence for locating the crossing. `phase` is
   before_provider, model_to_send or after_send. Every scenario runs on the plan and, unless it needs a web
   search, again with `claude=True` (name suffix `_claude`).
 - **Mutants** (`MUTANTS`): test-process patches that blind one fence: the Fri take-back probe and the controller's
   pre-delivery check before the first provider request, or after it, and the controller's save refusal. A mutant is
-  caught at the points where it turns `held` into `leaked`.
+  caught at the points where it crosses a body (sink and exact text, as a multiset) the unmutated run did not cross at that
+  point; log positions are not compared, since a mutant that skips an exchange shifts every later position.
 - **Liveness** (`liveness.py`): `hang()` provider rows, `HangNextDelivery`, `Say(wait=False)`, `Pump(steps)` and
-  `Inspect` (which may be async). A withdrawal and an unrelated dispatch must finish within `BOUND` steps while
+  `Inspect` (which may be async). The hung transport must have been reached; a withdrawal must finish **successfully**
+  within `BOUND` steps (counted as the task finishes), and the second member's own provider request (its canary) or send
+  (its reply target and channel) must cross within `BOUND` steps (counted to that crossing's log position) while
   another turn hangs; two lock mutants must fail one of them.
 - **Add a scenario**: append a `Sim` to `SIMS` (a feature that writes member data ships its own, per INTERFACES I-11),
   rerun the CLI with `--summary integration/replay/withdrawal-baseline.json` to refresh the comparison file.
   `test_withdrawal.py` checks a reduced slice against that file.
 - **Resumable.** `--out` is written atomically after every (scenario, kind, family), mutant and liveness unit and carries
-  the head SHA and controller commit; rerunning the same command skips what the file holds (progress `done/total` on
-  stderr), and a different SHA starts empty. `--scenario`, `--kind`, `--family`, `--mutant` and `--liveness` pick slices
+  the head SHA, the controller commit and a digest of the loaded `gene` package's source (relative paths and bytes);
+  rerunning the same command skips what the file holds (progress `done/total` on
+  stderr), and a different SHA, pin or controller source starts empty and says so. One writer per `--out`: the CLI holds
+  an exclusive lock on `<out>.lock` for the whole load/run/save and a second invocation on the same path refuses without
+  waiting; `--summary` on the same file as `--out` is refused before any write. `--scenario`, `--kind`, `--family`, `--mutant` and `--liveness` pick slices
   into one `--out`; the checked-in summary comes from the last invocation.
