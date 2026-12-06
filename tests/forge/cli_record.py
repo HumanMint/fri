@@ -4,14 +4,15 @@
 
 Not a test (CI has no CLI): it writes `fixtures/cli-<version>.json`, which `test_forge_cli_shapes.py` replays.
 The CLI runs in an `env -i` environment with a fresh HOME and only a generated job token: no real credential
-exists in it. The recorded shape holds names and the two `anthropic-*` header values, never a system prompt,
-message text or any other header value. Nothing here touches the sweep helper or `run_job`.
+exists in it. The recorded shape holds names, sizes, types and the two `anthropic-*` header values, never a system prompt,
+message text or any other header value; `write` refuses anything the proxy's allowlist wouldn't pass. Nothing here touches the sweep helper or `run_job`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import re
 import secrets
 import shutil
 import subprocess
@@ -25,26 +26,84 @@ from forge_fakes import SECRET, Server
 from fri_forge import shortcuts
 from fri_forge import token as tokens
 from fri_forge.ledger import Ledger
-from fri_forge.proxy import Proxy, ProxyConfig, Upstreams
+from fri_forge.proxy import Proxy, ProxyConfig, Upstreams, route
 
 TOOLS = "Read,Edit,Write,Glob,Grep"
 JOB = "c0ffee000000"
 
 
+ENUM = re.compile(r"[a-z][a-z0-9_.-]{0,31}")  # a closed-enum-like word: config, never prose
+VERSION = re.compile(r"\d+\.\d+\.\d+")
+API_VERSION = re.compile(r"\d{4}-\d{2}-\d{2}")
+BETAS = re.compile(r"[a-z0-9-]+(,[a-z0-9-]+)*")
+
+
+def structure(value, depth: int = 0):
+    """A config value without its text: booleans, numbers and enum-like words stay, any other string is `<str>`."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value if ENUM.fullmatch(value) else "<str>"
+    if depth > 5:
+        return "<deep>"
+    if isinstance(value, list):
+        return [structure(item, depth + 1) for item in value[:20]]
+    if isinstance(value, dict):
+        return {(k if ENUM.fullmatch(k) else "<key>"): structure(v, depth + 1) for k, v in sorted(value.items())[:20]}
+    return "<other>"
+
+
+def block_types(content) -> list[str]:
+    if isinstance(content, str):
+        return ["str"]
+    kinds = [b.get("type") if isinstance(b, dict) else None for b in content] if isinstance(content, list) else []
+    return [k if isinstance(k, str) and ENUM.fullmatch(k) else "<type>" for k in kinds]
+
+
 def shape(method: str, raw_path: str, headers, body: bytes, status: int | None = None) -> dict:
-    """What a request looks like with every value that could carry text left out."""
+    """What a request looks like with every value that could carry text left out. What admission depends on
+    (the token limit, the stream flag, the size, the tool and block types) is kept."""
     try:
         parsed = json.loads(body) if body else {}
     except ValueError:
         parsed = {}
     parsed = parsed if isinstance(parsed, dict) else {}
     tools = [t for t in parsed.get("tools") or [] if isinstance(t, dict)]
+    messages = [m for m in parsed.get("messages") or [] if isinstance(m, dict)]
     return {
         "method": method, "route": raw_path, "header_names": sorted(k.lower() for k in headers),
         "anthropic_version": headers.get("anthropic-version"), "anthropic_beta": headers.get("anthropic-beta"),
-        "body_keys": sorted(parsed), "tool_types": sorted({t.get("type", "custom") for t in tools}),
-        "tool_names": sorted(t["name"] for t in tools if isinstance(t.get("name"), str)),
+        "body_keys": sorted(parsed), "body_bytes": len(body), "max_tokens": parsed.get("max_tokens"),
+        "tool_types": [t["type"] if "type" in t else "<absent>" for t in tools],  # one per tool, in order
+        "tool_names": [t["name"] for t in tools if isinstance(t.get("name"), str)],
+        "system_blocks": block_types(parsed["system"]) if "system" in parsed else None,
+        "messages": [{"role": m.get("role") if m.get("role") in ("user", "assistant") else "<role>",
+                      "blocks": block_types(m.get("content"))} for m in messages],
+        **{key: structure(parsed[key]) for key in ("thinking", "output_config", "context_management") if key in parsed},
         "model": parsed.get("model"), "stream": parsed.get("stream"), **({"status": status} if status else {})}
+
+
+def validate(shapes: list[dict], prefix: str) -> None:
+    """Refuses a shape the proxy's allowlist would not pass: its route (method, path and query against the
+    proxy's own rules) and the two header values written down. Raises ValueError; nothing is written then."""
+    for item in shapes:
+        path, _, query = (prefix + item["route"]).partition("?")
+        if route(item["method"], path, query, Upstreams()) is None:
+            raise ValueError("a recorded request is off the proxy's allowlist")
+        if not (isinstance(item["anthropic_version"], str) and API_VERSION.fullmatch(item["anthropic_version"])):
+            raise ValueError("anthropic-version is not a date")
+        if not (isinstance(item["anthropic_beta"], str) and BETAS.fullmatch(item["anthropic_beta"])):
+            raise ValueError("anthropic-beta is not a list of names")
+
+
+def write(fixture: Path, version: str, proxied: list[dict], seen: list[dict], spent: int) -> None:
+    """The one place the fixture is written: only validated metadata, and nothing at all otherwise."""
+    if not VERSION.fullmatch(version):
+        raise ValueError("the CLI version is not N.N.N")
+    validate(proxied, "")
+    validate(seen, "/anthropic")
+    fixture.write_text(json.dumps({"cli_version": version, "requests": proxied, "fake_received": seen,
+                                   "spent_micros": spent}, indent=2, sort_keys=True) + "\n")
 
 
 class Fake:
@@ -123,11 +182,15 @@ def main(binary: str, scratch: str, fixture: str) -> int:
     finally:
         proxy.stop()
         fake.server.stop()
-    if not any(r["route"].startswith("/v1/messages") for r in fake.seen):
-        print("STOP: the CLI never reached the fake; nothing recorded")
+    asked = [r for r in proxied if r["route"].startswith("/anthropic/v1/messages")]
+    if not asked or [r["route"][len("/anthropic"):] for r in asked] != [r["route"] for r in fake.seen]:
+        print("STOP: the fake did not see each request the CLI made; nothing recorded")
         return 1
-    Path(fixture).write_text(json.dumps({"cli_version": version, "requests": proxied, "fake_received": fake.seen,
-                                         "spent_micros": receipt.spent}, indent=2, sort_keys=True) + "\n")
+    try:
+        write(Path(fixture), version, proxied, fake.seen, receipt.spent)
+    except ValueError as exc:
+        print("STOP:", exc, "; nothing recorded")
+        return 1
     return 0
 
 
