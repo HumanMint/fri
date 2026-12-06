@@ -85,7 +85,7 @@ class BudgetExhausted(httpx.TransportError):
     """Raised before sending; production code treats it as an interrupted connection."""
 
 
-class VirtualClockCap(RuntimeError):
+class VirtualClockCap(BaseException):  # Like cancellation, so a poll's `except Exception` retry can't keep the run alive.
     """A run slept more often than its cap allows: a task never ends. A crash, never evidence of a held or leaked turn."""
     reason = 'virtual clock cap'
 

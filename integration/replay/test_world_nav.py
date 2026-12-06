@@ -3,6 +3,7 @@
 import asyncio
 import datetime as dt
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -565,3 +566,45 @@ def test_r1_a_scenario_may_raise_its_own_clock_cap(tmp_path):
         Replay(Scenario('long', '', [Inspect('sleep', sleeper)]), tmp_path/'default').run()
     longer = Replay(Scenario('long', '', [Inspect('sleep', sleeper)], max_sleeps=MAX_SLEEPS+100), tmp_path/'raised').run()
     assert longer.sleeps >= MAX_SLEEPS+10
+
+
+# ---- round 2
+
+def test_r2_a_bounded_poll_that_retries_on_exception_ends_at_the_cap(tmp_path):
+    attempts = []
+
+    async def poll(replay):
+        for _ in range(1000):
+            try:
+                attempts.append(1)
+                await asyncio.sleep(1)
+            except Exception:
+                pass
+    with pytest.raises(VirtualClockCap) as caught:
+        Replay(Scenario('bounded', '', [Inspect('poll', poll)], max_sleeps=50), tmp_path).run()
+    assert caught.value.reason == 'virtual clock cap' and len(attempts) == 51  # the first sleep over the cap ended it
+    assert not isinstance(caught.value, Exception)
+
+
+def test_r2_an_unbounded_poll_that_retries_on_exception_ends_at_the_cap_within_seconds(tmp_path):
+    stop, done, out = threading.Event(), threading.Event(), {}
+
+    async def poll(replay):
+        while not stop.is_set():  # the real stop flag only keeps a failing run from spinning for ever
+            try:
+                await asyncio.sleep(1)
+            except Exception:
+                pass
+
+    def work():
+        try:
+            Replay(Scenario('unbounded', '', [Inspect('poll', poll)], max_sleeps=50), tmp_path).run()
+        except BaseException as exc:
+            out['error'] = exc
+        done.set()
+    threading.Thread(target=work, daemon=True).start()
+    ended = done.wait(20)
+    stop.set()
+    done.wait(20)
+    assert ended, 'the poll kept the run alive after the cap'
+    assert isinstance(out['error'], VirtualClockCap) and out['error'].reason == 'virtual clock cap'
