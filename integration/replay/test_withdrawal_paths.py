@@ -1,9 +1,13 @@
 import subprocess
 from pathlib import Path
 
+import pytest
 
-def test_path_selection_including_rename(tmp_path):
-    script = Path(__file__).resolve().parents[2] / 'scripts/withdrawal-paths.sh'
+SCRIPT = Path(__file__).resolve().parents[2] / 'scripts/withdrawal-paths.sh'
+
+
+@pytest.fixture
+def repo(tmp_path):
     def git(*args):
         return subprocess.run(['git', *args], cwd=tmp_path, check=True, capture_output=True)
     git('init', '-q')
@@ -14,14 +18,36 @@ def test_path_selection_including_rename(tmp_path):
     watched.write_text('synthetic\n')
     git('add', '.')
     git('commit', '-qm', 'base')
-    base = git('rev-parse', 'HEAD').stdout.decode().strip()
-    irrelevant = tmp_path / 'unrelated.txt'
-    irrelevant.write_text('synthetic\n')
+    return git, git('rev-parse', 'HEAD').stdout.decode().strip()
+
+
+def selection(tmp_path, base):
+    return subprocess.run([str(SCRIPT), base, 'HEAD'], cwd=tmp_path, capture_output=True).returncode
+
+
+def test_invalid_base_is_an_error(repo, tmp_path):
+    assert selection(tmp_path, '0000000000000000000000000000000000000001') > 1
+
+
+@pytest.mark.parametrize(('path', 'expected'), [
+    ('unrelated.txt', 1),
+    ('unrelated\nsrc/fri/discord_out.py', 1),
+    ('integration/replay/strange\nname.py', 0),
+    ('src/fri/discord_out.py', 0),
+    ('src/fri/fri_conversation.py', 0),
+])
+def test_changed_paths(repo, tmp_path, path, expected):
+    git, base = repo
+    target = tmp_path / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text('synthetic\n')
     git('add', '.')
-    git('commit', '-qm', 'irrelevant')
-    def selected():
-        return subprocess.run([str(script), base, 'HEAD'], cwd=tmp_path).returncode
-    assert selected() == 1
-    git('mv', str(watched.relative_to(tmp_path)), 'renamed.txt')
+    git('commit', '-qm', 'change')
+    assert selection(tmp_path, base) == expected
+
+
+def test_rename_away_from_relevant_path(repo, tmp_path):
+    git, base = repo
+    git('mv', 'src/fri/fri_image_share.py', 'renamed.txt')
     git('commit', '-qm', 'rename')
-    assert selected() == 0
+    assert selection(tmp_path, base) == 0
