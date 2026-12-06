@@ -156,7 +156,7 @@ def test_unresolved_fri_reference_is_withheld_from_the_model(monkeypatch, tmp_pa
 
 
 def test_nested_diagnosis_is_kept_only_as_a_breadcrumb(monkeypatch, tmp_path):
-    from gene.control_store import Controls
+    from fri.state.control_store import Controls
     async def scenario():
         fri, agent, store, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
         event = message('fri play a song')
@@ -358,7 +358,7 @@ def history_source(age=25):
 
 
 def queue_play(store, argument_seen):
-    from gene.control_store import Controls
+    from fri.state.control_store import Controls
     controls = Controls(store)
     controls.poll(['play', 'volume'])  # Gene is online, so commands are offered.
 

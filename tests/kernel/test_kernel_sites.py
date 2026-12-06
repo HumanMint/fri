@@ -150,6 +150,22 @@ for _name in ("fenced_fetch", "fenced_scan", "from_cache"):
         calls(_name),
         lambda r: r == DISCORD_TRANSPORT,
     )
+# the store read: one listed state file calls it; the counter's mover and reader are kernel-only, and
+# not the Discord module, which stays off the raw primitives
+STORE_READ_SITE = "src/fri/state/facade.py"
+RULES["fenced_store_read( only in state/facade.py"] = (
+    calls("fenced_store_read"),
+    lambda r: r == STORE_READ_SITE,
+)
+RULES["_store_changed( only in the kernel, not the Discord module"] = (
+    calls("_store_changed"),
+    lambda r: r.startswith(KERNEL) and r != DISCORD_TRANSPORT,
+)
+# the counter's reader has one site, as its docstring says
+RULES["store_changes( only in kernel/fenced.py"] = (
+    calls("store_changes"),
+    lambda r: r == KERNEL + "fenced.py",
+)
 
 
 def find(rule: str, source: str, rel: str) -> list[ast.AST]:
@@ -342,3 +358,29 @@ def test_synthetic_rule_catches():
     assert hits(rule, "from fri.kernel import evidence\nevidence.synthetic(a, b)") == 1
     assert hits(rule, head + "synthetic(a, b)", "src/fri/evals/x.py") == 0
     assert hits(rule, head + "x = synthetic") == 0
+
+
+def test_the_store_read_is_for_one_state_file_and_the_counter_for_the_kernel():
+    rule = "fenced_store_read( only in state/facade.py"
+    head = "from fri.kernel.fenced import fenced_store_read\n"
+    assert hits(rule, head + "await fenced_store_read(a, b)") == 1
+    assert hits(rule, head + "await fenced_store_read(a, b)", KERNEL + "sinks.py") == 1
+    assert hits(rule, head + "await fenced_store_read(a, b)", "src/fri/state/store.py") == 1
+    assert hits(rule, head + "await fenced_store_read(a, b)", STORE_READ_SITE) == 0
+    assert hits(rule, head + "await fenced_store_read(a, b)", DISCORD_TRANSPORT) == 1
+    assert hits(rule, "from other import fenced_store_read\nfenced_store_read(a)") == 0
+    rule = "_store_changed( only in the kernel, not the Discord module"
+    head = "from fri.kernel.epochs import _store_changed\n"
+    assert hits(rule, head + "_store_changed()") == 1
+    assert hits(rule, "from fri.kernel import epochs\nepochs._store_changed()", STORE_READ_SITE) == 1
+    assert hits(rule, head + "_store_changed()", KERNEL + "fenced.py") == 0
+    assert hits(rule, head + "_store_changed()", DISCORD_TRANSPORT) == 1
+    assert hits(rule, "from other import _store_changed\n_store_changed()") == 0
+    rule = "store_changes( only in kernel/fenced.py"
+    head = "from fri.kernel.epochs import store_changes\n"
+    assert hits(rule, head + "store_changes()") == 1
+    assert hits(rule, "from fri.kernel import epochs\nepochs.store_changes()", STORE_READ_SITE) == 1
+    assert hits(rule, head + "store_changes()", KERNEL + "sinks.py") == 1  # SF2: another kernel file
+    assert hits(rule, head + "store_changes()", DISCORD_TRANSPORT) == 1
+    assert hits(rule, head + "store_changes()", KERNEL + "fenced.py") == 0
+    assert hits(rule, "from other import store_changes\nstore_changes()") == 0

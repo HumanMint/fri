@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -134,3 +135,19 @@ def test_setup_refuses_a_current_folder_with_a_symlinked_marker(tmp_path):
     result = subprocess.run(['bash', str(SCRIPT), 'setup'], env=env, capture_output=True, text=True)
     assert result.returncode != 0 and 'is a symlink' in result.stderr
     assert (folder / 'keep').exists()
+
+
+def test_the_red_preflight_ignores_a_redbot_on_the_callers_pythonpath(tmp_path):
+    # The red leg's pytest runs with a cleared environment; a probe that honours the caller's PYTHONPATH can pass
+    # while every red test skips and the leg reports ok.
+    sha = 'a' * 40
+    venv_bin = tmp_path / 'cache' / sha / 'venv' / 'bin'
+    venv_bin.mkdir(parents=True)
+    (venv_bin / 'python').symlink_to(sys.executable)  # A stand-in interpreter with no Red installed.
+    (tmp_path / 'cache' / sha / '.ready').write_text(sha + '\n')
+    (tmp_path / 'fake' / 'redbot').mkdir(parents=True)
+    (tmp_path / 'fake' / 'redbot' / '__init__.py').write_text('')
+    env = {'PATH': os.environ['PATH'], 'HOME': str(tmp_path), 'FRI_OFFLINE_CACHE': str(tmp_path / 'cache'),
+           'GENE_SHA': sha, 'FRI_VENV': str(tmp_path / 'no-fri-venv'), 'PYTHONPATH': str(tmp_path / 'fake')}
+    result = subprocess.run(['bash', str(SCRIPT), 'check', 'red'], env=env, capture_output=True, text=True)
+    assert result.returncode != 0 and 'cannot import redbot' in result.stderr, result.stdout + result.stderr

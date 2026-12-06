@@ -202,21 +202,13 @@ class HistorySearch:
         return MAX_PAGES-self.pages
 
     def descriptor(self, channels):
+        from .agent.tools.text import HISTORY_SEARCH
         return {'channels': [{'channel_id': key, 'name': clean(value.name, 60)}
                              for key, value in channels.items()],
                 'default_channel_id': str(self.actions.channel) if self.actions.public else '',
                 'remaining_searches': self.remaining, 'max_age_days': MAX_DAYS,
                 'utc_date': dt.datetime.now(dt.timezone.utc).date().isoformat(),
-                'description': 'Search old server messages for the current question. Choose a short natural '
-                'keyword/phrase (watched, played, recommend, or a specific title), or empty query for an '
-                'author/date search. author is a name/mention from the question, me, or empty. '
-                'after/before are YYYY-MM-DD UTC dates or empty; before is exclusive. has is image, video, '
-                'file, link or sticker for a post that carries one (a meme, a clip), else empty; up to four '
-                'images found are looked at. At most two '
-                '10-hit pages this turn, five excerpts each. If needed, repeat with the exact returned '
-                'cursor and unchanged fields for older matches, or refine the query with cursor="". '
-                'Only listed channels; public queries stay in the current channel. Ask which channel '
-                'in a DM if unclear. Old bot replies are excluded; never save archive discoveries.'}
+                'description': HISTORY_SEARCH}
 
     async def author(self, name, channel):
         from discord.http import Route

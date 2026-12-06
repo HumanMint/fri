@@ -5,13 +5,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from gene.fri_social_store import Social
 
 from compat_tests.test_fri_reply_capabilities import workflow
 from compat_tests.test_fri_social import DM, api, confirmed  # noqa: F401
 from fri import feedback as commands
 from fri.fri_chat import ChatResult
 from fri.fri_social import cancellation_requested, execute
+from fri.state.fri_social_store import Social
 
 DISCUSSION = [
     "fri don't cancel my reminder; just explain that reply",

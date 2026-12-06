@@ -2,6 +2,7 @@
 
 import asyncio
 
+from compat_tests.red import red
 from compat_tests.test_fri_reply_retention import reply_workflow
 from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_chat import CLAUDE_MODEL, ChatResult
@@ -10,6 +11,7 @@ from fri.fri_provider import SPOOL
 CLAUDE_EFFORT = 'high'
 
 
+@red
 def test_claude_answer_is_recorded_under_claude(monkeypatch, tmp_path, controls_api):  # noqa: F811
     async def scenario():
         fri, _, bot, runner, _, _, _, _, message, _, requests, controls = await reply_workflow(

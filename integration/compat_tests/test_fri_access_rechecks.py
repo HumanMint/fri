@@ -170,7 +170,7 @@ def test_a_text_read_for_a_ping_is_checked_again_once_fri_signs_in(monkeypatch, 
             await ready()
             reached.append(context)
             if not context.get('action_result'):
-                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1'})
+                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'})
             return ChatResult(status='completed', reply='they wanted the old plan')
         fri.chat.respond = respond
         channel.fetch_message.side_effect = lambda mid: rows[mid] if mid in rows else (_ for _ in ()).throw(not_found())

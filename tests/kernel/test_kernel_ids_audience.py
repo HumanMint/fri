@@ -163,6 +163,19 @@ def test_server_audience():
             Audience(Kind.SERVER, **bad)
 
 
+def test_nowhere_allows_nothing_and_is_allowed_by_nothing():
+    nowhere = Audience.nowhere()
+    assert nowhere.kind is Kind.NOWHERE
+    assert nowhere.member is None and nowhere.conversation is None and not nowhere.everyone_can_read
+    for bad in (dict(member=U1), dict(conversation=C1), dict(everyone_can_read=True), dict(addressed_to=U1)):
+        with pytest.raises(ValueError):
+            Audience(Kind.NOWHERE, **bad)
+    for name, other in ALL.items():
+        assert not nowhere.allows(other), name
+        assert not other.allows(nowhere), name  # not even from a SERVER or an open channel
+    assert not nowhere.allows(nowhere)  # equality is no way in
+
+
 ALL = {
     "own": Audience.own(U1),
     "dm": Audience.dm(U1, DM1),

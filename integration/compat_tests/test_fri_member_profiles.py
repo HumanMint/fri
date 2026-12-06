@@ -12,10 +12,6 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_agent_store import AgentStore
-from gene.fri_memory_store import edit, entries, save
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_chat import CONTEXT, response_event
@@ -29,6 +25,10 @@ from fri.fri_context import discord_source
 from fri.fri_errors import ControllerRejected
 from fri.fri_memory import describe_profile, note_place, profiled, server_wide
 from fri.fri_memory_panel import SHOWN, EditMemory, MemoryView, show
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_agent_store import AgentStore
+from fri.state.fri_memory_store import edit, entries, save
 from fri.subscription import SubscriptionError
 
 GENERAL, GAMING, STAFF, SPICY, DM, THREAD, SECRET = 1, 2, 5, 6, 900, 70, 71
@@ -1027,7 +1027,7 @@ def test_a_reply_drawn_from_a_profile_note_is_withheld_if_its_channel_closes_mea
     """Where a profile note shown in public was said joins the delivery fence, like elsewhere rows."""
     import time
 
-    from gene.fri_memory_store import save
+    from fri.state.fri_memory_store import save
 
     async def scenario():
         w = world(monkeypatch, tmp_path)

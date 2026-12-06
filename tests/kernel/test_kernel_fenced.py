@@ -342,3 +342,180 @@ def test_an_empty_scan_after_a_channel_bump_gives_none(source):
         return []
 
     assert asyncio.run(fenced.fenced_scan(CHAN, lambda: PUB, quiet)) == ()
+
+
+# --- fenced store reads (D-017) ---
+
+SM = SourceRef("server_memory", "444")
+
+
+async def admit(name, *args):
+    """An entry point admitted: its stub moves the store-change counter, then says M2."""
+    with pytest.raises(NotImplementedError):
+        await getattr(epochs, name)(*args)
+
+
+def describing(result):
+    return [(f"row {r}", {A1, SM}, OWN) for r in result]
+
+
+def test_a_held_read_with_an_entry_point_admitted_meanwhile_is_retried_then_stale(source):
+    started, release, calls = asyncio.Event(), asyncio.Event(), []
+
+    async def read():
+        calls.append(1)
+        started.set()
+        await release.wait()  # the worker is held
+        return [len(calls)]
+
+    async def go():
+        task = asyncio.create_task(fenced.fenced_store_read(read, describing))
+        await started.wait()
+        await admit("erase_member", U1, 0)  # admitted while the read is held
+        release.set()
+        return await task
+
+    with pytest.raises(epochs.Stale) as e:  # it keeps moving: admit on every attempt
+        async def reads():
+            async def moving():
+                calls.append(1)
+                await asyncio.sleep(0)
+                await admit("clear_summary", U1)
+                return [1]
+
+            return await fenced.fenced_store_read(moving, describing)
+
+        calls.clear()
+        asyncio.run(reads())
+    assert len(calls) == 3 and e.value.refs == frozenset()  # three tries, no Readable; no describe ran (SF1)
+
+    calls.clear()
+    release.clear()
+    started.clear()
+    # one admission only: the retry finds a quiet loop and wraps at the epochs of that attempt
+    async def once():
+        task = asyncio.create_task(fenced.fenced_store_read(read, describing))
+        await started.wait()
+        await admit("erase_member", U1, 0)
+        source.bump([A1])  # what the body will move, meanwhile
+        release.set()
+        return await task
+
+    result, readables = asyncio.run(once())
+    assert len(calls) == 2 and result == [2]
+    assert readables[0].read_set.pairs == {(A1, 1), (SM, 0)}  # current at wrap, after the move
+
+
+def test_an_unrelated_withdraw_message_also_retries_over_approximation(source):
+    started, release, calls = asyncio.Event(), asyncio.Event(), []
+
+    async def read():
+        calls.append(1)
+        started.set()
+        if len(calls) == 1:
+            await release.wait()
+        return [0]
+
+    async def go():
+        task = asyncio.create_task(fenced.fenced_store_read(read, describing))
+        await started.wait()
+        await admit("withdraw_message", M2)  # nothing to do with this read: accepted
+        release.set()
+        return await task
+
+    asyncio.run(go())
+    assert len(calls) == 2
+
+
+def test_a_quiet_read_wraps_at_current_epochs_with_sources_in_the_read_set(source):
+    source.bump([SM])
+
+    async def read():
+        await asyncio.sleep(0)
+        return [1, 2]
+
+    result, readables = asyncio.run(fenced.fenced_store_read(read, describing))
+    assert result == [1, 2] and [r.value for r in readables] == ["row 1", "row 2"]
+    for r in readables:
+        assert r.sources == {A1, SM} <= r.read_set.refs
+        assert r.read_set.pairs == {(A1, 0), (SM, 1)} and r.audience == OWN
+        epochs.validate(r.read_set)
+    source.bump([SM])
+    with pytest.raises(epochs.Stale):
+        epochs.validate(readables[0].read_set)
+
+
+def test_the_store_read_off_the_loop_raises(source):
+    errors = []
+
+    def other():
+        async def read():
+            return []
+
+        try:
+            asyncio.run(fenced.fenced_store_read(read, describing))
+        except RuntimeError as e:
+            errors.append(str(e))
+
+    import threading
+
+    t = threading.Thread(target=other)
+    t.start()
+    t.join()
+    assert errors and "off the event-loop thread" in errors[0]
+
+
+def test_describe_raising_propagates_and_wraps_nothing(source):
+    wrapped = []
+
+    def describe(result):
+        raise KeyError("shape")
+
+    async def read():
+        return 1
+
+    with pytest.raises(KeyError):
+        asyncio.run(fenced.fenced_store_read(read, describe))
+    assert wrapped == []
+
+
+def test_the_counter_is_never_a_ref(source):
+    async def read():
+        return [1]
+
+    _, readables = asyncio.run(fenced.fenced_store_read(read, describing))
+    assert {ref.kind for ref in readables[0].read_set.refs} == {"member", "server_memory"}
+
+
+def test_a_discarded_attempts_describe_never_runs(source):
+    """SF1: the counter is compared before `describe`, so a result that will be retried is never described."""
+    described, calls = [], []
+
+    def describe(result):
+        described.append(result)
+        if result == [1]:
+            raise KeyError("shape of a result that was discarded")
+        return describing(result)
+
+    async def read():
+        calls.append(1)
+        await asyncio.sleep(0)
+        if len(calls) == 1:
+            await admit("clear_chats", U1)  # admitted while the first attempt is in flight
+        return [len(calls)]
+
+    result, readables = asyncio.run(fenced.fenced_store_read(read, describe))
+    assert len(calls) == 2 and described == [[2]] and result == [2] and len(readables) == 1
+
+
+def test_the_terminal_stale_is_empty_when_no_describe_ran(source):
+    async def read():
+        await admit("withdraw_message", M2)
+        return [1]
+
+    def describe(result):
+        raise AssertionError("never described: every attempt was overtaken")
+
+    with pytest.raises(epochs.Stale) as e:
+        asyncio.run(fenced.fenced_store_read(read, describe))
+    assert e.value.refs == frozenset()
