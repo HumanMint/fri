@@ -9,11 +9,12 @@ from typing import Callable
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
+from pydantic import ValidationError
 
 from ..kernel.audience import Audience
 from ..kernel.fenced import fenced_store_read
 from ..kernel.ids import ChannelId
-from .api import ContextRequest, chat_context
+from .api import ContextRequest, chat_context, check_service
 from .context_evidence import ContextEvidence, rebuild_context, split_context
 from .errors import ContextRefused, ContextUnavailable
 
@@ -33,8 +34,18 @@ class Chat:
             raise ContextUnavailable('no controller')
         controller = self._controller
         try:
+            # What the route does before its handler: the Fri service gate (`auth('fri')`), then the request's validation
+            # from its fields (a copied model isn't validated again by being copied).
+            check_service(controller.settings, 'fri')
+            try:
+                body = ContextRequest.model_validate(body.model_dump())
+            except ValidationError as invalid:
+                raise ContextRefused('; '.join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in invalid.errors()),
+                                     422) from None
             read = await asyncio.to_thread(chat_context, controller.settings, controller.app.state.store, body)
             return jsonable_encoder(read.response)  # what the route would have sent, and no more
+        except ContextRefused:
+            raise
         except HTTPException as refusal:
             raise ContextRefused(str(refusal.detail), refusal.status_code) from None
         except Exception as fault:

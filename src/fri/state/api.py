@@ -338,6 +338,18 @@ def chat_context(settings, store, body: ContextRequest):
     return read_context(store, body)
 
 
+def service_ready(settings, role, authorization=None):
+    """Whether `role`'s credential is set, and, given the request's `Authorization` header, whether it matches. The
+    state facade has no header: it asks only that the credential is configured, as every route behind `auth` does."""
+    token = getattr(settings, f'{role}_token')
+    return bool(token) and (authorization is None or hmac.compare_digest(authorization, 'Bearer ' + token))
+
+
+def check_service(settings, role='fri'):
+    if not service_ready(settings, role):
+        raise HTTPException(401, 'Invalid service credentials')
+
+
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.from_env()
     store = Store(settings.db)
@@ -352,8 +364,7 @@ def create_app(settings: Settings | None = None):
 
     def auth(*roles):
         def verify(authorization: str = Header(default=''), x_fri_contract: str = Header(default='')):
-            if not any(getattr(settings, f'{role}_token') and hmac.compare_digest(
-                    authorization, 'Bearer ' + getattr(settings, f'{role}_token')) for role in roles):
+            if not any(service_ready(settings, role, authorization) for role in roles):
                 raise HTTPException(401, 'Invalid service credentials')
             if x_fri_contract and x_fri_contract != PROTOCOL:
                 raise HTTPException(409, 'Unsupported Fri controller contract')

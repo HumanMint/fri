@@ -31,9 +31,11 @@ def receipt(attempt, **extra):
             'counters': {'input_tokens': 10, 'output_tokens': 2}, **extra}
 
 
-def guard_rows(store):
+def guard_rows(store, month=None):
+    """The audit rows for the guard, of one UTC month (the current one by default)."""
+    month = month or time.strftime('%Y-%m', time.gmtime())
     with store.connection() as db:
-        return db.execute("SELECT count(*) FROM audit WHERE action='claude_spend_guard'").fetchone()[0]
+        return db.execute("SELECT count(*) FROM audit WHERE action='claude_spend_guard' AND target=?", (month,)).fetchone()[0]
 
 
 def test_the_capability_is_advertised_and_optional():
@@ -155,6 +157,8 @@ def test_the_spend_guard_falls_back_to_the_plan_at_the_limit_and_audits_once(sto
     with patch('fri.state.store.time.time', return_value=last_month):  # Last month's spend never counts.
         store.add_chat_usage('a'*32, 'claude-opus-5-5', 'high', 'completed', {}, provider='claude',
                              cost_micros=CLAUDE_SOFT_LIMIT)
+    # It reached the limit in its own month, which is the audit's: a month's crossing is recorded for that month.
+    assert guard_rows(store, time.strftime('%Y-%m', time.gmtime(last_month))) == 1
     store.add_chat_usage('b'*32, 'claude-opus-5-5', 'high', 'completed', {}, provider='claude',
                          cost_micros=CLAUDE_SOFT_LIMIT-2)
     store.add_chat_usage('c'*32, 'gpt-6.2-sol', 'high', 'completed', {}, provider='chatgpt', cost_micros=10**9)

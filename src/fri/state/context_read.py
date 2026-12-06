@@ -13,7 +13,12 @@ the ids it kept, so the two can't drift. Expiry that is a promise to a member (a
 a pending question's TTL) is a predicate of the second half, not of the window. The windows and the promises are listed
 per part in the pull request.
 
-The read also returns, beside the response and never in it, the ids of every row each part used (`Read.used`).
+The read also returns, beside the response and never in it, the ids of every row each part used (`Read.used`): only a
+row that passed eligibility and was emitted.
+
+Each part reads the clock at its own query (`clock()`), as the old handler did, so a promise that expires while the read
+runs is judged at the query that reads it. The old handler also applied its transitions in an order, and `ORDER` is it:
+the read presents the state as if each had run before the parts after it, and `read_passes` runs them in that order.
 """
 
 from __future__ import annotations
@@ -50,6 +55,11 @@ from .store import (
     summaries_of,
 )
 
+# What the old handler did as it read, in the order it did it. `read_passes.STEPS` has one function for each, and runs
+# them in this order; the read's parts follow it too: a summary that lapsed (with the work and reminders that drew on it)
+# before the loops' prune, before a turn's retirement, before the exchanges whose revision moved.
+ORDER = ('retention', 'notes', 'summaries', 'exchanges', 'pending', 'loops', 'spend')
+
 RETENTION = 7 * 86400  # What `chat_turns` keeps (the old read's `DELETE ... at<now-7d`): a promise.
 RESEARCH = 86400  # Web research: kept 24 hours.
 TURNS = 6  # A selection window: how many saved exchanges Fri's model reads back.
@@ -57,6 +67,10 @@ FACTS = 20
 RESEARCH_ITEMS = 3
 REQUESTS = 5
 PENDING_REMINDER = 900  # A reminder or plan nobody confirmed within this long expires.
+
+
+def clock():
+    return time.time()
 
 
 @dataclass
@@ -129,7 +143,8 @@ def retire_turn(turn, lapses, guild):
         turn.update(reply=RETIRED, verbatim=0, summary_generation=None, summary_dependencies=None)
 
 
-def turn_rows(db, now, lapses, guild, channel, user, ids, dependencies):
+def turn_rows(db, now, lapses, guild, channel, user, ids, dependencies, emitted=None):
+    """emitted: appended with each id whose row was emitted."""
     from .fri_member_summary import HELD_REPLY
     from .saved_answers import UNKNOWN, retirement_markers
     if not ids:
@@ -147,6 +162,8 @@ def turn_rows(db, now, lapses, guild, channel, user, ids, dependencies):
             turns.append(turn)
     for turn in turns:
         retire_turn(turn, lapses, guild)
+        if emitted is not None:
+            emitted.append(turn['id'])
         turn.pop('id')  # Provenance stays: replies built on this history inherit it.
         if not turn.pop('verbatim') and turn['reply'] in retirement_markers():
             turn['answer_id'] = None
@@ -195,7 +212,8 @@ def note_ids(db, now, guild, channel, user, profiles):
     return ids
 
 
-def note_rows(db, now, guild, user, ids, profiles, origins, sources):
+def note_rows(db, now, guild, user, ids, profiles, origins, sources, emitted=None):
+    """emitted: a dict, each scope's ids that were emitted appended under it."""
     from .fri_memory import TTL
     notes = []
     for scope, scoped in ids.items():
@@ -208,6 +226,8 @@ def note_rows(db, now, guild, user, ids, profiles, origins, sources):
             if r is None or (r['provenance'] and r['provenance'] != '[]' and
                              not current_provenance(db, json.loads(r['provenance']))):
                 continue
+            if emitted is not None:
+                emitted.setdefault(scope, []).append(id)
             notes.append({'category': r['category'], 'evidence': r['evidence'],
                           'scope': 'server' if scope == SERVER else 'here',
                           **({'provenance': json.loads(r['provenance'] or '[]')} if profiles else {}),
@@ -235,23 +255,24 @@ def personal_context(db, guild, channel, user, profiles=True, origins=False, sou
 
 # --- the other parts -------------------------------------------------------------------------------------------------
 
-def pending_row(db, now, lapses, guild, conversation, user, revision):
+def pending_row(db, lapses, guild, conversation, user, revision):
     """The pending question, if it stands: not expired, not stale, and not the words of a reply that was retired or is
     held with the summary it drew on. Its key: (conversation, the message that asked)."""
+    now = clock()
     body, _ = pending_standing(db, guild, conversation, user, revision, now, now - HORIZON)
     if body is None:
         return None
     asked = str((body.get('source') or {}).get('id', ''))
     where = "guild_id=? AND user_id=? AND at>=? AND json_extract(NULLIF(source,''),'$.id')=?"
-    args = (guild, user, now - RETENTION, asked)
     # fri_member_summary._retire deleted the question of any turn it retired, in whatever conversation it was.
     if any(retires(row, lapses, guild) for row in db.execute(
-            f'SELECT user_id,summary_generation,summary_dependencies FROM chat_turns WHERE {where}', args)):
+            f'SELECT user_id,summary_generation,summary_dependencies FROM chat_turns WHERE {where}',
+            (guild, user, clock() - RETENTION, asked))):
         return None
     # The question is the model's words, so it waits with a summary its turn drew on that is held (fri#355).
     if any(lapses.held(guild, item['user_id']) for row in db.execute(
             f'SELECT user_id,summary_generation,summary_dependencies FROM chat_turns WHERE {where} AND channel_id=?',
-            (*args, conversation)) for item in summaries_of(row)):
+            (guild, user, clock() - RETENTION, asked, conversation)) for item in summaries_of(row)):
         return None
     return body
 
@@ -261,9 +282,11 @@ def fact_ids(db, guild):
                                          (guild, FACTS))]
 
 
-def fact_rows(db, guild, ids):
+def fact_rows(db, guild, ids, emitted=None):
     found = dict(db.execute(f'SELECT id,body FROM memories WHERE guild_id=? AND id IN ({placeholders(ids)})', (guild, *ids))) \
         if ids else {}
+    if emitted is not None:
+        emitted.extend(id for id in ids if id in found)
     return [found[id] for id in ids if id in found]
 
 
@@ -273,33 +296,36 @@ def research_ids(db, now, guild, channel, user, strict=False):
         'ORDER BY id DESC LIMIT ?', (guild, channel, user, now - RESEARCH, RESEARCH_ITEMS))]
 
 
-def research_rows(db, now, guild, channel, user, ids, strict=False):
+def research_rows(db, now, guild, channel, user, ids, strict=False, emitted=None):
     found = dict(db.execute(
         f'SELECT id,receipt FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? '
         f'AND created{">" if strict else ">="}? AND id IN ({placeholders(ids)})', (guild, channel, user, now - RESEARCH, *ids))) \
         if ids else {}
+    if emitted is not None:
+        emitted.extend(id for id in ids if id in found)
     return [json.loads(found[id]) for id in ids if id in found]
 
 
 def elsewhere_turns(db, now, guild, conversation, user, ids=None):
     """The member's own words said to Fri in the server's other everyone-readable conversations lately, oldest first, that
     still stand (see `Store._elsewhere`'s old docstring: only their own words, never Fri's replies, never a private one).
-    ids: only these."""
+    ids: only these, and with no selection window (the 12 hours picked them): each is still kept (`RETENTION`) and
+    eligible, nothing more."""
     since = now - ELSEWHERE_SECONDS
     # A member keeps a few exchanges per conversation, so every candidate is read before the latest are picked.
-    only = f'AND id IN ({placeholders(ids)}) ' if ids is not None else ''
+    where = 'at>?' if ids is None else f'at>=? AND id IN ({placeholders(ids)})'
     turns = [dict(row) for row in db.execute(
         "SELECT id,channel_id AS conversation_id,input,at,provenance,source,burst FROM chat_turns "
         "WHERE guild_id=? AND user_id=? AND audience='server' AND channel_id LIKE 'public:%' AND channel_id<>? "
-        f"AND response_kind='reply' AND attributed=1 AND at>? {only}ORDER BY id",
-        (guild, user, conversation, since, *(ids or ())))]
+        f"AND response_kind='reply' AND attributed=1 AND {where} ORDER BY id",
+        (guild, user, conversation, since if ids is None else now - RETENTION, *(ids or ())))]
     for turn in turns:  # When the member said it, not when the reply was saved.
         if turn['source']:
             turn['at'] = min(turn['at'], ChatSource.model_validate_json(turn['source']).timestamp().timestamp())
     kept = []
     for turn in turns:
         turn['provenance'] = json.loads(turn['provenance'] or '[]')
-        if turn['at'] > since and current_provenance(db, turn['provenance']):
+        if (ids is not None or turn['at'] > since) and current_provenance(db, turn['provenance']):
             kept.append(turn)
     return sorted(kept, key=lambda turn: turn['at'])
 
@@ -308,10 +334,13 @@ def elsewhere_ids(db, now, guild, conversation, user):
     return [turn['id'] for turn in elsewhere_turns(db, now, guild, conversation, user)[-ELSEWHERE_TURNS:]]
 
 
-def elsewhere_rows(db, now, guild, conversation, user, ids, sources):
+def elsewhere_rows(db, now, guild, conversation, user, ids, sources, emitted=None):
+    turns = elsewhere_turns(db, now, guild, conversation, user, ids)
+    if emitted is not None:
+        emitted.extend(turn['id'] for turn in turns)
     return [{**{key: turn[key] for key in ('conversation_id', 'input', 'at', 'provenance')},
              **({'messages': messages_of(turn)} if sources else {})}
-            for turn in elsewhere_turns(db, now, guild, conversation, user, ids)]
+            for turn in turns]
 
 
 OPEN = ("'awaiting_owner','queued','building','review','approved','deploying'")
@@ -323,7 +352,7 @@ def request_ids(db, now, guild, user):
         f'ORDER BY state IN ({OPEN}) DESC, updated DESC LIMIT ?', (guild, user, now - 7 * 86400, REQUESTS))]
 
 
-def request_rows(db, conversation, guild, user, ids):
+def request_rows(db, conversation, guild, user, ids, emitted=None):
     """The member's open or recently settled requests, so Fri knows what they're waiting on.
 
     Only the requester and the owner see request text in the panel, so titles appear only in
@@ -345,14 +374,20 @@ def request_rows(db, conversation, guild, user, ids):
         elif conversation.startswith('private:') and row['attributed'] and row['provenance'] == '[]':
             item['title'] = clean((row['body'] or '').strip().split('\n')[0], 100)
         requests.append(item)
+        if emitted is not None:
+            emitted.append(id)
     return requests
 
 
 # --- open loops ------------------------------------------------------------------------------------------------------
 
-def reminder_state(row, now):
-    """Social.prune's writes to a reminder, as a view: the state it would have, or None where it would be deleted."""
+def reminder_state(row, now, cancelled=False):
+    """What a reminder is once the transitions before the loops' prune have run, then the prune's own writes as a view:
+    the state it would have, or None where it would be deleted. cancelled: it depended on a summary that lapsed, which
+    `retire_writes` cancels if it wasn't sending, before the prune sees it."""
     state, expires = row['state'], row['expires']
+    if cancelled and state in ('pending', 'scheduled', 'claimed'):
+        state = 'cancelled'
     if state == 'pending' and row['created'] < now - PENDING_REMINDER:
         state = 'expired'
     if state in ('claimed', 'sending') and row['lease_until'] < now:
@@ -389,18 +424,101 @@ def held_items(db, table, items, args):
     return found
 
 
-def live_reminders(db, now, guild, user, place):
-    """Their DM's reminders that Social.prune leaves, each with the state it leaves it in."""
+def listed(row, state, now):
+    """Whether a reminder in `state` is one the loops list: one still to come, or one settled within the day it keeps.
+    A settled one stays a day from when it settled: delivery stamps lease_until (two minutes on) when it claims and sends,
+    so a late send after an outage doesn't vanish the moment it goes out."""
+    return state in ACTIVE or (state in ('sent', 'failed', 'uncertain') and
+                               max(row['due'], row['lease_until']) > now - LOOP_SETTLED_SECONDS)
+
+
+REMINDER_COLUMNS = 'id,body,due,local_time,timezone,state,revision,expires,created,lease_until'
+
+
+def reminder_ids(db, now, guild, user, place, cancelled):
+    """The DM's reminders to list: the newest five by the old order (those still to come first, then by due time; a tie
+    keeps the order they were saved in, as the old scan left it), among those the prune leaves."""
+    candidates = []
+    for row in db.execute(f'SELECT {REMINDER_COLUMNS} FROM fri_reminders WHERE guild_id=? AND user_id=? AND dm_id=? '
+                          'ORDER BY rowid', (guild, user, place)):
+        state = reminder_state(row, now, row['id'] in cancelled)
+        if state is not None and listed(row, state, now):
+            candidates.append((state not in ACTIVE, row['due'], row['id']))
+    return [id for *_, id in sorted(candidates, key=lambda c: c[:2])[:LOOP_ITEMS]]
+
+
+def reminder_rows(db, now, guild, user, place, ids, revision, cancelled, held, emitted=None):
+    found = {row['id']: row for row in db.execute(
+        f'SELECT {REMINDER_COLUMNS} FROM fri_reminders WHERE guild_id=? AND user_id=? AND dm_id=? '
+        f'AND id IN ({placeholders(ids)})', (guild, user, place, *ids))} if ids else {}
+    reminders = []
+    for id in ids:
+        row = found.get(id)
+        state = row and reminder_state(row, now, id in cancelled)
+        if state is None or id in held or not listed(row, state, now):
+            continue
+        # Confirming and delivering both check the privacy revision: a change since then means it never goes out.
+        if state in ('pending', 'scheduled', 'claimed') and row['revision'] != revision:
+            state = 'will_not_send'
+        if emitted is not None:
+            emitted.append(id)
+        reminders.append({'text': '' if id in cancelled else row['body'], 'due': row['due'],
+                          'local_time': row['local_time'], 'timezone': row['timezone'], 'state': state})
+    return reminders
+
+
+def work_ids(db, now, guild, user, conversation):
+    return [row[0] for row in db.execute(
+        "SELECT id FROM fri_work WHERE guild_id=? AND user_id=? AND scope=? AND state='open' AND expires>=? "
+        'ORDER BY updated DESC LIMIT ?', (guild, user, conversation, now, LOOP_ITEMS))]
+
+
+def work_rows(db, now, guild, user, conversation, ids, gone, held, emitted=None):
+    """The drafts' titles; one that drew on a summary since lapsed keeps a breadcrumb, one that depends on a held one
+    is left out."""
+    found = {row['id']: row for row in db.execute(
+        "SELECT id,title,updated FROM fri_work WHERE guild_id=? AND user_id=? AND scope=? AND state='open' AND expires>=? "
+        f'AND id IN ({placeholders(ids)})', (guild, user, conversation, now, *ids))} if ids else {}
     rows = []
-    for row in db.execute('SELECT id,state,expires,created,lease_until,due FROM fri_reminders WHERE guild_id=? AND user_id=? '
-                          'AND dm_id=?', (guild, user, place)):
-        state = reminder_state(row, now)
-        if state is not None:
-            rows.append((row, state))
+    for id in ids:
+        row = found.get(id)
+        if row is None or id in held:
+            continue
+        if emitted is not None:
+            emitted.append(id)
+        rows.append({'title': WORK_TITLE if id in gone else row['title'], 'updated': row['updated']})
     return rows
 
 
-def open_loops(db, now, lapses, guild, conversation, user, revision, enabled=True):
+def plan_ids(db, now, guild, user, place):
+    """Game nights that haven't expired, newest first (the list itself is cut after those that already happened go)."""
+    return [row['id'] for row in db.execute(
+        'SELECT id,state,created FROM fri_plans WHERE guild_id=? AND user_id=? AND channel_id=? '
+        "AND state IN ('pending','open','finalized') AND expires>=? ORDER BY created DESC", (guild, user, place, now))
+        if not (row['state'] == 'pending' and row['created'] < now - PENDING_REMINDER)]  # Social.prune expired it
+
+
+def plan_rows(db, now, guild, user, place, ids, emitted=None):
+    cards = []
+    for id in ids:
+        row = db.execute('SELECT state,created FROM fri_plans WHERE id=? AND guild_id=? AND user_id=? AND channel_id=? '
+                         "AND state IN ('pending','open','finalized') AND expires>=?", (id, guild, user, place, now)).fetchone()
+        if row is None or (row['state'] == 'pending' and row['created'] < now - PENDING_REMINDER):
+            continue
+        plan = Social.plan_row(db, id)
+        chosen = plan['slots'][plan['selected']] if plan['state'] == 'finalized' else None
+        if (chosen if chosen is not None else max(plan['slots'])) < now - LOOP_UNDERWAY_SECONDS:
+            continue  # It already happened.
+        # The card's own counts, which everyone in the channel sees; never who chose what.
+        cards.append((id, {'title': plan['title'], 'state': plan['state'], 'timezone': plan['timezone'],
+                           'options': plan['slots'], 'available': plan['available'], 'chosen': chosen,
+                           'rsvps': plan['rsvps'] if chosen is not None else None}))
+    if emitted is not None:
+        emitted.extend(id for id, _ in cards[:LOOP_ITEMS])
+    return [card for _, card in cards[:LOOP_ITEMS]]
+
+
+def open_loops(db, lapses, guild, conversation, user, revision, enabled=True):
     """The member's own unfinished things that belong to this conversation, so Fri knows them without a tool.
 
     Each shows only where the member already sees it: reminders in the DM they were made in, saved work in
@@ -420,58 +538,17 @@ def open_loops(db, now, lapses, guild, conversation, user, revision, enabled=Tru
     if kind == 'private':
         mine = 'SELECT id FROM fri_reminders WHERE guild_id=? AND user_id=? AND dm_id=?'
         held |= held_items(db, 'fri_reminder_dependencies', mine, (guild, user, place))
-        # A settled one stays a day from when it settled: delivery stamps lease_until (two minutes on) when it
-        # claims and sends, so a late send after an outage doesn't vanish the moment it goes out.
         cancelled = gone.get('fri_reminder_dependencies', set())
-        candidates = []
-        for row, state in live_reminders(db, now, guild, user, place):
-            if row['id'] in cancelled and state in ('pending', 'scheduled', 'claimed'):
-                state = 'cancelled'  # retire_writes
-            if state in ACTIVE or (state in ('sent', 'failed', 'uncertain') and
-                                   max(row['due'], row['lease_until']) > now - LOOP_SETTLED_SECONDS):
-                candidates.append((state not in ACTIVE, row['due'], row['id']))
-        ids = [id for *_, id in sorted(candidates)[:LOOP_ITEMS]]
-        used['reminders'] = ids
-        found = {row['id']: row for row in db.execute(
-            f'SELECT id,body,due,local_time,timezone,state,revision,expires,created,lease_until FROM fri_reminders '
-            f'WHERE guild_id=? AND user_id=? AND dm_id=? AND id IN ({placeholders(ids)})', (guild, user, place, *ids))} if ids else {}
-        for id in ids:
-            row = found.get(id)
-            state = row and reminder_state(row, now)
-            if state is None or id in held:
-                continue
-            if id in cancelled and state in ('pending', 'scheduled', 'claimed'):
-                state = 'cancelled'
-            # Confirming and delivering both check the privacy revision: a change since then means it never goes out.
-            if state in ('pending', 'scheduled', 'claimed') and row['revision'] != revision:
-                state = 'will_not_send'
-            reminders.append({'text': '' if id in cancelled else row['body'], 'due': row['due'],
-                              'local_time': row['local_time'], 'timezone': row['timezone'], 'state': state})
+        ids = reminder_ids(db, clock(), guild, user, place, cancelled)
+        reminders = reminder_rows(db, clock(), guild, user, place, ids, revision, cancelled, held, used['reminders'])
     mine = "SELECT id FROM fri_work WHERE guild_id=? AND user_id=? AND scope=? AND state='open'"
     held |= held_items(db, 'fri_work_dependencies', mine, (guild, user, conversation))
-    work = db.execute("SELECT id,title,updated FROM fri_work WHERE guild_id=? AND user_id=? AND scope=? AND state='open' "
-                      'AND expires>=? ORDER BY updated DESC LIMIT ?', (guild, user, conversation, now, LOOP_ITEMS)).fetchall()
-    used['saved_work'] = [row['id'] for row in work]
-    saved_work = [{'title': WORK_TITLE if row['id'] in gone.get('fri_work_dependencies', ()) else row['title'],
-                   'updated': row['updated']} for row in work if row['id'] not in held]
+    ids = work_ids(db, clock(), guild, user, conversation)
+    saved_work = work_rows(db, clock(), guild, user, conversation, ids, gone.get('fri_work_dependencies', ()), held,
+                           used['saved_work'])
     if kind == 'public':
-        for row in db.execute('SELECT id,state,created,expires FROM fri_plans WHERE guild_id=? AND user_id=? AND channel_id=? '
-                              "AND state IN ('pending','open','finalized') AND expires>=? ORDER BY created DESC",
-                              (guild, user, place, now)).fetchall():
-            if row['state'] == 'pending' and row['created'] < now - PENDING_REMINDER:
-                continue  # Social.prune expired it
-            plan = Social.plan_row(db, row['id'])
-            chosen = plan['slots'][plan['selected']] if plan['state'] == 'finalized' else None
-            if (chosen if chosen is not None else max(plan['slots'])) < now - LOOP_UNDERWAY_SECONDS:
-                continue  # It already happened.
-            # The card's own counts, which everyone in the channel sees; never who chose what.
-            game_nights.append({'title': plan['title'], 'state': plan['state'], 'timezone': plan['timezone'],
-                                'options': plan['slots'], 'available': plan['available'], 'chosen': chosen,
-                                'rsvps': plan['rsvps'] if chosen is not None else None})
-            used['game_nights'].append(row['id'])
-        used['game_nights'] = used['game_nights'][:LOOP_ITEMS]
-    return {'reminders': reminders, 'saved_work': saved_work,
-            'game_nights': None if game_nights is None else game_nights[:LOOP_ITEMS]}, used
+        game_nights = plan_rows(db, clock(), guild, user, place, plan_ids(db, clock(), guild, user, place), used['game_nights'])
+    return {'reminders': reminders, 'saved_work': saved_work, 'game_nights': game_nights}, used
 
 
 # --- settings and the spend guard --------------------------------------------------------------------------------------
@@ -480,15 +557,27 @@ def setting(db, key):
     return db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()[0]
 
 
+def month_of(at):
+    return time.strftime('%Y-%m', time.gmtime(at))
+
+
+def spent_by_month(db, month=None):
+    """What Claude cost, in micro-dollars, in each UTC month the usage tables hold (or in `month` alone), by the month of
+    the usage row's own stamp."""
+    rows = db.execute(
+        'SELECT m,coalesce(sum(cost),0) FROM ('
+        "SELECT strftime('%Y-%m',u.at,'unixepoch') AS m,c.cost_micros AS cost FROM chat_usage_cost c "
+        "JOIN chat_usage u ON u.attempt_id=c.attempt_id WHERE c.provider='claude' UNION ALL "
+        "SELECT strftime('%Y-%m',u.created,'unixepoch'),c.cost_micros FROM usage_cost c "
+        "JOIN usage u ON u.attempt_id=c.attempt_id WHERE c.provider='claude') WHERE (?1 IS NULL OR m=?1) GROUP BY m",
+        (month,))
+    return dict(rows)
+
+
 def spend(db):
     """This UTC month, and what Claude cost in it, in micro-dollars."""
-    import calendar
-    month = time.strftime('%Y-%m', time.gmtime())
-    start = calendar.timegm(time.strptime(month, '%Y-%m'))
-    return month, sum(db.execute(
-        f'SELECT coalesce(sum(c.cost_micros),0) FROM {cost} c JOIN {table} u ON u.attempt_id=c.attempt_id '
-        f"WHERE c.provider='claude' AND u.{at}>=?", (start,)).fetchone()[0]
-        for cost, table, at in (('chat_usage_cost', 'chat_usage', 'at'), ('usage_cost', 'usage', 'created')))
+    month = month_of(clock())
+    return month, spent_by_month(db, month).get(month, 0)
 
 
 def providers(db):
@@ -513,7 +602,7 @@ def member_summary(db, lapses, guild, user):
     return summary and {**summary, 'generation': current}, row and (guild, user, row['through'], current)
 
 
-def context(db, now, guild, conversation, user, profiles=True, summaries=False, sources=False, dependencies=False):
+def context(db, guild, conversation, user, profiles=True, summaries=False, sources=False, dependencies=False):
     """profiles=False is an older Fri: only this conversation's notes, as before profiles existed.
 
     summaries: a Fri that knows the member summary, which it alone may pass to its model and recheck.
@@ -524,14 +613,16 @@ def context(db, now, guild, conversation, user, profiles=True, summaries=False, 
     dependencies: a Fri whose turn depends on what its saved history drew on (fri #216). Each saved exchange whose
     reply drew on a member's summary, the member's own or another's through Fri's earlier replies, names those
     summaries with their generations (`summaries`), as the sources lookup does. Fri's model reads none of it.
+
+    Each part reads the clock when it queries (`clock()`), in the old handler's order (`ORDER`).
     """
     lapses = Lapses(db)
     used = {}
     channel = conversation  # a conversation's rows are filed under its id
     enabled = personal_enabled(db, user)
-    note_map = note_ids(db, now, guild, channel, user, profiles)
-    used['notes'] = note_map
-    notes = note_rows(db, now, guild, user, note_map, profiles, profiles, sources)
+    note_map = note_ids(db, clock(), guild, channel, user, profiles)
+    used['notes'] = {}
+    notes = note_rows(db, clock(), guild, user, note_map, profiles, profiles, sources, used['notes'])
     profile = {'enabled': enabled, 'notes': notes}
     # Where each profile note was said, beside the notes rather than in them: an older Fri passes the notes to its
     # model whole. A newer one drops a note said where not everyone can read now (fri #98).
@@ -543,24 +634,28 @@ def context(db, now, guild, conversation, user, profiles=True, summaries=False, 
     row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
     revision = row[0] if row else 0
     used['revision'] = (user,)
-    used['turns'] = saved_turn_ids(db, now, guild, channel, user)
-    turns = turn_rows(db, now, lapses, guild, channel, user, used['turns'], dependencies)
-    pending = pending_row(db, now, lapses, guild, channel, user, revision)
+    turn_ids = saved_turn_ids(db, clock(), guild, channel, user)
+    used['turns'] = []
+    turns = turn_rows(db, clock(), lapses, guild, channel, user, turn_ids, dependencies, used['turns'])
+    pending = pending_row(db, lapses, guild, channel, user, revision)
     used['pending'] = (guild, channel, user, str((pending['source'] or {}).get('id', ''))) if pending else None
-    used['facts'] = fact_ids(db, guild)
+    used['facts'] = []
+    facts = fact_rows(db, guild, fact_ids(db, guild), used['facts'])
     elsewhere = []
     if profiles and enabled:
-        used['elsewhere'] = elsewhere_ids(db, now, guild, conversation, user)
-        elsewhere = elsewhere_rows(db, now, guild, conversation, user, used['elsewhere'], sources)
+        used['elsewhere'] = []
+        elsewhere = elsewhere_rows(db, clock(), guild, conversation, user,
+                                   elsewhere_ids(db, clock(), guild, conversation, user), sources, used['elsewhere'])
     requests = []
     if enabled:
-        used['requests'] = request_ids(db, now, guild, user)
-        requests = request_rows(db, conversation, guild, user, used['requests'])
-    loops, used['loops'] = open_loops(db, now, lapses, guild, conversation, user, revision, enabled)
-    used['web_research'] = research_ids(db, now, guild, channel, user)
-    response = {'pending': pending, 'turns': turns, 'facts': fact_rows(db, guild, used['facts']), 'revision': revision,
-                'elsewhere': elsewhere, 'requests': requests, 'loops': loops,
-                'web_research': research_rows(db, now, guild, channel, user, used['web_research']),
+        used['requests'] = []
+        requests = request_rows(db, conversation, guild, user, request_ids(db, clock(), guild, user), used['requests'])
+    loops, used['loops'] = open_loops(db, lapses, guild, conversation, user, revision, enabled)
+    used['web_research'] = []
+    research = research_rows(db, clock(), guild, channel, user, research_ids(db, clock(), guild, channel, user),
+                             emitted=used['web_research'])
+    response = {'pending': pending, 'turns': turns, 'facts': facts, 'revision': revision,
+                'elsewhere': elsewhere, 'requests': requests, 'loops': loops, 'web_research': research,
                 'personal_memory': profile,
                 **({'profile_origins': origins} if profiles else {}),
                 **({'note_sources': learned_from} if sources else {}),
@@ -569,26 +664,27 @@ def context(db, now, guild, conversation, user, profiles=True, summaries=False, 
     return Read(response, used)
 
 
-def mention_context(db, now, body):
+def mention_context(db, body):
     """A mention invitation's context: its grant and invitation checks are live and in front of it, in this read's own
     transaction (HTTPException, as the route raised it)."""
     from .fri_mentions import check
     row = check(db, body)
     enabled = personal_enabled(db, body.user_id)
-    ids = research_ids(db, now, body.guild_id, body.conversation_id, body.user_id, strict=True) if enabled else []
+    ids = research_ids(db, clock(), body.guild_id, body.conversation_id, body.user_id, strict=True) if enabled else []
+    emitted = []
     response = {'pending': None, 'turns': [], 'facts': [], 'revision': row['revision'],
-                'web_research': research_rows(db, now, body.guild_id, body.conversation_id, body.user_id, ids, strict=True),
+                'web_research': research_rows(db, clock(), body.guild_id, body.conversation_id, body.user_id, ids,
+                                              strict=True, emitted=emitted),
                 'personal_memory': {'enabled': enabled, 'notes': []},
                 'model': setting(db, 'chat_model'), 'effort': setting(db, 'chat_effort'), **providers(db)}
-    return Read(response, {'grant': row['token'], 'revision': (body.user_id,), 'web_research': ids})
+    return Read(response, {'grant': row['token'], 'revision': (body.user_id,), 'web_research': emitted})
 
 
-def read_context(store, body, now=None):
+def read_context(store, body):
     """The route's answer for `body`, with the ids of the rows each part used. The caller has checked the scope (see
     `api.chat_context`)."""
-    now = time.time() if now is None else now
     with store.connection(read=True) as db:
         if body.mention_grant:
-            return mention_context(db, now, body)
-        return context(db, now, body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
+            return mention_context(db, body)
+        return context(db, body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
                        body.sources, body.dependencies)

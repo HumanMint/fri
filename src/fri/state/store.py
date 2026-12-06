@@ -315,18 +315,19 @@ class Store:
         return providers(db)
 
     @staticmethod
-    def _record_spend_guard(db):
+    def _record_spend_guard(db, at=None):
         """Where Claude's cost is recorded (`add_usage`, `add_chat_usage`, in the same transaction), and in the
-        maintenance pass: the month's first crossing of the soft limit goes in the audit log. One statement, so two
-        writers at once can't both write it."""
-        from .context_read import spend
-        month, spent = spend(db)
-        if spent >= CLAUDE_SOFT_LIMIT:
-            db.execute('INSERT INTO audit(at,actor,action,target,detail) SELECT ?,?,?,?,? WHERE NOT EXISTS '
-                       '(SELECT 1 FROM audit WHERE action=? AND target=?)',
-                       (time.time(), 'controller', 'claude_spend_guard', month,
-                        f'Claude spend {spent} micro-dollars reached the {CLAUDE_SOFT_LIMIT} soft limit',
-                        'claude_spend_guard', month))
+        maintenance pass: a month's first crossing of the soft limit goes in the audit log, for the month of the spend's
+        own stamp (`at`) when it's recorded, and for every month the usage tables hold when `at` is None, so one missed
+        at a rollover is recovered. One statement per month, so two writers at once can't both write it."""
+        from .context_read import month_of, spent_by_month
+        for month, spent in spent_by_month(db, None if at is None else month_of(at)).items():
+            if spent >= CLAUDE_SOFT_LIMIT:
+                db.execute('INSERT INTO audit(at,actor,action,target,detail) SELECT ?,?,?,?,? WHERE NOT EXISTS '
+                           '(SELECT 1 FROM audit WHERE action=? AND target=?)',
+                           (time.time(), 'controller', 'claude_spend_guard', month,
+                            f'Claude spend {spent} micro-dollars reached the {CLAUDE_SOFT_LIMIT} soft limit',
+                            'claude_spend_guard', month))
 
     def status(self):
         with self.connection() as db:
@@ -718,7 +719,9 @@ class Store:
                         counters.get('turns', 0), time.time()))
             if provider or cost_micros is not None:
                 db.execute('INSERT OR IGNORE INTO usage_cost VALUES (?,?,?)', (attempt_id, priced, cost_micros))
-                self._record_spend_guard(db)
+                # The month of the stamp the row kept (a retry keeps the first's), not of whenever this runs.
+                self._record_spend_guard(db, db.execute('SELECT created FROM usage WHERE attempt_id=?',
+                                                        (attempt_id,)).fetchone()[0])
 
     def usage(self):
         with self.connection() as db:
@@ -747,7 +750,8 @@ class Store:
                 return None
             metadata = (priced, cost_micros, failover and clean(failover, 40))
             db.execute('INSERT OR IGNORE INTO chat_usage_cost VALUES (?,?,?,?)', (attempt_id, *metadata))
-            self._record_spend_guard(db)
+            self._record_spend_guard(db, db.execute('SELECT at FROM chat_usage WHERE attempt_id=?',
+                                                    (attempt_id,)).fetchone()[0])
             stored = db.execute('SELECT provider,cost_micros,failover FROM chat_usage_cost WHERE attempt_id=?',
                                 (attempt_id,)).fetchone()
             return tuple(stored) == metadata
@@ -828,8 +832,7 @@ class Store:
         documentation): a read, with no write. The route and the state facade call `context_read.read_context` directly."""
         from .context_read import context
         with self.connection(read=True) as db:
-            return context(db, time.time(), guild_id, channel_id, user_id, profiles, summaries, sources,
-                           dependencies).response
+            return context(db, guild_id, channel_id, user_id, profiles, summaries, sources, dependencies).response
 
     @staticmethod
     def _privacy_state(db, user_id):
