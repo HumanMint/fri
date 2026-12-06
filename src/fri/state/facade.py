@@ -17,12 +17,19 @@ from ..kernel.epochs import Stale
 from ..kernel.evidence import SourceRef
 from ..kernel.fenced import fenced_store_read
 from ..kernel.ids import ChannelId, ConversationId, UserId
-from . import api, control_api
+from . import api, control_api, fri_agent_api
 from .api import ContextRequest
 from .context_evidence import ContextEvidence, rebuild_context, split_context
 from .control_store import Controls as ControlStore
 from .controls_evidence import RecentEvidence, selection
 from .errors import ContextRefused, ContextUnavailable
+from .history_evidence import (
+    HistoryEvidence,
+    check_rows,
+    history_topic_key,
+    materialize_topic,
+    validate_bindings,
+)
 
 LOG = logging.getLogger(__name__)
 
@@ -86,6 +93,91 @@ class Memory:
 
 class Agent:
     """State, settings, admit, context, authors, learning, reports, usage."""
+
+    def __init__(self, controller=None):
+        self._controller = controller
+
+    async def history_evidence(self, body, destination, resolve, admitted, withheld, channel_holding):
+        """Offline only. Callbacks are synchronous loop-owned views of real scope and held checks."""
+        body = body.model_copy(deep=True)
+        if self._controller is None:
+            raise ContextUnavailable('no controller')
+        controller = self._controller
+        try:
+            api.check_service(controller.settings)
+            body = await api.validated_context_request(controller.app, body, '/agent/context')
+            full = fri_agent_api.context_scope(controller.settings, body)
+        except RequestValidationError as invalid:
+            raise ContextRefused(jsonable_encoder(invalid.errors()), 422) from None
+        except HTTPException as refusal:
+            raise ContextRefused(refusal.detail, refusal.status_code) from None
+        try:
+            origin = str(ChannelId(body.channel_id))
+            destination = str(ChannelId(destination))
+            origin_binding, destination_binding = resolve(ChannelId(origin)), resolve(ChannelId(destination))
+            if origin_binding is None or destination_binding is None:
+                raise Stale(frozenset({SourceRef('channel', origin)}))
+            origin_audience, destination_audience, destination_parent = origin_binding[1], destination_binding[1], destination_binding[2]
+            def bindings(keys):
+                validate_bindings(body.guild_id, body.user_id, origin, destination, origin_audience,
+                                  destination_audience, destination_parent, resolve, admitted, withheld, channel_holding, keys)
+            bindings(())
+        except (TypeError, ValueError, IndexError):
+            raise Stale(frozenset()) from None
+        store, agent = controller.app.state.store, controller.app.state.agent
+
+        async def read():
+            def work():
+                keys = []
+                def capture(db, rows):
+                    revision, enabled = store._privacy_state(db, body.user_id)
+                    keys.extend(history_topic_key(row, body.guild_id, revision, enabled) for row in rows)
+                    if any(materialize_topic(db, store, key) is None for key in keys):
+                        raise Stale(frozenset({SourceRef('member', body.user_id)}))
+                profile = agent.context(origin, body.user_id, body.guild_id, capture_topics=capture if full else None)
+                if not full:
+                    keys.clear()
+                check_rows(store, keys, body.guild_id, origin, destination, body.user_id, profile['revision'], profile['enabled'])
+                return profile, tuple(keys)
+            try:
+                return await run_in_threadpool(work)
+            except Stale:
+                raise
+            except Exception as fault:
+                LOG.warning('the history read failed: %s', type(fault).__name__)
+                raise ContextUnavailable('the history read failed') from None
+
+        def describe(result):
+            profile, keys = result
+            bindings(keys)
+            if not full:
+                return []
+            return [(row, {SourceRef('member', body.user_id), SourceRef('server_memory', body.guild_id),
+                           SourceRef('channel', origin), SourceRef('channel', destination),
+                           SourceRef('message', key.source)}, origin_audience)
+                    for row, key in zip(profile['historical_topics'], keys, strict=True)]
+
+        (profile, keys), readables = await fenced_store_read(read, describe)
+        return HistoryEvidence(readables, keys, body.guild_id, body.user_id, origin, destination,
+                               origin_audience, destination_audience, destination_parent, profile['revision'], profile['enabled'])
+
+    async def recheck_history(self, evidence, resolve, admitted, withheld, channel_holding):
+        if any((key.revision, key.enabled) != (evidence.revision, evidence.enabled) for key in evidence.keys):
+            raise Stale(frozenset({SourceRef('member', evidence.user)}))
+        def bindings():
+            validate_bindings(evidence.guild, evidence.user, evidence.origin, evidence.destination,
+                              evidence.origin_audience, evidence.destination_audience, evidence.destination_parent,
+                              resolve, admitted, withheld, channel_holding, evidence.keys)
+        bindings()
+        try:
+            await run_in_threadpool(check_rows, self._controller.app.state.store, evidence.keys, evidence.guild, evidence.origin, evidence.destination,
+                                    evidence.user, evidence.revision, evidence.enabled)
+        except Stale:
+            raise
+        except Exception as fault:
+            LOG.warning('the history recheck failed: %s', type(fault).__name__)
+            raise ContextUnavailable('the history recheck failed') from None
+        bindings()
 
 
 class Requests:
@@ -180,7 +272,7 @@ class State:
     def __init__(self, controller=None) -> None:
         self.chat = Chat(controller)
         self.memory = Memory()
-        self.agent = Agent()
+        self.agent = Agent(controller)
         self.requests = Requests()
         self.usage = Usage()
         self.models = Models()

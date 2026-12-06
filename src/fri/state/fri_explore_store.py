@@ -38,12 +38,24 @@ def initialize(db):
     ''')
 
 
-def notes(db, channel, user=None):
-    db.execute('DELETE FROM fri_explore_notes WHERE learned_at<?', (time.time()-90*86400,))
-    return [dict(r, source_date=dt.datetime.fromtimestamp(r['source_at'], dt.timezone.utc).date().isoformat()) for r in db.execute(
-        'SELECT user_id,source_id,category,topic,evidence,source_at FROM fri_explore_notes '
+def topic_projection(row):
+    return {**{key: row[key] for key in ('user_id', 'source_id', 'category', 'topic', 'evidence', 'source_at')},
+            'source_date': dt.datetime.fromtimestamp(row['source_at'], dt.timezone.utc).date().isoformat()}
+
+
+def topic_rows(db, channel, user=None):
+    return db.execute(
+        'SELECT channel_id,user_id,source_id,category,topic,evidence,source_at,learned_at FROM fri_explore_notes '
         'WHERE channel_id=? '+('AND user_id=? ' if user else '')+'ORDER BY learned_at DESC LIMIT ?',
-        (channel, user, 8) if user else (channel, 20))]
+        (channel, user, 8) if user else (channel, 20)).fetchall()
+
+
+def notes(db, channel, user=None, *, capture=None):
+    db.execute('DELETE FROM fri_explore_notes WHERE learned_at<?', (time.time()-90*86400,))
+    rows = topic_rows(db, channel, user)
+    if capture is not None:
+        capture(db, rows)
+    return [topic_projection(row) for row in rows]
 
 
 class Exploration:
