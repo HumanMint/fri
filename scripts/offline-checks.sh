@@ -287,6 +287,9 @@ suite() {
   if RUN_LIMIT=$LEG_LIMIT "$@" > "$WORK/logs/$name.log" 2>&1; then
     printf '%-12s ok      %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
     grep '^SKIPPED' "$WORK/logs/$name.log" | sed 's/^/    /' || :  # each skip's reason, from -rs
+    if [ "$name" = unit-burst ]; then
+      grep '^embedded burst max heartbeat gap:' "$WORK/logs/$name.log" | sed 's/^/    /' || :
+    fi
   else
     if [ -n "$LEG_LIMIT" ] && grep -q '^timeout: sending signal' "$WORK/logs/$name.log"; then
       echo "$name TIMED OUT after $LEG_LIMIT"
@@ -335,7 +338,9 @@ check() {
   # Every test is in exactly one leg: tests marked `red` need a real Red bot and run only in the red leg.
   for leg in $legs; do
     case $leg in
-      unit) suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider tests ;;
+      unit)
+        suite unit-burst run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -s -o faulthandler_timeout=600 -p no:cacheprovider tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst
+        suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider --deselect=tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst tests ;;
       state) suite state run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_STATE_SHARD="${FRI_STATE_SHARD:-}" \
         "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard -rs -m 'not red' integration/state ;;
       integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
