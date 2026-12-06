@@ -18,7 +18,12 @@ TURN = SourceRef('turn', '1001')
 
 
 def run(coro):
-    return asyncio.run(coro)
+    async def settled():  # the signal is queued by `emit`; the worker stores it before the loop closes
+        result = await coro
+        await signals.flush()
+        return result
+
+    return asyncio.run(settled())
 
 
 def good(**over):
@@ -150,18 +155,18 @@ def test_a_raising_store_is_logged_by_type_and_never_raised(ledger, caplog):
         raise RuntimeError(CANARY)
 
     ledger.commit = boom
-    assert send() is None
-    assert 'RuntimeError' in caplog.text and CANARY not in caplog.text
+    assert send() is not None  # accepted for writing; the worker's store call then fails
+    assert 'RuntimeError' in caplog.text and CANARY not in caplog.text and not ledger.rows
 
 
-def test_a_hanging_store_times_out_inside_the_bound(store, switches, caplog):
+def test_a_hanging_store_costs_one_item_inside_the_bound(store, switches, caplog):
     async def hang(mutation):
         await asyncio.sleep(3600)
 
     store.commit = hang
     signals.wire(store, collecting=lambda: True, memory_on=switches.memory_on, timeout=0.05)
     started = time.monotonic()
-    assert send() is None
+    assert send() is not None
     assert time.monotonic() - started < 0.5
     assert 'TimeoutError' in caplog.text and not store.rows
 
@@ -171,7 +176,8 @@ def test_a_raising_memory_check_costs_nothing(ledger, switches, caplog):
         raise ValueError(CANARY)
 
     signals.wire(ledger, collecting=lambda: True, memory_on=broken)
-    assert send() is None and CANARY not in caplog.text
+    assert send() is not None and not ledger.rows
+    assert 'ValueError' in caplog.text and CANARY not in caplog.text
 
 
 def test_collection_is_off_by_default_and_by_switch(store, switches):
@@ -185,7 +191,7 @@ def test_collection_is_off_by_default_and_by_switch(store, switches):
 
 def test_a_member_scoped_signal_needs_the_subjects_memory(ledger, switches):
     switches.memory = False
-    assert send() is None and not ledger.rows
+    assert send() is not None and not ledger.rows  # accepted; the worker drops it when memory is off
     assert send(subject=None, scope=Scope.SYSTEM) in ledger.rows  # Fri-wide: no subject, no memory check
 
 
@@ -195,4 +201,5 @@ def test_an_async_memory_check_works(store):
 
     signals.wire(store, collecting=lambda: True, memory_on=on)
     assert send() in store.rows
-    assert send(subject=UserId('1000000000000000002'), sources=frozenset({SourceRef('turn', '1003')})) is None
+    send(subject=UserId('1000000000000000002'), sources=frozenset({SourceRef('turn', '1003')}))
+    assert len(store.rows) == 1

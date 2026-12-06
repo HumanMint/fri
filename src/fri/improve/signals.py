@@ -1,7 +1,7 @@
 """The signal ledger (I-7): labels about what happened, never what anyone said.
 
 A signal is closed enums, closed labels, a typed member ID and `SourceRef`s: no free-text field. `emit`
-never fails or delays a turn. The sources travel as the write's read set, so the kernel's commit check
+only queues (one bounded queue, one worker), so it never fails or delays a turn. The sources travel as the write's read set, so the kernel's commit check
 and a withdrawal both see them. Until A's writer and `signals` table land (D-011) the store is a
 synthetic adapter (`tests/improve/synthetic_store.py`); nothing here imports `fri.state`.
 """
@@ -25,7 +25,9 @@ from .labels import ENUMS, TOOL_NAME, closed_label
 
 LOG = logging.getLogger(__name__)
 RETENTION = 30 * 86400  # seconds; the adapter's `prune` uses it
-TIMEOUT = 0.5  # seconds a store call may take before the signal is dropped
+TIMEOUT = 0.5  # seconds the worker gives one queued signal (memory check and store) before it moves on
+MAXSIZE = 1000  # queued signals; beyond it a signal is dropped
+BOUND = 5.0  # seconds `flush` and `shutdown` wait before giving up
 SignalId = NewType('SignalId', str)
 
 
@@ -116,6 +118,8 @@ class _Config:
     memory_on: Callable[[UserId], Awaitable[bool]]
     tools: type[enum.Enum]  # the registered tool names, as a closed enum
     timeout: float
+    queue: asyncio.Queue | None = None  # made with the worker, on the first `emit` that has a running loop
+    worker: asyncio.Task | None = None
 
 
 _config: _Config | None = None
@@ -136,8 +140,15 @@ def wire(store, *, collecting: Callable[[], bool], memory_on: Callable[[UserId],
 
 
 def unwire() -> None:
+    """Cancels the worker and discards anything still queued. It never waits; `shutdown` is its bounded async
+    counterpart for an orderly stop."""
     global _config
-    _config = None
+    cfg, _config = _config, None
+    if cfg is not None and cfg.worker is not None and not cfg.worker.done():
+        try:
+            cfg.worker.cancel()
+        except RuntimeError:  # its loop is already closed: nothing is left to cancel
+            pass
 
 
 _SNOWFLAKE = re.compile(r'[1-9][0-9]{0,24}')  # canonical: one spelling per ID, so a withdrawal's ref matches
@@ -188,78 +199,122 @@ def _validated(kind, labels, polarity, subject, scope, sources, tools) -> frozen
     return sources
 
 
-async def _write(cfg: _Config, kind, labels, polarity, subject, scope, sources, observed) -> SignalId | None:
-    if subject is not None and await cfg.memory_on(subject) is not True:
-        return None
+def _mutation(cfg: _Config, kind, labels, polarity, subject, scope, observed) -> Mutation:
     payload = {'kind': kind, 'labels': {f: v for f in (*ENUMS, 'tool') if (v := getattr(labels, f)) is not None},
                'polarity': polarity, 'subject': subject, 'scope': scope, 'at': now()}
     if labels.tool is not None:
         payload['labels']['tool'] = cfg.tools(labels.tool)
     sealed, _, _ = seal(payload)
-    # the epochs observed before the first await: the store checks them again as it stores
-    await cfg.store.commit(Mutation('signal', _audience(scope, subject), sealed, ReadSet(observed)))
-    return signal_id(kind, sources, class_key(kind, labels, polarity))
+    return Mutation('signal', _audience(scope, subject), sealed, ReadSet(observed))
 
 
-async def _worker(*args) -> SignalId | None:
-    """`_write` as a task that never ends with an ordinary exception: a failure is logged by type here and
-    becomes `None`, so nothing reaches the loop's exception handler, not even at shutdown. Its own
-    cancellation still ends it as cancelled."""
+def _warn(text: str) -> None:
+    """Logs a type-only line. Called outside any `except`, so no exception is active to chain, and a failing
+    handler (closed stream, missing directory) can neither end the caller nor carry anything."""
     try:
-        return await _write(*args)
-    except Exception as exc:
-        LOG.warning('signal not stored: %s', type(exc).__name__)
-        return None
+        LOG.warning('%s', text)
+    except Exception:
+        pass
 
 
-_abandoned: set[asyncio.Task] = set()  # writes the caller stopped waiting for; each removes itself when done
+async def _drain(cfg: _Config, queue: asyncio.Queue) -> None:
+    """The one worker: one item at a time, each bounded by `cfg.timeout`. An item's failure, a
+    `CancelledError` from the store included, costs that item only; the worker's own cancellation ends it."""
+    me = asyncio.current_task()
+    while True:
+        mutation, subject = await queue.get()
+        failure = None
+        try:
+            async with asyncio.timeout(cfg.timeout):
+                if subject is None or await cfg.memory_on(subject) is True:
+                    # the store checks the epochs sampled at emit and refuses a stale write
+                    await cfg.store.commit(mutation)
+        except (Exception, asyncio.CancelledError) as exc:
+            failure = type(exc).__name__
+        if me.cancelling():  # ended by cancel, whatever the store raised while it was
+            raise asyncio.CancelledError
+        queue.task_done()
+        if failure:
+            _warn(f'signal not stored: {failure}')
 
 
-def _abandon(task: asyncio.Task) -> None:
-    """Cancels a write the caller stopped waiting for and registers its collection, also when it has
-    already finished: the callback then runs on the next loop pass."""
-    _abandoned.add(task)
-    task.add_done_callback(_abandoned.discard)
-    task.cancel()  # not awaited: its cleanup may be slow
+def _queue(cfg: _Config, loop: asyncio.AbstractEventLoop) -> asyncio.Queue:
+    """The worker starts lazily; a worker that ended (its loop closed) is replaced and its queue dropped."""
+    if cfg.worker is None or cfg.worker.done() or cfg.worker.get_loop() is not loop:
+        cfg.queue = asyncio.Queue(MAXSIZE)
+        cfg.worker = loop.create_task(_drain(cfg, cfg.queue))
+    return cfg.queue
 
 
 async def emit(kind: Kind, *, labels: Labels, polarity: Polarity, subject: UserId | None, scope: Scope,
                sources: frozenset[SourceRef], ctx=None) -> SignalId | None:
-    """Store one signal. Returns its id, or `None` when collection is off, the subject's memory is off, the
-    arguments aren't closed values, or the store fails or takes longer than the timeout. A signal never costs
-    a reply: nothing is raised, and a failure is logged by exception type only. `ctx` is B's turn context.
-    The caller's own cancellation propagates (D's ruling); a `CancelledError` the store or the memory check
-    raises is contained like any other failure. On a timeout the write is cancelled and left to finish in the
-    background: `emit` returns at the deadline, and a write that lands late is checked against the epochs
-    observed here, so a withdrawal in between leaves nothing behind."""
+    """Queue one signal for writing. It never waits: there is no `await` in the body. Returns its id once the
+    signal is queued, which means *accepted for writing*, not stored: the worker may still drop it (the
+    subject's memory is off, the epochs moved, the store failed or is slow). Returns `None` when collection is
+    off, no loop is running, the arguments aren't closed values, or the queue is full (the signal is dropped,
+    by design: a signal is best-effort and never costs a reply). Nothing is raised; a failure is logged by
+    exception type only. `ctx` is B's turn context."""
     cfg = _config
     if cfg is None:
         return None
+    failure = None
     try:
         if not cfg.collecting():
             return None
         sources = _validated(kind, labels, polarity, subject, scope, sources, cfg.tools)
-        observed = {(s, epochs.current(s)) for s in sources}  # before any await
-        task = asyncio.ensure_future(_worker(cfg, kind, labels, polarity, subject, scope, sources, observed))
+        observed = {(s, epochs.current(s)) for s in sources}  # sampled now: the store checks them again
         try:
-            done, _ = await asyncio.wait({task}, timeout=cfg.timeout)
-        except asyncio.CancelledError:  # the caller's: the write goes with it
-            _abandon(task)
-            raise
-        if not done:
-            _abandon(task)
-            raise TimeoutError
-        if task.cancelled():  # raised from inside the store or the memory check
-            raise asyncio.CancelledError
-        return task.result()
-    except asyncio.CancelledError:
-        if asyncio.current_task().cancelling():  # the caller is being cancelled
-            raise
-        LOG.warning('signal not stored: CancelledError')
-        return None
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        item = (_mutation(cfg, kind, labels, polarity, subject, scope, observed), subject)
+        _queue(cfg, loop).put_nowait(item)
+        return signal_id(kind, sources, class_key(kind, labels, polarity))
+    except asyncio.QueueFull:
+        failure = 'signal dropped: queue full'
     except Exception as exc:
-        LOG.warning('signal not stored: %s', type(exc).__name__)
-        return None
+        failure = f'signal not stored: {type(exc).__name__}'
+    _warn(failure)
+    return None
+
+
+async def flush(bound: float | None = None) -> None:
+    """Waits until everything queued has been handled, the worker has ended, or `bound` (default `BOUND`)
+    seconds have passed, for tests and an orderly shutdown. Never raises into its caller (its own
+    cancellation aside); giving up logs the type only."""
+    cfg = _config
+    try:
+        if cfg is not None and cfg.worker is not None and cfg.worker.get_loop() is asyncio.get_running_loop():
+            join = asyncio.ensure_future(cfg.queue.join())
+            await asyncio.wait({join, cfg.worker}, timeout=BOUND if bound is None else bound,
+                               return_when=asyncio.FIRST_COMPLETED)
+            gave_up = not join.done() and not cfg.worker.done()
+            join.cancel()
+            if gave_up:
+                _warn('signal flush gave up: TimeoutError')
+    except Exception:
+        pass
+
+
+async def shutdown(bound: float | None = None) -> None:
+    """`unwire()`, then waits at most `bound` seconds (default `BOUND`) for the cancelled worker to end. A
+    store that swallows the first cancel gets a second one at the half-way point. Never raises into its caller
+    (its own cancellation aside); giving up logs the type only."""
+    cfg = _config
+    unwire()
+    worker = cfg.worker if cfg is not None else None
+    try:
+        if worker is None or worker.done() or worker.get_loop() is not asyncio.get_running_loop():
+            return
+        half = (BOUND if bound is None else bound) / 2
+        await asyncio.wait({worker}, timeout=half)
+        if not worker.done():
+            worker.cancel()
+            await asyncio.wait({worker}, timeout=half)
+        if not worker.done():
+            _warn('signal worker still running at shutdown: TimeoutError')
+    except Exception:
+        pass
 
 
 async def rates(class_key: str, *, since: float, until: float, scope: Scope | None = None,
@@ -331,7 +386,8 @@ async def reaction_signal(message_ref: SourceRef, emoji: str, *, channel_readabl
                           reactor_is_bot: bool, reactor_is_fri: bool, reactor_memory_on: bool) -> SignalId | None:
     """A reaction on Fri's own message. Nothing is stored unless the channel is readable by everyone and the
     reactor is a member (not a bot, not Fri) with memory on: all checked before any write. No reactor ID and no
-    emoji reaches the row, a source, a log line or a counter. Never raises, like `emit`."""
+    emoji reaches the row, a source, a log line or a counter. Never raises, like `emit`; its id means accepted."""
+    failure = None
     try:
         polarity = EMOJI.get(emoji.replace('\ufe0f', '')) if type(emoji) is str else None
         if (polarity is None or not _source_ok(message_ref) or message_ref.kind != 'message'
@@ -341,5 +397,6 @@ async def reaction_signal(message_ref: SourceRef, emoji: str, *, channel_readabl
         return await emit(Kind.REACTION, labels=Labels(), polarity=polarity, subject=None, scope=Scope.PUBLIC,
                           sources=frozenset({message_ref}))
     except Exception as exc:
-        LOG.warning('signal not stored: %s', type(exc).__name__)
-        return None
+        failure = f'signal not stored: {type(exc).__name__}'
+    _warn(failure)
+    return None

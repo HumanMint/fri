@@ -1,7 +1,6 @@
 """Correction round 2 (Sol r1 on fri #479): source refs, subject, reactions, withdrawal, deadline, audience."""
 
 import asyncio
-import logging
 import time
 
 import pytest
@@ -23,7 +22,12 @@ DAY = 86400
 
 
 def run(coro):
-    return asyncio.run(coro)
+    async def settled():  # the signal is queued by `emit`; the worker stores it before the loop closes
+        result = await coro
+        await signals.flush()
+        return result
+
+    return asyncio.run(settled())
 
 
 def put(sources=frozenset({TURN}), kind=Kind.REPLY_CHECK, subject=USER, scope=Scope.PUBLIC, **over):
@@ -160,15 +164,16 @@ def test_withdrawal_while_memory_is_pending_does_not_recreate_signal(store, capl
             return True
 
         signals.wire(store, collecting=lambda: True, memory_on=on)
-        task = asyncio.create_task(emit(Kind.REPLY_CHECK, labels=Labels(category='tone'), polarity=Polarity.NEG,
-                                        subject=USER, scope=Scope.PUBLIC, sources=frozenset({TURN})))
-        await asyncio.sleep(0)  # emit is suspended in the memory check
+        result = await emit(Kind.REPLY_CHECK, labels=Labels(category='tone'), polarity=Polarity.NEG,
+                            subject=USER, scope=Scope.PUBLIC, sources=frozenset({TURN}))
+        await asyncio.sleep(0.01)  # the worker is suspended in the memory check
         epochs._source.bump([TURN])
         signals.on_withdrawal(Withdrawal(WithdrawalKind.WITHDRAW_TURN, frozenset({TURN})))
         gate.set()
-        return await task
+        await signals.flush()
+        return result
 
-    assert run(scenario()) is None
+    assert run(scenario()) is not None  # accepted at emit; the store refuses it as stale
     assert not store.rows and 'Stale' in caplog.text
 
 
@@ -192,7 +197,7 @@ def test_withdrawal_clears_source_from_captured_mutations(ledger, kind):
     assert len(ledger.mutations) == 1
 
 
-# --- B7: cancellation ------------------------------------------------------------------------------
+# --- B7: a CancelledError from the store or the memory check ---------------------------------------
 
 @pytest.mark.parametrize('entry', ['emit', 'reaction'])
 def test_adapter_cancelled_error_never_crosses_signal_api(store, switches, caplog, entry):
@@ -201,8 +206,8 @@ def test_adapter_cancelled_error_never_crosses_signal_api(store, switches, caplo
 
     store.commit = cancelled
     signals.wire(store, collecting=lambda: True, memory_on=switches.memory_on)
-    assert (put() if entry == 'emit' else react()) is None
-    assert 'CancelledError' in caplog.text
+    assert (put() if entry == 'emit' else react()) is not None  # accepted; the store's cancel is that item's
+    assert 'CancelledError' in caplog.text and not store.rows
 
 
 def test_a_cancelled_memory_check_is_contained_too(store, caplog):
@@ -210,107 +215,13 @@ def test_a_cancelled_memory_check_is_contained_too(store, caplog):
         raise asyncio.CancelledError
 
     signals.wire(store, collecting=lambda: True, memory_on=cancelled)
-    assert put() is None and 'CancelledError' in caplog.text
-
-
-def test_the_callers_own_cancellation_propagates(store, switches):
-    seen = []
-
-    async def hang(mutation):
-        try:
-            await asyncio.sleep(3600)
-        except asyncio.CancelledError:
-            seen.append('cancelled')
-            raise
-
-    store.commit = hang
-    signals.wire(store, collecting=lambda: True, memory_on=switches.memory_on, timeout=30)
-
-    async def scenario():
-        task = asyncio.create_task(emit(Kind.REPLY_CHECK, labels=Labels(), polarity=Polarity.NEG, subject=USER,
-                                        scope=Scope.PUBLIC, sources=frozenset({TURN})))
-        await asyncio.sleep(0.01)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await asyncio.sleep(0.01)
-
-    run(scenario())
-    assert seen == ['cancelled'] and not store.rows  # the write is cancelled with its caller
-
-
-# --- B8: the deadline bounds the caller ------------------------------------------------------------
-
-def test_emit_deadline_does_not_wait_for_store_cancellation_cleanup(store, switches, caplog):
-    async def slow_cleanup(mutation):
-        try:
-            await asyncio.sleep(3600)
-        except asyncio.CancelledError:
-            await asyncio.sleep(0.4)
-            raise
-
-    store.commit = slow_cleanup
-    signals.wire(store, collecting=lambda: True, memory_on=switches.memory_on, timeout=0.02)
-    started = time.monotonic()
-    assert put() is None
-    assert time.monotonic() - started < 0.2
-    assert 'TimeoutError' in caplog.text
+    assert put() is not None and not store.rows and 'CancelledError' in caplog.text
 
 
 def test_wire_refuses_a_synchronous_memory_check(store):
     with pytest.raises(TypeError):
         signals.wire(store, collecting=lambda: True, memory_on=lambda user: True)
     assert put() is None  # nothing installed
-
-
-def test_a_timed_out_write_that_lands_late_stores_nothing_after_withdrawal(store, switches, caplog):
-    original = store.commit
-
-    async def late(mutation):
-        try:
-            await asyncio.sleep(3600)
-        except asyncio.CancelledError:
-            await asyncio.sleep(0.1)  # cleanup that outlives the deadline, then the write lands
-        return await original(mutation)
-
-    store.commit = late
-    signals.wire(store, collecting=lambda: True, memory_on=switches.memory_on, timeout=0.02)
-
-    async def scenario():
-        result = await emit(Kind.REPLY_CHECK, labels=Labels(), polarity=Polarity.NEG, subject=USER,
-                            scope=Scope.PUBLIC, sources=frozenset({TURN}))
-        epochs._source.bump([TURN])
-        signals.on_withdrawal(Withdrawal(WithdrawalKind.WITHDRAW_TURN, frozenset({TURN})))
-        await asyncio.sleep(0.3)  # the abandoned write finishes
-        return result
-
-    assert run(scenario()) is None
-    assert not store.rows and not store.mutations
-    assert 'Stale' in caplog.text
-
-
-def test_an_abandoned_writes_late_failure_is_logged_by_type_only(store, switches, caplog):
-    async def late_failure(mutation):
-        try:
-            await asyncio.sleep(3600)
-        except asyncio.CancelledError:
-            await asyncio.sleep(0.05)
-        raise RuntimeError(CANARY)
-
-    store.commit = late_failure
-    signals.wire(store, collecting=lambda: True, memory_on=switches.memory_on, timeout=0.02)
-
-    async def scenario():
-        await emit(Kind.REPLY_CHECK, labels=Labels(), polarity=Polarity.NEG, subject=USER, scope=Scope.PUBLIC,
-                   sources=frozenset({TURN}))
-        assert signals._abandoned  # a reference is kept until the task finishes
-        await asyncio.sleep(0.2)
-        assert not signals._abandoned
-
-    with caplog.at_level(logging.DEBUG):
-        run(scenario())
-    assert 'RuntimeError' in caplog.text and CANARY not in caplog.text
-    assert 'never retrieved' not in caplog.text
 
 
 # --- B9: reaction_signal never raises --------------------------------------------------------------
