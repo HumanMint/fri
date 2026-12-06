@@ -21,7 +21,7 @@ dev = ["pytest==9.0.3", "ruff==0.17.1"]
 fri = "fri.fri:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/fri", "src/fri_forge"]
+packages = ["src/fri"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
