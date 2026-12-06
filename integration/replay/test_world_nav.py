@@ -714,3 +714,13 @@ def test_r3_the_cap_stays_the_crash_reason_when_a_finally_raises_afterwards(tmp_
     with pytest.raises(VirtualClockCap) as caught:
         Replay(Scenario('cap_then_cleanup', '', [Inspect('poll', body)], max_sleeps=50), tmp_path).run()
     assert caught.value.reason == 'virtual clock cap'
+
+
+def test_deleted_channel_permission_lookup_raises_unknown_channel(tmp_path):
+    def inspect(replay):
+        world = replay.world
+        channel = world.channels.pop(CONFIGURED)
+        with pytest.raises(discord.NotFound) as error:
+            channel.permissions_for(replay.fri.user)
+        assert error.value.status == 404
+    Replay(Scenario('deleted_channel', '', [Inspect(inspect)]), tmp_path).run()
