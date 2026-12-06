@@ -196,8 +196,10 @@ Cancellation and generator cleanup run in asyncio's own order, which is not fixe
   iterated before cancellation can leave the close failed and the generator's cleanup unrun.
 - **Exotic SQL sizes.** A `randomblob()` size string longer than Python's integer digit limit is not supported.
 - **Virtual clock cap.** A run may sleep `Scenario.max_sleeps` times (default 50,000; today's scenarios need at most 21,
-  a polling task left to teardown about 4,000). One more raises `VirtualClockCap` (`reason == 'virtual clock cap'`): the
-  run crashes, so it can't count as evidence that a turn was held or leaked. A scenario that needs more raises its own cap.
+  a polling task left to teardown about 4,000). One more raises `VirtualClockCap` and ends the run with the reason
+  `virtual clock cap`, even when the scenario is waiting on other work or cleanup raises. The error derives from
+  `BaseException`, so `except Exception` cannot swallow it. A task that catches `BaseException` can still loop.
+  A crashed run supplies no evidence that a turn was held or leaked. Scenarios can set a higher `max_sleeps`.
 - **A task that keeps swallowing cancellation** can hold teardown past the settle limit, with no end if it never
   stops: `wait_for` waits for the cancelled work to finish. When that work does finish late, the run fails.
 
@@ -214,3 +216,8 @@ Cancellation and generator cleanup run in asyncio's own order, which is not fixe
   through the loop. F-5 runs it inline (its design, point 1), and a real thread hand-off is tested with M2's writer
   (category A).
 - **Fake Discord state.** Fri's own edits change the stored message only with `Scenario(edits_stick=True)` (see above).
+- **Multi-page `oldest_first` pins.** discord.py reverses each 50-pin page. The fake reverses the selected pins together.
+- **Clearing message text.** For `edit(content=None)` on a message with an embed, the fake's receipt keeps
+  the old text.
+- **Busy controller listener.** A listener with a full accept queue can time out during the pre-launch probe and
+  answer a later readiness probe while the new child is still starting.
