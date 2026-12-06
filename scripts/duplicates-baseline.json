@@ -267,6 +267,10 @@
   "fri.fri_addressing:named",
   "fri.state.fri_member_summary:named"
  ],
+ "same-name:16c0c52284": [
+  "fri.evals.baselines:append",
+  "fri.state.maintenance:append"
+ ],
  "same-name:19c2fe5fce": [
   "fri.fri_memory:memory_intent",
   "fri.state.fri_memory:memory_intent"
@@ -421,6 +425,10 @@
   "fri.state.fri_memory_store:reconcile",
   "fri.state.runtime_state:reconcile"
  ],
+ "same-name:4b86ee7032": [
+  "fri.evals.dev:Options",
+  "fri.kernel.requests:Options"
+ ],
  "same-name:4baa204917": [
   "fri.fri_request_eval:request",
   "fri.state.repair_store:request"
@@ -494,6 +502,10 @@
   "fri.gene_controls:control_text",
   "fri.state.gene_controls:control_text"
  ],
+ "same-name:6ad743c0ab": [
+  "fri.evals.dev:whole",
+  "fri.state.fri_memory:whole"
+ ],
  "same-name:6bb5c1b10e": [
   "fri.state.api:Memory",
   "fri.state.facade:Memory"
@@ -562,6 +574,11 @@
   "fri.fri_request_eval:cases",
   "fri.fri_stills_eval:cases",
   "fri.fri_times_eval:cases"
+ ],
+ "same-name:80cfa69574": [
+  "fri.evals.evidence:git",
+  "fri.state.policy:git",
+  "fri_forge.gitpolicy:git"
  ],
  "same-name:817a478ded": [
   "fri.fri_agent:Watch",
@@ -722,10 +739,6 @@
  "same-name:be61dab8fa": [
   "fri.state.policy:validate_checkout",
   "fri_forge.gitpolicy:validate_checkout"
- ],
- "same-name:beaa9cbf4e": [
-  "fri.state.policy:git",
-  "fri_forge.gitpolicy:git"
  ],
  "same-name:c276c0194b": [
   "fri.fri_memory:describe_memory",

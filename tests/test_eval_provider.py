@@ -120,7 +120,8 @@ def test_the_banner_names_where_the_provider_came_from(monkeypatch, tmp_path, ca
         try:
             asyncio.run(fri_eval.main('pronouns', provider=flag))
         except SystemExit as stopped:
-            assert str(stopped.value).startswith('Evaluation failed: ')
+            # A reply from a provider other than the forced one is unresolved, not a miss (I-12).
+            assert str(stopped.code).startswith(('Evaluation failed: ', 'Evaluation unresolved: '))
     out = capsys.readouterr()
     assert out.err.splitlines()[0] == 'eval provider: ' + expected
     assert chat.force_provider == (flag or status.get('provider'))
