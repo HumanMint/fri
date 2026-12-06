@@ -476,15 +476,16 @@ def test_r2_a_controller_that_cannot_start_is_a_fixed_text_refusal_with_no_path(
     assert error.__cause__ is None and error.__context__ is None and '/opt/synthetic' not in repr(error)
 
 
-def test_r2_a_listener_that_was_there_first_does_not_make_a_new_child_ready():
-    launched = []
-    with socket.socket() as listener:
-        listener.bind(('127.0.0.1', 0))
-        listener.listen()
-        url = f'http://127.0.0.1:{listener.getsockname()[1]}'
-        with pytest.raises(LabRefused, match='already answers'):
-            with Controller(['serve'], url, popen=lambda argv, **kw: launched.append(argv) or FakeProcess(), pause=0):
-                raise AssertionError('entered')
+def test_r2_a_listener_that_was_there_first_does_not_make_a_new_child_ready(monkeypatch):
+    from contextlib import nullcontext
+
+    launched, connections = [], []
+    monkeypatch.setattr(socket, 'create_connection',
+                        lambda address, timeout: connections.append((address, timeout)) or nullcontext())
+    with pytest.raises(LabRefused, match='already answers'):
+        with Controller(['serve'], URL, popen=lambda argv, **kw: launched.append(argv) or FakeProcess(), pause=0):
+            raise AssertionError('entered')
+    assert connections == [(('127.0.0.1', 8765), 1)]
     assert launched == []  # nothing was started beside it
 
 
