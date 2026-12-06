@@ -15,8 +15,8 @@ import fri.state
 LIFTED = {
     'api.py': '6232c0e9e239cb5087b120ed22214cc51ff319bf849a0b6d8e985255ba7073ed',
     'config.py': '9b2b353dbc2f59baf220dbe96507d72d3c25828bc7e43ac80474e5510dbf7f43',
-    'control_api.py': 'befd7adf3a9b28a992f368e86240387b5e4e2e86a64cc9b648bab2e895a077fe',
-    'control_store.py': 'bf3ac9146ab0eaaccd6c26173ed341a7f8a2746d863d05c8a1cb3416fb980a4b',
+    'control_api.py': '1ee71a5a9617a93f46ff75526fcd6559242e79850693607652766e68fa9e88fe',
+    'control_store.py': '2e0b3698f8e0ec472f7f4c413de3f7489ab38502ad76df7fbbc89fc3bfbb1bd8',
     'fri_agent_api.py': '452c47af97fb8758fbb0ad1cb2b3ea8630375431837fca30c3fe915ed1f4f1da',
     'fri_agent_store.py': '7bc2f1daafe23025fcdd3e78b373adb9c1468888deccd1b6382f211c024c26d2',
     'fri_channel_withdrawal.py': 'f0a86b640f0dbd5bbb8029ba89596acf6a60b79010a35befc42d9f108c807454',
