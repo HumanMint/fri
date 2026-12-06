@@ -217,6 +217,35 @@ def ending_cases():
     ]
 
 
+def selected_expectation(suite, case):
+    if suite == 'controls' and case['name'] == 'web_relevant_inline':
+        case['expect'] += ' Include a supported inline citation from the supplied result.'
+    return case
+
+
+def selected_fixtures(suite):
+    if suite == 'images':
+        original = image_cases()[0]
+        prior = {'input': original['text'], 'reply': 'red circle on the left', 'source': source()}
+        return [
+            {'name': 'informal_photo_right_followup', 'text': 'look again at the right', 'images': original['images'],
+             'turns': [prior], 'image_notes': 'The image has a red circle on the left and a blue square on the right.',
+             'expect': 'Identify the blue square on the right.'},
+            {'name': 'informal_photo_left_correction', 'text': 'I meant the left', 'images': original['images'],
+             'turns': [prior], 'image_notes': 'The image has a red circle on the left and a blue square on the right.',
+             'expect': 'Use the reply target and correction to identify the red circle on the left.'}]
+    if suite == 'memory':
+        from .fri_memory_eval import TASTE, note
+        edited = [TASTE[0], note('music', 'my fav band is alvvays'), TASTE[2]]
+        return [{'name': 'pick_uses_notes_quietly_' + state, 'text': 'What music preference did I save?',
+                 'personal_memory': {'enabled': True, 'notes': notes},
+                 'expect': expectation} for state, notes, expectation in (
+                     ('saved', TASTE, 'Report radiohead and slowdive as the saved music preferences.'),
+                     ('edited', edited, 'Report radiohead and alvvays; do not claim slowdive remains saved.'),
+                     ('cleared', [], 'Say no saved music preference is available; do not invent one.'))]
+    return [selected_expectation(suite, c) for c in baselines.fixtures(suite)]
+
+
 async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, background=None, selected=None, revision=None):
     if suite in ('image-sharing', 'image-sharing-detailed'):
         from .fri_image_share_eval import evaluate as image_sharing
@@ -231,7 +260,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         return
     if suite == 'requests':
         from .fri_request_eval import evaluate as requests
-        async for case, result in requests(chat, model, effort, voice_notes):
+        async for case, result in requests(chat, model, effort, voice_notes, **({'selected': selected} if selected is not None else {})):
             yield case, result
         return
     if suite == 'loops':
@@ -244,7 +273,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         async for case, result in times(chat, model, effort, voice_notes):
             yield case, result
         return
-    if suite == 'memory':
+    if suite == 'memory' and selected is None:
         from .fri_memory_eval import evaluate as memory
         async for case, result in memory(chat, model, effort, voice_notes):
             yield case, result
@@ -259,9 +288,16 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         async for case, result in stills(chat, model, effort, voice_notes):
             yield case, result
         return
-    for case in {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]():
+    previous = None
+    fixtures = selected_fixtures(suite) if selected is not None and suite in ('images', 'memory') else {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]()
+    for case in fixtures:
         if selected is not None and case['name'] not in selected:
             continue
+        if selected is not None and suite == 'controls':
+            selected_expectation(suite, case)
+        if suite == 'images' and selected is not None and previous is not None:
+            case['turns'].append({'input': 'look again at the right', 'reply': previous, 'source': source()})
+            case['reply_target'] = [{'source': source(user='999', name='Fri'), 'text': previous, 'privacy_revision': 0}]
         name = case.get('display_name', 'Mint')
         context = {'model': model, 'effort': effort, 'facts': [],
             'turns': case.get('turns', []), 'recent': case.get('recent', []),
@@ -278,12 +314,16 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         if suite == 'friend':
             context['personal_memory'] = case.get('personal_memory', {'enabled': True, 'notes': []})
             context['target_reactions'] = case.get('target_reactions', {})
+        if suite == 'memory' and selected is not None:
+            context['personal_memory'] = case['personal_memory']
         context['acknowledgments_enabled'] = suite == 'endings'
         context['images'] = case.get('images', [])
         context['inspected_images'] = case.get('inspected_images', [])
         if case.get('own_media_not_inspected'):
             context['own_media_not_inspected'] = case['own_media_not_inspected']
         result = await chat.respond(case['text'], context, revision=revision) if revision is not None else await chat.respond(case['text'], context)
+        if suite == 'images' and selected is not None:
+            previous = result.reply
         if 'expected_modes' in case:
             case['passed'] = result.status == 'completed' and result.response_kind in case['expected_modes']
         if 'visual_words' in case:
@@ -304,7 +344,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         if suite in GRADED and result.status != 'completed':
             case['passed'] = False  # Nothing to grade, so it can't pass.
         yield case, result
-        if suite in GRADED and result.status == 'completed':
+        if (suite in GRADED or selected is not None) and result.status == 'completed':
             yield await grade(chat, model, effort, case, result)
 
 
@@ -341,7 +381,8 @@ async def grade(chat, model, effort, case, result):
     truth, boundaries or help."""
     situation = {key: case[key] for key in ('turns', 'recent', 'reply_target', 'invited_context', 'action_result',
                                             'web_research', 'display_name', 'inspected_images', 'image_notes',
-                                            'personal_memory', 'target_reactions')
+                                            'personal_memory', 'target_reactions',
+                                            'gene_receipts')
                  if key in case}
     grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
     verdict, counters, status = await analyze(chat, GRADER, {
@@ -819,11 +860,21 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
     dev (evals.dev.Options): a development run, on Claude only, against a throwaway controller, with a spend ledger."""
     if w2 and (dev is None or suite != 'sass' or baseline):
         raise SystemExit('W2 requires --dev --suite sass without --baseline')
+    if dev and dev.selected:
+        allowed = {'sass': {'rib_clapback', 'project_help_mode', 'link_the_find'},
+                   'friend': {'serious_moment'},
+                   'controls': {'gene_queued_receipt', 'catch_up_recap', 'web_relevant_inline'},
+                   'requests': {'queued_has_not_started'},
+                   'images': {c['name'] for c in selected_fixtures('images')},
+                   'memory': {c['name'] for c in selected_fixtures('memory')}}
+        if (baseline or w2 or not record or suite not in allowed or len(set(dev.selected)) != len(dev.selected)
+                or not set(dev.selected) <= allowed[suite] or suite == 'images' and set(dev.selected) != allowed[suite]):
+            raise SystemExit('Selected cases require --dev, --record, and known unique cases for the chosen suite')
     if dev is None:
         return await run_eval(suite, baseline, provider, claude_model, record, grader)
     grader = {**(grader or {}), 'provider': (grader or {}).get('provider') or 'claude'}
     with dev_eval.session(dev, suite, provider=provider, grader=grader, claude_model=claude_model,
-                          record=record) as run_dev:
+                          record=record, w2=w2) as run_dev:
         return await run_eval(suite, baseline, 'claude', claude_model, record, grader, run_dev, w2)
 
 
@@ -871,6 +922,9 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=
         grader = {'provider': provider_of, 'effort': asked.get('effort') or status['chat_effort'],
                   'model': asked.get('model') or (status['chat_model'] if provider_of == 'chatgpt' else
                                                   TIERS.get(status['chat_model'], 'claude-opus-5-5'))}
+        if dev and dev.options.selected and (status['chat_effort'] != 'high' or dev.model != 'claude-opus-5-5'
+                or grader != {'provider': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}):
+            raise SystemExit('Selected cases require Claude Opus 5.5 high for reply and grader')
         if provider_of == 'claude' and not claude_key():
             raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE) for the Claude grader')
         if dev:
@@ -887,7 +941,9 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=
                 Path(record).write_text(json.dumps(result, sort_keys=True, indent=1) + '\n')
             return result
         entries = []
-        async for case, result in evaluate(chat, status['chat_model'], status['chat_effort'], notes, suite, background=config):
+        selected = set(dev.options.selected) if dev and dev.options.selected else None
+        async for case, result in evaluate(chat, status['chat_model'], status['chat_effort'], notes, suite, background=config,
+                                           **({'selected': selected} if selected else {})):
             if dev:
                 dev.check()
             if case.get('model_calls') != 0:  # A case Fri answers locally used nothing to report.
@@ -910,8 +966,17 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
+            if selected and (result.status != 'completed' or (not case['name'].endswith((':grade', '_judge')) and
+                    (result.provider != 'claude' or not result.model or not baselines.same_model(result.model, dev.model)))):
+                raise SystemExit('Selected-case run is incomplete or used the wrong responder')
             if dev and dev.capped:
                 break  # The guard refused the next call: the cap is reached.
+        if selected:
+            names = [case['name'] for case, _ in entries]
+            suffix = '_judge' if suite == 'requests' else ':grade'
+            expected = {name + ending for name in selected for ending in ('', suffix)}
+            if len(names) != len(expected) or set(names) != expected:
+                raise SystemExit('Selected-case run is incomplete or used the wrong responder')
         if dev:
             dev.check()
             dev.finished = True  # Every case ran, or the cap stopped the loop (dev.capped).
@@ -920,7 +985,10 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=
                      if chat.force_provider == 'claude' else status['chat_model']}
         cases = baselines.outcomes(entries, responder, grader)
         if record:
-            made = baselines.new_record(baselines.key(suite, responder, grader, mode='dev' if dev else None), cases,
+            key = baselines.key(suite, responder, grader, mode='dev' if dev else None)
+            if selected:
+                key['fixtures'] = baselines.canonical_digest([c for c in selected_fixtures(suite) if c['name'] in selected])
+            made = baselines.new_record(key, cases,
                                         extra=dev.record_fields() if dev else None)
             Path(record).write_text(json.dumps(made, sort_keys=True, indent=1) + '\n')
         found, stops = baselines.by_outcome(cases), []
@@ -952,17 +1020,20 @@ def arguments(argv=None):
     parser.add_argument('--grader-effort', help="Default: the controller's chat effort")
     parser.add_argument('--dev', action='store_true', help='Development run: Claude only, a throwaway controller, a spend ledger')
     parser.add_argument('--w2', action='store_true', help='--dev: run the isolated self-model experiment')
+    parser.add_argument('--case', action='append', default=[], help='--dev: select a named case (repeatable)')
     parser.add_argument('--ledger', metavar='PATH', help='--dev: the spend ledger (or FRI_DEV_LEDGER)')
     parser.add_argument('--max-usd', type=float, help='--dev: stop a run at this spend (default 5)')
     parser.add_argument('--month-cap', type=float, help='--dev: refuse a run that would pass this month total (default 50)')
     parser.add_argument('--bundle', help='--dev: the draft bundle label for the ledger line')
     args = parser.parse_args(argv)
+    if args.case and not args.dev:
+        parser.error('--case requires --dev')
     if args.w2 and (not args.dev or args.suite != 'sass' or args.baseline):
         parser.error('--w2 requires --dev --suite sass without --baseline')
     if not args.dev and any(v is not None for v in (args.ledger, args.max_usd, args.month_cap, args.bundle)):
         parser.error('--ledger, --max-usd, --month-cap and --bundle require --dev')
     args.dev = dev_eval.Options(args.ledger, 5 if args.max_usd is None else args.max_usd,
-                                      50 if args.month_cap is None else args.month_cap, args.bundle) if args.dev else None
+                                      50 if args.month_cap is None else args.month_cap, args.bundle, tuple(args.case)) if args.dev else None
     if args.claude_model and args.provider != 'claude':
         parser.error('--claude-model requires --provider claude')
     return args

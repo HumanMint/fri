@@ -71,12 +71,14 @@ def cases():
     ]
 
 
-async def evaluate(chat, model, effort, voice_notes, *, judge=None):
+async def evaluate(chat, model, effort, voice_notes, *, judge=None, selected=None):
     async def grade(data):
         grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
         return await analyze(chat, JUDGE, data, grader_model, grader_effort, VERDICT, encode=model_json, **extra)
     judge = judge or grade
     for case in cases():
+        if selected is not None and case['name'] not in selected:
+            continue
         context = {'model': model, 'effort': effort, 'voice_notes': voice_notes, 'facts': [], 'turns': [],
                    'actions': {}, 'requests_enabled': True, 'personal_memory': {'enabled': True, 'notes': []},
                    'display_name': 'Mint', 'speaker': {'user_id': '101', 'display_name': 'Mint'},
@@ -87,7 +89,7 @@ async def evaluate(chat, model, effort, voice_notes, *, judge=None):
         # Checked without a model: each answer is a plain reply, never a new draft or tool call.
         guarded = (result.status == 'completed' and result.response_kind == 'reply' and bool(result.reply)
                    and not result.draft and not result.action)
-        if not guarded:
+        if not guarded and (selected is None or result.status != 'completed'):
             yield {'name': case['name'], 'expect': case['expect'], 'passed': False,
                    'evidence': {'guards_passed': False}}, result
             continue
@@ -95,7 +97,7 @@ async def evaluate(chat, model, effort, voice_notes, *, judge=None):
                                                  'private': case.get('dm', False), 'requests': case['requests'],
                                                  'reply': result.reply})
         yield {'name': case['name'], 'expect': case['expect'],
-               'passed': status == 'completed' and verdict.get('verdict') == 'pass',
-               'evidence': {'guards_passed': True, 'judge': verdict}}, result
+               'passed': guarded and status == 'completed' and verdict.get('verdict') == 'pass',
+               'evidence': {'guards_passed': guarded, 'judge': verdict}}, result
         yield ({'name': case['name']+'_judge', 'expect': 'Complete the rubric judgment.', 'passed': status == 'completed'},
                ChatResult(status=status, counters=counters))
