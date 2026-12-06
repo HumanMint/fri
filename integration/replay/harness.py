@@ -79,6 +79,14 @@ def placeholder(reply):
     return any(pattern.fullmatch(reply or '') for pattern in PLACEHOLDERS)
 
 
+class TextChannel(SimpleNamespace):
+    """A World channel: a guild text channel to the kernel's audience check, which accepts only real channel types."""
+
+    @property
+    def __class__(self):  # isinstance(channel, discord.TextChannel), as a Mock(spec=...) is
+        return discord.TextChannel
+
+
 class BudgetExhausted(httpx.TransportError):
     """Raised before sending; production code treats it as an interrupted connection."""
 
@@ -516,9 +524,9 @@ class World:
             denied = (cid, getattr(member, 'id', None)) in world.denied
             return discord.Permissions.none() if denied else discord.Permissions.all()
 
-        channel = SimpleNamespace(id=cid, guild=self.guild, parent_id=None, nsfw=False, is_nsfw=lambda: False,
-                                  name=name, typing=typing, history=history, permissions_for=permissions_for,
-                                  overwrites=Overwrites(world, cid))
+        channel = TextChannel(id=cid, guild=self.guild, parent_id=None, nsfw=False, is_nsfw=lambda: False,
+                              name=name, typing=typing, history=history, permissions_for=permissions_for,
+                              overwrites=Overwrites(world, cid))
         async def send(content=None, **kwargs):
             return await world._sent(None, channel, content, kwargs)
 

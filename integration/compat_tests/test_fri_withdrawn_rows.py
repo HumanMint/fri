@@ -320,7 +320,7 @@ def test_a_queued_message_edited_before_an_outage_leaves_the_live_view(monkeypat
 
         async def notice(text, **kwargs):
             waiting.set()
-            return SimpleNamespace(id=event.id+1, content=text, delete=AsyncMock())
+            return SimpleNamespace(id=event.id+1, content=text, delete=AsyncMock(), channel=event.channel)
 
         event.reply.side_effect = notice
         fri.busy.add(20)
@@ -393,7 +393,7 @@ def test_queued_burst_ending_in_ping_purges_earlier_withdrawn_message(monkeypatc
         waiting = asyncio.Event()
         async def notice(*args, **kwargs):
             waiting.set()
-            return SimpleNamespace(id=last.id+1, content='hold on', delete=AsyncMock())
+            return SimpleNamespace(id=last.id+1, content='hold on', delete=AsyncMock(), channel=last.channel)
         last.reply.side_effect = notice
         fri.busy.add(20)
         task = None
@@ -479,7 +479,7 @@ def test_every_withdrawn_message_of_a_ping_burst_leaves_the_live_view(monkeypatc
 
         async def notice(*args, **kwargs):
             waiting.set()
-            return SimpleNamespace(id=last.id + 1, content='hold on', delete=AsyncMock())
+            return SimpleNamespace(id=last.id + 1, content='hold on', delete=AsyncMock(), channel=last.channel)
 
         last.reply.side_effect = notice
         fri.busy.add(20)

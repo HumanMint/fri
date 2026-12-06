@@ -4,7 +4,7 @@ import asyncio
 import json
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import aiohttp
 import discord
@@ -233,7 +233,7 @@ class Owner:
     """The owner's discord.User: send() opens the DM channel first, so failures can land before the message."""
 
     def __init__(self):
-        self.dm = SimpleNamespace(send=AsyncMock())
+        self.dm = Mock(spec=discord.DMChannel, guild=None, id=5010, recipient=SimpleNamespace(id=10), send=AsyncMock())
         self.create_dm = AsyncMock(return_value=self.dm)
 
 
@@ -269,7 +269,7 @@ def test_rejected_sign_in_sends_one_owner_dm_until_a_token_works_again(tmp_path)
         for _ in range(3):
             await Fri.subscription_notice(fri)
         owner.dm.send.assert_awaited_once()
-        assert owner.dm.send.await_args.args == (SIGN_IN_NOTICE,)
+        assert owner.dm.send.await_args.args == (SIGN_IN_NOTICE.text,)
         work(fri.chat.subscription)
         await Fri.subscription_notice(fri)
         refuse(fri.chat.subscription)

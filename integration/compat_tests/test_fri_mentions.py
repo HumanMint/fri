@@ -31,6 +31,14 @@ from fri.fri_mentions import CONTEXT_CHANGED, NOTICES, Invitation
 from fri.fri_notices import ReplyInProgress
 
 
+class TextChannel(SimpleNamespace):
+    """A guild text channel to the kernel's audience check, which accepts only real channel types."""
+
+    @property
+    def __class__(self):  # isinstance(channel, discord.TextChannel), as a Mock(spec=...) is
+        return discord.TextChannel
+
+
 def environment(monkeypatch, tmp_path, *, channel_id=8, provider='chatgpt'):
     settings = Settings(tmp_path/'mentions.db', '123', '10', 'runtime-'+'x'*32,
         'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,
@@ -59,7 +67,7 @@ def environment(monkeypatch, tmp_path, *, channel_id=8, provider='chatgpt'):
                       ('after' not in kwargs or discord.utils.snowflake_time(m.id) > kwargs['after'])]
         for item in sorted(candidates, key=lambda m: m.id, reverse=True)[:kwargs['limit']]:
             yield item
-    channel = SimpleNamespace(id=channel_id, guild=guild, parent_id=None, nsfw=False,
+    channel = TextChannel(id=channel_id, guild=guild, parent_id=None, nsfw=False,
         name='channel', permissions_for=lambda _: permissions, history=history, typing=typing)
     channel.fetch_message = AsyncMock(side_effect=lambda mid: rows[mid])
     guild.fetch_channel = AsyncMock(return_value=channel)
@@ -421,7 +429,7 @@ def test_a_mention_behind_a_running_reply_is_answered_after_it(monkeypatch, tmp_
     async def scenario():
         fri, agent, _, _, _, message, calls, _ = environment(monkeypatch, tmp_path)
         event = message('<@99> you there?')
-        notice = SimpleNamespace(delete=AsyncMock())
+        notice = SimpleNamespace(id=event.id+9, channel=event.channel, delete=AsyncMock())
         replies = []
         async def reply(text, **kwargs):
             replies.append(text)
@@ -458,7 +466,7 @@ def test_a_message_waiting_behind_a_stuck_reply_hears_why(monkeypatch, tmp_path,
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path)
         event = message('<@99> you there?', age=QUEUE_SECONDS-0.2)
-        event.reply.return_value = SimpleNamespace(delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(id=event.id+1, channel=event.channel, delete=AsyncMock())
         fri.busy.add(20)  # An earlier reply that doesn't finish in time.
         try:
             await agent.handle(event)
@@ -486,7 +494,7 @@ def test_messages_that_come_in_mid_reply_are_answered_in_order(monkeypatch, tmp_
         fri.chat_once.side_effect = answer
         for item in (first, second, third):
             item.reply.side_effect = lambda text, item=item, **_: (answered.append((item.id, text)) or
-                                                                  SimpleNamespace(id=item.id+1, content=text,
+                                                                  SimpleNamespace(id=item.id+1, content=text, channel=item.channel,
                                                                                   delete=AsyncMock()))
         pause = asyncio.sleep  # The burst debounce is skipped below; this test's own waits aren't.
         try:
@@ -516,7 +524,7 @@ def test_a_message_waiting_its_turn_is_dropped_if_its_author_erases(monkeypatch,
         async def reply(text, **kwargs):
             store.personal_control('20', 'disable')  # Erased through Gene or Red while it waits.
             fri.busy.discard(20)
-            return SimpleNamespace(delete=AsyncMock())
+            return SimpleNamespace(id=event.id+1, channel=event.channel, delete=AsyncMock())
         event.reply.side_effect = reply
         fri.busy.add(20)
         try:
@@ -537,7 +545,7 @@ def test_a_reply_that_starts_mid_turn_keeps_the_deadline_and_erasure_checks(monk
     async def scenario():
         fri, agent, store, _, _, message, _, _ = environment(monkeypatch, tmp_path)
         event = message('<@99> you there?', age=0 if erase else QUEUE_SECONDS-0.3)
-        event.reply.return_value = SimpleNamespace(delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(id=event.id+1, channel=event.channel, delete=AsyncMock())
         talk = fri.talk
         async def racing(*args, **kwargs):
             if 20 not in fri.busy and not fri.chat_once.await_count:
@@ -594,7 +602,7 @@ def test_an_erasure_while_waiting_out_the_queue_sends_no_notice(monkeypatch, tmp
         event = message('<@99> you there?', age=QUEUE_SECONDS-0.3)
         async def reply(text, **kwargs):
             store.personal_control('20', 'disable')  # While it waits behind a reply that never ends.
-            return SimpleNamespace(delete=AsyncMock())
+            return SimpleNamespace(id=event.id+1, channel=event.channel, delete=AsyncMock())
         event.reply.side_effect = reply
         fri.busy.add(20)
         try:
@@ -626,7 +634,7 @@ def test_a_slow_check_cannot_let_a_later_message_go_first(monkeypatch, tmp_path)
         agent.profile = lagging
         for item in (first, second, third):
             item.reply.side_effect = lambda text, item=item, **_: (answered.append((item.id, text)) or
-                                                                  SimpleNamespace(id=item.id+1, content=text,
+                                                                  SimpleNamespace(id=item.id+1, content=text, channel=item.channel,
                                                                                   delete=AsyncMock()))
         pause = asyncio.sleep
         try:
@@ -801,7 +809,7 @@ def test_an_erasure_during_a_notices_own_checks_silences_it(monkeypatch, tmp_pat
         event = message('<@99> you there?', age=QUEUE_SECONDS-0.3 if arrived else 301)
         if arrived:
             fri.busy.add(20)  # A reply that never ends in time.
-            event.reply.return_value = SimpleNamespace(delete=AsyncMock())
+            event.reply.return_value = SimpleNamespace(id=event.id+1, channel=event.channel, delete=AsyncMock())
         fetch = channel.guild.fetch_roles
         async def roles():
             if fetch.await_count == (2 if arrived else 0):  # The notice's own access check.
@@ -917,7 +925,7 @@ def test_a_forget_while_a_revision_read_is_in_flight_still_counts(monkeypatch, t
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path)
         event = message('<@99> you there?', age=QUEUE_SECONDS-0.3)
-        event.reply.return_value = SimpleNamespace(delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(id=event.id+1, channel=event.channel, delete=AsyncMock())
         fri.busy.add(20)
         revision = agent.revision
         async def reading(user):
@@ -1019,7 +1027,7 @@ def test_a_controller_that_goes_down_while_a_ping_waits_says_so(monkeypatch, tmp
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
         event = message('<@99> you there?')
-        event.reply.return_value = SimpleNamespace(delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(id=event.id+1, channel=event.channel, delete=AsyncMock())
         fri.busy.add(20)
         if when == 'after waking':
             asyncio.get_running_loop().call_later(0.05, fri.busy.discard, 20)
@@ -1062,7 +1070,7 @@ def test_an_erasure_during_the_typing_call_stops_the_reply(monkeypatch, tmp_path
         fri.chat = SimpleNamespace(respond=signed_in)
         fri.chat_once = AsyncMock(side_effect=model)
         event = message('<@99> remember the private marker?')
-        event.reply.return_value = SimpleNamespace(delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(id=event.id+1, channel=event.channel, delete=AsyncMock())
         @asynccontextmanager
         async def typing():
             if not typing.erased:
@@ -1135,7 +1143,8 @@ def test_no_dm_low_battery_after_an_erasure_during_the_membership_check(monkeypa
             store.clear_chats('20')
             return SimpleNamespace(id=20)
         agent.member = member
-        event = SimpleNamespace(id=1, guild=None, author=SimpleNamespace(id=20), add_reaction=AsyncMock())
+        event = SimpleNamespace(id=1, guild=None, author=SimpleNamespace(id=20), add_reaction=AsyncMock(),
+                                channel=Mock(spec=discord.DMChannel, guild=None, id=5, recipient=SimpleNamespace(id=20)))
         try:
             assert await agent.recharging(event, True, since) is False
             event.add_reaction.assert_not_awaited()
@@ -1352,7 +1361,7 @@ def test_showing_their_memory_keeps_what_they_sent_before_waiting(monkeypatch, t
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
         waiting = message('<@99> you there?')
-        waiting.reply.return_value = SimpleNamespace(id=waiting.id+1, content='here', delete=AsyncMock())
+        waiting.reply.return_value = SimpleNamespace(channel=waiting.channel, id=waiting.id+1, content='here', delete=AsyncMock())
         fri.chat_once.return_value = ChatResult(status='completed', reply='here')
         fri.busy.add(20)  # A reply to them that's still going.
         real_sleep = asyncio.sleep
@@ -1416,7 +1425,7 @@ def test_an_outside_ping_worded_like_a_privacy_control_is_answered_as_chat(monke
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path)
         event = message('<@99> what do you remember about me?')
-        event.reply.return_value = SimpleNamespace(id=event.id+1, content='sent', delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(channel=event.channel, id=event.id+1, content='sent', delete=AsyncMock())
         if case == 'busy':
             fri.busy.add(20)
             asyncio.get_running_loop().call_later(0.05, fri.busy.discard, 20)
@@ -1676,7 +1685,7 @@ def test_a_queued_burst_pings_outage_line_needs_the_ping_to_still_stand(monkeypa
     async def scenario():
         fri, agent, _, _, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
         ping, after = message('<@99> help'), message('fri more details')
-        after.reply.return_value = SimpleNamespace(id=after.id+1, content='hold on', delete=AsyncMock())
+        after.reply.return_value = SimpleNamespace(channel=after.channel, id=after.id+1, content='hold on', delete=AsyncMock())
         fri.busy.add(20)  # A reply to them that's still going, so the burst waits its turn.
         released, debounce, grouped = gated_debounce()
         real_sleep = asyncio.sleep
@@ -1896,7 +1905,7 @@ def test_a_queued_dm_needs_a_current_member_when_its_turn_comes(monkeypatch, tmp
         agent.member = AsyncMock(return_value=present)
         event = message('what is ash working on?')
         event.guild = None
-        event.reply.return_value = SimpleNamespace(id=event.id+1, content='hold on', delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(channel=event.channel, id=event.id+1, content='hold on', delete=AsyncMock())
         fri.chat_once.return_value = ChatResult(status='completed', reply='an answer')
         fri.busy.add(20)  # A reply to them that's still going, so this waits its turn.
         real_sleep = asyncio.sleep
@@ -1969,7 +1978,7 @@ def test_a_queued_message_needs_fri_on_and_its_channel_still_configured(monkeypa
     async def scenario():
         fri, agent, _, controller, channel, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
         event = message('fri what is ash working on?')
-        event.reply.return_value = SimpleNamespace(id=event.id+1, content='hold on', delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(channel=event.channel, id=event.id+1, content='hold on', delete=AsyncMock())
         fri.chat_once.return_value = ChatResult(status='completed', reply='an answer')
         fri.busy.add(20)  # A reply to them that's still going, so this waits its turn.
         real_sleep = asyncio.sleep
@@ -2020,7 +2029,7 @@ def test_dms_turned_off_during_a_queued_dms_membership_lookup_stop_it(monkeypatc
         agent.member = member
         event = message('what is ash working on?')
         event.guild = None
-        event.reply.return_value = SimpleNamespace(id=event.id+1, content='hold on', delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(channel=event.channel, id=event.id+1, content='hold on', delete=AsyncMock())
         fri.chat_once.return_value = ChatResult(status='completed', reply='an answer')
         fri.busy.add(20)
         real_sleep = asyncio.sleep
@@ -2200,7 +2209,7 @@ def test_settings_changed_during_a_queued_messages_member_lookup_stop_it(monkeyp
         member.changed = False
         agent.member = member
         event = message('fri what is ash working on?')
-        event.reply.return_value = SimpleNamespace(id=event.id+1, content='hold on', delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(channel=event.channel, id=event.id+1, content='hold on', delete=AsyncMock())
         fri.chat_once.return_value = ChatResult(status='completed', reply='an answer')
         fri.busy.add(20)  # A reply to them that's still going, so this waits its turn.
         real_sleep = asyncio.sleep
@@ -2263,7 +2272,7 @@ def test_a_queued_bursts_outage_line_needs_its_earlier_message_unchanged(monkeyp
     async def scenario():
         fri, agent, _, _, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
         before, ping = message('fri so about earlier'), message('<@99> help')
-        ping.reply.return_value = SimpleNamespace(id=ping.id+1, content='hold on', delete=AsyncMock())
+        ping.reply.return_value = SimpleNamespace(channel=ping.channel, id=ping.id+1, content='hold on', delete=AsyncMock())
         fri.busy.add(20)  # A reply to them that's still going, so the burst waits its turn.
         released, debounce, grouped = gated_debounce()
         real_sleep = asyncio.sleep
@@ -2362,7 +2371,8 @@ def test_a_dm_low_battery_needs_a_current_member(monkeypatch, tmp_path, member):
         fri, agent, _, _, _, _, _, _ = environment(monkeypatch, tmp_path)
         agent.config['support_dms'] = True
         agent.member = AsyncMock(return_value=SimpleNamespace(id=20) if member else None)
-        event = SimpleNamespace(id=1, guild=None, author=SimpleNamespace(id=20), add_reaction=AsyncMock())
+        event = SimpleNamespace(id=1, guild=None, author=SimpleNamespace(id=20), add_reaction=AsyncMock(),
+                                channel=Mock(spec=discord.DMChannel, guild=None, id=5, recipient=SimpleNamespace(id=20)))
         try:
             assert await agent.recharging(event, True) is member
             agent.member.assert_awaited_once_with(20, fresh=True)

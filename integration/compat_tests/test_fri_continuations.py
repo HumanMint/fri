@@ -54,7 +54,7 @@ def members(message):
     """environment()'s messages, whose replies Discord takes as posts of their own."""
     def made(*args, **kwargs):
         event = message(*args, **kwargs)
-        event.reply.side_effect = lambda text, **_: SimpleNamespace(id=event.id+7, content=text, delete=AsyncMock())
+        event.reply.side_effect = lambda text, **_: SimpleNamespace(id=event.id+7, content=text, channel=event.channel, delete=AsyncMock())
         return event
     return made
 

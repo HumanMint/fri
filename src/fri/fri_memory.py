@@ -5,6 +5,8 @@ import re
 
 import discord
 
+from .kernel.discord_transport import everyone_can_read
+
 CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects')  # Gene keeps projects where said.
 MAX_NOTES = 10
 PER_CATEGORY = 3
@@ -24,42 +26,11 @@ SOURCES = 'withdrawal-sources'
 # It names the summaries each saved exchange drew on when asked, and takes a turn's dependencies on writes of the model's
 # words (saved work, reminders), refusing and retiring them once one goes (fri #216).
 SAVED = 'saved-dependencies'
-PUBLIC_THREADS = (discord.ChannelType.public_thread, discord.ChannelType.news_thread)
 
 
 def server_wide(channel, fetched=None):
-    """Everyone in the server can read it and its history, now. Only such a channel feeds a member's profile.
-
-    A private thread, an age-restricted channel, one the default role can't view or read back, or one that
-    keeps out any role or member keeps what was said in it to itself: the default role alone doesn't prove
-    everyone can read it (fri #45). Anything Fri can't resolve counts as restricted.
-
-    `fetched`: the channel (a thread's parent) as Discord has it, with the server's fetched roles (see
-    Agent.can_read), judged instead of the cache, which can lag a new overwrite (fri #97).
-    """
-    guild = getattr(channel, 'guild', None)
-    if guild is None:
-        return False
-    if isinstance(channel, discord.Thread):
-        if channel.type not in PUBLIC_THREADS:
-            return False
-        channel = channel.parent
-    if fetched is not None:
-        channel, guild = fetched, getattr(fetched, 'guild', None)
-    is_nsfw = getattr(channel, 'is_nsfw', None)
-    if channel is None or not callable(is_nsfw) or is_nsfw():
-        return False
-    try:
-        everyone = channel.permissions_for(guild.default_role)
-        if not (everyone.view_channel and everyone.read_message_history):
-            return False
-        for overwrite in channel.overwrites.values():
-            deny = overwrite.pair()[1]
-            if deny.view_channel or deny.read_message_history:
-                return False
-    except (AttributeError, TypeError):
-        return False
-    return True
+    """Everyone in the server can read it and its history, now (see kernel.discord_transport.everyone_can_read)."""
+    return everyone_can_read(channel, fetched)
 
 
 def place_notes(get_channel, context, conversation):
