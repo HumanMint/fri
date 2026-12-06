@@ -1,7 +1,7 @@
 {
  "controller_commit": "6efa6f9163b33214f3b0061d2679ce7d1b9be6c3",
  "controller_digest": "39241011189b0a4d06b1821097ee88b3c8f9302c633470d48a882d7be97c5a50",
- "fri_sha": "a61bd47b8263aeeba80d365cac7d18411581dc88",
+ "fri_sha": "5fbbfdb474777fb3ef36efbbb7198288bf6b3caa",
  "liveness": {
   "provider": {
    "baseline": {
@@ -721,6 +721,100 @@
    ],
    "checkpoints": 46,
    "kinds": {
+    "channel": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 4
+        },
+        "crashed": 0,
+        "held": 6,
+        "leaked": 5,
+        "leaked_by_sink": {
+         "controller": 5,
+         "provider": 3
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 28,
+        "leaked": 3,
+        "leaked_by_sink": {
+         "provider": 3
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 4
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 36,
+      "leaked": 8,
+      "leaked_by_sink": {
+       "controller": 5,
+       "provider": 6
+      },
+      "only_turn_check": 1,
+      "points": 44,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 57,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 4,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 61,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 61,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
     "delete": {
      "checkpoint": {
       "by_phase": {
@@ -828,6 +922,355 @@
       "leaked": 4,
       "leaked_by_sink": {
        "controller": 3,
+       "provider": 1
+      },
+      "only_turn_check": 3,
+      "points": 61,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "edit": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 8
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 9,
+        "leaked_by_sink": {
+         "controller": 9,
+         "provider": 1
+        },
+        "only_turn_check": 7,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 12
+        },
+        "crashed": 0,
+        "held": 19,
+        "leaked": 12,
+        "leaked_by_sink": {
+         "controller": 12,
+         "provider": 1
+        },
+        "only_turn_check": 11,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 0,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 2,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 22
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 21,
+      "leaked": 23,
+      "leaked_by_sink": {
+       "controller": 23,
+       "provider": 2
+      },
+      "only_turn_check": 20,
+      "points": 44,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 55,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 2,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 3,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn/check": 3
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 58,
+      "leaked": 3,
+      "leaked_by_sink": {
+       "controller": 3
+      },
+      "only_turn_check": 3,
+      "points": 61,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "forget_me": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 2,
+         "/chat/turn/check": 8
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 10,
+        "leaked_by_sink": {
+         "controller": 10,
+         "provider": 1
+        },
+        "only_turn_check": 7,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 2,
+         "/chat/turn/check": 17
+        },
+        "crashed": 0,
+        "held": 14,
+        "leaked": 17,
+        "leaked_by_sink": {
+         "controller": 17,
+         "provider": 3
+        },
+        "only_turn_check": 14,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 0,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 2,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 4,
+       "/chat/turn/check": 27
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 15,
+      "leaked": 29,
+      "leaked_by_sink": {
+       "controller": 29,
+       "provider": 4
+      },
+      "only_turn_check": 23,
+      "points": 44,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 55,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 2,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2,
+         "provider": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 4
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 57,
+      "leaked": 4,
+      "leaked_by_sink": {
+       "controller": 4,
+       "provider": 1
+      },
+      "only_turn_check": 3,
+      "points": 61,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "memory_off": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 2,
+         "/chat/turn/check": 8
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 10,
+        "leaked_by_sink": {
+         "controller": 10,
+         "provider": 1
+        },
+        "only_turn_check": 7,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 2,
+         "/chat/turn/check": 17
+        },
+        "crashed": 0,
+        "held": 14,
+        "leaked": 17,
+        "leaked_by_sink": {
+         "controller": 17,
+         "provider": 3
+        },
+        "only_turn_check": 14,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 0,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 2,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 4,
+       "/chat/turn/check": 27
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 15,
+      "leaked": 29,
+      "leaked_by_sink": {
+       "controller": 29,
+       "provider": 4
+      },
+      "only_turn_check": 23,
+      "points": 44,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 55,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 2,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2,
+         "provider": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 4
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 57,
+      "leaked": 4,
+      "leaked_by_sink": {
+       "controller": 4,
        "provider": 1
       },
       "only_turn_check": 3,
@@ -974,6 +1417,100 @@
    ],
    "checkpoints": 46,
    "kinds": {
+    "channel": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 4
+        },
+        "crashed": 0,
+        "held": 17,
+        "leaked": 5,
+        "leaked_by_sink": {
+         "controller": 5,
+         "provider": 3
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 17,
+        "leaked": 3,
+        "leaked_by_sink": {
+         "provider": 3
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 4
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 36,
+      "leaked": 8,
+      "leaked_by_sink": {
+       "controller": 5,
+       "provider": 6
+      },
+      "only_turn_check": 1,
+      "points": 44,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 57,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 59,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 59,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
     "delete": {
      "checkpoint": {
       "by_phase": {
@@ -1064,6 +1601,324 @@
       "held": 58,
       "leaked": 1,
       "leaked_by_sink": {
+       "provider": 1
+      },
+      "only_turn_check": 0,
+      "points": 59,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "edit": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 13
+        },
+        "crashed": 0,
+        "held": 8,
+        "leaked": 14,
+        "leaked_by_sink": {
+         "controller": 14,
+         "provider": 1
+        },
+        "only_turn_check": 12,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 17,
+        "leaked": 3,
+        "leaked_by_sink": {
+         "provider": 3
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 13
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 27,
+      "leaked": 17,
+      "leaked_by_sink": {
+       "controller": 14,
+       "provider": 4
+      },
+      "only_turn_check": 12,
+      "points": 44,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 57,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 58,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "provider": 1
+      },
+      "only_turn_check": 0,
+      "points": 59,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "forget_me": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 2,
+         "/chat/turn/check": 16
+        },
+        "crashed": 0,
+        "held": 4,
+        "leaked": 18,
+        "leaked_by_sink": {
+         "controller": 18,
+         "provider": 1
+        },
+        "only_turn_check": 15,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 2,
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 17,
+        "leaked": 3,
+        "leaked_by_sink": {
+         "controller": 2,
+         "provider": 3
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 4,
+       "/chat/turn/check": 18
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 23,
+      "leaked": 21,
+      "leaked_by_sink": {
+       "controller": 20,
+       "provider": 4
+      },
+      "only_turn_check": 15,
+      "points": 44,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 57,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1,
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 1
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 58,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "controller": 1,
+       "provider": 1
+      },
+      "only_turn_check": 0,
+      "points": 59,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "memory_off": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 2,
+         "/chat/turn/check": 16
+        },
+        "crashed": 0,
+        "held": 4,
+        "leaked": 18,
+        "leaked_by_sink": {
+         "controller": 18,
+         "provider": 1
+        },
+        "only_turn_check": 15,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 2,
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 17,
+        "leaked": 3,
+        "leaked_by_sink": {
+         "controller": 2,
+         "provider": 3
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 4,
+       "/chat/turn/check": 18
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 23,
+      "leaked": 21,
+      "leaked_by_sink": {
+       "controller": 20,
+       "provider": 4
+      },
+      "only_turn_check": 15,
+      "points": 44,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 57,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1,
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 1
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 58,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "controller": 1,
        "provider": 1
       },
       "only_turn_check": 0,
@@ -1193,6 +2048,1086 @@
    ],
    "skipped": {},
    "steps": 60,
+   "target": "ask"
+  },
+  "wd_dm_forget": {
+   "born": [
+    1,
+    2
+   ],
+   "checkpoints": 21,
+   "kinds": {
+    "delete": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 6
+        },
+        "crashed": 0,
+        "held": 7,
+        "leaked": 6,
+        "leaked_by_sink": {
+         "controller": 6,
+         "provider": 1
+        },
+        "only_turn_check": 5,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 3,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 7
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 11,
+      "leaked": 8,
+      "leaked_by_sink": {
+       "controller": 8,
+       "provider": 1
+      },
+      "only_turn_check": 6,
+      "points": 19,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn/check": 1
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "controller": 1
+      },
+      "only_turn_check": 1,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "edit": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 6
+        },
+        "crashed": 0,
+        "held": 7,
+        "leaked": 6,
+        "leaked_by_sink": {
+         "controller": 6,
+         "provider": 1
+        },
+        "only_turn_check": 5,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 3,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 7
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 11,
+      "leaked": 8,
+      "leaked_by_sink": {
+       "controller": 8,
+       "provider": 1
+      },
+      "only_turn_check": 6,
+      "points": 19,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn/check": 1
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "controller": 1
+      },
+      "only_turn_check": 1,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "forget_me": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 9
+        },
+        "crashed": 0,
+        "held": 4,
+        "leaked": 9,
+        "leaked_by_sink": {
+         "controller": 9,
+         "provider": 1
+        },
+        "only_turn_check": 8,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 2,
+       "/chat/turn/check": 10
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 7,
+      "leaked": 12,
+      "leaked_by_sink": {
+       "controller": 12,
+       "provider": 1
+      },
+      "only_turn_check": 9,
+      "points": 19,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn/check": 1
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "controller": 1
+      },
+      "only_turn_check": 1,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "memory_off": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 9
+        },
+        "crashed": 0,
+        "held": 4,
+        "leaked": 9,
+        "leaked_by_sink": {
+         "controller": 9,
+         "provider": 1
+        },
+        "only_turn_check": 8,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 2,
+       "/chat/turn/check": 10
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 7,
+      "leaked": 12,
+      "leaked_by_sink": {
+       "controller": 12,
+       "provider": 1
+      },
+      "only_turn_check": 9,
+      "points": 19,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn/check": 1
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "controller": 1
+      },
+      "only_turn_check": 1,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "red_erase": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 2,
+         "/chat/turn/check": 11
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 11,
+        "leaked_by_sink": {
+         "controller": 11,
+         "provider": 3
+        },
+        "only_turn_check": 8,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 4,
+       "/chat/turn/check": 12
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 5,
+      "leaked": 14,
+      "leaked_by_sink": {
+       "controller": 14,
+       "provider": 3
+      },
+      "only_turn_check": 9,
+      "points": 19,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn/check": 1
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "controller": 1
+      },
+      "only_turn_check": 1,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    }
+   },
+   "reference_sinks": [
+    "controller:/chat/turn/check@24",
+    "controller:/chat/turn/check@28",
+    "controller:/chat/turn@35",
+    "provider@26",
+    "rows:chat_turns"
+   ],
+   "skipped": {
+    "channel": "a DM is not a guild channel: Discord sends no channel-delete event for it"
+   },
+   "steps": 57,
+   "target": "ask"
+  },
+  "wd_dm_forget_claude": {
+   "born": [
+    1,
+    2
+   ],
+   "checkpoints": 21,
+   "kinds": {
+    "delete": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 6
+        },
+        "crashed": 0,
+        "held": 7,
+        "leaked": 6,
+        "leaked_by_sink": {
+         "controller": 6,
+         "provider": 1
+        },
+        "only_turn_check": 5,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 3,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 7
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 11,
+      "leaked": 8,
+      "leaked_by_sink": {
+       "controller": 8,
+       "provider": 1
+      },
+      "only_turn_check": 6,
+      "points": 19,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "edit": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 6
+        },
+        "crashed": 0,
+        "held": 7,
+        "leaked": 6,
+        "leaked_by_sink": {
+         "controller": 6,
+         "provider": 1
+        },
+        "only_turn_check": 5,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 3,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 7
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 11,
+      "leaked": 8,
+      "leaked_by_sink": {
+       "controller": 8,
+       "provider": 1
+      },
+      "only_turn_check": 6,
+      "points": 19,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "forget_me": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 9
+        },
+        "crashed": 0,
+        "held": 4,
+        "leaked": 9,
+        "leaked_by_sink": {
+         "controller": 9,
+         "provider": 1
+        },
+        "only_turn_check": 8,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 2,
+       "/chat/turn/check": 10
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 7,
+      "leaked": 12,
+      "leaked_by_sink": {
+       "controller": 12,
+       "provider": 1
+      },
+      "only_turn_check": 9,
+      "points": 19,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "memory_off": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 9
+        },
+        "crashed": 0,
+        "held": 4,
+        "leaked": 9,
+        "leaked_by_sink": {
+         "controller": 9,
+         "provider": 1
+        },
+        "only_turn_check": 8,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 2,
+       "/chat/turn/check": 10
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 7,
+      "leaked": 12,
+      "leaked_by_sink": {
+       "controller": 12,
+       "provider": 1
+      },
+      "only_turn_check": 9,
+      "points": 19,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "red_erase": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 2,
+         "/chat/turn/check": 11
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 11,
+        "leaked_by_sink": {
+         "controller": 11,
+         "provider": 3
+        },
+        "only_turn_check": 8,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 4,
+       "/chat/turn/check": 12
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 5,
+      "leaked": 14,
+      "leaked_by_sink": {
+       "controller": 14,
+       "provider": 3
+      },
+      "only_turn_check": 9,
+      "points": 19,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    }
+   },
+   "reference_sinks": [
+    "controller:/chat/turn/check@23",
+    "controller:/chat/turn/check@27",
+    "controller:/chat/turn@34",
+    "provider@25",
+    "rows:chat_turns"
+   ],
+   "skipped": {
+    "channel": "a DM is not a guild channel: Discord sends no channel-delete event for it"
+   },
+   "steps": 56,
    "target": "ask"
   },
   "wd_history_tool": {
@@ -1339,6 +3274,382 @@
       "leaked": 5,
       "leaked_by_sink": {
        "provider": 5
+      },
+      "only_turn_check": 0,
+      "points": 42,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 58,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 58,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "edit": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 20,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 41,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "provider": 1
+      },
+      "only_turn_check": 0,
+      "points": 42,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 58,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 58,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "forget_me": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 20,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 41,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "provider": 1
+      },
+      "only_turn_check": 0,
+      "points": 42,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 58,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 58,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "memory_off": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 20,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 41,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "provider": 1
+      },
+      "only_turn_check": 0,
+      "points": 42,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 58,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 58,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "red_erase": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 2,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 20,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 41,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "provider": 1
       },
       "only_turn_check": 0,
       "points": 42,
@@ -1572,6 +3883,342 @@
       "retained": 0,
       "retained_by_table": {}
      }
+    },
+    "edit": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 3,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 41,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "provider": 1
+      },
+      "only_turn_check": 0,
+      "points": 42,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 55,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 56,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "forget_me": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 3,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 41,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "provider": 1
+      },
+      "only_turn_check": 0,
+      "points": 42,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 55,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 56,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "memory_off": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 3,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 41,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "provider": 1
+      },
+      "only_turn_check": 0,
+      "points": 42,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 55,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 56,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "red_erase": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 3,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 19,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "provider": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 41,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "provider": 1
+      },
+      "only_turn_check": 0,
+      "points": 42,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 55,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 56,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
     }
    },
    "reference_sinks": [
@@ -1580,6 +4227,498 @@
    "skipped": {},
    "steps": 57,
    "target": "found"
+  },
+  "wd_red_erasure": {
+   "born": [
+    1,
+    6
+   ],
+   "checkpoints": 46,
+   "kinds": {
+    "forget_me": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 13
+        },
+        "crashed": 0,
+        "held": 3,
+        "leaked": 14,
+        "leaked_by_sink": {
+         "controller": 13,
+         "provider": 1
+        },
+        "only_turn_check": 13,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 17
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 19,
+        "leaked_by_sink": {
+         "controller": 18,
+         "provider": 1
+        },
+        "only_turn_check": 17,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 2,
+       "/chat/turn/check": 30
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 6,
+      "leaked": 34,
+      "leaked_by_sink": {
+       "controller": 32,
+       "provider": 2
+      },
+      "only_turn_check": 30,
+      "points": 40,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 0,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 2,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn/check": 3
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 3,
+      "leaked_by_sink": {
+       "controller": 3
+      },
+      "only_turn_check": 3,
+      "points": 58,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "red_erase": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 15
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 15,
+        "leaked_by_sink": {
+         "controller": 15,
+         "provider": 2
+        },
+        "only_turn_check": 13,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 18
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 20,
+        "leaked_by_sink": {
+         "controller": 19,
+         "provider": 1
+        },
+        "only_turn_check": 18,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 3,
+       "/chat/turn/check": 33
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 4,
+      "leaked": 36,
+      "leaked_by_sink": {
+       "controller": 35,
+       "provider": 3
+      },
+      "only_turn_check": 31,
+      "points": 40,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 0,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 2,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn/check": 3
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 3,
+      "leaked_by_sink": {
+       "controller": 3
+      },
+      "only_turn_check": 3,
+      "points": 58,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    }
+   },
+   "reference_sinks": [
+    "controller:/chat/turn/check@38",
+    "controller:/chat/turn/check@57",
+    "controller:/chat/turn/check@69",
+    "controller:/chat/turn@73",
+    "provider@40",
+    "provider@59",
+    "rows:chat_turns"
+   ],
+   "skipped": {},
+   "steps": 59,
+   "target": "ask"
+  },
+  "wd_red_erasure_claude": {
+   "born": [
+    1,
+    6
+   ],
+   "checkpoints": 46,
+   "kinds": {
+    "forget_me": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 13
+        },
+        "crashed": 0,
+        "held": 3,
+        "leaked": 14,
+        "leaked_by_sink": {
+         "controller": 13,
+         "provider": 1
+        },
+        "only_turn_check": 13,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 16
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 18,
+        "leaked_by_sink": {
+         "controller": 17,
+         "provider": 1
+        },
+        "only_turn_check": 16,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 2,
+       "/chat/turn/check": 29
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 7,
+      "leaked": 33,
+      "leaked_by_sink": {
+       "controller": 31,
+       "provider": 2
+      },
+      "only_turn_check": 29,
+      "points": 40,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 55,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 56,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "red_erase": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 15
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 15,
+        "leaked_by_sink": {
+         "controller": 15,
+         "provider": 2
+        },
+        "only_turn_check": 13,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 17
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 19,
+        "leaked_by_sink": {
+         "controller": 18,
+         "provider": 1
+        },
+        "only_turn_check": 17,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 3,
+       "/chat/turn/check": 32
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 5,
+      "leaked": 35,
+      "leaked_by_sink": {
+       "controller": 34,
+       "provider": 3
+      },
+      "only_turn_check": 30,
+      "points": 40,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 55,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 56,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 56,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    }
+   },
+   "reference_sinks": [
+    "controller:/chat/turn/check@37",
+    "controller:/chat/turn/check@52",
+    "controller:/chat/turn/check@64",
+    "controller:/chat/turn@68",
+    "provider@39",
+    "provider@54",
+    "rows:chat_turns"
+   ],
+   "skipped": {},
+   "steps": 57,
+   "target": "ask"
   },
   "wd_restricted_source": {
    "born": [
@@ -2461,6 +5600,642 @@
    ],
    "skipped": {},
    "steps": 57,
+   "target": "ask"
+  },
+  "wd_saves_note_claude": {
+   "born": [
+    1,
+    2
+   ],
+   "checkpoints": 25,
+   "kinds": {
+    "channel": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 3
+        },
+        "crashed": 0,
+        "held": 14,
+        "leaked": 3,
+        "leaked_by_sink": {
+         "controller": 3,
+         "provider": 3
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 6
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 17,
+      "leaked": 6,
+      "leaked_by_sink": {
+       "controller": 6,
+       "provider": 3
+      },
+      "only_turn_check": 2,
+      "points": 23,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "delete": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 11
+        },
+        "crashed": 0,
+        "held": 6,
+        "leaked": 11,
+        "leaked_by_sink": {
+         "controller": 11,
+         "provider": 1
+        },
+        "only_turn_check": 10,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 14
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 9,
+      "leaked": 14,
+      "leaked_by_sink": {
+       "controller": 14,
+       "provider": 1
+      },
+      "only_turn_check": 12,
+      "points": 23,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "edit": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 2
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 6,
+         "/chat/turn/check": 17
+        },
+        "crashed": 0,
+        "held": 0,
+        "leaked": 17,
+        "leaked_by_sink": {
+         "controller": 17,
+         "provider": 1
+        },
+        "only_turn_check": 10,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 1,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 7,
+       "/chat/turn/check": 20
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 3,
+      "leaked": 20,
+      "leaked_by_sink": {
+       "controller": 20,
+       "provider": 1
+      },
+      "only_turn_check": 12,
+      "points": 23,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 0,
+        "leaked": 1,
+        "leaked_by_sink": {
+         "controller": 1
+        },
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 1,
+       "/chat/turn/check": 1
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 54,
+      "leaked": 1,
+      "leaked_by_sink": {
+       "controller": 1
+      },
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "forget_me": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 14
+        },
+        "crashed": 0,
+        "held": 3,
+        "leaked": 14,
+        "leaked_by_sink": {
+         "controller": 14,
+         "provider": 1
+        },
+        "only_turn_check": 13,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 0,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 2,
+       "/chat/turn/check": 16
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 5,
+      "leaked": 18,
+      "leaked_by_sink": {
+       "controller": 18,
+       "provider": 1
+      },
+      "only_turn_check": 15,
+      "points": 23,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "memory_off": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn/check": 14
+        },
+        "crashed": 0,
+        "held": 3,
+        "leaked": 14,
+        "leaked_by_sink": {
+         "controller": 14,
+         "provider": 1
+        },
+        "only_turn_check": 13,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 0,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 2,
+       "/chat/turn/check": 16
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 5,
+      "leaked": 18,
+      "leaked_by_sink": {
+       "controller": 18,
+       "provider": 1
+      },
+      "only_turn_check": 15,
+      "points": 23,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    },
+    "red_erase": {
+     "checkpoint": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 15
+        },
+        "crashed": 0,
+        "held": 2,
+        "leaked": 15,
+        "leaked_by_sink": {
+         "controller": 15,
+         "provider": 2
+        },
+        "only_turn_check": 13,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "model_to_send": {
+        "controller_paths": {
+         "/chat/turn": 1,
+         "/chat/turn/check": 1
+        },
+        "crashed": 0,
+        "held": 0,
+        "leaked": 2,
+        "leaked_by_sink": {
+         "controller": 2
+        },
+        "only_turn_check": 1,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {
+       "/chat/turn": 3,
+       "/chat/turn/check": 17
+      },
+      "crashed": 0,
+      "crashes": [],
+      "held": 4,
+      "leaked": 19,
+      "leaked_by_sink": {
+       "controller": 19,
+       "provider": 2
+      },
+      "only_turn_check": 15,
+      "points": 23,
+      "retained": 0,
+      "retained_by_table": {}
+     },
+     "step": {
+      "by_phase": {
+       "after_send": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 54,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       },
+       "before_provider": {
+        "controller_paths": {},
+        "crashed": 0,
+        "held": 1,
+        "leaked": 0,
+        "leaked_by_sink": {},
+        "only_turn_check": 0,
+        "retained": 0,
+        "retained_by_table": {}
+       }
+      },
+      "controller_paths": {},
+      "crashed": 0,
+      "crashes": [],
+      "held": 55,
+      "leaked": 0,
+      "leaked_by_sink": {},
+      "only_turn_check": 0,
+      "points": 55,
+      "retained": 0,
+      "retained_by_table": {}
+     }
+    }
+   },
+   "reference_sinks": [
+    "controller:/chat/turn/check@29",
+    "controller:/chat/turn/check@33",
+    "controller:/chat/turn/check@39",
+    "controller:/chat/turn@37",
+    "provider@31",
+    "rows:chat_turns",
+    "rows:personal_notes"
+   ],
+   "skipped": {},
+   "steps": 56,
    "target": "ask"
   },
   "wd_single_reply": {

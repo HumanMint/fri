@@ -1,7 +1,7 @@
 {
  "controller_commit": "6efa6f9163b33214f3b0061d2679ce7d1b9be6c3",
  "controller_digest": "39241011189b0a4d06b1821097ee88b3c8f9302c633470d48a882d7be97c5a50",
- "fri_sha": "a61bd47b8263aeeba80d365cac7d18411581dc88",
+ "fri_sha": "5fbbfdb474777fb3ef36efbbb7198288bf6b3caa",
  "mutant_runs": {
   "no_pre_provider_check": {
    "wd_saves_note": {
@@ -472,5 +472,5 @@
    }
   }
  },
- "source_sha256": "b26ec223cce63231ee1d2db218f5a22290212e5f6999c921b17a356c4fb780bf"
+ "source_sha256": "a7081e8829a86fdcddc07df0241e47261047c0bfbdbb45278496955e65390838"
 }
