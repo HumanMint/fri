@@ -1,5 +1,5 @@
 """The state facade (I-2): the only way the agent reaches stored state. Namespaces, and the methods that
-exist so far: `chat.context_evidence`. The rest arrive with the controller lift, one per Fri-facing route."""
+exist so far: `chat.context_evidence` and `controls.recent_evidence`. The rest arrive one per Fri-facing route."""
 
 from __future__ import annotations
 
@@ -13,11 +13,15 @@ from fastapi.exceptions import RequestValidationError
 from starlette.concurrency import run_in_threadpool
 
 from ..kernel.audience import Audience
+from ..kernel.epochs import Stale
+from ..kernel.evidence import SourceRef
 from ..kernel.fenced import fenced_store_read
-from ..kernel.ids import ChannelId
-from . import api
+from ..kernel.ids import ChannelId, ConversationId, UserId
+from . import api, control_api
 from .api import ContextRequest
 from .context_evidence import ContextEvidence, rebuild_context, split_context
+from .control_store import Controls as ControlStore
+from .controls_evidence import RecentEvidence, selection
 from .errors import ContextRefused, ContextUnavailable
 
 LOG = logging.getLogger(__name__)
@@ -99,6 +103,64 @@ class Models:
 class Controls:
     """The Fri side of Gene controls."""
 
+    def __init__(self, controller=None):
+        self._controller = controller
+
+    async def recent_evidence(self, body: control_api.Scope, audience: Audience, audience_of, target_allowed) -> RecentEvidence:
+        """Filter durable invalidity from evidence; the legacy route retains its unfiltered 200 payload."""
+        body = body.model_copy(deep=True)
+        if self._controller is None:
+            raise ContextUnavailable('no controller')
+        controller = self._controller
+        try:
+            api.check_service(controller.settings)
+            body = await api.validated_context_request(controller.app, body, '/controls/recent')
+            control_api.check_controls_scope(controller.settings, body)
+        except RequestValidationError as invalid:
+            raise ContextRefused(jsonable_encoder(invalid.errors()), 422) from None
+        except HTTPException as refusal:
+            raise ContextRefused(refusal.detail, refusal.status_code) from None
+        conversation = ConversationId(body.conversation_id)
+        origin = SourceRef('channel', conversation.channel_id)
+        if conversation.private:
+            try:
+                expected = Audience.dm(UserId(body.user_id), conversation)
+            except ValueError:
+                expected = Audience.nowhere()
+            if audience != expected:
+                raise Stale(frozenset({origin}))
+        elif audience_of(conversation.channel_id) != audience:
+            raise Stale(frozenset({origin}))
+
+        async def read():
+            try:
+                return await run_in_threadpool(selection, ControlStore(controller.app.state.store), body, audience, target_allowed)
+            except (Stale, ContextRefused, ContextUnavailable):
+                raise
+            except Exception as fault:
+                LOG.warning('the controls read failed: %s', type(fault).__name__)
+                raise ContextUnavailable('the controls read failed') from None
+
+        def describe(result):
+            if not conversation.private and audience_of(conversation.channel_id) != audience:
+                raise Stale(frozenset({origin}))
+            rows, eligibility = result
+            base = {SourceRef('member', body.user_id), SourceRef('server_memory', body.guild_id),
+                    SourceRef('conversation_memory', body.conversation_id), origin}
+            parts = []
+            for receipt, key in rows:
+                refs = base | {SourceRef('channel', key.target)} | {SourceRef('message', i) for i in key.sources}
+                parts.append((receipt, refs, audience))
+            refs = set(base)
+            if eligibility.play:
+                refs |= {SourceRef('message', i) for i in eligibility.play.sources}
+            parts.append((eligibility.selected is not None and not eligibility.consumed and not eligibility.invalid_play, refs, audience))
+            return parts
+
+        result, readables = await fenced_store_read(read, describe)
+        rows, eligibility = result
+        return RecentEvidence(readables[:-1], tuple(key for _, key in rows), readables[-1], eligibility)
+
 
 class Social:
     """Reminders, plans."""
@@ -122,7 +184,7 @@ class State:
         self.requests = Requests()
         self.usage = Usage()
         self.models = Models()
-        self.controls = Controls()
+        self.controls = Controls(controller)
         self.social = Social()
         self.workspace = Workspace()
         self.repairs = Repairs()

@@ -10,5 +10,5 @@ def test_state_has_its_ten_namespaces():
         namespace = getattr(state, name)
         assert type(namespace).__name__ == name.capitalize()
         methods = [m for m in vars(type(namespace)) if not m.startswith("_")]
-        assert methods == (["context_evidence"] if name == "chat" else [])  # A-3b adds them one by one
+        assert methods == {"chat": ["context_evidence"], "controls": ["recent_evidence"]}.get(name, [])
     assert sorted(vars(state)) == sorted(NAMESPACES)

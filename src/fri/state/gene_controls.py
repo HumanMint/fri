@@ -38,6 +38,14 @@ def arguments(action, value):
     return value
 
 
+def grounded(receipts):
+    """A legacy companion's argument may quote anyone, and Red's output can echo it: show only that it ran."""
+    return [r if r.get('grounded') or not r.get('argument') else
+            {**r, 'argument': '[not kept]', 'result': {'done': r.get('result', {}).get('done'), 'output': '[not kept]'}}
+            for r in receipts]
+
+
+
 VERBS = {'play': r'play|queue|put on|add', 'pause': r'pause', 'resume': r'resume|unpause',
          'skip': r'skip', 'stop': r'stop', 'volume': r'volume|turn (?:it|the music) (?:up|down)',
          'queue': r'queue|queued', 'now_playing': r'playing|song is this|track is this',

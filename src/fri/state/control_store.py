@@ -48,9 +48,8 @@ def source_used(db, guild, source_id):
                            'SELECT 1 FROM gene_control_origins WHERE id=? LIMIT 1', (key, key)).fetchone())
 
 
-def correctable(db, user, guild, conversation):
-    """The member's play a correction would put right now: the latest one Gene finished for them in this
-    conversation in the last ten minutes, if it wasn't put right already; else None."""
+def correction_selection(db, user, guild, conversation):
+    """The latest finished play in the window and whether its correction marker is present."""
     for row in db.execute('SELECT id,payload FROM gene_controls WHERE user_id=? AND created>? AND state=? '
                           'ORDER BY created DESC', (user, time.time()-CORRECTION_SECONDS, 'finished')):
         payload = json.loads(row['payload'])
@@ -58,8 +57,13 @@ def correctable(db, user, guild, conversation):
                 payload.get('conversation_id') == conversation):
             used = db.execute('SELECT 1 FROM gene_control_origins WHERE id=?',
                               (source_key(guild, 'correction:'+row['id']),)).fetchone()
-            return None if used else row['id']
-    return None
+            return (row['id'], bool(used))
+    return (None, False)
+
+
+def correctable(db, user, guild, conversation):
+    selected, used = correction_selection(db, user, guild, conversation)
+    return None if used else selected
 
 
 def corrected(db, body):
@@ -107,24 +111,35 @@ class Controls:
         with self.store.connection() as db:
             return correctable(db, user, guild, conversation) is not None
 
-    def recent(self, user, guild, conversation):
-        """Small dated receipts, scoped like the original command and erased with chats."""
-        with self.store.connection() as db:
-            rows = db.execute('SELECT * FROM gene_controls WHERE user_id=? AND created>? '
-                              'ORDER BY created DESC LIMIT 30', (user, time.time()-86400)).fetchall()
-        receipts = []
+    def receipt(self, row):
+        """The single projection shared by selection and exact-row recheck."""
+        payload = json.loads(row['payload'])
+        receipt = {'at': row['created'], 'action': payload['action'], 'argument': payload['argument'],
+            'grounded': bool(payload.get('grounded')), 'state': row['state'],
+            'channel_id': payload['target_channel_id'], 'result': self._result(row)}
+        if receipt['result'].get('output'):
+            receipt['result']['output'] = receipt['result']['output'][:1000]
+        return receipt
+
+    def recent_rows(self, user, guild, conversation, db=None):
+        if db is None:
+            with self.store.connection() as db:
+                return self.recent_rows(user, guild, conversation, db)
+        rows = db.execute('SELECT * FROM gene_controls WHERE user_id=? AND created>? '
+                          'ORDER BY created DESC LIMIT 30', (user, time.time()-86400)).fetchall()
+        selected = []
         for row in rows:
             payload = json.loads(row['payload'])
             if payload.get('guild_id') != guild or payload.get('conversation_id') != conversation:
                 continue
-            receipts.append({'at': row['created'], 'action': payload['action'], 'argument': payload['argument'],
-                'grounded': bool(payload.get('grounded')), 'state': row['state'],
-                'channel_id': payload['target_channel_id'], 'result': self._result(row)})
-            if receipts[-1]['result'].get('output'):
-                receipts[-1]['result']['output'] = receipts[-1]['result']['output'][:1000]
-            if len(receipts) == 3:
+            selected.append((row, self.receipt(row)))
+            if len(selected) == 3:
                 break
-        return receipts
+        return selected
+
+    def recent(self, user, guild, conversation):
+        """Small dated receipts, scoped like the original command and erased with chats."""
+        return [receipt for _, receipt in self.recent_rows(user, guild, conversation)]
 
     def enqueue(self, body):
         source = ChatSource.model_validate(body['source']).check(body['guild_id'], body['conversation_id'], body['user_id'])

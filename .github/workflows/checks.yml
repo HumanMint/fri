@@ -31,7 +31,9 @@ jobs:
           key: uv-${{ runner.os }}-${{ hashFiles('uv.lock') }}
           restore-keys: uv-${{ runner.os }}-
       - run: uv sync --frozen
-      - run: uv run --no-sync pytest -q
+      - name: Check embedded burst responsiveness
+        run: uv run --no-sync pytest -q -s tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst
+      - run: uv run --no-sync pytest -q --deselect=tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync python scripts/duplicates.py --check
       - run: chmod -R go-rwx src

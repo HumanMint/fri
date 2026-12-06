@@ -72,7 +72,9 @@ def test_the_loop_keeps_turning_through_a_burst(tmp_path):
             stop.set()
             await beat
         return max(ticks)
-    assert asyncio.run(go()) < 0.5
+    gap = asyncio.run(go())
+    print(f'embedded burst max heartbeat gap: {gap:.6f} s')
+    assert gap < 0.5
 
 
 def test_both_listeners_leave_fris_signal_handlers_alone(tmp_path):

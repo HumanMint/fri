@@ -51,13 +51,22 @@ class Heartbeat(BaseModel):
     controls_running: bool
 
 
+def check_controls_scope(settings, body):
+    if (body.guild_id != settings.guild_id or body.guild_id != (settings.runtime_guild_id or settings.guild_id)
+            or not settings.chat_channel_allowed(body.guild_id, body.channel_id)):
+        raise HTTPException(403, 'Gene controls are available only in its configured server or member DMs')
+
+
+def read_recent_controls(controls, body):
+    return {'receipts': controls.recent(body.user_id, body.guild_id, body.conversation_id),
+            'correctable': controls.correctable(body.user_id, body.guild_id, body.conversation_id)}
+
+
 def register(app, store, settings, auth):
     controls = Controls(store)
 
     def scope(body):
-        if (body.guild_id != settings.guild_id or body.guild_id != (settings.runtime_guild_id or settings.guild_id)
-                or not settings.chat_channel_allowed(body.guild_id, body.channel_id)):
-            raise HTTPException(403, 'Gene controls are available only in its configured server or member DMs')
+        check_controls_scope(settings, body)
 
     @app.get('/controls/catalog', dependencies=[auth('fri')])
     def catalog():
@@ -79,8 +88,7 @@ def register(app, store, settings, auth):
     def recent(body: Scope):
         scope(body)
         # `correctable`: a play of theirs a correction could put right, which the three receipts may not show.
-        return {'receipts': controls.recent(body.user_id, body.guild_id, body.conversation_id),
-                'correctable': controls.correctable(body.user_id, body.guild_id, body.conversation_id)}
+        return read_recent_controls(controls, body)
 
     @app.post('/controls', dependencies=[auth('fri')])
     def enqueue(body: Control):
