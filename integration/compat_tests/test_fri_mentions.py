@@ -31,6 +31,14 @@ from fri.fri_mentions import CONTEXT_CHANGED, NOTICES, Invitation
 from fri.fri_notices import ReplyInProgress
 
 
+class TextChannel(SimpleNamespace):
+    """A guild text channel to the kernel's audience check, which accepts only real channel types."""
+
+    @property
+    def __class__(self):  # isinstance(channel, discord.TextChannel), as a Mock(spec=...) is
+        return discord.TextChannel
+
+
 def environment(monkeypatch, tmp_path, *, channel_id=8, provider='chatgpt'):
     settings = Settings(tmp_path/'mentions.db', '123', '10', 'runtime-'+'x'*32,
         'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,
@@ -59,7 +67,7 @@ def environment(monkeypatch, tmp_path, *, channel_id=8, provider='chatgpt'):
                       ('after' not in kwargs or discord.utils.snowflake_time(m.id) > kwargs['after'])]
         for item in sorted(candidates, key=lambda m: m.id, reverse=True)[:kwargs['limit']]:
             yield item
-    channel = SimpleNamespace(id=channel_id, guild=guild, parent_id=None, nsfw=False,
+    channel = TextChannel(id=channel_id, guild=guild, parent_id=None, nsfw=False,
         name='channel', permissions_for=lambda _: permissions, history=history, typing=typing)
     channel.fetch_message = AsyncMock(side_effect=lambda mid: rows[mid])
     guild.fetch_channel = AsyncMock(return_value=channel)
