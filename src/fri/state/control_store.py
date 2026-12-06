@@ -121,10 +121,12 @@ class Controls:
             receipt['result']['output'] = receipt['result']['output'][:1000]
         return receipt
 
-    def recent_rows(self, user, guild, conversation):
-        with self.store.connection() as db:
-            rows = db.execute('SELECT * FROM gene_controls WHERE user_id=? AND created>? '
-                              'ORDER BY created DESC LIMIT 30', (user, time.time()-86400)).fetchall()
+    def recent_rows(self, user, guild, conversation, db=None):
+        if db is None:
+            with self.store.connection() as db:
+                return self.recent_rows(user, guild, conversation, db)
+        rows = db.execute('SELECT * FROM gene_controls WHERE user_id=? AND created>? '
+                          'ORDER BY created DESC LIMIT 30', (user, time.time()-86400)).fetchall()
         selected = []
         for row in rows:
             payload = json.loads(row['payload'])

@@ -89,8 +89,8 @@ def test_visible_held_and_permission_loss(tmp_path):
     with store.connection() as db:
         db.execute('INSERT INTO chat_turn_withdrawals VALUES (?,?,?,?)',
                    (scope().guild_id, scope().user_id, '10001', time.time()))
-    with pytest.raises(Stale):
-        filtered_read(controller, scope(), lambda _: True)
+    refreshed = filtered_read(controller, scope(), lambda _: True)
+    assert not refreshed.receipts and refreshed.correctable.value is False
 
 
 def test_redacted_fields_do_not_stale(tmp_path):

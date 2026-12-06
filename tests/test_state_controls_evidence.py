@@ -147,8 +147,8 @@ def test_new_play_stales_negative_and_snapshot_withdrawal(tmp_path):
         db.execute('INSERT INTO chat_turn_withdrawals VALUES (?,?,?,?)', (GUILD, USER, '10001', time.time()))
     with pytest.raises(Stale):
         recheck_recent_controls(store, ev.receipt_keys, ev.eligibility_key, lambda _: True, public, lambda *_: True)
-    with pytest.raises(Stale):
-        read(controller, scope())
+    refreshed = read(controller, scope())
+    assert not refreshed.receipts and refreshed.correctable.value is False
 
 
 def test_music_context_is_two_minutes_not_correction_window(tmp_path, monkeypatch):

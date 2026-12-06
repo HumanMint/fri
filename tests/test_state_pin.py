@@ -2,7 +2,7 @@
 
 Gene's host-side tools open the same database with Gene's own copy of these modules until D-002 step 3, so a
 silent edit here would let the two drift. Changing a lifted file is a deliberate act: update its hash in the same
-commit, say why, and port the change to Gene's copy.
+commit, say why, and track any intended port to Gene's copy.
 """
 import hashlib
 from pathlib import Path
@@ -11,12 +11,13 @@ import fri.state
 
 # Source: Gene commit dfaab9f7b68840f0b0ab9643935b1e74310d5f7a, src/gene/<name>.
 # Five withdrawal modules follow Gene 67a50021ca20d7e2350def765950bb6fd34294a2.
-# api.py retains Fri #478's context handler and shares request validation with the controls facade.
+# api.py shares request validation; control_api.py and control_store.py share the recent selector.
+# gene_controls.py holds shared grounding. These intentional Fri-side changes are not yet ported to Gene.
 LIFTED = {
     'api.py': '1827af796dd26dfb2b7ddbdbe984ed695a38a1dec31f6e2050009984a8094cdf',
     'config.py': '9b2b353dbc2f59baf220dbe96507d72d3c25828bc7e43ac80474e5510dbf7f43',
     'control_api.py': '1ee71a5a9617a93f46ff75526fcd6559242e79850693607652766e68fa9e88fe',
-    'control_store.py': '2e0b3698f8e0ec472f7f4c413de3f7489ab38502ad76df7fbbc89fc3bfbb1bd8',
+    'control_store.py': 'd4f171fc7d06b673023e468ec89f28c3575027a6940b1086b41d419fd2c2f086',
     'fri_agent_api.py': '452c47af97fb8758fbb0ad1cb2b3ea8630375431837fca30c3fe915ed1f4f1da',
     'fri_agent_store.py': '7bc2f1daafe23025fcdd3e78b373adb9c1468888deccd1b6382f211c024c26d2',
     'fri_channel_withdrawal.py': 'f0a86b640f0dbd5bbb8029ba89596acf6a60b79010a35befc42d9f108c807454',

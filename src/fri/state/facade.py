@@ -107,7 +107,7 @@ class Controls:
         self._controller = controller
 
     async def recent_evidence(self, body: control_api.Scope, audience: Audience, audience_of, target_allowed) -> RecentEvidence:
-        """Use a freshly captured target-permission predicate for the selected receipts."""
+        """Filter durable invalidity from evidence; the legacy route retains its unfiltered 200 payload."""
         body = body.model_copy(deep=True)
         if self._controller is None:
             raise ContextUnavailable('no controller')
@@ -133,7 +133,13 @@ class Controls:
             raise Stale(frozenset({origin}))
 
         async def read():
-            return await run_in_threadpool(selection, ControlStore(controller.app.state.store), body, audience, target_allowed)
+            try:
+                return await run_in_threadpool(selection, ControlStore(controller.app.state.store), body, audience, target_allowed)
+            except (Stale, ContextRefused, ContextUnavailable):
+                raise
+            except Exception as fault:
+                LOG.warning('the controls read failed: %s', type(fault).__name__)
+                raise ContextUnavailable('the controls read failed') from None
 
         def describe(result):
             if not conversation.private and audience_of(conversation.channel_id) != audience:
@@ -148,7 +154,7 @@ class Controls:
             refs = set(base)
             if eligibility.play:
                 refs |= {SourceRef('message', i) for i in eligibility.play.sources}
-            parts.append((eligibility.selected is not None and not eligibility.consumed, refs, audience))
+            parts.append((eligibility.selected is not None and not eligibility.consumed and not eligibility.invalid_play, refs, audience))
             return parts
 
         result, readables = await fenced_store_read(read, describe)
