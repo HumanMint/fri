@@ -475,13 +475,14 @@ class ControllerSession:
 class Overwrites:
     """A channel's permission overwrites as Discord reports them: one per denied role or member, read live."""
 
-    def __init__(self, world, cid):
-        self.world, self.cid = world, cid
+    def __init__(self, world, cid, frozen=None):
+        self.world, self.cid, self.frozen = world, cid, frozen
 
     def values(self):
         self.world.replay.mark('permission', self.cid, None)
+        denied = self.frozen if self.frozen is not None and self.cid not in self.world.channels else self.world.denied
         return [discord.PermissionOverwrite(view_channel=False, read_message_history=False)
-                for cid, _ in self.world.denied if cid == self.cid]
+                for cid, _ in denied if cid == self.cid]
 
 
 class Reaction:
@@ -561,7 +562,17 @@ class World:
         self.replay.checkpoint('discord.fetch')
         if cid not in self.channels:  # Deleted since: Discord answers Unknown Channel.
             raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'Unknown Channel')
-        return self.channels[cid]
+        channel = self.channels[cid]
+        fetched = copy.copy(channel)
+        denied = {(channel_id, member) for channel_id, member in self.denied if channel_id == cid}
+        overrides = {key: flags.copy() for key, flags in self.perms.items() if key[0] == cid}
+        fetched.overwrites = Overwrites(self, cid, denied)
+
+        def permissions_for(member):
+            self.replay.mark('permission', cid, getattr(member, 'id', None))
+            return self.permissions(cid, getattr(member, 'id', None), fetched=fetched, frozen=(denied, overrides))
+        fetched.permissions_for = permissions_for
+        return fetched
 
     async def fetch_roles(self):
         self.replay.checkpoint('discord.fetch')
@@ -698,9 +709,10 @@ class World:
         """A message as last stored, deleted ones included (their channel and author stay readable)."""
         return self.rows.get(mid) or self.gone[mid]
 
-    def permissions(self, cid, member, *, fetched=None):
+    def permissions(self, cid, member, *, fetched=None, frozen=None):
         """Everything, unless the channel (or a thread's parent) is denied to the member; SetPermission flags apply last."""
         chain = []
+        frozen_id = fetched.id if fetched is not None and fetched.id not in self.channels else None
         while cid is not None:
             if cid in chain:
                 raise ValueError('a channel is its own ancestor')
@@ -711,9 +723,11 @@ class World:
             if channel is None:
                 raise discord.NotFound(*http_error(404, 'Not Found', 'Unknown Channel'))
             cid = channel.parent_id
-        perms = discord.Permissions.none() if any((c, member) in self.denied for c in chain) else discord.Permissions.all()
+        def inputs(c):
+            return frozen if c == frozen_id and frozen is not None else (self.denied, self.perms)
+        perms = discord.Permissions.none() if any((c, member) in inputs(c)[0] for c in chain) else discord.Permissions.all()
         for c in reversed(chain):
-            perms.update(**self.perms.get((c, member), {}))
+            perms.update(**inputs(c)[1].get((c, member), {}))
         return perms
 
     def _cross(self, kind, actor, payload):
