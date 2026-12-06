@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import hmac
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
@@ -310,6 +311,58 @@ class ChatCatalog(Actor):
     models: list[str] = Field(max_length=500)
 
 
+def check_actor(settings, body: Actor, owner=False):
+    if not settings.guild_id or body.guild_id != settings.guild_id:
+        raise HTTPException(403, 'This server is not configured for Gene')
+    if owner and (not settings.owner_id or body.user_id != settings.owner_id):
+        raise HTTPException(403, 'Only Gene\'s configured owner can do this')
+
+
+def check_scope(settings, body):
+    if getattr(body, 'mention_grant', None):
+        raise HTTPException(403, 'Mention invitations do not authorize this action')
+    if not settings.chat_channel_allowed(body.guild_id, body.channel_id):
+        raise HTTPException(403, 'Use Fri in a configured channel')
+    if body.guild_id != settings.guild_id and body.conversation_id != 'public:'+settings.test_channel_id:
+        raise HTTPException(403, 'Lab chat is limited to the configured public testing channel')
+
+
+def read_chat_context(settings: Settings, store: Store, body: ContextRequest):
+    if body.mention_grant:
+        check_actor(settings, body)
+        from .fri_mentions import context
+        return context(store, body)
+    check_scope(settings, body)
+    return store.chat_context(body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
+                              body.sources, body.dependencies)
+
+
+async def validated_context_request(app, body):
+    """The request `/chat/context` would run, from a copy of its fields, validated by FastAPI's own machinery for that route's
+    body (the route's own parameter, its own embedding and its own error structure), so a refusal reads as the route's. A
+    copied model isn't validated again by being copied. Raises `RequestValidationError`, as the route's handler would."""
+    from fastapi.dependencies.utils import request_body_to_args
+    from fastapi.exceptions import RequestValidationError
+    route = next(r for r in app.routes if getattr(r, 'path', None) == '/chat/context')
+    data = body.model_dump(mode='json', warnings=False)
+    values, errors = await request_body_to_args(route.dependant.body_params, data, route._embed_body_fields)
+    if errors:
+        raise RequestValidationError(errors, body=data)
+    return next(iter(values.values()))
+
+
+def service_ready(settings, role, authorization=None):
+    """Whether `role`'s credential is set, and, given the request's `Authorization` header, whether it matches. The
+    state facade has no header: it asks only that the credential is configured, as every route behind `auth` does."""
+    token = getattr(settings, f'{role}_token')
+    return bool(token) and (authorization is None or hmac.compare_digest(authorization, 'Bearer ' + token))
+
+
+def check_service(settings, role='fri'):
+    if not service_ready(settings, role):
+        raise HTTPException(401, 'Invalid service credentials')
+
+
 def create_app(settings: Settings | None = None):
     settings = settings or Settings.from_env()
     store = Store(settings.db)
@@ -324,26 +377,14 @@ def create_app(settings: Settings | None = None):
 
     def auth(*roles):
         def verify(authorization: str = Header(default=''), x_fri_contract: str = Header(default='')):
-            if not any(getattr(settings, f'{role}_token') and hmac.compare_digest(
-                    authorization, 'Bearer ' + getattr(settings, f'{role}_token')) for role in roles):
+            if not any(service_ready(settings, role, authorization) for role in roles):
                 raise HTTPException(401, 'Invalid service credentials')
             if x_fri_contract and x_fri_contract != PROTOCOL:
                 raise HTTPException(409, 'Unsupported Fri controller contract')
         return Depends(verify)
 
-    def actor(body: Actor, owner=False):
-        if not settings.guild_id or body.guild_id != settings.guild_id:
-            raise HTTPException(403, 'This server is not configured for Gene')
-        if owner and (not settings.owner_id or body.user_id != settings.owner_id):
-            raise HTTPException(403, 'Only Gene\'s configured owner can do this')
-
-    def chat_scope(body):
-        if getattr(body, 'mention_grant', None):
-            raise HTTPException(403, 'Mention invitations do not authorize this action')
-        if not settings.chat_channel_allowed(body.guild_id, body.channel_id):
-            raise HTTPException(403, 'Use Fri in a configured channel')
-        if body.guild_id != settings.guild_id and body.conversation_id != 'public:'+settings.test_channel_id:
-            raise HTTPException(403, 'Lab chat is limited to the configured public testing channel')
+    actor = functools.partial(check_actor, settings)
+    chat_scope = functools.partial(check_scope, settings)
 
     from .fri_agent_api import register
     register(app, store, settings, auth, actor)
@@ -533,13 +574,7 @@ def create_app(settings: Settings | None = None):
 
     @app.post('/chat/context', dependencies=[auth('fri')])
     def chat_context(body: ContextRequest):
-        if body.mention_grant:
-            actor(body)
-            from .fri_mentions import context
-            return context(store, body)
-        chat_scope(body)
-        return store.chat_context(body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
-                                  body.sources, body.dependencies)
+        return read_chat_context(settings, store, body)
 
     @app.post('/chat/pending', dependencies=[auth('fri')])
     def chat_pending(body: ChatScope):

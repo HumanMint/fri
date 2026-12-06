@@ -3,18 +3,22 @@ exist so far: `chat.context_evidence`. The rest arrive with the controller lift,
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Callable
 
-import httpx
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from starlette.concurrency import run_in_threadpool
 
 from ..kernel.audience import Audience
 from ..kernel.fenced import fenced_store_read
 from ..kernel.ids import ChannelId
+from . import api
 from .api import ContextRequest
 from .context_evidence import ContextEvidence, rebuild_context, split_context
 from .errors import ContextRefused, ContextUnavailable
-from .fri_protocol import PROTOCOL
 
 LOG = logging.getLogger(__name__)
 
@@ -25,35 +29,32 @@ class Chat:
     def __init__(self, controller=None) -> None:
         self._controller = controller  # `.app` and `.settings`: the embedded controller (fri.state.embed)
 
-    async def _route(self, path: str, body) -> dict:
-        """POST `body` to the controller's own app in process: no socket, the `fri` bearer, and every check
-        the route makes (`actor()`, `chat_scope()`, the mention branch, the pruning)."""
-        # shortcut: the facade calls the /chat/context route in process; when A-3b moves the handler bodies out of
-        # create_app, it calls the body directly and the httpx transport import leaves fri.state
+    async def _read(self, body: ContextRequest) -> dict:
+        """Run the shared context handler on a worker thread after the route's admission checks."""
         if self._controller is None:
             raise ContextUnavailable('no controller')
-        headers = {"Authorization": "Bearer " + self._controller.settings.fri_token, "X-Fri-Contract": PROTOCOL}
+        controller = self._controller
         try:
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=self._controller.app, raise_app_exceptions=False),
-                base_url="http://controller",
-            ) as client:
-                response = await client.post(path, json=body.model_dump(mode="json"), headers=headers)
-        except httpx.HTTPError:
-            raise ContextUnavailable('the route call failed') from None
-        if response.status_code >= 400:
-            try:
-                data = response.json()
-            except ValueError:
-                data = None
-            detail = str(data.get("detail", "Controller rejected this request")) if isinstance(data, dict) else (
-                "Controller rejected this request")
-            if response.status_code < 500:
-                raise ContextRefused(detail, response.status_code)
-            # in process nothing else logs an unhandled fault (uvicorn does when serving): the status, never its message
-            LOG.warning("controller %s answered %s", path, response.status_code)
-            raise ContextUnavailable(f'the route answered {response.status_code}')
-        return response.json()
+            api.check_service(controller.settings)
+            body = await api.validated_context_request(controller.app, body)
+            result = await run_in_threadpool(api.read_chat_context, controller.settings, controller.app.state.store, body)
+            return jsonable_encoder(result)
+        except RequestValidationError as invalid:
+            raise ContextRefused(jsonable_encoder(invalid.errors()), 422) from None
+        except HTTPException as refusal:
+            if refusal.status_code < 500:
+                raise ContextRefused(refusal.detail, refusal.status_code) from None
+            LOG.warning('controller /chat/context answered %s', refusal.status_code)
+            raise ContextUnavailable(f'the route answered {refusal.status_code}') from None
+        except (KeyError, ValueError) as refusal:
+            # Use the route's registered handler, including the more specific Conflict and Held cases.
+            handlers = controller.app.exception_handlers
+            handler = next(handlers[kind] for kind in type(refusal).__mro__ if kind in handlers)
+            response = await handler(None, refusal)
+            raise ContextRefused(json.loads(response.body)['detail'], response.status_code) from None
+        except Exception as fault:
+            LOG.warning('the context read failed: %s', type(fault).__name__)
+            raise ContextUnavailable('the context read failed') from None
 
     async def context_evidence(
         self, body: ContextRequest, audience: Audience, audience_of: Callable[[ChannelId], Audience | None]
@@ -71,7 +72,7 @@ class Chat:
             slots[:] = [p[0] for p in split]  # the last attempt's, which is the one that is wrapped
             return [p[1:] for p in split]
 
-        response, readables = await fenced_store_read(lambda: self._route("/chat/context", body), describe)
+        response, readables = await fenced_store_read(lambda: self._read(body), describe)
         return rebuild_context(response, slots, readables)
 
 

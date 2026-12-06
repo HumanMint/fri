@@ -9,9 +9,9 @@ from pathlib import Path
 
 import fri.state
 
+# api.py shares the extracted context handler with the facade.
 # Source: Gene commit dfaab9f7b68840f0b0ab9643935b1e74310d5f7a, src/gene/<name>.
 LIFTED = {
-    'api.py': 'a3e91acaa09b92c4a0ff6d07941d5d2dc1284a2341cac504cfbe83fa2ab06475',
     'config.py': '9b2b353dbc2f59baf220dbe96507d72d3c25828bc7e43ac80474e5510dbf7f43',
     'control_api.py': 'befd7adf3a9b28a992f368e86240387b5e4e2e86a64cc9b648bab2e895a077fe',
     'control_store.py': 'bf3ac9146ab0eaaccd6c26173ed341a7f8a2746d863d05c8a1cb3416fb980a4b',
@@ -56,7 +56,7 @@ LIFTED = {
 
 def test_the_lifted_controller_modules_are_unchanged():
     root = Path(fri.state.__file__).parent
-    assert len(LIFTED) == 40
+    assert len(LIFTED) == 39
     changed = {name for name, digest in LIFTED.items()
                if hashlib.sha256((root / name).read_bytes()).hexdigest() != digest}
     assert not changed, changed
