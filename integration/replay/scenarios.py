@@ -6,18 +6,27 @@ A check with known_gap documents current behavior that should change; tests expe
 
 import json
 
+import discord
+
 from .harness import (
+    CONFIGURED,
     FRI,
     GAMING,
     GUILD,
     OUTSIDE,
     OWNER,
     Check,
+    Delete,
     Deny,
+    Edit,
     FailNextDelivery,
+    FailNextWrite,
     Inspect,
+    Pin,
+    React,
     Say,
     Scenario,
+    SetPermission,
     Wait,
     act,
     placeholder,
@@ -415,7 +424,86 @@ CROSS_CHANNEL = Scenario(
                    and not r.stored(BO, channel)['turns'] and not r.stored(BO, channel)['elsewhere']
                    for channel in (1, GAMING)))])
 
+def stored(replay, label):
+    return replay.world.item(replay.world.labels[label])
+
+
+async def pin_denied(replay):
+    try:
+        await stored(replay, 'second').pin()
+    except discord.Forbidden:
+        return 'forbidden'
+    return 'pinned'
+
+
+async def fri_navigates(replay):
+    """What Fri's Discord tools do, one call each, through the same fake objects its handlers get."""
+    notes, second, third = (stored(replay, label) for label in ('notes', 'second', 'third'))
+    await second.pin()
+    await notes.unpin()
+    await third.add_reaction('🔥')
+    thread = await second.create_thread(name='demo notes')
+    await second.channel.create_thread(name='side quest')
+    draft = await second.channel.send('draft')
+    await draft.edit(content='final')
+    edited = draft.content
+    await draft.delete()
+    fetched = await second.channel.fetch_message(third.id)
+    reactors = [user.id for reaction in fetched.reactions async for user in reaction.users()]
+    return {'pins': [m.content for m in [m async for m in second.channel.pins(limit=10)]],
+            'thread_parent': thread.parent_id == CONFIGURED, 'reactors': reactors, 'edited': edited,
+            'fetched_reactions': [(r.emoji, r.me, r.count) for r in fetched.reactions]}
+
+
+async def ambiguous_write(replay, label, pin):
+    message = stored(replay, label)
+    try:
+        await (message.pin() if pin else message.unpin())
+    except discord.HTTPException as exc:
+        return type(exc).__name__, (await message.channel.fetch_message(message.id)).pinned
+    return 'no error', message.pinned
+
+
+async def fetch_deleted(replay):
+    try:
+        await replay.world.channels[CONFIGURED].fetch_message(replay.world.labels['third'])
+    except discord.NotFound:
+        return 'not found', [m.id async for m in replay.world.channels[CONFIGURED].history(limit=10)]
+    return 'found', []
+
+
+NAVIGATION = Scenario(
+    'navigation_world_capabilities',
+    'The fake Discord keeps pins, edits, deletes, reactions, threads and permissions, and fails writes both ways.',
+    [Say(BO, 'notes for the demo', label='notes'), Say(ASH, 'second item', label='second'),
+     Say(BO, 'third item', label='third'),
+     React(ASH, 'notes', '👍'), Edit(BO, 'notes', 'notes for the demo, v2'), Pin(BO, 'notes'),
+     SetPermission(CONFIGURED, FRI, {'pin_messages': False, 'manage_messages': False}),
+     Inspect('denied', pin_denied),
+     SetPermission(CONFIGURED, FRI, {'pin_messages': True}),
+     Inspect('navigate', fri_navigates),
+     FailNextWrite(applied=True), Inspect('applied', lambda r: ambiguous_write(r, 'third', True)),
+     FailNextWrite(applied=False), Inspect('not_applied', lambda r: ambiguous_write(r, 'notes', True)),
+     SetPermission(CONFIGURED, ASH, {'manage_messages': False}), Delete(ASH, 'third'), Delete(BO, 'third'),
+     Inspect('gone', fetch_deleted), Wait(5)],
+    checks=[Check('Fri without pin permission is refused', lambda r: r.inspections['denied'] == 'forbidden'),
+            Check('pins list newest first, after a member pin and an edit that stuck',
+                  lambda r: r.inspections['navigate']['pins'] == ['second item'] and stored(r, 'notes').pinned is False
+                  and stored(r, 'notes').content == 'notes for the demo, v2'),
+            Check('a thread knows its parent; reactions show who and whether Fri is among them',
+                  lambda r: r.inspections['navigate']['thread_parent']
+                  and r.inspections['navigate']['edited'] == 'final'
+                  and r.inspections['navigate']['fetched_reactions'] == [('🔥', True, 1)]
+                  and r.inspections['navigate']['reactors'] == [FRI]),
+            Check('an ambiguous write is visible when it applied and not when it did not',
+                  lambda r: r.inspections['applied'] == ('HTTPException', True)
+                  and r.inspections['not_applied'] == ('HTTPException', False)),
+            Check('a member needs manage_messages for another\'s message, and may delete their own',
+                  lambda r: r.world.refusals == [('Forbidden', 'Delete', ASH)]
+                  and r.inspections['gone'][0] == 'not found' and len(r.inspections['gone'][1]) == 2)],
+    edits_stick=True)
+
 SCENARIOS = [CLOSING, OPEN_QUESTION, WEB_CLARIFICATION, OUTSIDE_MENTION, KEYWORDS, ERASURE, REPLY_TARGET,
              CATCH_UP,
              DELIVERY_FAILURE, TOOL_CONTINUITY, GROUP_VIEW, MIDTURN_ERASURE, HISTORY, HISTORY_MIDTURN, SUMMARY,
-             FRI_REFERENCE, PENDING, REFERENCE_AFTER_ERASURE, REQUEST_STATUS, CROSS_CHANNEL]
+             FRI_REFERENCE, PENDING, REFERENCE_AFTER_ERASURE, REQUEST_STATUS, CROSS_CHANNEL, NAVIGATION]
