@@ -1,0 +1,9 @@
+# The forge image's build inputs: the root .dockerignore's, minus the held-out evals (a copy under /app/src
+# would be readable by the agent uid). BuildKit uses this file, not .dockerignore, for Dockerfile.forge.
+**
+!pyproject.toml
+!uv.lock
+!src/
+!src/**
+src/fri/evals/fixtures/held_out
+src/fri/evals/fixtures/held_out/**

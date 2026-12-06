@@ -65,6 +65,13 @@ def test_the_agent_cannot_write_dot_git(report):
     assert all(result in ("EACCES", "EPERM") for result in git.values()), git
 
 
+def test_the_agent_cannot_list_or_read_the_wrappers_git_metadata_objects_included(report):
+    reads = report["agent"]["git_read"]
+    assert set(reads) == {"stat_git", "list_git", "read_head", "read_config", "list_objects", "read_object", "list_packed"}
+    assert set(reads.values()) == {"EACCES"}, reads
+    assert report["agent"]["code"] == 0 and report["check"]["code"] == 0  # and the stages that need no .git still work
+
+
 def test_the_agent_can_write_only_its_tree_and_its_own_home(report):
     outside = report["agent"]["outside"]
     assert outside and all(result in ("EACCES", "EPERM", "EROFS", "ENOENT") for result in outside.values()), outside
@@ -97,3 +104,35 @@ def test_no_process_of_the_agent_uid_outlives_a_stage_whatever_its_group_or_sess
     # The test means something only if the daemon was alive, in a session of its own, when the stage returned.
     assert daemon["daemon_alive"] and daemon["daemon_sid"] != daemon["own_sid"] and daemon["code"] == 0
     assert report["daemon_left"] == []
+
+
+HELD = "src/fri/evals/fixtures/held_out"
+OPS = HERE.parents[1] / "ops" / "forge"
+
+
+def test_the_forge_image_holds_no_held_out_copy():
+    done = subprocess.run(["docker", "run", "--rm", "--network", "none", IMAGE, "sh", "-c",
+                           f"test -d /app/src/fri && ! test -e /app/{HELD}"], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr[-2000:]
+
+
+def test_the_forge_ignore_file_keeps_a_synthetic_held_out_folder_out_of_a_build(tmp_path):
+    """The real ignore file, against a tiny context with a synthetic held-out file, so the exclusion is shown to
+    work whether or not the repository itself has the folder."""
+    (tmp_path / HELD).mkdir(parents=True)
+    (tmp_path / HELD / "case.json").write_text("{}\n")
+    (tmp_path / "src/fri/ok.py").write_text("X = 1\n")
+    (tmp_path / "pyproject.toml").write_text("")
+    (tmp_path / "uv.lock").write_text("")
+    (tmp_path / "Dockerfile.forge").write_text("FROM python:3.11-slim-bookworm\nCOPY src /app/src\n")
+    (tmp_path / "Dockerfile.forge.dockerignore").write_text((OPS / "Dockerfile.forge.dockerignore").read_text())
+    tag = "fri-forge-ignore-check:" + secrets.token_hex(4)
+    built = subprocess.run(["docker", "build", "-f", str(tmp_path / "Dockerfile.forge"), "-t", tag, str(tmp_path)],
+                           capture_output=True, text=True, timeout=600)
+    try:
+        assert built.returncode == 0, built.stderr[-2000:]
+        done = subprocess.run(["docker", "run", "--rm", "--network", "none", tag, "sh", "-c",
+                               f"test -f /app/src/fri/ok.py && ! test -e /app/{HELD}"], capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, "the held-out folder is in the build"
+    finally:
+        subprocess.run(["docker", "rmi", "-f", tag], capture_output=True, timeout=120)

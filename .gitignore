@@ -11,3 +11,4 @@ dist/
 build/
 *.sqlite*
 *.db
+.forge-scratch/

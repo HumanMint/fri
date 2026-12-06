@@ -19,6 +19,18 @@ SHA = re.compile(r"[0-9a-f]{40}")
 Credentials = Callable[[str, bool], bool]
 
 
+HELD_OUT = "src/fri/evals/fixtures/held_out/"  # the evals the agent is scored on: never in its tree
+
+
+def exclude_held_out(root: Path) -> None:
+    """Sparse checkout, set before the first checkout: the held-out folder is never written into the agent's
+    tree. Its files stay in the index (skip-worktree), so a diff against the base shows them neither deleted
+    nor changed, and the commit still carries them."""
+    (root / ".git" / "info").mkdir(exist_ok=True)
+    (root / ".git" / "info" / "sparse-checkout").write_text(f"/*\n!/{HELD_OUT}\n")
+    git(root, "config", "core.sparseCheckout", "true")
+
+
 class NoChanges(ValueError):
     pass
 

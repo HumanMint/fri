@@ -102,3 +102,13 @@ def test_the_entry_point_wires_the_proxy_from_files_and_the_forge_from_its_envir
     assert cfg.secrets == ("test-bearer",) and cfg.work_dir == Path("/work")
     client.close()
     assert entry.main([]) == 2
+
+
+def test_the_forge_image_build_leaves_the_held_out_folder_out_of_its_inputs():
+    ignore = [x for x in (OPS / "Dockerfile.forge.dockerignore").read_text().splitlines() if not x.startswith("#")]
+    held = "src/fri/evals/fixtures/held_out"
+    assert "!src/**" in ignore and any(line.startswith(held) for line in ignore)
+    assert max(i for i, line in enumerate(ignore) if line.startswith(held)) > ignore.index("!src/**")  # the last rule wins
+    assert ignore[:5] == ["**", "!pyproject.toml", "!uv.lock", "!src/", "!src/**"]  # the rest as the root's .dockerignore
+    assert not (OPS / "Dockerfile.proxy.dockerignore").exists()  # the other images are unchanged
+    assert "held_out" not in (Path(__file__).resolve().parents[2] / ".dockerignore").read_text()
