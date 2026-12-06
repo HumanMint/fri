@@ -128,7 +128,7 @@ def test_dm_waiting_notice_requires_current_eligibility(monkeypatch, tmp_path, c
         agent.member = AsyncMock(return_value=SimpleNamespace(id=20))
         event = message('you there?')
         event.guild = None
-        event.reply.return_value = SimpleNamespace(id=event.id + 1, content='hold on', delete=AsyncMock())
+        event.reply.return_value = SimpleNamespace(channel=event.channel, id=event.id + 1, content='hold on', delete=AsyncMock())
         fri.busy.add(20)
         original = fri.waiting_notices.send
         changed, notice = asyncio.Event(), asyncio.Event()

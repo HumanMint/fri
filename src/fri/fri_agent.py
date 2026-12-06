@@ -20,6 +20,7 @@ import discord
 from discord.ext import tasks
 
 from . import feedback as commands
+from .discord_out import MENTIONS_OFF, out
 from .fri_addressing import addressed_text, explicit_mention, visible_content
 from .fri_agent_model import (
     ATTENTION,
@@ -34,7 +35,7 @@ from .fri_agent_settings import DEFAULTS, RANGES
 from .fri_context import addressed_content
 from .fri_conversation import CONTINUATION_TEXT, Bursts, Continuations, links
 from .fri_errors import (
-    UNREACHABLE,
+    UNREACHABLE_FIXED,
     AuthorErased,
     Continued,
     ControllerRejected,
@@ -53,6 +54,7 @@ from .fri_responses import REACTIONS
 from .fri_turn_withdrawal import SavedTurns
 from .fri_turns import Arrivals, Turns
 from .fri_usage import usage_requested
+from .kernel.evidence import Fixed
 from .previews import PagedPreview, turn_fence
 from .privacy import clean
 from .subscription import SubscriptionError
@@ -88,7 +90,7 @@ ATTENTION_WAIT = 5  # How long attention waits on its own Discord work before mo
 # Just the name, a hello, or both: "fri", "yo fri", "fri?", "hey fri", a bare ping (read as "hey").
 GREETING = r'(?:hey+|hi+|hello|yo+|oi+|ayo?|sup|psst|ok(?:ay)?|bro|um+|uh+)'
 SUMMONS = re.compile(rf'(?i)(?:{GREETING}\b[\s,.!?~-]*)*(?:fri\b[\s,.!?~-]*)?(?:{GREETING}\b[\s,.!?~-]*)*')
-RECHARGING = '🪫'
+RECHARGING = Fixed('🪫')
 ERASED = 'erased'  # owner_control: the author erased their chats while it waited.
 # Gene says which messages a learning pass holds it knows were withdrawn, as its finish would refuse them (fri #335).
 LEARNING_WITHDRAWALS = 'learning-withdrawals'
@@ -123,7 +125,7 @@ class Watch:
             if len(self.ids) > PASS_WATCH:
                 self.full, self.ids = True, set()
 RECHECK_BUDGET = 6  # And all of one turn's rechecks together: a full wait before its request and one before delivery.
-STALE_CONTROL = 'skipped that one. a newer memory request of yours already went through. send it again if you still mean it.'
+STALE_CONTROL = Fixed('skipped that one. a newer memory request of yours already went through. send it again if you still mean it.')
 
 
 class Revision(int):
@@ -851,13 +853,15 @@ class Agent:
         if (re.search(r'\breply checks?\b', lower) and re.search(r'\b(show|list|how|what|any|summary|summari[sz]e)\b', lower)
                 and not re.search(r'\b(enable|disable|turn|pause|resume|set|change|stop|start|adjust)\b', lower)):
             if message.guild:  # Findings are abstract, but they're still about members.
-                await message.reply('dm me for that one.', allowed_mentions=NO_MENTIONS)
+                await out('message.reply', message, event=message.id, content=Fixed('dm me for that one.'),
+                          allowed_mentions=MENTIONS_OFF)
                 return True
             from .fri_reply_checks import describe
             try:
                 overview = await self.fri.api('POST', '/agent/reply-checks/overview', self.identity(message.author.id))
             except commands.UserFeedbackCheckFailure:
-                await message.reply('i couldn’t load reply checks right now.', allowed_mentions=NO_MENTIONS)
+                await out('message.reply', message, event=message.id, content=Fixed('i couldn’t load reply checks right now.'),
+                          allowed_mentions=MENTIONS_OFF)
                 return True
             await message.reply(describe(overview), allowed_mentions=NO_MENTIONS, suppress_embeds=True)
             return True
@@ -919,7 +923,8 @@ class Agent:
         if message.guild is None and not self.config['support_dms']:  # Gone off during those reads (fri #170).
             return 'dms off'
         if self.control_queue[0] != message.id:  # An earlier request is still deciding or preparing.
-            await message.reply('one settings preview at a time, give me a moment.', allowed_mentions=NO_MENTIONS)
+            await out('message.reply', message, event=message.id, content=Fixed('one settings preview at a time, give me a moment.'),
+                          allowed_mentions=MENTIONS_OFF)
             return True
         try:
             async with message.channel.typing():
@@ -943,16 +948,19 @@ class Agent:
                 return 'dms off'
             changes = {r['key']: json.loads(r['json_value']) for r in result.get('changes', [])}
             if status != 'completed' or set(changes)-set(DEFAULTS):
-                await message.reply('i couldn’t prepare that settings change. nothing was saved.', allowed_mentions=NO_MENTIONS)
+                await out('message.reply', message, event=message.id, content=Fixed('i couldn’t prepare that settings change. nothing was saved.'),
+                          allowed_mentions=MENTIONS_OFF)
             elif not changes:
                 return False  # Reply through Fri's voice and evidence path, not the settings helper.
             else:
                 # The controller validates limits and version again when Apply is clicked.
                 if len(json.dumps(changes)) > 6000:
-                    await message.reply('that change is too large for one preview. please change one behavior at a time.', allowed_mentions=NO_MENTIONS)
+                    await out('message.reply', message, event=message.id, content=Fixed('that change is too large for one preview. please change one behavior at a time.'),
+                          allowed_mentions=MENTIONS_OFF)
                 elif message.guild and any(key.endswith('_notes') for key in changes):
                     # Its preview shows the notes' whole new text, which can name members: only in the owner's DM.
-                    await message.reply('dm me for that one.', allowed_mentions=NO_MENTIONS)
+                    await out('message.reply', message, event=message.id, content=Fixed('dm me for that one.'),
+                          allowed_mentions=MENTIONS_OFF)
                 else:
                     view = BehaviorPreview(self, changes, state['version'])
 
@@ -970,7 +978,8 @@ class Agent:
         except (ValueError, KeyError, TypeError):
             if message.guild is None and not self.config['support_dms']:  # It may have raised after they went off.
                 return 'dms off'
-            await message.reply('i couldn’t parse that settings preview. nothing was saved.', allowed_mentions=NO_MENTIONS)
+            await out('message.reply', message, event=message.id, content=Fixed('i couldn’t parse that settings preview. nothing was saved.'),
+                          allowed_mentions=MENTIONS_OFF)
         return True
 
     def miss(self, event, reason):
@@ -1034,7 +1043,8 @@ class Agent:
                 break
         if text:
             try:
-                await message.reply(text, mention_author=False, allowed_mentions=NO_MENTIONS)
+                await out('message.reply', message, event=message.id, content=text, mention_author=False,
+                          allowed_mentions=MENTIONS_OFF)
             except discord.HTTPException:
                 text = None
         if not text:
@@ -1150,7 +1160,7 @@ class Agent:
         if not self.config['enabled'] or dm and not self.config['support_dms']:  # Gone off during them.
             return False
         try:
-            await message.add_reaction(RECHARGING)
+            await out('reaction.add', message, event=message.id, emoji=RECHARGING)
             return True
         except discord.HTTPException:
             return False
@@ -1274,7 +1284,8 @@ class Agent:
 
     async def superseded(self, message, events):
         try:
-            await message.reply(STALE_CONTROL, mention_author=False, allowed_mentions=NO_MENTIONS)
+            await out('message.reply', message, event=message.id, content=STALE_CONTROL, mention_author=False,
+                      allowed_mentions=MENTIONS_OFF)
         except discord.HTTPException:
             return self.missed(events, 'superseded control')
         self.answered(events, told='superseded control')
@@ -1702,7 +1713,8 @@ class Agent:
         self.unreachable_notices[message.channel.id] = None  # The five minutes start once members can see it.
         posted = False
         try:
-            await message.reply(UNREACHABLE, allowed_mentions=NO_MENTIONS, mention_author=False)
+            await out('message.reply', message, event=message.id, content=UNREACHABLE_FIXED,
+                      allowed_mentions=MENTIONS_OFF, mention_author=False)
             posted = True
         except discord.HTTPException:
             LOG.info('Controller outage notice was not delivered')
@@ -2429,8 +2441,11 @@ class Agent:
                     pass
                 elif edited() and not ambient:
                     # Edited, so maybe taken back, and not answered again: say so rather than go quiet.
-                    from .fri import WITHDRAWN
-                    await message.reply(notice_text(WITHDRAWN), allowed_mentions=NO_MENTIONS, mention_author=False)
+                    from .fri import (
+                        WITHDRAWN_FIXED,  # Already lowercase: notice_text leaves it as it is.
+                    )
+                    await out('message.reply', message, event=message.id, content=WITHDRAWN_FIXED,
+                              allowed_mentions=MENTIONS_OFF, mention_author=False)
                     self.answered(events, told='message withdrawn')
                 else:
                     missed('message deleted')
@@ -2490,7 +2505,7 @@ class Agent:
         # grant, which Gene's check doesn't take, and its reads fence it. A DM drawing on nothing saved, nor anyone
         # else's words, nor a summary, keeps its hot path: their erasure, or a note of theirs removed, moves their
         # revision, which the read above (erasure) takes after the lookup.
-        from .fri import PANEL_SKIPPED, draws_on_summary
+        from .fri import PANEL_SKIPPED_FIXED, draws_on_summary
         author, turn = str(message.author.id), result.turn or {}
         drew = {str(row.get('user_id')) for row in turn.get('provenance') or []}
         saved = draws_on_summary(turn) or bool(turn.get('drew_on'))
@@ -2516,7 +2531,8 @@ class Agent:
                                                fenced=since is not None, control=since is None)
                 if dms_off():  # Turned off during that read (fri #379's round 1, S1).
                     return missed('dms off')
-                await message.reply(PANEL_SKIPPED, allowed_mentions=NO_MENTIONS, mention_author=False)
+                await out('message.reply', message, event=message.id, content=PANEL_SKIPPED_FIXED,
+                          allowed_mentions=MENTIONS_OFF, mention_author=False)
                 self.explained(events, 'source privacy changed')  # Nothing of what changed, or whose, is said.
                 await self.fri.waiting_notices.clear(message.author.id)
                 return

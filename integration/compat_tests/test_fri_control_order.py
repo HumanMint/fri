@@ -62,7 +62,7 @@ def test_a_memory_control_never_waits_for_an_earlier_message_that_isnt_one(monke
         if earlier.startswith('<@99>'):
             outside = SimpleNamespace(**{**vars(channel), 'id': 8})
             waiting.channel = outside
-        waiting.reply.return_value = SimpleNamespace(id=waiting.id+1, content='hold on', delete=AsyncMock())
+        waiting.reply.return_value = SimpleNamespace(channel=waiting.channel, id=waiting.id+1, content='hold on', delete=AsyncMock())
         control = message('fri forget me')
         control.reply.return_value = SimpleNamespace(id=control.id+1, content='done')
         fri.busy.add(20)  # A reply to them that's still going, so the chat waits its turn.
@@ -99,7 +99,7 @@ def test_a_control_that_comes_in_after_a_newer_one_ran_does_not_undo_it(monkeypa
                 assert earlier.reply.await_args.args[0].startswith('done. i erased our saved chats')
             else:
                 assert actions(calls) == [ACTIONS[second]]
-                assert earlier.reply.await_args.args[0] == STALE_CONTROL
+                assert earlier.reply.await_args.args[0] == STALE_CONTROL.text
             assert (await agent.profile(1, 20))['enabled'] == (second == 'fri remember me again')
         finally:
             await fri.close()
@@ -154,7 +154,7 @@ def test_a_queued_dm_reply_needs_its_author_still_there_when_it_goes_out(monkeyp
         replies = []
         async def reply(text, **_):
             replies.append(text)
-            return SimpleNamespace(id=event.id+len(replies), content=text, delete=AsyncMock())
+            return SimpleNamespace(id=event.id+len(replies), content=text, delete=AsyncMock(), channel=event.channel)
         event.reply.side_effect = reply
         async def answer(*_):
             if change == 'left':
