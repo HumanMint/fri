@@ -7,6 +7,7 @@ Heartbeat work (attention, learning, memes, outbox delivery) is not driven yet; 
 
 import asyncio
 import contextlib
+import copy
 import datetime as dt
 import hashlib
 import importlib
@@ -480,6 +481,8 @@ class Reaction:
         self.world.readable(self.item.channel.id)
         if self.item.id not in self.world.rows:
             raise message_gone()
+        if type not in (None, discord.ReactionType.normal):  # Every reaction in the fake is a normal one.
+            return
         for user in sorted(user for user in self.who if after is None or user > after.id)[:limit]:
             yield SimpleNamespace(id=user, bot=user == FRI, name=self.world.names.get(user, str(user)),
                                   display_name=self.world.names.get(user, f'member {user}'))
@@ -581,9 +584,11 @@ class World:
             world.replay.record_json('discord', {'pins': cid, 'limit': limit})
             world.readable(cid)
             cut = before if isinstance(before, dt.datetime) or before is None else discord.utils.snowflake_time(before.id)
+            if cut is not None and cut.tzinfo is None:
+                cut = cut.astimezone()  # A naive time is local time, as in discord.py.
             order = sorted((m for m in world.pinned if m in world.rows and world.rows[m].channel.id == cid
-                            and (cut is None or world.pinned_at[m] < cut)), key=world.pinned.get, reverse=not oldest_first)
-            for mid in order[:limit]:
+                            and (cut is None or world.pinned_at[m] < cut)), key=world.pinned.get, reverse=True)[:limit]
+            for mid in reversed(order) if oldest_first else order:  # The newest page, then turned round, as discord.py does.
                 yield world.rows[mid]
 
         channel = SimpleNamespace(id=cid, guild=self.guild, parent_id=None, nsfw=False, is_nsfw=lambda: False,
@@ -686,6 +691,9 @@ class World:
                 raise message_gone()
             if check:
                 check()
+            if delivery and delivery.kind == 'reply' and self.fail_next_delivery:  # Only once the target and access held.
+                self.fail_next_delivery = False
+                raise discord.HTTPException(SimpleNamespace(status=503, reason='synthetic'), 'synthetic delivery failure')
             mode, self.ambiguous = (self.ambiguous, None) if actor == FRI else (None, self.ambiguous)
             result = None if mode == 'not_applied' else apply()
             if mode:
@@ -719,11 +727,12 @@ class World:
         self._cross('discord.edit', actor, {'edit': mid, **kwargs})
 
         def apply():
-            if actor != FRI or self.edits_stick:  # Fri's edits stayed stale before: older scenarios keep that
-                if kwargs.get('content') is not None:
-                    item.content = kwargs['content']
-                item.edited_at = dt.datetime.fromtimestamp(self.clock.now, dt.timezone.utc)
-            return item
+            stored = actor != FRI or self.edits_stick  # Fri's edits stayed stale before: older scenarios keep that
+            edited = item if stored else copy.copy(item)  # The receipt shows the edit whether or not the World keeps it.
+            if kwargs.get('content') is not None:
+                edited.content = kwargs['content']
+            edited.edited_at = dt.datetime.fromtimestamp(self.clock.now, dt.timezone.utc)
+            return edited
         return self._settle(actor, item.channel, None, apply, mid=mid, own=item.author.id)
 
     def delete(self, actor, mid):
@@ -824,10 +833,6 @@ class World:
         delivery = Delivery('reply', channel.id, target.id if target else 0, content or '',
                             view=kwargs.get('view') is not None)
         self.replay.current().deliveries.append(delivery)
-        if self.fail_next_delivery:
-            self.fail_next_delivery, delivery.failed = False, True
-            raise discord.HTTPException(SimpleNamespace(status=503, reason='synthetic'), 'synthetic delivery failure')
-
         def apply():
             sent = self.message(FRI, content or '', channel.id, reference=None)
             delivery.message_id = sent.id

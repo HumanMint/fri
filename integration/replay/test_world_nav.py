@@ -570,6 +570,64 @@ def test_r1_a_scenario_may_raise_its_own_clock_cap(tmp_path):
 
 # ---- round 2
 
+def test_r2_a_naive_pin_cursor_is_local_time(tmp_path):
+    async def body(r):
+        m = msg(r, BO)
+        await m.pin()
+        ch = m.channel
+        assert [p.id async for p in ch.pins(before=dt.datetime(2100, 1, 1))] == [m.id]  # naive, as discord.py takes it
+        assert [p.id async for p in ch.pins(before=dt.datetime(2000, 1, 1))] == []
+        assert [p.id async for p in ch.pins(before=dt.datetime(2100, 1, 1, tzinfo=dt.timezone.utc))] == [m.id]
+    go(tmp_path, body)
+
+
+def test_r2_the_pin_page_is_the_newest_pins_reversed_when_oldest_first(tmp_path):
+    async def body(r):
+        first, second, third = msg(r, BO, 'a'), msg(r, BO, 'b'), msg(r, BO, 'c')
+        for m in (first, second, third):
+            await m.pin()
+        ch = first.channel
+        assert [p.id async for p in ch.pins(limit=2)] == [third.id, second.id]
+        assert [p.id async for p in ch.pins(limit=1, oldest_first=True)] == [third.id]
+        assert [p.id async for p in ch.pins(limit=2, oldest_first=True)] == [second.id, third.id]
+        assert [p.id async for p in ch.pins(oldest_first=True)] == [first.id, second.id, third.id]
+    go(tmp_path, body)
+
+
+def test_r2_a_failed_delivery_waits_for_validation_and_stays_armed_when_it_refuses(tmp_path):
+    async def body(r):
+        w = r.world
+        target, gone = msg(r, BO, 'target'), msg(r, BO, 'gone')
+        ch = target.channel
+        w.delete(BO, gone.id)
+        w.fail_next_delivery = True
+        error = await raised(gone.reply('x'))
+        assert isinstance(error, discord.NotFound) and error.code == 10008 and w.fail_next_delivery
+        perms(r, VIEW)
+        error = await raised(ch.send('x'))  # no send_messages
+        assert isinstance(error, discord.Forbidden) and w.fail_next_delivery
+        perms(r, NONE)
+        error = await raised(target.reply('x'))  # no view_channel: hidden
+        assert isinstance(error, discord.Forbidden) and w.fail_next_delivery
+        perms(r, {**NONE, 'view_channel': True, 'send_messages': True, 'read_message_history': True})
+        error = await raised(target.reply('x'))  # now valid: the armed failure fires, once
+        assert error.status == 503 and not w.fail_next_delivery
+        assert (await ch.send('after')) is not None
+    go(tmp_path, body)
+
+
+def test_r2_an_applied_edit_returns_the_edited_message_even_when_edits_do_not_stick(tmp_path):
+    seen = {}
+
+    async def body(replay):
+        m = msg(replay, FRI, 'before')
+        receipt = await m.edit(content='after')
+        seen.update(content=receipt.content, edited=receipt.edited_at, stored=m.content, stored_edited=m.edited_at)
+    Replay(Scenario('edit_receipt', '', [Inspect('go', body)]), tmp_path).run()  # edits_stick off, the default
+    assert seen['content'] == 'after' and seen['edited'] is not None
+    assert (seen['stored'], seen['stored_edited']) == ('before', None)  # what the World keeps is unchanged
+
+
 def test_r2_a_bounded_poll_that_retries_on_exception_ends_at_the_cap(tmp_path):
     attempts = []
 
@@ -608,3 +666,14 @@ def test_r2_an_unbounded_poll_that_retries_on_exception_ends_at_the_cap_within_s
     done.wait(20)
     assert ended, 'the poll kept the run alive after the cap'
     assert isinstance(out['error'], VirtualClockCap) and out['error'].reason == 'virtual clock cap'
+
+
+def test_r2_reaction_users_filters_by_reaction_type(tmp_path):
+    async def body(r):
+        m = msg(r, BO)
+        await m.add_reaction('🔥')
+        reaction = m.reactions[0]
+        assert [u.id async for u in reaction.users(type=discord.ReactionType.burst)] == []
+        assert [u.id async for u in reaction.users(type=discord.ReactionType.normal)] == [FRI]
+        assert [u.id async for u in reaction.users()] == [FRI]
+    go(tmp_path, body)
