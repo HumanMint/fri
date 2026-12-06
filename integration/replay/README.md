@@ -9,7 +9,7 @@ classes in `harness.py`, not beside them. Live mode (`--live-model`) is opt-in a
 A `Scenario(name, description, steps, script, checks)` in `scenarios.py`, appended to `SCENARIOS`.
 
 - Steps: `Say(actor, text, channel, label=, reply_to=, canary=)`, `Wait(seconds)`, `FailNextDelivery()`,
-  `Deny(channel, actor)`, `Inspect(label, fn)` (`fn` may be async). Actors and channels are ids from the scenario's
+  `Deny(channel, actor)`, `Inspect(label, fn)` (a coroutine `fn` returns is run to its result; a Task or Future is kept as the value, never awaited). Actors and channels are ids from the scenario's
   tables (`names`, `channels`; default `NAMES` and `CHANNELS` in `harness.py`). Use invented names only.
 - Members acting in the world (a Say label or `'@step'` names the message): `Pin(actor, target, unpin=)`,
   `Edit(actor, target, text)`, `Delete(actor, target)`, `React(actor, target, emoji, remove=)`,
@@ -24,31 +24,44 @@ A `Scenario(name, description, steps, script, checks)` in `scenarios.py`, append
 
 ## Navigation in the fake Discord (`World`)
 On the same message, channel and member objects Fri's handlers already get: `message.pin()/unpin()/pinned`,
-`channel.pins(limit=)` (newest pin first, 50 at most), `message.edit()` (`edited_at`), `message.delete()` (later
-`fetch_message` raises `NotFound`; history omits it), `message.add_reaction()/remove_reaction()` with
-`reaction.me`, `.count`, `.users()`, `message.create_thread()` / `channel.create_thread()` (a public thread: its
-own channel with history and `parent_id`; the starter message's id is the thread's), and
-`channel.permissions_for(member)` with Discord's flags (a thread follows its parent). Every write checks the
-actor's permission (`Forbidden`), and a missing message is `NotFound`.
+`channel.pins(limit=, before=, oldest_first=)` (newest pin first; 250 pins per channel), `message.edit()` (returns the
+message; `edited_at`), `message.delete()` (later `fetch_message` raises `NotFound`, code 10008; history omits it),
+`message.add_reaction()/remove_reaction()` with `reaction.me`, `.count`, `.users(limit=, after=)` (by user id), and
+`message.create_thread()` / `channel.create_thread()`. A thread from a message must be in that channel and not in a
+thread; it is public and its id is the message's. With no message it is private unless `type=` says public. A thread
+has its own channel with history, `parent_id`, an entry in the parent's `.threads`, and the transcript label
+`<parent>/thread<n>`; its permissions are its parent's, and `SetPermission` on one is refused.
+- **One permission model.** Every operation needs `view_channel`, then its own flags: channel send `send_messages`,
+  thread send `send_messages_in_threads`, a reply also `read_message_history`, a reaction `add_reactions` and
+  `read_message_history`, pin and unpin `pin_messages`, deleting another's message `manage_messages` (your own needs
+  none), editing your own only, a thread from a message `create_public_threads`, a loose thread
+  `create_private_threads`. Without them: `Forbidden`. A missing message is `NotFound`. A reply to a missing target is
+  `NotFound`. Reads (history, `fetch_message`, `pins`, reaction users) need `view_channel` and
+  `read_message_history`, else `Forbidden`.
 - **Fri's writes cross the boundary:** each calls `checkpoint(kind)` (`discord.pin`, `discord.unpin`,
   `discord.edit`, `discord.delete`, `discord.reaction`, `discord.unreaction`, `discord.thread`; reads are
   `discord.fetch`) before it takes effect, then records its payload in the `discord` sink. A member's own action
   (the steps above) does neither: it is not Fri's output.
 - **Ambiguous failure:** `FailNextWrite(applied=True|False)` makes Fri's next write apply or not, then raise
-  `discord.HTTPException`, so a read-back is testable both ways.
+  `discord.HTTPException`, so a read-back is testable both ways. A write refused first (permissions, a missing
+  message, invalid input) leaves it armed; only a write that reaches the effect spends it. A reply sent that way is
+  stored and its delivery marked failed; `'@step'` still names the stored message.
 - **`Scenario(edits_stick=True)`:** Fri's own edits change the stored message. Off by default, because Fri's edits
   never did before and the older scenarios' bytes depend on it; a member's edit always applies.
-- Not modelled: reads are not permission-checked, rate limits, pin/thread notices in the channel, and edits
-  or deletes arriving as gateway events. A thread's id is not in a scenario's channel table, so a delivery into
-  one fails the transcript writer: keep Fri's sends out of threads in a transcripted scenario.
+- Not modelled: rate limits, pin/thread notices in the channel, archiving, and edits or deletes arriving as
+  gateway events.
 - `NAVIGATION` in `scenarios.py` uses every capability; `test_world_nav.py` covers each method.
 
 ## The Lab (`lab.py`, live half; tested against fakes only)
 A private server with three dev bots, run live only by coordinators E or F. The code enforces: a bot's REST server
 list is checked before any other call (dev Fri and puppet 2: exactly the Lab server; puppet 1: exactly two, one the
 Lab; only the count is kept), a refused token gets no gateway session, puppets are REST-only, events from other
-servers are dropped before a handler or log line, every write re-checks its channel is in the Lab server, and
-the harness stops only the controller it started (`terminate()`, then `wait`). Four environment variables hold
+servers are dropped before a handler or log line, every write re-checks its channel is in the Lab server (and refuses text that holds the Lab server ID or a token),
+every other REST call is refused until a check has passed (a refusal clears the pass), only the dev bot opens a gateway
+and takes its server from the checked bot, every exception that leaves the module is a fixed-text `LabRefused` with
+no cause chain (a missing config file names its variable, never its path), and the harness stops only the controller
+it started (`terminate()`, then `wait`), handing its endpoint over only after a readiness probe succeeds while the
+child is alive. Four environment variables hold
 file paths (`FRI_LAB_DEV_TOKEN_FILE`, `FRI_LAB_PUPPET1_TOKEN_FILE`, `FRI_LAB_PUPPET2_TOKEN_FILE`,
 `FRI_LAB_GUILD_ID_FILE`); a bot with no path is not started and its scenarios are skipped. The gateway session
 itself is a callable the caller passes to `connect_dev`; no discord.py binding is written here.
@@ -197,4 +210,4 @@ Cancellation and generator cleanup run in asyncio's own order, which is not fixe
 - **Worker threads.** `asyncio.to_thread` and `run_in_executor` work runs on real threads here; its result comes back
   through the loop. F-5 runs it inline (its design, point 1), and a real thread hand-off is tested with M2's writer
   (category A).
-- **Fake Discord state.** Fri's own edits change the stored message only with `Scenario(edits_stick=True)` (see above); reads are not permission-checked.
+- **Fake Discord state.** Fri's own edits change the stored message only with `Scenario(edits_stick=True)` (see above).
