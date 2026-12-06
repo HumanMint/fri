@@ -4,13 +4,13 @@ import hashlib
 import json
 from dataclasses import dataclass
 
-from ..gene_controls import grounded
 from ..kernel.audience import Audience
 from ..kernel.epochs import Stale
 from ..kernel.evidence import Readable, SourceRef
 from ..kernel.ids import ConversationId
 from .control_store import Controls, correction_selection
 from .fri_channel_withdrawal import turn_withdrawn
+from .gene_controls import grounded
 
 
 def receipt_digest(value):

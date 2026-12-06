@@ -4,6 +4,8 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
+from .state.gene_controls import grounded as grounded
+
 COMMANDS = {
     'play': ('play', 'Audio', 'Queue a song name or a YouTube URL.'),
     'pause': ('pause', 'Audio', 'Pause playback if it is playing.'),
@@ -44,13 +46,6 @@ def own_words(argument, text):
     if argument.casefold() in text.casefold():
         return True
     return words(argument) <= words(text)
-
-
-def grounded(receipts):
-    """A legacy companion's argument may quote anyone, and Red's output can echo it: show only that it ran."""
-    return [r if r.get('grounded') or not r.get('argument') else
-            {**r, 'argument': '[not kept]', 'result': {'done': r.get('result', {}).get('done'), 'output': '[not kept]'}}
-            for r in receipts]
 
 
 def words(text):

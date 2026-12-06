@@ -40,7 +40,7 @@ LIFTED = {
     'fri_social_store.py': 'e24e2786aa2754804b4473b1cd621653f46f51efa1d42eb44cc3c491d2cfeea5',
     'fri_workspace_api.py': '1829fb1652941f15ff2d3ac01a0d3859771d278cd9888e29851236932f4e0e50',
     'fri_workspace_store.py': 'cc5731598bd890b8a763b037a3a06f750845f65446ff45e55340ca3b22fe3797',
-    'gene_controls.py': 'fe57dbedaab7eed03103cd348243f2aed3e9e3bf6b3c02394c4e14754a9b77d5',
+    'gene_controls.py': '45c8038e89d5bd7cd03ad664e4c797a8debbae571b0ed5cf2e7f9a7af4c77070',
     'maintenance.py': '659af5d410293bf82b2402a2a821d5fe3ecce1032a342efb81e82d071dde62f0',
     'policy.py': '7ec6131641b31cd5072cbe8db8a5a959eefa0f7770c7ff2cd5eaac7c1b8ae57f',
     'privacy.py': '3534ba763c5442333e51f59ae07d996c8f808931d2ae0882d6021fefd2fa911c',
