@@ -198,7 +198,9 @@ network-denied sandbox and set OFFLINE_ISOLATION=python to accept the Python-onl
 }
 
 # run PYTHONPATH SANDBOXED(0|1) COMMAND...: cleared environment, temporary home/config. A set RUN_LIMIT stops the
-# command (and its process group) after that long: TERM, then KILL 10s later; -v names the signal in the log.
+# command after that long: TERM, then KILL 10s later; -v names the signal in the log. --foreground keeps the leg in
+# this script's process group, so stopping the script (Ctrl-C, an outer timeout) stops the leg too. Its cost: at the
+# limit only the leg's own process is signalled, not processes its tests started; in CI the job's cleanup takes those.
 run() {
   local pythonpath=$1 sandboxed=$2
   shift 2
@@ -207,7 +209,7 @@ run() {
     prefix=(${SANDBOX[@]+"${SANDBOX[@]}"})
   fi
   if [ -n "${RUN_LIMIT:-}" ]; then
-    prefix=(${prefix[@]+"${prefix[@]}"} timeout -v --kill-after=10 "$RUN_LIMIT")
+    prefix=(${prefix[@]+"${prefix[@]}"} timeout --foreground -v --kill-after=10 "$RUN_LIMIT")
   fi
   env -i PATH=/usr/bin:/bin HOME="$WORK/home" TMPDIR="$WORK/tmp" XDG_CONFIG_HOME="$WORK/config" \
     XDG_CACHE_HOME="$WORK/cache" PYTHONDONTWRITEBYTECODE=1 RUFF_NO_CACHE=true PYTHONPATH="$pythonpath" \
