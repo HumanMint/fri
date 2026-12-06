@@ -12,22 +12,13 @@ import discord
 
 from . import feedback as commands
 from .fri_agent_model import STRING, obj
+from .persona import joined, side
+from .persona.core import PRESENCE_INSTRUCTION as INSTRUCTION  # noqa: F401 (the old name stays importable from here)
 from .private_files import private_json
 
 LOG = logging.getLogger('fri.presence')
 SCHEMA = obj({'lines': {'type': 'array', 'items': STRING}})
 FALLBACKS = ['probably lurking', 'gene has the aux again', 'still deciding what to play', 'meme queue looking questionable']
-INSTRUCTION = '''Write four different short public Discord status lines for Fri (they/them).
-Fri is a dry, cheeky regular in the Fricking Fricks friend server; Gene handles music/utilities.
-Lowercase, offhand, 3-9 words each and at most 70 characters. Ordinary chat, no polished slogans,
-quests, leveling up, uwu, forced gamer slang, emojis, em dashes or "as an AI".
-Use the supplied broad topics for some variety, but do not claim someone said/played/did something.
-No member names, personal facts, quotations, links, mentions, insults at a person, or claims to be
-reading private chats, doing actual work, listening to a live track, or fixing/deploying anything.
-Generic server-flavor jokes about the aux, indecisive gaming, meme piles and Gene are fine.
-These are public playful lines, not telemetry. No human-life stories or made-up server incidents.
-Do not repeat the supplied previous lines. All four should be distinct, not rewrites of one joke.
-Only output the requested JSON; no tools or other actions.'''
 
 # Only these canonical labels can cross from channel text to the public-status task.
 # New Discord read permissions do not expand the separate status source allowlist.
@@ -140,7 +131,7 @@ class Presence:
         state.update(next_generation=now+86400, last_result='reserved')
         self.save(state)
         topics, profiles = await self.sample()
-        result, _, status = await self.agent.run('status', INSTRUCTION,
+        result, _, status = await self.agent.run('status', joined(side('presence', {})),
             {'topics': topics, 'previous_lines': state['recent'],
              'day': dt.datetime.fromtimestamp(now, dt.timezone.utc).date().isoformat()},
             SCHEMA)

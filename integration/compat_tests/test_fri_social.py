@@ -11,10 +11,6 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_social_store import Social, local_timestamp
-from gene.store import Store
 
 from compat_tests.test_fri_actions import harness
 from fri.fri_chat import ChatResult
@@ -22,6 +18,10 @@ from fri.fri_context import ChatSource
 from fri.fri_errors import ControllerRejected
 from fri.fri_social import SocialButton, component, deliver_one, execute, render, show_preview
 from fri.fri_workspace import send_once
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_social_store import Social, local_timestamp
+from fri.state.store import Store
 
 DM = {'guild_id': '123', 'user_id': '10', 'channel_id': '456', 'conversation_id': 'private:999'}
 PUBLIC = {**DM, 'conversation_id': 'public:456'}

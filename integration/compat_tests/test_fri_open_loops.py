@@ -8,14 +8,14 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from gene.fri_context import ChatSource
-from gene.fri_social_store import Social
-from gene.fri_workspace_store import Workspace
 
 from compat_tests.test_fri_chat import CONTEXT, response_event
 from compat_tests.test_fri_mentions import environment
 from fri.fri_chat import Chat, ChatResult, loops_view
 from fri.fri_loops_eval import evaluate as evaluate_loops
+from fri.state.fri_context import ChatSource
+from fri.state.fri_social_store import Social
+from fri.state.fri_workspace_store import Workspace
 
 DM = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:999'}
 CHANNEL = {**DM, 'channel_id': '1', 'conversation_id': 'public:1'}

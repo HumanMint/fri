@@ -1,11 +1,79 @@
-"""The state facade (I-2): the only way the agent reaches stored state. Namespaces only for now;
-the methods arrive with the controller lift, one per Fri-facing route."""
+"""The state facade (I-2): the only way the agent reaches stored state. Namespaces, and the methods that
+exist so far: `chat.context_evidence`. The rest arrive with the controller lift, one per Fri-facing route."""
 
 from __future__ import annotations
+
+import json
+import logging
+from typing import Callable
+
+from fastapi import HTTPException
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from starlette.concurrency import run_in_threadpool
+
+from ..kernel.audience import Audience
+from ..kernel.fenced import fenced_store_read
+from ..kernel.ids import ChannelId
+from . import api
+from .api import ContextRequest
+from .context_evidence import ContextEvidence, rebuild_context, split_context
+from .errors import ContextRefused, ContextUnavailable
+
+LOG = logging.getLogger(__name__)
 
 
 class Chat:
     """Context, pending, turn, turn check, withdrawals, channels, message sources, research, operations."""
+
+    def __init__(self, controller=None) -> None:
+        self._controller = controller  # `.app` and `.settings`: the embedded controller (fri.state.embed)
+
+    async def _read(self, body: ContextRequest) -> dict:
+        """Run the shared context handler on a worker thread after the route's admission checks."""
+        if self._controller is None:
+            raise ContextUnavailable('no controller')
+        controller = self._controller
+        try:
+            api.check_service(controller.settings)
+            body = await api.validated_context_request(controller.app, body)
+            result = await run_in_threadpool(api.read_chat_context, controller.settings, controller.app.state.store, body)
+            return jsonable_encoder(result)
+        except RequestValidationError as invalid:
+            raise ContextRefused(jsonable_encoder(invalid.errors()), 422) from None
+        except HTTPException as refusal:
+            if refusal.status_code < 500:
+                raise ContextRefused(refusal.detail, refusal.status_code) from None
+            LOG.warning('controller /chat/context answered %s', refusal.status_code)
+            raise ContextUnavailable(f'the route answered {refusal.status_code}') from None
+        except (KeyError, ValueError) as refusal:
+            # Use the route's registered handler, including the more specific Conflict and Held cases.
+            handlers = controller.app.exception_handlers
+            handler = next(handlers[kind] for kind in type(refusal).__mro__ if kind in handlers)
+            response = await handler(None, refusal)
+            raise ContextRefused(json.loads(response.body)['detail'], response.status_code) from None
+        except Exception as fault:
+            LOG.warning('the context read failed: %s', type(fault).__name__)
+            raise ContextUnavailable('the context read failed') from None
+
+    async def context_evidence(
+        self, body: ContextRequest, audience: Audience, audience_of: Callable[[ChannelId], Audience | None]
+    ) -> ContextEvidence:
+        """`/chat/context` for `body`, as evidence. `audience` is the selected conversation's, which parts without
+        an audience of their own take. `audience_of` is E-4a's: synchronous, from what is already known, never
+        fetching, `None` for a channel it can't resolve. It is called on the loop while the rows are wrapped, for
+        every label derived from a channel's visibility (a profile note's origin, an `elsewhere` row)."""
+
+        body = body.model_copy(deep=True)  # one snapshot, for the route and for the wrapping
+        slots = []
+
+        def describe(response):
+            split = split_context(response, body, audience, audience_of)
+            slots[:] = [p[0] for p in split]  # the last attempt's, which is the one that is wrapped
+            return [p[1:] for p in split]
+
+        response, readables = await fenced_store_read(lambda: self._read(body), describe)
+        return rebuild_context(response, slots, readables)
 
 
 class Memory:
@@ -47,8 +115,8 @@ class Repairs:
 class State:
     """One object, one namespace per domain; see I-2 in the agent-core interfaces."""
 
-    def __init__(self) -> None:
-        self.chat = Chat()
+    def __init__(self, controller=None) -> None:
+        self.chat = Chat(controller)
         self.memory = Memory()
         self.agent = Agent()
         self.requests = Requests()

@@ -75,7 +75,7 @@ def aged(w):
 
 def gene_later(monkeypatch, seconds):
     """The controller's summary clock `seconds` on, and nothing else's."""
-    import gene.fri_member_summary as summaries
+    import fri.state.fri_member_summary as summaries
     monkeypatch.setattr(summaries, 'time', SimpleNamespace(time=lambda: time.time()+seconds,
                                                            monotonic=time.monotonic))
 

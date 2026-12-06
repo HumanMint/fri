@@ -209,7 +209,7 @@ def message_text(message) -> str:
     return "\n".join(p for p in parts if p)
 
 
-def _ids(message) -> tuple[MessageId, UserId, ChannelId]:
+def _message_ids(message) -> tuple[MessageId, UserId, ChannelId]:
     return (
         MessageId(str(message.id)),
         UserId(str(message.author.id)),
@@ -224,7 +224,7 @@ class _Absent(Exception):
 def cached_message(message, *, value=message_text, held_back=None) -> Readable | None:
     """A message from the gateway cache, as evidence (no await, so no retry). A message `held_back`
     (the erase-cutoff test of `fetch_message`) is absent."""
-    message_id, author_id, channel_id = _ids(message)
+    message_id, author_id, channel_id = _message_ids(message)
     if held_back is not None and held_back(message_id, author_id):
         return None
     return from_cache(
@@ -246,7 +246,7 @@ async def fetch_message(channel, message_id, *, value=message_text, held_back=No
         message = await channel.fetch_message(message_id)
         if message is None:
             raise _Absent
-        mid, author_id, channel_id = _ids(message)
+        mid, author_id, channel_id = _message_ids(message)
         if mid != MessageId(str(message_id)) or channel_id != ChannelId(str(channel.id)):
             raise _Absent
         held = held_back is not None and held_back(mid, author_id)
@@ -276,7 +276,7 @@ async def scan_messages(channel, messages, *, value=message_text, held_back=None
             raise _Absent
         out = []
         for message in rows:
-            mid, author_id, channel_id = _ids(message)
+            mid, author_id, channel_id = _message_ids(message)
             if channel_id == ChannelId(str(channel.id)) and not (held_back and held_back(mid, author_id)):
                 out.append((mid, author_id, value(message)))
         return out

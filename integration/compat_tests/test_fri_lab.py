@@ -5,14 +5,14 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import AgentStore
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_agent import setup_agent as setup_agent
 from fri.fri_actions import Actions
 from fri.fri_agent import Agent
+from fri.state.api import create_app
+from fri.state.fri_agent_store import AgentStore
 
 
 def test_lab_chat_isolated_and_cannot_reach_owner_or_feature_routes(setup_agent):

@@ -6,10 +6,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from gene import fri_memory as controller_memory
-from gene.api import create_app
-from gene.config import Settings
-from gene.store import Conflict, Store
 
 from compat_tests.test_api import actor, headers
 from compat_tests.test_fri_runtime import configured, event
@@ -17,6 +13,10 @@ from fri.fri_addressing import addressed_text
 from fri.fri_agent_model import SUMMARY
 from fri.fri_chat import INSTRUCTIONS, SCHEMA
 from fri.fri_memory import CATEGORIES, memory_intent
+from fri.state import fri_memory as controller_memory
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.store import Conflict, Store
 
 
 @pytest.mark.parametrize('text,expected', [
