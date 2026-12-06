@@ -1,5 +1,6 @@
 """The fake Discord's navigation writes (pin, edit, delete, reactions, threads), permissions and ambiguous failures."""
 
+import asyncio
 import datetime as dt
 import json
 from types import SimpleNamespace
@@ -211,7 +212,7 @@ def test_each_write_without_its_permission_is_forbidden_and_changes_nothing(tmp_
         assert await raised(ch.send('in channel')) is None
         assert isinstance(await raised(thread.send('in thread')), discord.Forbidden)
         perms(r, {**VIEW, 'create_public_threads': True})
-        assert (await ch.create_thread(name='ok')).parent_id == CONFIGURED
+        assert (await ch.create_thread(name='ok', type=discord.ChannelType.public_thread)).parent_id == CONFIGURED
         # a thread follows its parent's overrides until it has its own
         assert w.permissions(thread.id, FRI).create_public_threads and not w.permissions(thread.id, FRI).send_messages
     go(tmp_path, body)
@@ -307,7 +308,6 @@ def test_the_navigation_scenario_passes_and_two_runs_are_byte_identical(tmp_path
 @pytest.mark.parametrize('flags', [{'view_channel': False}, {'read_message_history': False}], ids=['view', 'history'])
 def test_r1_reads_are_forbidden_without_access_and_a_pin_read_notices(flags, tmp_path):
     async def body(r):
-        w = r.world
         target = msg(r, BO, 'pinned words')
         ch = target.channel
         await target.pin()
@@ -355,7 +355,7 @@ def test_r1_pins_and_reaction_users_honour_their_cursors(tmp_path):
         for item in (first, second, third):
             w.clock.advance(10)
             await item.pin()
-        cut = dt.datetime.fromtimestamp(w.clock.now-15, dt.timezone.utc)  # between the second and third pins
+        cut = dt.datetime.fromtimestamp(w.clock.now-5, dt.timezone.utc)  # between the second and third pins
         marker = discord.Object(id=discord.utils.time_snowflake(cut))
         assert await _ids(ch.pins()) == [third.id, second.id, first.id]
         assert await _ids(ch.pins(before=cut)) == [second.id, first.id]
@@ -525,3 +525,22 @@ def test_r1_shapes_match_discord(tmp_path):
             assert isinstance(error, discord.NotFound) and error.code == 10008 and message_gone(error)
         assert w.channels[CONFIGURED].threads == []
     go(tmp_path, body)
+
+
+def test_r1_a_parent_cycle_fails_fast_instead_of_looping(tmp_path):
+    async def body(r):
+        thread = await msg(r).create_thread(name='t')
+        r.world.channels[CONFIGURED].parent_id = thread.id  # a thread made its own parent's ancestor
+        with pytest.raises(ValueError, match='own ancestor'):
+            r.world.permissions(thread.id, FRI)
+        with pytest.raises(ValueError, match='own ancestor'):
+            await _drain(r.world.channels[CONFIGURED].history())
+    go(tmp_path, body)
+
+
+def test_r1_an_inspect_that_returns_a_task_does_not_wait_for_it(tmp_path):
+    async def forever():
+        while True:
+            await asyncio.sleep(30)
+    replay = Replay(Scenario('task_value', '', [Inspect('task', lambda r: asyncio.ensure_future(forever()))]), tmp_path).run()
+    assert isinstance(replay.inspections['task'], asyncio.Future)

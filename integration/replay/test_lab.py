@@ -1,9 +1,9 @@
 """The Lab harness against fakes: the server-list check, REST-only puppets, Lab-only events and writes, no secrets."""
 
 import asyncio
+import inspect
 import json
 import logging
-import inspect
 import re
 import subprocess
 
