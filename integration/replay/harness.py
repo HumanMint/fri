@@ -677,7 +677,7 @@ class World:
         item.reply = AsyncMock(side_effect=respond)
         item.add_reaction = AsyncMock(side_effect=reaction)
         item.remove_reaction = AsyncMock(side_effect=lambda emoji, member: self.react(FRI, mid, emoji, remove=member.id))
-        item.edit = AsyncMock(side_effect=lambda **kwargs: self.edit(FRI, mid, kwargs))
+        item.edit = AsyncMock(side_effect=lambda **kwargs: self.edit(FRI, mid, kwargs, handle=item))
         item.delete = AsyncMock(side_effect=lambda **kwargs: self.delete(FRI, mid))
         item.pin = AsyncMock(side_effect=lambda **kwargs: self.pin(FRI, mid))
         item.unpin = AsyncMock(side_effect=lambda **kwargs: self.pin(FRI, mid, pinned=False))
@@ -782,7 +782,11 @@ class World:
                 self.pinned_at[mid] = dt.datetime.fromtimestamp(self.clock.now, dt.timezone.utc)
         return self._settle(actor, item.channel, ('pin_messages',), apply, mid=mid, check=full)
 
-    def edit(self, actor, mid, kwargs):
+    def edit(self, actor, mid, kwargs, *, handle=None):
+        if (handle is not None and mid not in self.rows and mid not in self.gone
+                and handle.channel.id not in self.channels):
+            self._cross('discord.edit', actor, {'edit': mid, **kwargs})
+            raise discord.NotFound(*http_error(404, 'Not Found', 'Unknown Channel'))
         item = self.item(mid)
         self._cross('discord.edit', actor, {'edit': mid, **kwargs})
 
