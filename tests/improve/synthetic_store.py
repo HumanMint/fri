@@ -1,7 +1,6 @@
 """The synthetic adapter for the signal ledger: in-memory, in the shape of A's M2 domain methods."""
 # shortcut: in-memory until A's writer and signals table land (D-011)
 
-import math
 from dataclasses import dataclass
 
 from fri.improve import signals
@@ -60,9 +59,9 @@ class SyntheticStore:
         rows = [r for r in self.rows.values() if r.class_key == class_key and since <= r.at < until
                 and scope in (None, r.scope) and subject in (None, r.subject)]
         sources = frozenset().union(*(r.sources for r in rows))
-        # days overlapping [since, until): the day that starts exactly at `until` is out
+        # a day counts when its span [d*DAY, (d+1)*DAY) meets the non-empty [since, until); one starting at `until` is out
         eligible = sum(n for (d, s, _), n in self.turns.items()
-                       if since // DAY <= d < math.ceil(until / DAY) and scope in (None, s))
+                       if since < until and d * DAY < until and (d + 1) * DAY > since and scope in (None, s))
         members = len({r.subject for r in rows if r.subject is not None and r.kind is not Kind.REACTION})
         read_set = ReadSet({(s, epochs.current(s)) for s in sources})
         # D-037: never wider than the signals counted. One audience for them all, or the rate is refused.

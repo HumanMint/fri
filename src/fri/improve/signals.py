@@ -140,10 +140,11 @@ def unwire() -> None:
     _config = None
 
 
-_SNOWFLAKE = re.compile(r'[0-9]{1,25}')
-# A source is an ID and nothing else. `turn`: the stored turn's integer row ID (SQLite, at most 19 digits);
-# `message`: a Discord snowflake; `synthetic`: D-033's eval-case shape `<suite>/<case>@<revision>`.
-_SOURCE_ID = {'turn': re.compile(r'[0-9]{1,19}'), 'message': _SNOWFLAKE,
+_SNOWFLAKE = re.compile(r'[1-9][0-9]{0,24}')  # canonical: one spelling per ID, so a withdrawal's ref matches
+# A source is an ID and nothing else. `turn`: the stored turn's integer row ID in its canonical decimal
+# spelling (SQLite, at most 19 digits); `message`: a Discord snowflake; `synthetic`: D-033's eval-case shape
+# `<suite>/<case>@<revision>`.
+_SOURCE_ID = {'turn': re.compile(r'0|[1-9][0-9]{0,18}'), 'message': _SNOWFLAKE,
               'synthetic': re.compile(r'[a-z0-9_-]{1,40}/[a-z0-9_-]{1,60}@[0-9a-f]{7,40}')}
 
 
@@ -200,16 +201,26 @@ async def _write(cfg: _Config, kind, labels, polarity, subject, scope, sources, 
     return signal_id(kind, sources, class_key(kind, labels, polarity))
 
 
+async def _worker(*args) -> SignalId | None:
+    """`_write` as a task that never ends with an ordinary exception: a failure is logged by type here and
+    becomes `None`, so nothing reaches the loop's exception handler, not even at shutdown. Its own
+    cancellation still ends it as cancelled."""
+    try:
+        return await _write(*args)
+    except Exception as exc:
+        LOG.warning('signal not stored: %s', type(exc).__name__)
+        return None
+
+
 _abandoned: set[asyncio.Task] = set()  # writes the caller stopped waiting for; each removes itself when done
 
 
-def _collect_abandoned(task: asyncio.Task) -> None:
-    """Retrieves the task's exception, so nothing logs "never retrieved"; an abandoned write's failure is
-    logged by type here, since no caller will see it."""
-    exc = None if task.cancelled() else task.exception()
-    if exc is not None and task in _abandoned:
-        LOG.warning('signal not stored: %s', type(exc).__name__)
-    _abandoned.discard(task)
+def _abandon(task: asyncio.Task) -> None:
+    """Cancels a write the caller stopped waiting for and registers its collection, also when it has
+    already finished: the callback then runs on the next loop pass."""
+    _abandoned.add(task)
+    task.add_done_callback(_abandoned.discard)
+    task.cancel()  # not awaited: its cleanup may be slow
 
 
 async def emit(kind: Kind, *, labels: Labels, polarity: Polarity, subject: UserId | None, scope: Scope,
@@ -229,17 +240,14 @@ async def emit(kind: Kind, *, labels: Labels, polarity: Polarity, subject: UserI
             return None
         sources = _validated(kind, labels, polarity, subject, scope, sources, cfg.tools)
         observed = {(s, epochs.current(s)) for s in sources}  # before any await
-        task = asyncio.ensure_future(_write(cfg, kind, labels, polarity, subject, scope, sources, observed))
-        task.add_done_callback(_collect_abandoned)
+        task = asyncio.ensure_future(_worker(cfg, kind, labels, polarity, subject, scope, sources, observed))
         try:
             done, _ = await asyncio.wait({task}, timeout=cfg.timeout)
         except asyncio.CancelledError:  # the caller's: the write goes with it
-            _abandoned.add(task)
-            task.cancel()
+            _abandon(task)
             raise
         if not done:
-            _abandoned.add(task)
-            task.cancel()  # not awaited: its cleanup may be slow
+            _abandon(task)
             raise TimeoutError
         if task.cancelled():  # raised from inside the store or the memory check
             raise asyncio.CancelledError
