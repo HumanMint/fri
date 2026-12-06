@@ -6,7 +6,7 @@ import uuid
 import discord
 
 from . import feedback as commands
-from .agent.tools import Effect, registry, runner
+from .agent.tools import registry, runner
 from .agent.tools.executor import UNAVAILABLE, Executor, bind, turn_audience
 from .agent.tools.records import ToolCall, ToolResult, Transcript, wrap_step
 from .agent.tools.text import WEB_REFINE
@@ -31,9 +31,9 @@ async def run(fri, actions, text, context, result):
             return await _run(fri, actions, text, context, result, progress)
     except TimeoutError:
         if progress['active']:
-            call = progress['active']
+            call, effect = progress['active']
             progress['steps'].append((call, _result(call, tool_receipt(call.name, {
-                'uncertain': 'The turn timed out while waiting for that step.'}))))
+                'uncertain': 'The turn timed out while waiting for that step.'}), effect)))
         receipts = [done.evidence for _, done in progress['steps']]
         if receipts:
             return (ChatResult(reply=fallback(receipts), status='completed'), receipts, progress['research'])
@@ -93,9 +93,12 @@ async def _run(fri, actions, text, context, result, progress):
             if steps:
                 return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
             raise commands.UserFeedbackCheckFailure(UNAVAILABLE.text)
+        effect = executor.effect_id(call)
         if kind == 'gene_command' and not actions.command_requested(action):
             receipt = tool_receipt(kind, {'blocked': 'The music request expired or was not requested in this conversation. Ask briefly for a fresh complete request.'})
-            steps.append((call, _result(call, receipt, executor.effect_id(call))))
+            declined = _result(call, receipt, effect)
+            steps.append((call, declined))
+            executor.record(call, declined)
             await recheck(actions, context)
             try:
                 result = await fri.chat_once(text, {**context, 'actions': {}, **history()})
@@ -104,7 +107,7 @@ async def _run(fri, actions, text, context, result, progress):
             if not result.action:
                 return result, receipts(), research
             return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
-        progress['active'] = call
+        progress['active'] = call, effect
         try:
             receipt = await (runner(kind)(actions, action) if spec else actions.execute(action))
         except TurnUnreachable:
@@ -126,7 +129,6 @@ async def _run(fri, actions, text, context, result, progress):
             fresh = {k: receipt[k] for k in ('query', 'answer', 'sources', 'checked_at')}
         if kind == 'web_search' and (fresh or research):
             offer_after['web_refine'] = {'description': WEB_REFINE}
-        effect = None if spec and spec.effect is Effect.READ else executor.effect_id(call)
         done = _result(call, receipt, effect, _confirmation(actions, call, receipt), offer_after or None)
         steps.append((call, done))
         executor.record(call, done)

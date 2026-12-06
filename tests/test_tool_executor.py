@@ -3,6 +3,7 @@
 import asyncio
 import json
 from dataclasses import dataclass, field
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -60,6 +61,17 @@ def test_bad_arguments_are_rejected(args):
 def test_unoffered_name_is_rejected():
     result = Executor('t').check(call('other'), OFFER, frozenset(), SAY)
     assert result.outcome == Outcome.REJECTED
+
+
+def test_reserved_kind_cannot_claim_another_tools_fingerprint():
+    executor = Executor('t')
+    offers = {'first': {}, 'second': {}}
+    first = call('first', kind='second', query='q')
+    second = call('second', query='q')
+    refusal = executor.check(first, offers, frozenset())
+    assert refusal.outcome == Outcome.REJECTED
+    assert not executor.outcomes
+    assert executor.check(second, offers, frozenset()) is None
 
 
 def test_a_retry_after_uncertain_is_rejected():
@@ -157,11 +169,51 @@ def test_a_repeated_effect_never_runs_twice():
         loop(Actions([]), Fri(), act('nope'), {'work_save': {}})
 
 
-def test_an_unrequested_music_command_blocks_without_running():
+def test_an_unrequested_music_command_blocks_without_running(monkeypatch):
+    executor = Executor('t')
+    monkeypatch.setattr(fri_runner, 'Executor', lambda _: executor)
     actions = Actions([], requested=False)
     fri = Fri(ChatResult(reply='ask again', status='completed'))
     result, receipts, _ = loop(actions, fri, act('gene_command', action='play', argument='x'), {'gene_command': {}})
     assert not actions.ran and receipts[0]['outcome'] == 'rejected' and result.reply == 'ask again'
+    assert list(executor.outcomes.values()) == [Outcome.REJECTED]
+
+
+def test_timed_out_write_keeps_the_claimed_effect_id(monkeypatch):
+    executor = Executor('t')
+    monkeypatch.setattr(fri_runner, 'Executor', lambda _: executor)
+    actions = Actions([])
+    actions.execute = AsyncMock(side_effect=TimeoutError)
+    steps = []
+    make_result = fri_runner.ToolResult
+
+    def capture(*args):
+        result = make_result(*args)
+        steps.append(result)
+        return result
+
+    monkeypatch.setattr(fri_runner, 'ToolResult', capture)
+    _, receipts, _ = loop(actions, Fri(), act('work_save', **SAVE), {'work_save': {}})
+    assert receipts[0]['outcome'] == Outcome.UNCERTAIN
+    assert executor.outcomes == {steps[0].effect_id: Outcome.UNCERTAIN}
+
+
+def test_read_result_carries_the_ledger_effect_id(monkeypatch):
+    executor = Executor('t')
+    monkeypatch.setattr(fri_runner, 'Executor', lambda _: executor)
+    actions = Actions([{'messages': []}])
+    fri = Fri()
+    steps = []
+
+    async def follow_up(_text, context):
+        steps.extend(context['transcript'].steps)
+        return ChatResult(reply='done', status='completed')
+
+    fri.chat_once = follow_up
+    loop(actions, fri, act('read_recent', channel_id='', window='recent'), {'read_recent': {}})
+    [(call, result)] = steps
+    assert result.effect_id == executor.effect_id(call)
+    assert executor.outcomes == {result.effect_id: Outcome.COMPLETED}
 
 
 def test_a_prepared_voice_preview_carries_its_bound_confirmation():
