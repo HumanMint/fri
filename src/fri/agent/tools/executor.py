@@ -51,6 +51,8 @@ class Executor:
         `spec` is the registered ToolSpec (its `args` schema and ref marks); without one only the name, the
         repeat check and the offer apply."""
         effect = self.effect_id(call)
+        if 'kind' in call.args:
+            return self._rejected(call, SHAPE, effect)
         # The repeat test is the base's own: ASCII-escaped JSON of the whole action, so two spellings of one string match.
         fingerprint = json.dumps({'kind': call.name, **{key: unwrapped(value) for key, value in call.args.items()}}, sort_keys=True)
         reason = None if call.name in offered and fingerprint not in self.seen else UNAVAILABLE
@@ -68,7 +70,6 @@ class Executor:
         return None
 
     def record(self, call: ToolCall, result: ToolResult) -> None:
-        # A read has no result effect ID; it settles under the key `check` claimed.
         self.outcomes[result.effect_id or self.effect_id(call)] = result.outcome
 
     def _arguments(self, call, spec, offer, read_ids) -> Fixed | None:
