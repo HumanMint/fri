@@ -106,13 +106,18 @@ class Controls:
     def __init__(self, controller=None):
         self._controller = controller
 
-    async def recent_evidence(self, body: control_api.Scope, audience: Audience, audience_of) -> RecentEvidence:
+    async def recent_evidence(self, body: control_api.Scope, audience: Audience, audience_of, target_allowed) -> RecentEvidence:
+        """Use a freshly captured target-permission predicate for the selected receipts."""
         body = body.model_copy(deep=True)
         if self._controller is None:
             raise ContextUnavailable('no controller')
         controller = self._controller
         try:
+            api.check_service(controller.settings)
+            body = await api.validated_context_request(controller.app, body, '/controls/recent')
             control_api.check_controls_scope(controller.settings, body)
+        except RequestValidationError as invalid:
+            raise ContextRefused(jsonable_encoder(invalid.errors()), 422) from None
         except HTTPException as refusal:
             raise ContextRefused(refusal.detail, refusal.status_code) from None
         conversation = ConversationId(body.conversation_id)
@@ -128,7 +133,7 @@ class Controls:
             raise Stale(frozenset({origin}))
 
         async def read():
-            return await run_in_threadpool(selection, ControlStore(controller.app.state.store), body, audience)
+            return await run_in_threadpool(selection, ControlStore(controller.app.state.store), body, audience, target_allowed)
 
         def describe(result):
             if not conversation.private and audience_of(conversation.channel_id) != audience:
@@ -142,7 +147,6 @@ class Controls:
                 parts.append((receipt, refs, audience))
             refs = set(base)
             if eligibility.play:
-                refs |= {SourceRef('channel', eligibility.play.target)}
                 refs |= {SourceRef('message', i) for i in eligibility.play.sources}
             parts.append((eligibility.selected is not None and not eligibility.consumed, refs, audience))
             return parts

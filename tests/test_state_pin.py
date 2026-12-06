@@ -11,9 +11,9 @@ import fri.state
 
 # Source: Gene commit dfaab9f7b68840f0b0ab9643935b1e74310d5f7a, src/gene/<name>.
 # Five withdrawal modules follow Gene 67a50021ca20d7e2350def765950bb6fd34294a2.
-# api.py is pinned to the extracted context handler from Fri #478.
+# api.py retains Fri #478's context handler and shares request validation with the controls facade.
 LIFTED = {
-    'api.py': '6232c0e9e239cb5087b120ed22214cc51ff319bf849a0b6d8e985255ba7073ed',
+    'api.py': '1827af796dd26dfb2b7ddbdbe984ed695a38a1dec31f6e2050009984a8094cdf',
     'config.py': '9b2b353dbc2f59baf220dbe96507d72d3c25828bc7e43ac80474e5510dbf7f43',
     'control_api.py': '1ee71a5a9617a93f46ff75526fcd6559242e79850693607652766e68fa9e88fe',
     'control_store.py': '2e0b3698f8e0ec472f7f4c413de3f7489ab38502ad76df7fbbc89fc3bfbb1bd8',

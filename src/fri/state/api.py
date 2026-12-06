@@ -337,13 +337,12 @@ def read_chat_context(settings: Settings, store: Store, body: ContextRequest):
                               body.sources, body.dependencies)
 
 
-async def validated_context_request(app, body):
-    """The request `/chat/context` would run, from a copy of its fields, validated by FastAPI's own machinery for that route's
-    body (the route's own parameter, its own embedding and its own error structure), so a refusal reads as the route's. A
+async def validated_context_request(app, body, path='/chat/context'):
+    """Validate a copied request using the selected route's own FastAPI body and error structure. A
     copied model isn't validated again by being copied. Raises `RequestValidationError`, as the route's handler would."""
     from fastapi.dependencies.utils import request_body_to_args
     from fastapi.exceptions import RequestValidationError
-    route = next(r for r in app.routes if getattr(r, 'path', None) == '/chat/context')
+    route = next(r for r in app.routes if getattr(r, 'path', None) == path)
     data = body.model_dump(mode='json', warnings=False)
     values, errors = await request_body_to_args(route.dependant.body_params, data, route._embed_body_fields)
     if errors:

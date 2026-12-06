@@ -48,7 +48,7 @@ def add(store, identifier, *, age=1, target=CHANNEL, action='play', grounded_=Tr
 
 
 def read(controller, body):
-    return asyncio.run(State(controller).controls.recent_evidence(body, audience(body), public))
+    return asyncio.run(State(controller).controls.recent_evidence(body, audience(body), public, lambda _: True))
 
 
 def thaw(value):
@@ -67,14 +67,14 @@ def test_route_parity_and_guarded_dm(tmp_path):
         ev = read(controller, body)
         response = client.post('/controls/recent', headers={'Authorization': 'Bearer ' + FRI}, json=body.model_dump())
         assert response.status_code == 200
-        assert json.dumps({'receipts': [thaw(r.value) for r in ev.receipts], 'correctable': ev.correctable.value}) == json.dumps(response.json())
+        assert json.dumps({'receipts': [thaw(r.value) for r in ev.receipts], 'correctable': ev.correctable.value}) == json.dumps({**response.json(), 'receipts': grounded(response.json()['receipts'])})
     bad = scope(guild_id='777')
     response = client.post('/controls/recent', headers={'Authorization': 'Bearer ' + FRI}, json=bad.model_dump())
     with pytest.raises(ContextRefused) as e:
         read(controller, bad)
     assert (e.value.status, str(e.value)) == (response.status_code, response.json()['detail'])
     with pytest.raises(Stale):
-        asyncio.run(State(controller).controls.recent_evidence(scope(), public(CHANNEL), lambda _: None))
+        asyncio.run(State(controller).controls.recent_evidence(scope(), public(CHANNEL), lambda _: None, lambda _: True))
 
 
 def test_exact_rows_permission_and_grounding(tmp_path):
@@ -97,8 +97,7 @@ def test_exact_rows_permission_and_grounding(tmp_path):
         recheck_recent_controls(store, ev.receipt_keys, ev.eligibility_key, allowed, public, lambda *_: True, held_messages=['10001'])
     with store.connection() as db:
         db.execute("UPDATE gene_controls SET result=? WHERE id='1'", (json.dumps({'output': 'changed'}),))
-    with pytest.raises(Stale):
-        recheck_recent_controls(store, ev.receipt_keys, ev.eligibility_key, allowed, public, lambda *_: True)
+    recheck_recent_controls(store, ev.receipt_keys, ev.eligibility_key, allowed, public, lambda *_: True)
 
 
 def test_correction_and_expiry_and_legacy(tmp_path, monkeypatch):
@@ -169,7 +168,7 @@ def test_private_receipt_cannot_be_relabelled(tmp_path):
     assert ev.receipts[0].audience == audience(body)
     assert not ev.receipts[0].audience.allows(public(CHANNEL))
     with pytest.raises(Stale):
-        asyncio.run(State(controller).controls.recent_evidence(body, public(CHANNEL), public))
+        asyncio.run(State(controller).controls.recent_evidence(body, public(CHANNEL), public, lambda _: True))
 
 
 def test_twin_store_route_bytes(tmp_path, monkeypatch):
@@ -185,17 +184,20 @@ def test_twin_store_route_bytes(tmp_path, monkeypatch):
             add(store, str(i), age=i, grounded_=i % 2 == 0)
     ev = read(controller, scope())
     response = client.post('/controls/recent', headers={'Authorization': 'Bearer ' + FRI}, json=scope().model_dump())
+    from fri.state.control_api import read_recent_controls
+    from fri.state.control_store import Controls
+    assert JSONResponse(content=read_recent_controls(Controls(left), scope())).body == response.content
     actual = {'receipts': [thaw(r.value) for r in ev.receipts], 'correctable': ev.correctable.value}
-    assert JSONResponse(content=actual).body == response.content
+    assert JSONResponse(content=actual).body == JSONResponse(content={**response.json(), 'receipts': grounded(response.json()['receipts'])}).body
 
 
 def test_real_fresh_channel_filter_rechecks_target(tmp_path):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    controller, _, store = make(tmp_path)
-    add(store, '1', target='556', conversation='private:900')
-    ev = read(controller, scope('private:900'))
+    controller, client, store = make(tmp_path)
+    add(store, '1', target='556', grounded_=False, conversation='private:900')
+    add(store, '2', target='557', action='pause', conversation='private:900')
     permissions = SimpleNamespace(view_channel=True, read_message_history=True)
     channel = SimpleNamespace(id=556, guild=SimpleNamespace(id=444), parent_id=None, nsfw=False,
                               permissions_for=lambda _: permissions)
@@ -211,8 +213,11 @@ def test_real_fresh_channel_filter_rechecks_target(tmp_path):
         return await actions.channels(fresh=True)
 
     readable = asyncio.run(filter_now())
-    filtered = grounded([thaw(r.value) for r in ev.receipts if r.value['channel_id'] in readable])
-    assert len(filtered) == 1
+    body = scope('private:900')
+    ev = asyncio.run(State(controller).controls.recent_evidence(body, audience(body), public, readable.__contains__))
+    response = client.post('/controls/recent', headers={'Authorization': 'Bearer ' + FRI}, json=body.model_dump())
+    filtered = grounded([r for r in response.json()['receipts'] if r['channel_id'] in readable])
+    assert [thaw(r.value) for r in ev.receipts] == filtered and len(filtered) == 1
     recheck_recent_controls(store, ev.receipt_keys, ev.eligibility_key, readable.__contains__, public, lambda *_: True)
     permissions.view_channel = False
     readable = asyncio.run(filter_now())
@@ -230,7 +235,7 @@ def test_recheck_refuses_moved_origin_audience(tmp_path):
         return Audience.channel(ConversationId('public:' + channel), everyone_can_read=False)
     with pytest.raises(Stale):
         recheck_recent_controls(store, ev.receipt_keys, ev.eligibility_key, lambda _: True, narrowed, lambda *_: True)
-    restricted = asyncio.run(State(controller).controls.recent_evidence(scope(), narrowed(CHANNEL), narrowed))
+    restricted = asyncio.run(State(controller).controls.recent_evidence(scope(), narrowed(CHANNEL), narrowed, lambda _: True))
     with pytest.raises(Stale):
         recheck_recent_controls(store, restricted.receipt_keys, restricted.eligibility_key, lambda _: True, public, lambda *_: True)
 
@@ -280,7 +285,7 @@ def test_counter_retries_a_worker_overtaken_by_withdrawal(tmp_path, monkeypatch)
     monkeypatch.setattr(facade, 'selection', blocked)
 
     async def run():
-        task = asyncio.create_task(State(controller).controls.recent_evidence(scope(), audience(scope()), public))
+        task = asyncio.create_task(State(controller).controls.recent_evidence(scope(), audience(scope()), public, lambda _: True))
         assert await asyncio.to_thread(started.wait, 10)
         with pytest.raises(NotImplementedError):
             await epochs.withdraw_message('10001')

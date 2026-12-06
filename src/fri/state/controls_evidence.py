@@ -4,6 +4,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 
+from ..gene_controls import grounded
 from ..kernel.audience import Audience
 from ..kernel.epochs import Stale
 from ..kernel.evidence import Readable, SourceRef
@@ -68,13 +69,14 @@ class RecentEvidence:
     eligibility_key: EligibilityKey
 
 
-def key_for(row, receipt, body, audience):
+def key_for(row, receipt, body, audience, *, display=True):
     payload = json.loads(row['payload'])
     return ReceiptKey(row['id'], body.user_id, body.guild_id, body.conversation_id,
-                      receipt['channel_id'], source_ids(payload), source_binding(payload), receipt_digest(receipt), audience)
+                      receipt['channel_id'], source_ids(payload), source_binding(payload),
+                      receipt_digest(receipt) if display else '', audience)
 
 
-def selection(controls, body, audience):
+def selection(controls, body, audience, target_allowed):
     """Capture identities in the same worker as the selected projections."""
     rows = controls.recent_rows(body.user_id, body.guild_id, body.conversation_id)
     with controls.store.connection() as db:
@@ -83,15 +85,16 @@ def selection(controls, body, audience):
         play = db.execute('SELECT * FROM gene_controls WHERE id=?', (selected,)).fetchone() if selected else None
     if selected and not play:
         raise Stale(frozenset({SourceRef('member', body.user_id)}))
-    play_key = key_for(play, controls.receipt(play), body, audience) if play else None
-    keyed = [(receipt, key_for(row, receipt, body, audience)) for row, receipt in rows]
+    play_key = key_for(play, controls.receipt(play), body, audience, display=False) if play else None
+    keyed = [(display, key_for(row, display, body, audience)) for row, receipt in rows
+             if target_allowed(receipt['channel_id']) for display in grounded([receipt])]
     for key in [*(key for _, key in keyed), *([play_key] if play_key else [])]:
-        if materialize(controls.store, key, lambda _: True) is None:
+        if materialize(controls.store, key, lambda _: True, check_content=key is not play_key) is None:
             raise Stale(frozenset({SourceRef('member', body.user_id)}))
     return keyed, EligibilityKey(body.user_id, body.guild_id, body.conversation_id, selected, consumed, body.channel_id, audience, play_key)
 
 
-def materialize(store, key, target_allowed):
+def materialize(store, key, target_allowed, *, check_content=True):
     """Reread one selected row by ID, not the selection window; refuse held sources."""
     controls = Controls(store)
     with store.connection() as db:
@@ -111,8 +114,8 @@ def materialize(store, key, target_allowed):
             return None
         if 'revision' in payload and store._privacy_state(db, key.user)[0] != payload['revision']:
             return None
-    receipt = controls.receipt(row)
-    return receipt if receipt_digest(receipt) == key.emitted else None
+    receipt = grounded([controls.receipt(row)])[0]
+    return receipt if not check_content or receipt_digest(receipt) == key.emitted else None
 
 
 def recheck_recent_controls(store, receipt_keys, eligibility_key, target_allowed, audience_of, scope_allowed,
@@ -132,11 +135,14 @@ def recheck_recent_controls(store, receipt_keys, eligibility_key, target_allowed
         raise Stale(frozenset({SourceRef('channel', conversation.channel_id)}))
     keys = (*receipt_keys, *((eligibility_key.play,) if eligibility_key.play else ()))
     for key in keys:
+        is_play = key is eligibility_key.play
         origin = key.conversation.partition(':')[2]
         if ((key.user, key.guild, key.conversation, key.audience) !=
                 (eligibility_key.user, eligibility_key.guild, eligibility_key.conversation, eligibility_key.audience)
-                or held_messages.intersection(key.sources) or origin in held_channels or key.target in held_channels
-                or materialize(store, key, target_allowed) is None):
+                or held_messages.intersection(key.sources) or origin in held_channels
+                or (not is_play and key.target in held_channels)
+                or materialize(store, key, (lambda _: True) if is_play else target_allowed,
+                               check_content=not is_play) is None):
             raise Stale(frozenset({SourceRef('member', key.user)}))
     with store.connection() as db:
         selected, consumed = correction_selection(db, eligibility_key.user, eligibility_key.guild,
