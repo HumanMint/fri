@@ -333,6 +333,8 @@ class Proxy:
             except tokens.TokenError:
                 claims = None
             if claims and not self.ledger.totals(claims.job).closed and not self.ledger.broken:
+                if self._job_refused("refused", claims.job):  # the first refusal is terminal, whatever follows it
+                    return refuse(403, "job_refused", "an earlier request was refused")
                 pairs = ",".join(f"{describe(k)}={describe(v)}" for k, v in list(request.query.items())[:3]) or "?"
                 try:
                     return self._policy("refused", claims.job, f"query_not_allowed: query {pairs}")
