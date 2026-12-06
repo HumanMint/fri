@@ -13,7 +13,7 @@ import inspect
 import logging
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, NewType
+from typing import Any, Awaitable, Callable, NewType
 
 from fri.kernel import epochs, now
 from fri.kernel.audience import Audience
@@ -113,7 +113,7 @@ def signal_id(kind: Kind, sources: frozenset[SourceRef], key: str) -> SignalId:
 class _Config:
     store: Any
     collecting: Callable[[], bool]
-    memory_on: Callable[[UserId], Any]
+    memory_on: Callable[[UserId], Awaitable[bool]]
     tools: type[enum.Enum]  # the registered tool names, as a closed enum
     timeout: float
 
@@ -121,12 +121,15 @@ class _Config:
 _config: _Config | None = None
 
 
-def wire(store, *, collecting: Callable[[], bool], memory_on: Callable[[UserId], Any],
+def wire(store, *, collecting: Callable[[], bool], memory_on: Callable[[UserId], Awaitable[bool]],
             tools: frozenset[str] = frozenset(), timeout: float = TIMEOUT) -> None:
     """Wire the store and the two switches. `collecting` is the one signal-collection switch (off by
-    default: nothing installed means off); `memory_on(user)` is the subject's memory setting; `tools`
+    default: nothing installed means off); `memory_on(user)` is the subject's memory setting, a coroutine
+    function; `tools`
     are I-4's registered names."""
     global _config
+    if not inspect.iscoroutinefunction(memory_on):  # a synchronous check would block the loop
+        raise TypeError('memory_on is a coroutine function')
     if not all(type(n) is str and TOOL_NAME.fullmatch(n) for n in tools):
         raise ValueError('not a tool name')
     _config = _Config(store, collecting, memory_on, enum.Enum('Tool', {n: n for n in sorted(tools)}), timeout)
@@ -137,7 +140,11 @@ def unwire() -> None:
     _config = None
 
 
-_SOURCE_ID = re.compile(r'[0-9A-Za-z_:.-]{1,80}')
+_SNOWFLAKE = re.compile(r'[0-9]{1,25}')
+# A source is an ID and nothing else. `turn`: the stored turn's integer row ID (SQLite, at most 19 digits);
+# `message`: a Discord snowflake; `synthetic`: D-033's eval-case shape `<suite>/<case>@<revision>`.
+_SOURCE_ID = {'turn': re.compile(r'[0-9]{1,19}'), 'message': _SNOWFLAKE,
+              'synthetic': re.compile(r'[a-z0-9_-]{1,40}/[a-z0-9_-]{1,60}@[0-9a-f]{7,40}')}
 
 
 def _audience(scope: Scope, subject: UserId | None) -> Audience:
@@ -146,6 +153,12 @@ def _audience(scope: Scope, subject: UserId | None) -> Audience:
     if subject is None:
         raise ValueError('a private or owner signal needs its subject')
     return Audience(AudienceKind.OWN if scope is Scope.PRIVATE else AudienceKind.OWNER, member=subject)
+
+
+def _source_ok(ref) -> bool:
+    """Exact types first, so a str subclass is refused before it is hashed or matched."""
+    return (type(ref) is SourceRef and type(ref.kind) is str and type(ref.id) is str
+            and ref.kind in _SOURCE_ID and _SOURCE_ID[ref.kind].fullmatch(ref.id) is not None)
 
 
 def _validated(kind, labels, polarity, subject, scope, sources, tools) -> frozenset[SourceRef]:
@@ -160,43 +173,82 @@ def _validated(kind, labels, polarity, subject, scope, sources, tools) -> frozen
             raise ValueError('not a closed label')
     if labels.tool is not None and (type(labels.tool) is not str or labels.tool not in tools._value2member_map_):
         raise ValueError('not a registered tool')
-    if subject is not None and type(subject) is not UserId:
+    # a UserId is a str built from str(value), so its own characters are matched, not its constructor's input
+    if subject is not None and (type(subject) is not UserId or not _SNOWFLAKE.fullmatch(subject)):
         raise TypeError('subject is a UserId')
-    if (type(sources) is not frozenset or not sources
-            or not all(type(s) is SourceRef and _SOURCE_ID.fullmatch(s.id) for s in sources)):
+    if type(sources) is not frozenset or not sources or not all(_source_ok(s) for s in sources):
         raise ValueError('sources are SourceRefs')
+    kinds = {s.kind for s in sources}
+    if 'synthetic' in kinds and (kind is not Kind.EVAL_MISS or kinds != {'synthetic'}):
+        raise ValueError('synthetic sources are for eval misses alone')  # D-033
+    if kind is Kind.REACTION and (subject is not None or scope is not Scope.PUBLIC or len(sources) != 1
+                                  or kinds != {'message'}):
+        raise ValueError('a reaction is public, subjectless and holds one message')
     return sources
 
 
-async def _emit(cfg: _Config, kind, labels, polarity, subject, scope, sources) -> SignalId | None:
-    if not cfg.collecting():
+async def _write(cfg: _Config, kind, labels, polarity, subject, scope, sources, observed) -> SignalId | None:
+    if subject is not None and await cfg.memory_on(subject) is not True:
         return None
-    sources = _validated(kind, labels, polarity, subject, scope, sources, cfg.tools)
-    if subject is not None:
-        on = cfg.memory_on(subject)
-        if (await on if inspect.isawaitable(on) else on) is not True:
-            return None
     payload = {'kind': kind, 'labels': {f: v for f in (*ENUMS, 'tool') if (v := getattr(labels, f)) is not None},
                'polarity': polarity, 'subject': subject, 'scope': scope, 'at': now()}
     if labels.tool is not None:
         payload['labels']['tool'] = cfg.tools(labels.tool)
     sealed, _, _ = seal(payload)
-    mutation = Mutation('signal', _audience(scope, subject), sealed,
-                        ReadSet({(s, epochs.current(s)) for s in sources}))
-    await cfg.store.commit(mutation)  # stands in for kernel.sinks.commit until M2
+    # the epochs observed before the first await: the store checks them again as it stores
+    await cfg.store.commit(Mutation('signal', _audience(scope, subject), sealed, ReadSet(observed)))
     return signal_id(kind, sources, class_key(kind, labels, polarity))
+
+
+_abandoned: set[asyncio.Task] = set()  # writes the caller stopped waiting for; each removes itself when done
+
+
+def _collect_abandoned(task: asyncio.Task) -> None:
+    """Retrieves the task's exception, so nothing logs "never retrieved"; an abandoned write's failure is
+    logged by type here, since no caller will see it."""
+    exc = None if task.cancelled() else task.exception()
+    if exc is not None and task in _abandoned:
+        LOG.warning('signal not stored: %s', type(exc).__name__)
+    _abandoned.discard(task)
 
 
 async def emit(kind: Kind, *, labels: Labels, polarity: Polarity, subject: UserId | None, scope: Scope,
                sources: frozenset[SourceRef], ctx=None) -> SignalId | None:
     """Store one signal. Returns its id, or `None` when collection is off, the subject's memory is off, the
-    arguments aren't closed values, or the store fails or takes longer than `TIMEOUT`. A signal never costs
-    a reply: nothing is raised, and a failure is logged by exception type only. `ctx` is B's turn context."""
+    arguments aren't closed values, or the store fails or takes longer than the timeout. A signal never costs
+    a reply: nothing is raised, and a failure is logged by exception type only. `ctx` is B's turn context.
+    The caller's own cancellation propagates (D's ruling); a `CancelledError` the store or the memory check
+    raises is contained like any other failure. On a timeout the write is cancelled and left to finish in the
+    background: `emit` returns at the deadline, and a write that lands late is checked against the epochs
+    observed here, so a withdrawal in between leaves nothing behind."""
     cfg = _config
     if cfg is None:
         return None
     try:
-        return await asyncio.wait_for(_emit(cfg, kind, labels, polarity, subject, scope, sources), cfg.timeout)
+        if not cfg.collecting():
+            return None
+        sources = _validated(kind, labels, polarity, subject, scope, sources, cfg.tools)
+        observed = {(s, epochs.current(s)) for s in sources}  # before any await
+        task = asyncio.ensure_future(_write(cfg, kind, labels, polarity, subject, scope, sources, observed))
+        task.add_done_callback(_collect_abandoned)
+        try:
+            done, _ = await asyncio.wait({task}, timeout=cfg.timeout)
+        except asyncio.CancelledError:  # the caller's: the write goes with it
+            _abandoned.add(task)
+            task.cancel()
+            raise
+        if not done:
+            _abandoned.add(task)
+            task.cancel()  # not awaited: its cleanup may be slow
+            raise TimeoutError
+        if task.cancelled():  # raised from inside the store or the memory check
+            raise asyncio.CancelledError
+        return task.result()
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():  # the caller is being cancelled
+            raise
+        LOG.warning('signal not stored: CancelledError')
+        return None
     except Exception as exc:
         LOG.warning('signal not stored: %s', type(exc).__name__)
         return None
@@ -225,6 +277,8 @@ class WithdrawalKind(enum.Enum):
     NARROW_CONSENT = 'narrow_consent'
     CLEAR_MEMBER_GROWTH = 'clear_member_growth'
     PAUSE = 'pause'
+    WITHDRAW_MESSAGE = 'withdraw_message'
+    CHANNEL_SCOPE_CHANGED = 'channel_scope_changed'
 
 
 @dataclass(frozen=True)  # shortcut: until I-1's withdrawal type lands at M2
@@ -248,7 +302,9 @@ def on_withdrawal(withdrawal: Withdrawal) -> frozenset[SourceRef]:
     """Runs inside the withdrawal's transaction (D registers it with `writer.on_withdrawal` at M2): deletes the
     signals whose sources it covers, and for an erasure every signal of that subject; returns the refs removed.
     It raises rather than leave a signal behind, so the transaction rolls back."""
-    if _config is None or withdrawal.kind is WithdrawalKind.PAUSE:
+    # a signal holds labels and IDs only, so a channel's narrowing deletes nothing: D-6's curator checks the
+    # channel's audience when it reads source text
+    if _config is None or withdrawal.kind in (WithdrawalKind.PAUSE, WithdrawalKind.CHANNEL_SCOPE_CHANGED):
         return frozenset()
     store = _config.store
     removed = store.delete_by_sources(withdrawal.refs) if withdrawal.refs else frozenset()
@@ -267,10 +323,15 @@ async def reaction_signal(message_ref: SourceRef, emoji: str, *, channel_readabl
                           reactor_is_bot: bool, reactor_is_fri: bool, reactor_memory_on: bool) -> SignalId | None:
     """A reaction on Fri's own message. Nothing is stored unless the channel is readable by everyone and the
     reactor is a member (not a bot, not Fri) with memory on: all checked before any write. No reactor ID and no
-    emoji reaches the row, a source, a log line or a counter."""
-    polarity = EMOJI.get(emoji.replace('️', '')) if type(emoji) is str else None
-    if (polarity is None or channel_readable_by_everyone is not True or reactor_is_bot is not False
-            or reactor_is_fri is not False or reactor_memory_on is not True):
+    emoji reaches the row, a source, a log line or a counter. Never raises, like `emit`."""
+    try:
+        polarity = EMOJI.get(emoji.replace('\ufe0f', '')) if type(emoji) is str else None
+        if (polarity is None or not _source_ok(message_ref) or message_ref.kind != 'message'
+                or channel_readable_by_everyone is not True or reactor_is_bot is not False
+                or reactor_is_fri is not False or reactor_memory_on is not True):
+            return None
+        return await emit(Kind.REACTION, labels=Labels(), polarity=polarity, subject=None, scope=Scope.PUBLIC,
+                          sources=frozenset({message_ref}))
+    except Exception as exc:
+        LOG.warning('signal not stored: %s', type(exc).__name__)
         return None
-    return await emit(Kind.REACTION, labels=Labels(), polarity=polarity, subject=None, scope=Scope.PUBLIC,
-                      sources=frozenset({message_ref}))

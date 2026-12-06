@@ -14,7 +14,7 @@ from fri.kernel.keys import KEY_NAMES
 
 CANARY = 'canary says the plan is 424242424242424242'
 USER = UserId('1000000000000000001')
-TURN = SourceRef('turn', 'turn0001')
+TURN = SourceRef('turn', '1001')
 
 
 def run(coro):
@@ -42,7 +42,6 @@ def bypass(**fields):
 
 def test_a_canary_in_any_field_is_refused_and_never_stored(ledger, caplog):
     caplog.set_level(logging.DEBUG)
-    ledger.mutations.clear()
     offered = [
         ('kind', dict(kind=CANARY)),
         ('labels', dict(labels=CANARY)),
@@ -84,7 +83,7 @@ def test_a_closed_value_is_stored_once(ledger):
 def test_the_same_kind_and_sources_store_one_signal(ledger):
     first, second = send(), send(sources=frozenset({TURN}))
     assert first == second and len(ledger.rows) == 1
-    other = send(sources=frozenset({SourceRef('turn', 'turn0002')}))
+    other = send(sources=frozenset({SourceRef('turn', '1002')}))
     assert other != first and len(ledger.rows) == 2
     assert run(emit(Kind.CORRECTION, labels=Labels(), polarity=Polarity.NEG, subject=USER,
                     scope=Scope.PUBLIC, sources=frozenset({TURN}))) not in (first, other)
@@ -126,8 +125,10 @@ def walk(value, path=()):
 
 def test_every_stored_mutation_holds_only_typed_leaves_and_listed_keys(ledger):
     send()
-    send(labels=Labels(tool='web_search', outcome='uncertain'), scope=Scope.PRIVATE)
-    send(subject=None, scope=Scope.SYSTEM, sources=frozenset({SourceRef('synthetic', 'case1')}))
+    send(labels=Labels(tool='web_search', outcome='uncertain'), scope=Scope.PRIVATE,
+         sources=frozenset({SourceRef('turn', '1004')}))
+    run(emit(Kind.EVAL_MISS, labels=Labels(), polarity=Polarity.NEG, subject=None, scope=Scope.SYSTEM,
+             sources=frozenset({SourceRef('synthetic', 'requests/case1@abc1234')})))
     run(signals.reaction_signal(SourceRef('message', '2000000000000000002'), '\U0001F621',
                                 channel_readable_by_everyone=True, reactor_is_bot=False,
                                 reactor_is_fri=False, reactor_memory_on=True))
@@ -166,10 +167,9 @@ def test_a_hanging_store_times_out_inside_the_bound(store, switches, caplog):
 
 
 def test_a_raising_memory_check_costs_nothing(ledger, switches, caplog):
-    def broken(user):
+    async def broken(user):
         raise ValueError(CANARY)
 
-    switches.memory_on = broken
     signals.wire(ledger, collecting=lambda: True, memory_on=broken)
     assert send() is None and CANARY not in caplog.text
 
@@ -195,4 +195,4 @@ def test_an_async_memory_check_works(store):
 
     signals.wire(store, collecting=lambda: True, memory_on=on)
     assert send() in store.rows
-    assert send(subject=UserId('1000000000000000002'), sources=frozenset({SourceRef('turn', 't2')})) is None
+    assert send(subject=UserId('1000000000000000002'), sources=frozenset({SourceRef('turn', '1003')})) is None

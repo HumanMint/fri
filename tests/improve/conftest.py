@@ -21,7 +21,7 @@ class Switches:
     collecting = True
     memory = True
 
-    def memory_on(self, user):
+    async def memory_on(self, user):
         return self.memory
 
 

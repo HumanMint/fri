@@ -1,6 +1,7 @@
 """The synthetic adapter for the signal ledger: in-memory, in the shape of A's M2 domain methods."""
 # shortcut: in-memory until A's writer and signals table land (D-011)
 
+import math
 from dataclasses import dataclass
 
 from fri.improve import signals
@@ -8,7 +9,7 @@ from fri.improve.signals import Kind, Labels, Rate, Scope
 from fri.kernel import epochs
 from fri.kernel.audience import Audience
 from fri.kernel.audience import Kind as AudienceKind
-from fri.kernel.evidence import Readable, ReadSet, SourceRef
+from fri.kernel.evidence import Mutation, Readable, ReadSet, SourceRef
 
 DAY = 86400
 
@@ -24,16 +25,21 @@ class Row:
     sources: frozenset[SourceRef]
     class_key: str
     at: float
+    mutation: Mutation  # kept with its row, so a withdrawal that deletes the row deletes this too
 
 
 class SyntheticStore:
     def __init__(self):
         self.rows: dict[str, Row] = {}
         self.turns: dict[tuple, int] = {}
-        self.mutations = []
+
+    @property
+    def mutations(self):
+        return [r.mutation for r in self.rows.values()]
 
     async def commit(self, mutation):
-        self.mutations.append(mutation)
+        # stands in for the writer's `in_transaction` check: no await between it and the store
+        epochs.validate(mutation.read_set)
         p = mutation.payload
         found = {f: v for f, v in p['labels'].items()}
         labels = Labels(**{f: (v.value if f in ('tool',) else v) for f, v in found.items()})
@@ -41,7 +47,7 @@ class SyntheticStore:
         key = signals.class_key(p['kind'], labels, p['polarity'])
         sid = signals.signal_id(p['kind'], sources, key)
         self.rows.setdefault(sid, Row(sid, p['kind'], tuple((f, v.value) for f, v in found.items()),
-                                      p['polarity'].value, p['subject'], p['scope'], sources, key, p['at']))
+                                      p['polarity'].value, p['subject'], p['scope'], sources, key, p['at'], mutation))
         return sid
 
     async def bump_turn(self, day, scope, kind):
@@ -54,11 +60,16 @@ class SyntheticStore:
         rows = [r for r in self.rows.values() if r.class_key == class_key and since <= r.at < until
                 and scope in (None, r.scope) and subject in (None, r.subject)]
         sources = frozenset().union(*(r.sources for r in rows))
+        # days overlapping [since, until): the day that starts exactly at `until` is out
         eligible = sum(n for (d, s, _), n in self.turns.items()
-                       if since // DAY <= d <= until // DAY and scope in (None, s))
+                       if since // DAY <= d < math.ceil(until / DAY) and scope in (None, s))
         members = len({r.subject for r in rows if r.subject is not None and r.kind is not Kind.REACTION})
         read_set = ReadSet({(s, epochs.current(s)) for s in sources})
-        audience = Audience(AudienceKind.SERVER)
+        # D-037: never wider than the signals counted. One audience for them all, or the rate is refused.
+        audiences = {signals._audience(r.scope, r.subject) for r in rows} or {Audience(AudienceKind.SERVER)}
+        if len(audiences) > 1:
+            raise ValueError('a rate over signals of different audiences is refused')
+        (audience,) = audiences
 
         def number(n):
             return Readable(n, sources, audience, read_set)
