@@ -23,6 +23,7 @@ from .evidence import Readable, ReadSet, SourceRef, from_message
 from .ids import ChannelId, MessageId, UserId
 
 RETRIES = 2  # after the first try: the fetch is repeated, never the turn
+PASS_WAIT = 2.0  # seconds a store read waits, before each try, for a maintenance batch in flight to end: the longest batch measured was 70 ms (a backlog), a steady one under 40
 T = TypeVar("T")
 
 
@@ -112,16 +113,21 @@ async def fenced_store_read(
     given. Returns the raw result and the `Readable`s in `describe`'s order. `describe` raising
     propagates and wraps nothing.
 
-    Pending count (D-019, lands in M2 with the entry points' bodies): before taking the counter it
-    will wait, bounded, for the pending count to reach zero, and raise `Stale` on timeout, so no
-    read starts between a withdrawal's admission and its persistence. Known gap until then: such a
+    Pending count (D-019): before taking the counter, before every try, it waits (at most `PASS_WAIT`
+    seconds) until no store maintenance pass is in flight (`epochs.maintenance_in_flight`), and raises
+    an empty `Stale` on timeout, so no read overlaps a pass's writes, nor the interval after they commit
+    and before the pass returns. A pass that starts while a read is in flight moves the counter, so that
+    read retries, and the retry waits. The withdrawal entry points' pending count (M2) joins the same wait,
+    so no read starts between a withdrawal's admission and its persistence. Known gap until then: such a
     read isn't prevented. It isn't reachable today, since every entry point but
     `channel_scope_changed` is a stub, and that one persists nothing.
 
     Over-approximation, accepted: any admission during the read forces a retry, even one for an
     unrelated member or message. The counter is never a source ref and never in a read set."""
     for _ in range(1 + RETRIES):
-        before = epochs.store_changes()
+        if not await epochs.maintenance_idle(PASS_WAIT):
+            raise Stale(frozenset())  # fails closed: the caller has no read to wrap
+        before = epochs.store_changes()  # no await since the wait: no pass started in between
         result = await read()
         if epochs.store_changes() != before:
             continue  # compared before `describe`: a result that will be retried is never described

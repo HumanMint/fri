@@ -1,12 +1,13 @@
 """Start and stop the lifted controller inside the Fri process (D-002 step 1)."""
 import asyncio
+import functools
 import logging
 import os
 import secrets
 from pathlib import Path
 
 from ..kernel.epochs import store_maintenance
-from . import read_passes, serve
+from . import context_read, read_passes, serve
 from .api import create_app
 from .config import Settings
 
@@ -60,9 +61,14 @@ class Controller:
     async def maintain(self):
         """The store's housekeeping (`read_passes`): once now, then on a timer, through the kernel's admitted entry
         point. A failed pass is logged by its kind and tried again; the reads filter, so nothing waits on it."""
+        store = self.app.state.store
         while True:
             try:
-                await store_maintenance(lambda: read_passes.run_passes(self.app.state.store))
+                for name in context_read.ORDER:
+                    more = True
+                    while more:  # one batch per admission: a read that waited for it starts before the next
+                        more = await store_maintenance(functools.partial(read_passes.run_batch, store, name))
+                        await asyncio.sleep(read_passes.PAUSE)
             except asyncio.CancelledError:
                 raise
             except Exception as fault:

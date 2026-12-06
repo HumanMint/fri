@@ -347,8 +347,9 @@ def test_the_audit_row_is_written_where_the_cost_is_recorded_and_by_the_pass(roo
 def test_the_controller_runs_the_pass_through_the_kernel_entry_point_at_start_and_on_a_timer(root, monkeypatch):
     controller, client, store = make(Path(root) / 'timer')
     ran = []
-    monkeypatch.setattr(read_passes, 'run_passes', lambda s: ran.append(s))
+    monkeypatch.setattr(read_passes, 'run_batch', lambda s, name: ran.append(s))
     monkeypatch.setattr(read_passes, 'INTERVAL', 0.01)
+    monkeypatch.setattr(read_passes, 'PAUSE', 0)
     handle = Controller(controller.app, controller.settings)
 
     async def go():
@@ -369,11 +370,11 @@ def test_a_failing_pass_is_logged_by_its_kind_and_tried_again(root, monkeypatch,
     controller, client, store = make(Path(root) / 'timer-fail')
     calls = []
 
-    def run(store):
+    def run(store, name):
         calls.append(1)
         raise sqlite3.OperationalError('locked: a secret detail')
 
-    monkeypatch.setattr(read_passes, 'run_passes', run)
+    monkeypatch.setattr(read_passes, 'run_batch', run)
     monkeypatch.setattr(read_passes, 'INTERVAL', 0.01)
 
     async def go():

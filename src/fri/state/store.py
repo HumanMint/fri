@@ -312,17 +312,20 @@ class Store:
         """The owner's choice and whether this month's spend rules out any Claude attempt (a pure read; see
         `_record_spend_guard`)."""
         from .context_read import providers
-        return providers(db)
+        return providers(db, time.time())
 
     @staticmethod
     def _record_spend_guard(db, at=None):
         """Where Claude's cost is recorded (`add_usage`, `add_chat_usage`, in the same transaction), and in the
-        maintenance pass: a month's first crossing of the soft limit goes in the audit log, for the month of the spend's
-        own stamp (`at`) when it's recorded, and for every month the usage tables hold when `at` is None, so one missed
-        at a rollover is recovered. One statement per month, so two writers at once can't both write it."""
-        from .context_read import month_of, spent_by_month
-        for month, spent in spent_by_month(db, None if at is None else month_of(at)).items():
+        maintenance pass: a month's first crossing of the soft limit goes in the audit log, for the month whose bounds hold
+        the spend's own stamp (`at`) when it's recorded, and for this month and the one before when `at` is None, so one
+        missed at a rollover is recovered. The bounds are the ones the read totals by (`context_read.month_bounds`). One
+        statement per month, so two writers at once can't both write it."""
+        from .context_read import month_bounds, month_name, recent_months, spent_in
+        for start in ([month_bounds(at)[0]] if at is not None else recent_months(time.time())):
+            spent = spent_in(db, *month_bounds(start))
             if spent >= CLAUDE_SOFT_LIMIT:
+                month = month_name(start)
                 db.execute('INSERT INTO audit(at,actor,action,target,detail) SELECT ?,?,?,?,? WHERE NOT EXISTS '
                            '(SELECT 1 FROM audit WHERE action=? AND target=?)',
                            (time.time(), 'controller', 'claude_spend_guard', month,

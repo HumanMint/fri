@@ -170,38 +170,6 @@ def test_store_maintenance_surfaces_the_passes_failure_after_moving_the_counter(
     asyncio.run(go())
 
 
-def test_a_fenced_read_that_straddles_a_pass_retries_and_returns_the_fresh_result(source):
-    """Sol round 1, finding 3: the read starts after the counter's first move and ends before the pass commits, so it saw
-    the same count at both ends. The second move, after the pass, makes it retry."""
-    from fri.kernel.fenced import fenced_store_read
-
-    rows = ["old"]
-    entered, release = threading.Event(), threading.Event()
-
-    def run():
-        entered.set()
-        assert release.wait(5)
-        rows[:] = []  # the pass commits
-
-    async def go():
-        maintenance = asyncio.create_task(epochs.store_maintenance(run))
-        await asyncio.to_thread(entered.wait, 5)
-        attempts = []
-
-        async def read():
-            attempts.append(1)
-            got = list(rows)
-            if len(attempts) == 1:
-                release.set()
-                await maintenance  # the pass finishes while this read is still in hand
-            return got
-
-        result, _ = await fenced_store_read(read, lambda value: [])
-        return result, len(attempts)
-
-    assert asyncio.run(go()) == ([], 2)
-
-
 def test_a_cancelled_maintenance_holds_admission_until_its_worker_has_exited(source):
     """Sol round 1, finding 6: cancel while the worker is paused. `admission` stays held, the cancellation then
     propagates, and the counter moves once more after the worker."""

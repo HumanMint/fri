@@ -9,12 +9,12 @@ from typing import Callable
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
-from pydantic import ValidationError
+from fastapi.exceptions import RequestValidationError
 
 from ..kernel.audience import Audience
 from ..kernel.fenced import fenced_store_read
 from ..kernel.ids import ChannelId
-from .api import ContextRequest, chat_context, check_service
+from .api import ContextRequest, chat_context, check_service, validated_context_request
 from .context_evidence import ContextEvidence, rebuild_context, split_context
 from .errors import ContextRefused, ContextUnavailable
 
@@ -38,10 +38,9 @@ class Chat:
             # from its fields (a copied model isn't validated again by being copied).
             check_service(controller.settings, 'fri')
             try:
-                body = ContextRequest.model_validate(body.model_dump())
-            except ValidationError as invalid:
-                raise ContextRefused('; '.join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in invalid.errors()),
-                                     422) from None
+                body = await validated_context_request(controller.app, body)
+            except RequestValidationError as invalid:
+                raise ContextRefused(jsonable_encoder(invalid.errors()), 422) from None  # the route's own detail
             read = await asyncio.to_thread(chat_context, controller.settings, controller.app.state.store, body)
             return jsonable_encoder(read.response)  # what the route would have sent, and no more
         except ContextRefused:

@@ -316,6 +316,51 @@ def ties(store, client):  # rows that share a sort key in facts, notes and draft
         work(store, 'w-' + id, 'tied draft ' + id, updated=T0 - 5)
 
 
+def depend(store, table, item, user):
+    key = 'reminder_id' if table == 'fri_reminder_dependencies' else 'work_id'
+    sql(store, f'INSERT INTO {table}({key},guild_id,user_id,generation,revision) VALUES (?,?,?,0,0)', item, GUILD, user)
+
+
+def lapsed_friend(store):
+    """The friend's summary has lapsed (31 days old), and no exchange of the member's drew on it: only what a reminder or a
+    draft depends on names it, so a read finds the lapse in the loops, not before them (Sol round 2, finding 2)."""
+    many(store, ('INSERT INTO fri_member_summary_generations VALUES (?,?,0)', GUILD, FRIEND),
+         ('INSERT INTO fri_member_summaries VALUES (?,?,?,0,?,?,?,?)', GUILD, FRIEND, 'likes chess', '[]', json.dumps([CONVERSATION]),
+          T0 - 31 * DAY, T0 - 31 * DAY))
+
+
+def late_reminder(expires):
+    def build(store, client):
+        lapsed_friend(store)
+        reminder(store, 'r-late', 'claimed', body='remind me about sam', lease_until=T0 - 1, due=T0 - 5, expires=expires)
+        depend(store, 'fri_reminder_dependencies', 'r-late', FRIEND)
+    return build
+
+
+def lapsed_and_held(store):
+    """A summary that lapsed (404's) and one held back until it's read again (the friend's)."""
+    drew_on_summaries(store)
+    many(store, ('INSERT INTO fri_member_summary_generations VALUES (?,?,0)', GUILD, '404'),
+         ('INSERT INTO fri_member_summaries VALUES (?,?,?,0,?,?,?,?)', GUILD, '404', 'old', '[]', '[]', T0 - 31 * DAY, T0 - 31 * DAY))
+    hold(store, FRIEND)
+
+
+def draft_held_and_lapsed(store, client):  # depends on both: the retirement clears every link, so the hold goes with them
+    work(store, 'w-both', 'depends on both', updated=T0 - 20)
+    lapsed_and_held(store)
+    depend(store, 'fri_work_dependencies', 'w-both', '404')
+    depend(store, 'fri_work_dependencies', 'w-both', FRIEND)
+
+
+def reminder_held_and_lapsed(store, client):  # going out now: kept, its text cleared, and no longer held
+    reminder(store, 'r-both', 'sending', body='going out', lease_until=T0 + 30, due=T0 - 5)
+    reminder(store, 'r-held-only', 'scheduled', body='held only', due=T0 + 60)
+    lapsed_and_held(store)
+    for user in ('404', FRIEND):
+        depend(store, 'fri_reminder_dependencies', 'r-both', user)
+    depend(store, 'fri_reminder_dependencies', 'r-held-only', FRIEND)
+
+
 # --- the cases ------------------------------------------------------------------------------------------------------
 
 def cases():
@@ -340,6 +385,9 @@ def cases():
         'workspace_dm': (workspace, DM, one),
         'reminder_claimed_lapsed': (claimed_lapsed, DM, one), 'reminder_ties': (reminder_ties, DM, one),
         'reminder_tie_five': (reminder_tie_five, DM, one), 'ties': (ties, CONVERSATION, one),
+        'reminder_late_live': (late_reminder(T0 + DAY), DM, every), 'reminder_late_expired': (late_reminder(T0 - 1), DM, one),
+        'draft_held_and_lapsed': (draft_held_and_lapsed, CONVERSATION, one),
+        'reminder_held_and_lapsed': (reminder_held_and_lapsed, DM, one),
     }
 
 
