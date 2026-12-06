@@ -153,7 +153,7 @@ def test_store_maintenance_moves_the_counter_first_and_runs_the_pass_off_the_loo
         return before, epochs.store_changes()
 
     before, after = asyncio.run(go())
-    assert after == before + 1 and seen[0][0] == before + 1  # moved before the pass began
+    assert after == before + 2 and seen[0][0] == before + 1  # moved before the pass began, and again after it
     assert seen[0][1] != threading.get_ident()
 
 
@@ -165,6 +165,63 @@ def test_store_maintenance_surfaces_the_passes_failure_after_moving_the_counter(
         before = epochs.store_changes()
         with pytest.raises(RuntimeError, match="pass failed"):
             await epochs.store_maintenance(run)
+        assert epochs.store_changes() == before + 2  # a failed pass moved it after, too
+
+    asyncio.run(go())
+
+
+def test_a_fenced_read_that_straddles_a_pass_retries_and_returns_the_fresh_result(source):
+    """Sol round 1, finding 3: the read starts after the counter's first move and ends before the pass commits, so it saw
+    the same count at both ends. The second move, after the pass, makes it retry."""
+    from fri.kernel.fenced import fenced_store_read
+
+    rows = ["old"]
+    entered, release = threading.Event(), threading.Event()
+
+    def run():
+        entered.set()
+        assert release.wait(5)
+        rows[:] = []  # the pass commits
+
+    async def go():
+        maintenance = asyncio.create_task(epochs.store_maintenance(run))
+        await asyncio.to_thread(entered.wait, 5)
+        attempts = []
+
+        async def read():
+            attempts.append(1)
+            got = list(rows)
+            if len(attempts) == 1:
+                release.set()
+                await maintenance  # the pass finishes while this read is still in hand
+            return got
+
+        result, _ = await fenced_store_read(read, lambda value: [])
+        return result, len(attempts)
+
+    assert asyncio.run(go()) == ([], 2)
+
+
+def test_a_cancelled_maintenance_holds_admission_until_its_worker_has_exited(source):
+    """Sol round 1, finding 6: cancel while the worker is paused. `admission` stays held, the cancellation then
+    propagates, and the counter moves once more after the worker."""
+    entered, release = threading.Event(), threading.Event()
+
+    def run():
+        entered.set()
+        assert release.wait(5)
+
+    async def go():
+        task = asyncio.create_task(epochs.store_maintenance(run))
+        await asyncio.to_thread(entered.wait, 5)
+        before = epochs.store_changes()  # after the first move
+        task.cancel()
+        await asyncio.sleep(0.05)  # the cancellation has been delivered
+        assert epochs.admission.locked() and not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not epochs.admission.locked()
         assert epochs.store_changes() == before + 1
 
     asyncio.run(go())

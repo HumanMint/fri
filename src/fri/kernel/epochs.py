@@ -290,13 +290,30 @@ async def store_maintenance(run: Callable[[], None]) -> None:
     the lapse of expired member summaries. A stored read used to make these writes as it read; it filters now (so its
     bytes don't depend on whether this ran), and this runs them, so the disk doesn't grow.
 
-    Unlike the withdrawal entry points it has a body. It moves the store-change counter first, like them, so a read in
-    flight retries and never straddles a pass; then, serialized with them under `admission`, it runs `run` (a plain
-    function, which opens its own transactions) on a worker thread. `run` is the caller's: this module never imports
-    the store."""
+    Unlike the withdrawal entry points it has a body. It moves the store-change counter twice: first, like them, so a
+    read in flight retries and never straddles a pass's start; and again after `run` returns or raises, so a read that
+    began after the first move and ends after the pass's commits sees the counter move, and retries. In between,
+    serialized with them under `admission`, it runs `run` (a plain function, which opens its own transactions) on a
+    worker thread. If the caller is cancelled meanwhile, `admission` stays held until the worker has exited, then the
+    cancellation propagates (the second move still happens). `run` is the caller's: this module never imports the
+    store."""
     _store_changed()
-    async with admission:
-        await asyncio.to_thread(run)
+    try:
+        async with admission:
+            worker = asyncio.ensure_future(asyncio.to_thread(run))
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                while not worker.done():  # the pass may still write: keep `admission` until it can't
+                    try:
+                        await asyncio.wait({worker})
+                    except asyncio.CancelledError:
+                        pass
+                if not worker.cancelled():
+                    worker.exception()  # read, so a failure after a cancellation isn't reported as never retrieved
+                raise
+    finally:
+        _store_changed()
 
 
 for _entry in (
