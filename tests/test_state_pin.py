@@ -12,7 +12,7 @@ import fri.state
 # Source: Gene commit dfaab9f7b68840f0b0ab9643935b1e74310d5f7a, src/gene/<name>.
 # Five withdrawal modules follow Gene 67a50021ca20d7e2350def765950bb6fd34294a2.
 # api.py shares request validation; control_api.py and control_store.py share the recent selector.
-# fri_agent_api.py shares scope; fri_agent_store.py and fri_explore_store.py share history topic selection.
+# fri_agent_api.py shares scope; fri_explore_store.py shares history topic selection.
 # These history changes are Fri-only until ported to Gene.
 # gene_controls.py holds shared grounding. These intentional Fri-side changes are not yet ported to Gene.
 LIFTED = {
@@ -21,11 +21,11 @@ LIFTED = {
     'control_api.py': '1ee71a5a9617a93f46ff75526fcd6559242e79850693607652766e68fa9e88fe',
     'control_store.py': 'd4f171fc7d06b673023e468ec89f28c3575027a6940b1086b41d419fd2c2f086',
     'fri_agent_api.py': '1a9aa16747803a082597f924bd669db849abe22be03972a136654c87c8563946',
-    'fri_agent_store.py': '89f6215191f83d8842818f6bd83e97fd06d50b83039ad6fc3cd5ca98224ec03b',
+    'fri_agent_store.py': '7bc2f1daafe23025fcdd3e78b373adb9c1468888deccd1b6382f211c024c26d2',
     'fri_channel_withdrawal.py': 'f0a86b640f0dbd5bbb8029ba89596acf6a60b79010a35befc42d9f108c807454',
     'fri_context.py': 'e8f3ffc9d06a0849e12511dcabc32d7fdb6113c514362d5f52500f36b74aca67',
     'fri_conversation.py': '0f405fcd6f9e275c2736779b340e3a8b248969774fe66c17dc5f4d4a495a6c31',
-    'fri_explore_store.py': '738aea5f6fd39e078470167b221756f83054502f88fd5d1007983aa2028efda6',
+    'fri_explore_store.py': 'd404bbed7e99b9af492c272018d605998ad9838f48e0f65edec4502ab69c034b',
     'fri_learning_sources.py': '22a96836852cc586212d2025e1791c81aed0ee4aa9d32259e8f5ab5d5ab234f5',
     'fri_member_summary.py': 'c4e58e3009f8d3c6cf284fa670d8e033cc5ac64211c119447c2c2dc5ad78dab1',
     'fri_memory.py': 'd014370e0963b792cf8cbac26db34fb74bb1fd8ead4543dfd0ccd95200d4a46a',

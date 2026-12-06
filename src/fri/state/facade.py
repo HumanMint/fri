@@ -16,7 +16,7 @@ from ..kernel.audience import Audience
 from ..kernel.epochs import Stale
 from ..kernel.evidence import SourceRef
 from ..kernel.fenced import fenced_store_read
-from ..kernel.ids import ChannelId, ConversationId, UserId
+from ..kernel.ids import ChannelId, ConversationId, GuildId, UserId
 from . import api, control_api, fri_agent_api
 from .api import ContextRequest
 from .context_evidence import ContextEvidence, rebuild_context, split_context
@@ -26,8 +26,7 @@ from .errors import ContextRefused, ContextUnavailable
 from .history_evidence import (
     HistoryEvidence,
     check_rows,
-    history_topic_key,
-    materialize_topic,
+    select_topics,
     validate_bindings,
 )
 
@@ -112,6 +111,8 @@ class Agent:
         except HTTPException as refusal:
             raise ContextRefused(refusal.detail, refusal.status_code) from None
         try:
+            guild = GuildId(body.guild_id)
+            user = UserId(body.user_id)
             origin = str(ChannelId(body.channel_id))
             destination = str(ChannelId(destination))
             origin_binding, destination_binding = resolve(ChannelId(origin)), resolve(ChannelId(destination))
@@ -119,28 +120,17 @@ class Agent:
                 raise Stale(frozenset({SourceRef('channel', origin)}))
             origin_audience, destination_audience, destination_parent = origin_binding[1], destination_binding[1], destination_binding[2]
             def bindings(keys):
-                validate_bindings(body.guild_id, body.user_id, origin, destination, origin_audience,
+                validate_bindings(guild, user, origin, destination, origin_audience,
                                   destination_audience, destination_parent, resolve, admitted, withheld, channel_holding, keys)
             bindings(())
         except (TypeError, ValueError, IndexError):
             raise Stale(frozenset()) from None
-        store, agent = controller.app.state.store, controller.app.state.agent
+        store = controller.app.state.store
+        include_topics = full and guild == controller.settings.guild_id
 
         async def read():
-            def work():
-                keys = []
-                def capture(db, rows):
-                    revision, enabled = store._privacy_state(db, body.user_id)
-                    keys.extend(history_topic_key(row, body.guild_id, revision, enabled) for row in rows)
-                    if any(materialize_topic(db, store, key) is None for key in keys):
-                        raise Stale(frozenset({SourceRef('member', body.user_id)}))
-                profile = agent.context(origin, body.user_id, body.guild_id, capture_topics=capture if full else None)
-                if not full:
-                    keys.clear()
-                check_rows(store, keys, body.guild_id, origin, destination, body.user_id, profile['revision'], profile['enabled'])
-                return profile, tuple(keys)
             try:
-                return await run_in_threadpool(work)
+                return await run_in_threadpool(select_topics, store, guild, origin, destination, user, include_topics)
             except Stale:
                 raise
             except Exception as fault:
@@ -148,18 +138,16 @@ class Agent:
                 raise ContextUnavailable('the history read failed') from None
 
         def describe(result):
-            profile, keys = result
+            topics, keys, _, _ = result
             bindings(keys)
-            if not full:
-                return []
-            return [(row, {SourceRef('member', body.user_id), SourceRef('server_memory', body.guild_id),
+            return [(row, {SourceRef('member', user), SourceRef('server_memory', guild),
                            SourceRef('channel', origin), SourceRef('channel', destination),
                            SourceRef('message', key.source)}, origin_audience)
-                    for row, key in zip(profile['historical_topics'], keys, strict=True)]
+                    for row, key in zip(topics, keys, strict=True)]
 
-        (profile, keys), readables = await fenced_store_read(read, describe)
-        return HistoryEvidence(readables, keys, body.guild_id, body.user_id, origin, destination,
-                               origin_audience, destination_audience, destination_parent, profile['revision'], profile['enabled'])
+        (_, keys, revision, enabled), readables = await fenced_store_read(read, describe)
+        return HistoryEvidence(readables, keys, guild, user, origin, destination,
+                               origin_audience, destination_audience, destination_parent, revision, enabled)
 
     async def recheck_history(self, evidence, resolve, admitted, withheld, channel_holding):
         if any((key.revision, key.enabled) != (evidence.revision, evidence.enabled) for key in evidence.keys):

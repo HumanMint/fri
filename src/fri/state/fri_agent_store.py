@@ -570,7 +570,7 @@ class AgentStore:
                     'daily_limit': config['history_daily_messages'], 'images_inspected': False,
                     'scope': 'Text history learning only. Occasional meme checks are a separate capability.'}
 
-    def context(self, channel, user, guild=None, *, capture_topics=None):
+    def context(self, channel, user, guild=None):
         guild = guild or self.settings.guild_id
         with self.store.connection() as db:
             from .fri_learning_sources import SHOWN_SUMMARY
@@ -587,7 +587,7 @@ class AgentStore:
                     # Replies built from the summary inherit its authors at the revisions it was made from.
                     'summary_provenance': [{'user_id': author, 'revision': revision}
                                            for author, revision in sorted(revisions.items()) if author != str(user)],
-                    'historical_topics': historical_notes(db, channel, user, capture=capture_topics) if profile['enabled'] and guild == self.settings.guild_id else [],
+                    'historical_topics': historical_notes(db, channel, user) if profile['enabled'] and guild == self.settings.guild_id else [],
                     'enabled': profile['enabled'], 'revision': rev[0] if rev else 0,
                     'removed_at': last_removal(db, guild, user),
                     # When memory was last turned off, on its own: Fri leaves a queued message from before it

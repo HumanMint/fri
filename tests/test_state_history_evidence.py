@@ -11,6 +11,7 @@ from fri.kernel import epochs
 from fri.kernel.audience import Audience
 from fri.kernel.epochs import Stale
 from fri.kernel.ids import ConversationId
+from fri.state import facade
 from fri.state.facade import State
 from fri.state.fri_agent_api import Context
 
@@ -184,13 +185,13 @@ def test_selection_scope_change_and_cancellation(tmp_path, monkeypatch):
     seed(store)
     scope = Scope()
     entered, release = threading.Event(), threading.Event()
-    original = controller.app.state.agent.context
+    original = facade.select_topics
     def paused(*args, **kwargs):
         value = original(*args, **kwargs)
         entered.set()
         assert release.wait(5)
         return value
-    monkeypatch.setattr(controller.app.state.agent, 'context', paused)
+    monkeypatch.setattr(facade, 'select_topics', paused)
     async def exercise(cancel=False):
         task = asyncio.create_task(State(controller).agent.history_evidence(
             Context(guild_id=GUILD, user_id=USER, channel_id=CHANNEL), '558', *scope.args()))
@@ -240,13 +241,13 @@ def test_withdrawal_queued_while_selection_waits(tmp_path, monkeypatch):
     scope.withheld = turns.withheld
     before = run_read(controller, scope)
     entered, release = threading.Event(), threading.Event()
-    original = controller.app.state.agent.context
+    original = facade.select_topics
     def paused(*args, **kwargs):
         value = original(*args, **kwargs)
         entered.set()
         assert release.wait(5)
         return value
-    monkeypatch.setattr(controller.app.state.agent, 'context', paused)
+    monkeypatch.setattr(facade, 'select_topics', paused)
     async def exercise():
         task = asyncio.create_task(State(controller).agent.history_evidence(
             Context(guild_id=GUILD, user_id=USER, channel_id=CHANNEL), CHANNEL, *scope.args()))
@@ -334,7 +335,7 @@ def test_store_failure_is_unavailable(tmp_path, monkeypatch):
     seed(store)
     def broken(*args, **kwargs):
         raise OSError('synthetic failure')
-    monkeypatch.setattr(controller.app.state.agent, 'context', broken)
+    monkeypatch.setattr(facade, 'select_topics', broken)
     with pytest.raises(ContextUnavailable):
         run_read(controller, Scope())
 
@@ -378,3 +379,68 @@ def test_durable_destination_withdrawal(tmp_path):
         check(controller, evidence, scope)
     with pytest.raises(Stale):
         run_read(controller, scope, '558')
+
+
+@pytest.mark.parametrize('binding', ['different_origin', 'different_destination', 'server_origin'])
+def test_audience_must_name_actual_channels(tmp_path, binding):
+    controller, _, store = make(tmp_path)
+    seed(store)
+    scope = Scope()
+    if binding == 'different_origin':
+        scope.channels[CHANNEL] = (GUILD, public('559'), None)
+    elif binding == 'different_destination':
+        scope.channels['558'] = (GUILD, public('559'), CHANNEL)
+    else:
+        scope.channels[CHANNEL] = (GUILD, Audience.server(), None)
+    with pytest.raises(Stale):
+        run_read(controller, scope, '558')
+
+
+def test_child_profile_cannot_override_actual_parent_selector(tmp_path):
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from fri.state.api import create_app
+
+    original, _, _ = make(tmp_path)
+    settings = replace(original.settings, agent_channels=original.settings.agent_channels + ',558')
+    app = create_app(settings)
+    controller = SimpleNamespace(app=app, settings=settings)
+    store = app.state.store
+    seed(store)
+    with store.connection() as db:
+        db.execute('UPDATE fri_explore_notes SET channel_id=? WHERE channel_id=?', ('558', CHANNEL))
+    scope = Scope()
+    body = Context(guild_id=GUILD, user_id=USER, channel_id='558')
+    with pytest.raises(Stale):
+        run_read(controller, scope, '558', body)
+
+
+def test_offline_leaves_legacy_cleanup_to_the_http_read(tmp_path):
+    controller, client, store = make(tmp_path)
+    seed(store)
+    now = time.time()
+    with store.connection() as db:
+        db.execute('INSERT INTO agent_summaries(channel_id,body,authors,at,revisions) VALUES (?,?,?,?,?)',
+                   (CHANNEL, 'stale summary', '["99"]', now, '{"99":100}'))
+        db.executemany('INSERT INTO fri_explore_notes VALUES (?,?,?,?,?,?,?,?)', [
+            ('559', '99', '999', 'music', 'expired elsewhere', 'synthetic', now, now - 91 * 86400),
+            (CHANNEL, USER, '998', 'music', 'expired here', 'synthetic', now, now - 91 * 86400),
+        ])
+
+    def stored_counts():
+        with store.connection() as db:
+            summaries = db.execute('SELECT count(*) FROM agent_summaries WHERE channel_id=?', (CHANNEL,)).fetchone()[0]
+            expired = db.execute("SELECT count(*) FROM fri_explore_notes WHERE source_id IN ('998','999')").fetchone()[0]
+            return summaries, expired
+
+    first = run_read(controller, Scope())
+    assert stored_counts() == (1, 2)
+    body = {'guild_id': GUILD, 'user_id': USER, 'channel_id': CHANNEL}
+    headers = {'Authorization': 'Bearer '+FRI}
+    response = client.post('/agent/context', headers=headers, json=body)
+    assert response.status_code == 200
+    assert response.json()['summary'] == ''
+    assert response.json()['historical_topics'] == rows(first)
+    assert stored_counts() == (0, 0)
+    assert client.post('/agent/context', headers=headers, json=body).content == response.content
