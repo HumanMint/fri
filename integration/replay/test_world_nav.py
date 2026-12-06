@@ -716,11 +716,16 @@ def test_r3_the_cap_stays_the_crash_reason_when_a_finally_raises_afterwards(tmp_
     assert caught.value.reason == 'virtual clock cap'
 
 
-def test_deleted_channel_permission_lookup_raises_unknown_channel(tmp_path):
-    def inspect(replay):
+
+def test_fetched_channel_permissions_survive_deletion_but_io_returns_404(tmp_path):
+    async def inspect(replay):
         world = replay.world
-        channel = world.channels.pop(CONFIGURED)
+        channel = await world.fetch_channel(CONFIGURED)
+        world.perms[(CONFIGURED, FRI)] = {'send_messages': False}
+        world.channels.pop(CONFIGURED)
+        assert channel.permissions_for(replay.fri.user).view_channel
+        assert not channel.permissions_for(replay.fri.user).send_messages
         with pytest.raises(discord.NotFound) as error:
-            channel.permissions_for(replay.fri.user)
+            await channel.fetch_message(123)
         assert error.value.status == 404
-    Replay(Scenario('deleted_channel', '', [Inspect(inspect)]), tmp_path).run()
+    Replay(Scenario('deleted_channel', '', [Inspect('test', inspect)]), tmp_path).run()

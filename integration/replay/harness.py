@@ -551,6 +551,8 @@ class World:
 
     def readable(self, cid):
         """Fri's reads need view_channel and read_message_history (a thread's are its parent's), else Forbidden."""
+        if cid not in self.channels:
+            raise discord.NotFound(*http_error(404, 'Not Found', 'Unknown Channel'))
         perms = self.permissions(cid, FRI)
         if not (perms.view_channel and perms.read_message_history):
             raise discord.Forbidden(*http_error(403, 'Forbidden', 'Missing Access'))
@@ -600,7 +602,7 @@ class World:
 
         def permissions_for(member):
             world.replay.mark('permission', cid, getattr(member, 'id', None))
-            return world.permissions(cid, getattr(member, 'id', None))
+            return world.permissions(cid, getattr(member, 'id', None), fetched=channel)
 
         async def pins(*, limit=50, before=None, oldest_first=False):
             """Pinned messages, newest pin first; `before` is a time or snowflake the pin must precede."""
@@ -696,16 +698,19 @@ class World:
         """A message as last stored, deleted ones included (their channel and author stay readable)."""
         return self.rows.get(mid) or self.gone[mid]
 
-    def permissions(self, cid, member):
+    def permissions(self, cid, member, *, fetched=None):
         """Everything, unless the channel (or a thread's parent) is denied to the member; SetPermission flags apply last."""
         chain = []
         while cid is not None:
             if cid in chain:
                 raise ValueError('a channel is its own ancestor')
             chain.append(cid)
-            if cid not in self.channels:
+            channel = self.channels.get(cid)
+            if channel is None and fetched is not None and fetched.id == cid:
+                channel = fetched
+            if channel is None:
                 raise discord.NotFound(*http_error(404, 'Not Found', 'Unknown Channel'))
-            cid = self.channels[cid].parent_id
+            cid = channel.parent_id
         perms = discord.Permissions.none() if any((c, member) in self.denied for c in chain) else discord.Permissions.all()
         for c in reversed(chain):
             perms.update(**self.perms.get((c, member), {}))
@@ -723,6 +728,8 @@ class World:
         invalid input, all before the armed ambiguous failure is spent: only a write that reaches the effect spends it.
         Fri's ambiguous failure applies the effect or not, then raises. A Delivery is marked failed on any refusal."""
         try:
+            if channel.id not in self.channels:
+                raise discord.NotFound(*http_error(404, 'Not Found', 'Unknown Channel'))
             perms = self.permissions(channel.id, actor)
             if not perms.view_channel or (actor != own and (flags is None or not all(getattr(perms, f) for f in flags))):
                 raise discord.Forbidden(*http_error(403, 'Forbidden', 'Missing Permissions'))
