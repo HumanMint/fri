@@ -41,6 +41,22 @@ def receipt(kind, value):
     return result
 
 
+def queued_ack(receipts):
+    """Recognize only the confirmed, single-track Red queue acknowledgement."""
+    if len(receipts) != 1:
+        return False
+    result = receipts[0]
+    output = result.get('output')
+    return (
+        result.get('kind') == 'gene_command'
+        and result.get('action') == 'play'
+        and result.get('done') is True
+        and result.get('outcome') == Outcome.COMPLETED
+        and isinstance(output, str)
+        and output.splitlines()[:1] == ['Track Enqueued']
+    )
+
+
 def fallback(receipts):
     """Never infer playback, publish a private read, or repeat a side effect. A post link in it (Gene's output, a search
     answer) goes out only if the receipts showed it as a source, as with the model's own reply (see fri_links)."""
