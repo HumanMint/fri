@@ -195,6 +195,9 @@ Cancellation and generator cleanup run in asyncio's own order, which is not fixe
   asyncio's generator shutdown runs. A task spawned *during* that shutdown that advances a generator first
   iterated before cancellation can leave the close failed and the generator's cleanup unrun.
 - **Exotic SQL sizes.** A `randomblob()` size string longer than Python's integer digit limit is not supported.
+- **Virtual clock cap.** A run may sleep `Scenario.max_sleeps` times (default 50,000; today's scenarios need at most 21,
+  a polling task left to teardown about 4,000). One more raises `VirtualClockCap` (`reason == 'virtual clock cap'`): the
+  run crashes, so it can't count as evidence that a turn was held or leaked. A scenario that needs more raises its own cap.
 - **A task that keeps swallowing cancellation** can hold teardown past the settle limit, with no end if it never
   stops: `wait_for` waits for the cancelled work to finish. When that work does finish late, the run fails.
 

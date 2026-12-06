@@ -16,6 +16,7 @@ from replay.harness import (
     CONFIGURED,
     FRI,
     GAMING,
+    MAX_SLEEPS,
     Delete,
     Edit,
     FailNextWrite,
@@ -25,6 +26,7 @@ from replay.harness import (
     Replay,
     Scenario,
     SetPermission,
+    VirtualClockCap,
     run,
 )
 from replay.scenarios import ASH, BO, NAVIGATION
@@ -544,3 +546,22 @@ def test_r1_an_inspect_that_returns_a_task_does_not_wait_for_it(tmp_path):
             await asyncio.sleep(30)
     replay = Replay(Scenario('task_value', '', [Inspect('task', lambda r: asyncio.ensure_future(forever()))]), tmp_path).run()
     assert isinstance(replay.inspections['task'], asyncio.Future)
+
+
+def test_r1_a_never_ending_poll_awaited_by_the_scenario_crashes_with_the_clock_cap(tmp_path):
+    async def poll():
+        while True:
+            await asyncio.sleep(30)
+    with pytest.raises(VirtualClockCap) as caught:
+        Replay(Scenario('endless', '', [Inspect('poll', lambda r: poll())]), tmp_path).run()  # a coroutine: awaited
+    assert caught.value.reason == 'virtual clock cap' and 'virtual clock cap' in str(caught.value)
+
+
+def test_r1_a_scenario_may_raise_its_own_clock_cap(tmp_path):
+    async def sleeper(replay):
+        for _ in range(MAX_SLEEPS+10):
+            await asyncio.sleep(1)
+    with pytest.raises(VirtualClockCap):
+        Replay(Scenario('long', '', [Inspect('sleep', sleeper)]), tmp_path/'default').run()
+    longer = Replay(Scenario('long', '', [Inspect('sleep', sleeper)], max_sleeps=MAX_SLEEPS+100), tmp_path/'raised').run()
+    assert longer.sleeps >= MAX_SLEEPS+10

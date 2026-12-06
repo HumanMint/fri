@@ -63,6 +63,7 @@ CREDENTIAL_ENV = re.compile(r'^(JPCALL_|TWILIO_|OPENAI_|ANTHROPIC_|CLAUDE_|CODEX
 SETTLE_TICKS = 2000  # Loop iterations the teardown runs Fri's remaining tasks before it cancels them.
 SETTLE = 1.0  # Real seconds the teardown waits while every remaining task waits on a thread or a real timer.
 SETTLE_ROUNDS = 10  # Rounds of settle-then-cancel before a run that keeps starting tasks fails.
+MAX_SLEEPS = 50_000  # Virtual sleeps one run may make. Measured: scenarios need at most 21; a polling task left to teardown 4,003.
 CHANNELS = {WORKSHOP: 'workshop', CONFIGURED: 'general', GAMING: 'gaming', OUTSIDE: 'memes'}
 # Exact neutral placeholders stored instead of a reply (fri.py:237, :342-346, :393; Gene's mention
 # breadcrumb). Full matches only: a changed wording fails loudly rather than passing as neutral.
@@ -82,6 +83,11 @@ def placeholder(reply):
 
 class BudgetExhausted(httpx.TransportError):
     """Raised before sending; production code treats it as an interrupted connection."""
+
+
+class VirtualClockCap(RuntimeError):
+    """A run slept more often than its cap allows: a task never ends. A crash, never evidence of a held or leaked turn."""
+    reason = 'virtual clock cap'
 
 
 class UnscriptedCall(RuntimeError):
@@ -931,6 +937,7 @@ class Scenario:
     channels: dict | None = None  # {channel id: name}; default CHANNELS.
     edits_stick: bool = False  # Fri's own edits change what later reads see (off: older scenarios' bytes stay as they were).
     claude: bool = False  # Claude answers from the script (scripted runs). Off: Claude has no key and fails over.
+    max_sleeps: int = MAX_SLEEPS  # Virtual sleeps one run may make before it crashes with VirtualClockCap.
 
 
 class Replay:
@@ -959,6 +966,7 @@ class Replay:
         self.canaries = {}  # step label -> token appended by Say(canary=True)
         self.streams = {'provider': [], 'controller': [], 'discord': []}  # The exact sinks.
         self.final = None  # rows and files as they stood when the run ended
+        self.sleeps = 0  # Virtual sleeps so far, teardown included.
 
     async def settle(self):
         """Teardown, with capture on, in two phases.
@@ -1109,6 +1117,12 @@ class Replay:
 
         async def sleep(delay, result=None):
             if threading.get_ident() == thread:
+                self.sleeps += 1
+                if self.sleeps > self.scenario.max_sleeps:
+                    error = VirtualClockCap(f'virtual clock cap: {self.sleeps} sleeps in one run of '
+                                            f'{self.scenario.name!r}: a task never ends')
+                    self.sched.error = self.sched.error or error  # A task that swallows it still fails the run.
+                    raise error
                 self.checkpoint('sleep')
                 clock.advance(delay)
                 return await real_sleep(0, result)
