@@ -24,6 +24,20 @@ from .web_policy import public_url
 UNVERIFIED = 'The web lookup did not return a completed answer with verified source links. Do not guess or claim a successful search.'
 
 
+class WebResult(dict):
+    attribution = None
+
+
+def attributed(value, answer, urls):
+    result = WebResult(value)
+    if (isinstance(answer, str) and answer == value['answer'] and 0 < len(answer) <= 500
+            and answer == answer.strip() and not re.search(r'[\[\]<>`\n*_#\\~]|https?://|', answer, re.I)
+            and not re.match(r'(?:[-+•]\s|\d+[.)]\s)', answer)
+            and len(urls) == 1 and public_url(urls[0])):
+        result.attribution = (answer, urls[0])
+    return result
+
+
 async def lookup(chat, query, model, effort, *, previous=None, ready=None, provider_config=None, record=None):
     """No Discord context is accepted here. Only completed, cited searches become evidence. `ready`: the caller's last
     checks, run once signed in so nothing waits between them and the request; one that raises sends nothing."""
@@ -126,9 +140,18 @@ async def plan_web(chat, messages, instruction, model, effort, limit, ready, dea
                         if a.get('type') == 'url_citation' and public_url(a.get('url'))))[:8]
                     searched = any(i.get('type') == 'web_search_call' and i.get('status') == 'completed' for i in items.values())
                     if searched and answer and sources:
-                        return Analysis({'kind': 'web_search', 'answer': answer[:3500], 'sources': sources,
+                        value = {'kind': 'web_search', 'answer': answer[:3500], 'sources': sources,
                                 'checked_at': dt.datetime.now(dt.timezone.utc).isoformat(),
-                                'live_access': True}, counters, status)
+                                'live_access': True}
+                        final_parts = [part for item in final.get('output', []) if item.get('type') == 'message'
+                                       for part in item.get('content', []) if part.get('type') == 'output_text']
+                        part = messages[0] if len(messages) == len(final_parts) == 1 and messages[0] == final_parts[0] else {}
+                        citations = part.get('annotations', [])
+                        urls = [a.get('url') for a in citations if isinstance(a, dict) and
+                                a.get('type') == 'url_citation' and type(a.get('start_index')) is int and
+                                type(a.get('end_index')) is int and a['start_index'] == 0 and
+                                a['end_index'] == len(answer)] if isinstance(citations, list) and len(citations) == 1 else []
+                        return Analysis(attributed(value, part.get('text'), urls), counters, status)
                     status = 'invalid_output'
                     break
     except httpx.TransportError:
@@ -203,8 +226,12 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
     fetched = any(block.type == 'web_fetch_tool_result' and getattr(block.content, 'type', None) == 'web_fetch_result'
                   for block in blocks)
     if answer and sources and (searched or fetched):
-        return Analysis({'kind': 'web_search', 'answer': answer[:3500], 'sources': sources,
-                         'checked_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'live_access': True},
+        value = {'kind': 'web_search', 'answer': answer[:3500], 'sources': sources,
+                 'checked_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'live_access': True}
+        block = text[0] if len(text) == 1 and text[0] in message.content else None
+        citations = block.citations if block else None
+        urls = [cited_url(citations[0], fetches)] if citations and len(citations) == 1 else []
+        return Analysis(attributed(value, block.text if block else None, urls),
                         counters, 'completed', cost)
     return Analysis({'error': UNVERIFIED}, counters, 'invalid_output', cost)
 
@@ -230,6 +257,21 @@ def links_requested(text):
     if re.search(r"\b(?:no|without|skip|omit)\s+(?:the\s+)?(?:links?|sources?|urls?|citations?)\b", text, re.I):
         return False
     return bool(re.search(r'\b(?:links?|urls?|sources?|citations?)\b|where did you (?:find|read|see|hear)', text, re.I))
+
+
+def attributed_reply(result, receipt, actions, *requests):
+    pair = getattr(actions, 'web_attribution', None)
+    if (not pair or receipt.get('kind') not in ('web_search', 'web_refine') or
+            receipt.get('outcome') != 'completed' or receipt.get('answer') != pair[0] or
+            result.status != 'completed' or result.action or result.response_kind != 'reply' or
+            result.reaction or result.draft or result.media or
+            result.clarification or result.settings_preview or result.post_preview or result.social_preview or
+            any(re.search(r'\b(?:no|without|skip|omit)\s+(?:the\s+)?(?:links?|sources?|urls?|citations?)\b',
+                          request, re.I) for request in requests)):
+        return None
+    from .fri_outcomes import one
+    answer = one(receipt)
+    return cite_reply(f'{answer} [source](<{pair[1]}>)', {'sources': [pair[1]]}, include_sources=True)
 
 
 def cite_reply(reply, receipt, *, include_sources=False):

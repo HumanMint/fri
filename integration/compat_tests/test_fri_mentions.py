@@ -3012,3 +3012,31 @@ def test_a_privacy_control_ping_refused_by_the_controller_hears_why_even_if_fri_
         finally:
             await fri.close()
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('channel_id,optout,refine', [(1, False, False), (8, False, False), (1, True, False), (8, True, False), (1, False, True), (8, False, True), (1, False, 'invalid'), (8, False, 'invalid')])
+def test_supported_web_answer_is_the_message_sent(monkeypatch, tmp_path, channel_id, optout, refine):
+    from fri.fri_web import attributed
+    async def scenario():
+        fri, _, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=channel_id)
+        event, url = message('<@99> Python release' + (' no links' if optout else '')), 'https://www.python.org/downloads/'
+        value = {'kind': 'web_search', 'answer': 'A supported answer.',
+                 'sources': ['https://example.org/decoy', url], 'checked_at': '2026-12-06T12:00:00+00:00'}
+        first = attributed(value, value['answer'], [url])
+        newer = {**value, 'answer': 'Refined answer.', 'sources': ['https://example.org/new']}
+        second = attributed(newer, newer['answer'], [] if refine == 'invalid' else newer['sources'])
+        lookup = AsyncMock(side_effect=[(first, {}, 'completed'), (second, {}, 'completed')])
+        monkeypatch.setattr('fri.fri_actions.lookup', lookup)
+        replies = [ChatResult(status='completed', action={'kind': 'web_search', 'query': 'Python release'})]
+        replies += [ChatResult(status='completed', action={'kind': 'web_refine', 'query': ''})] if refine else []
+        fri.chat_once.side_effect = replies + [ChatResult(status='completed', reply='Invented detail.')]
+        try:
+            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
+                await fri.on_message(event)
+            event.reply.assert_awaited_once()
+            sent = event.reply.await_args.args[0]
+            expected = 'Refined answer. [source](<https://example.org/new>)' if refine else f'A supported answer. [source](<{url}>)'
+            assert sent == ('Invented detail.' if optout or refine == 'invalid' else expected)
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
