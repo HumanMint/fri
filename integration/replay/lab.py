@@ -248,8 +248,16 @@ def _listening(host, port):
     try:
         with socket.create_connection((host, port), timeout=1):
             return True
-    except OSError:
+    except (ConnectionRefusedError, TimeoutError):
         return False
+
+
+def _refuse_without_context(message):
+    error = LabRefused(message)
+    try:
+        raise error
+    finally:
+        error.__context__ = None  # Cleanup can run while a startup or scenario error is still active.
 
 
 class Controller:
@@ -262,9 +270,16 @@ class Controller:
         self.argv, self.url, self._popen, self._options, self._process = argv, url, popen, options, None
         self._probe, self._tries, self._pause = probe or (lambda url: _listening(parts.hostname, parts.port)), tries, pause
 
+    def _answers(self):
+        try:
+            return self._probe(self.url)
+        except Exception:
+            pass  # The probe may put a path in its error.
+        _refuse_without_context('the Lab controller readiness probe failed')
+
     def __enter__(self):
         """Start the child and hand the endpoint over only once a probe answers while that child is still alive."""
-        if self._probe(self.url):  # A listener that was there first could answer for a child that is still starting.
+        if self._answers():  # A listener that was there first could answer for a child that is still starting.
             raise LabRefused('something already answers at the controller address; the Lab does not start one there')
         try:
             self._process = self._popen(self.argv, **self._options)
@@ -276,7 +291,7 @@ class Controller:
             for _ in range(self._tries):
                 if self._process.poll() is not None:
                     raise LabRefused('the Lab controller exited at startup')
-                if self._probe(self.url) and self._process.poll() is None:  # An answer from a dead child's port is no answer.
+                if self._answers() and self._process.poll() is None:
                     return self
                 time.sleep(self._pause)
             raise LabRefused('the Lab controller was not ready in time')
@@ -290,4 +305,7 @@ class Controller:
         try:
             process.wait(timeout=30)
         except subprocess.TimeoutExpired:  # Nothing stronger is sent: stopping it is left to a person.
-            raise LabRefused('the Lab controller did not exit after terminate(); stop it by hand') from None
+            pass
+        else:
+            return
+        _refuse_without_context('the Lab controller did not exit after terminate(); stop it by hand')

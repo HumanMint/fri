@@ -5,6 +5,7 @@ import inspect
 import json
 import logging
 import re
+import socket
 import subprocess
 
 import pytest
@@ -476,7 +477,6 @@ def test_r2_a_controller_that_cannot_start_is_a_fixed_text_refusal_with_no_path(
 
 
 def test_r2_a_listener_that_was_there_first_does_not_make_a_new_child_ready():
-    import socket
     launched = []
     with socket.socket() as listener:
         listener.bind(('127.0.0.1', 0))
@@ -540,3 +540,54 @@ def test_r3_a_write_in_flight_finishes_before_a_newer_check_begins_and_no_write_
         await caught(bot.send('555', 'after'))
         assert fake.posts == 1
     asyncio.run(body())
+
+
+class ProbeBroke:
+    def __init__(self, on_call):
+        self.on_call, self.calls = on_call, 0
+
+    def __call__(self, url):
+        self.calls += 1
+        if self.calls == self.on_call:
+            raise PermissionError(13, 'Permission denied', '/opt/synthetic/bin/probe')
+        return False
+
+
+@pytest.mark.parametrize('on_call', [1, 2])
+@pytest.mark.parametrize('default_probe', [False, True])
+def test_r3_a_controller_probe_error_before_or_after_the_launch_is_a_fixed_text_refusal_with_no_path(
+        on_call, default_probe, monkeypatch):
+    process = FakeProcess()
+    probe = ProbeBroke(on_call)
+    if default_probe:
+        def connect(address, timeout):
+            probe(address)
+            raise ConnectionRefusedError
+        monkeypatch.setattr(socket, 'create_connection', connect)
+    with pytest.raises(LabRefused) as caught_error:
+        with Controller(['serve'], URL, popen=lambda argv, **kw: process, probe=None if default_probe else probe,
+                        tries=2, pause=0):
+            raise AssertionError('entered')
+    error = caught_error.value
+    assert str(error) == 'the Lab controller readiness probe failed'
+    assert no_path_in(error) and error.__cause__ is None and error.__context__ is None
+    assert process.calls == ([] if on_call == 1 else ['terminate', 'wait'])  # nothing launched before; stopped after
+
+
+class SlowStop(FakeProcess):
+    def wait(self, timeout=None):
+        self.calls.append('wait')
+        raise subprocess.TimeoutExpired('/opt/synthetic/bin/serve --token-file /opt/synthetic/token', timeout)
+
+
+@pytest.mark.parametrize('when', ['shutdown', 'failed startup', 'failed body'])
+def test_r3_a_controller_timeout_keeps_no_path_in_the_exception_chain(when):
+    process = SlowStop()
+    probe = (lambda url: False) if when == 'failed startup' else ready_after_free()
+    with pytest.raises(LabRefused, match='by hand') as caught_error:
+        with Controller(['serve'], URL, popen=lambda argv, **kw: process, probe=probe, tries=2, pause=0):
+            assert when != 'failed startup'
+            if when == 'failed body':
+                raise RuntimeError('/opt/synthetic/body')
+    assert caught_error.value.__context__ is None and caught_error.value.__cause__ is None
+    assert no_path_in(caught_error.value)
