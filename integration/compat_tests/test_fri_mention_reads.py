@@ -61,7 +61,8 @@ BEFORE = {'plain': (19, 19), 'image': (24, 24), 'image and tool': (24, 24)}
 # covers its image. The tool adds its own checks before acting, its read, and one before the model hears
 # the turn again.
 # With a tool, the posts its read looked at are refetched before the model hears it again (2 reads).
-AFTER = {'plain': (6, 6), 'image': (6, 6), 'image and tool': (49, 49)}
+# D-047 adds three Discord rounds for a fresh source-access recheck on the image-and-tool path.
+AFTER = {'plain': (6, 6), 'image': (6, 6), 'image and tool': (52, 52)}
 
 
 @pytest.mark.parametrize('case', ['plain', 'image', 'image and tool'])

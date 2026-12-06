@@ -484,7 +484,7 @@ def test_each_model_request_checks_access_first_and_privacy_last(monkeypatch, tm
         try:
             readable = {'1': object()}
             await w.fri.chat_once('hi', dict(context))
-            assert order == ['access', '/chat/turn/check', 'request']
+            assert order == ['access', '/chat/turn/check', 'access', 'request']
             order.clear()
             readable = {}
             with pytest.raises(commands.UserFeedbackCheckFailure):
