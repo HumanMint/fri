@@ -14,6 +14,7 @@ from .fri_errors import AuthorErased, ControllerUnavailable
 from .fri_images import details, lookable, started_a_thread, stills
 from .fri_meme_media import gif_previews, sources, unsigned
 from .fri_memes import reacted
+from .kernel.evidence import Fixed
 from .privacy import clean
 
 NEARBY_SECONDS = 6 * 3600  # "The memes above" in a slow channel can be hours old; MAX_MESSAGES still bounds it.
@@ -27,17 +28,21 @@ MAX_AUTHORS = 25  # Their authors, besides whoever pings (Gene fences 26 with th
 CHANGED = 'That mention or its context changed while I was replying. Ask again for a fresh reply.'
 # Said instead of a reply that can't go out, while the ping itself is still there to answer. Gates
 # that close access (permissions, thread state, a deleted or un-pinged message) stay quiet.
-CONTEXT_CHANGED = 'things changed while i was typing. ping me again and i’ll catch up.'
-NOTICES = {'stale event': 'took me too long on that one. ping me again if you still need me.',
-           'message changed': 'you edited that before i could answer. ping me again with the new version.',
-           'nearby message changed': CONTEXT_CHANGED, 'nearby privacy changed': CONTEXT_CHANGED,
-           'image changed': CONTEXT_CHANGED,
-           'check failed: ControllerRejected': CONTEXT_CHANGED}
-GLITCH = 'that one glitched on my end. ping me again.'
+CONTEXT_CHANGED_FIXED = Fixed('things changed while i was typing. ping me again and i’ll catch up.')
+CONTEXT_CHANGED = CONTEXT_CHANGED_FIXED.text
+_NOTICES = {'stale event': Fixed('took me too long on that one. ping me again if you still need me.'),
+            'message changed': Fixed('you edited that before i could answer. ping me again with the new version.'),
+            'nearby message changed': CONTEXT_CHANGED_FIXED, 'nearby privacy changed': CONTEXT_CHANGED_FIXED,
+            'image changed': CONTEXT_CHANGED_FIXED,
+            'check failed: ControllerRejected': CONTEXT_CHANGED_FIXED}
+NOTICES = {reason: notice.text for reason, notice in _NOTICES.items()}
+GLITCH_FIXED = Fixed('that one glitched on my end. ping me again.')
+GLITCH = GLITCH_FIXED.text
 
 
 def notice_for(reason):
-    return NOTICES.get(reason, GLITCH if reason.startswith('check failed: ') else None)
+    """The fixed notice to say instead of a reply, or None."""
+    return _NOTICES.get(reason, GLITCH_FIXED if reason.startswith('check failed: ') else None)
 
 
 def fingerprint(message):
@@ -334,9 +339,9 @@ class Invitation:
                     current.webhook_id or not explicit_mention(current, self.fri.user.id)):
                 return None
             if reason == 'message changed' and fingerprint(current) == self.original:
-                text = CONTEXT_CHANGED  # Another message in its burst changed, not this one.
+                text = CONTEXT_CHANGED_FIXED  # Another message in its burst changed, not this one.
             elif reason == 'message changed' and current.edited_at is None:
-                text = GLITCH  # Not the member's edit, so don't say it was.
+                text = GLITCH_FIXED  # Not the member's edit, so don't say it was.
             # Last, so an erasure during the checks above still counts.
             if fenced and await self.agent.erasure(self.event.author.id, self.forgotten, revision):
                 return None

@@ -17,7 +17,10 @@ from discord import app_commands
 from discord.ext import tasks
 
 from . import feedback as commands
+from . import fri_scope as scope
 from .agent.tools.records import rendered
+from .discord_out import MENTIONS_OFF, out
+from .discord_out import install_transport as install_discord
 from .fri_actions import Actions
 from .fri_chat import Chat, ChatResult, submittable
 from .fri_context import discord_source
@@ -66,22 +69,31 @@ from .fri_usage import (
     usage_requested,
     window_applied,
 )
+from .kernel.discord_transport import note_incoming
+from .kernel.evidence import Fixed
 from .panels import defer_panel
 from .privacy import clean
 from .subscription import Subscription, private_json
 
 LOG = logging.getLogger('fri')
 NO_MENTIONS = discord.AllowedMentions.none()
-SIGN_IN_NOTICE = ('heads up: my chatgpt sign-in stopped working, so every reply fails until you reconnect me. '
-                  'steps are in fri’s docs/operations.md under “New installations”.')
-CLAUDE_NOTICE = ('heads up: claude’s api refused me ({}), so replies skip it for 15 minutes at a time and stay on the '
-                 'chatgpt plan. check the api key and the console’s spending limit.')
-FIRST_MEMORY = ('\n\n-# i kept a small note from this, something you like or are working on. ask “what do you '
-                'remember about me?” or say “forget me” any time.')
-FIRST_PROFILE = ('\n\n-# i kept a small note from this, and it follows you around the server. what you’re working '
-                 'on stays where you said it. ask “what do you remember about me?” or say “forget me” any time.')
-FIRST_HERE = ('\n\n-# i kept a small note from this, something you like or are working on, just for this chat. '
-              'ask “what do you remember about me?” or say “forget me” any time.')
+SIGN_IN_NOTICE = Fixed('heads up: my chatgpt sign-in stopped working, so every reply fails until you reconnect me. '
+                       'steps are in fri’s docs/operations.md under “New installations”.')
+# The latch holds only these two reasons (see Chat.claude_off).
+CLAUDE_NOTICES = {
+    'auth': Fixed('heads up: claude’s api refused me (auth), so replies skip it for 15 minutes at a time and stay on '
+                  'the chatgpt plan. check the api key and the console’s spending limit.'),
+    'billing': Fixed('heads up: claude’s api refused me (billing), so replies skip it for 15 minutes at a time and stay '
+                     'on the chatgpt plan. check the api key and the console’s spending limit.')}
+FIRST_MEMORY_ALONE = Fixed('-# i kept a small note from this, something you like or are working on. ask “what do you '
+                           'remember about me?” or say “forget me” any time.')
+FIRST_MEMORY = '\n\n'+FIRST_MEMORY_ALONE.text
+FIRST_PROFILE_ALONE = Fixed('-# i kept a small note from this, and it follows you around the server. what you’re working '
+                            'on stays where you said it. ask “what do you remember about me?” or say “forget me” any time.')
+FIRST_PROFILE = '\n\n'+FIRST_PROFILE_ALONE.text
+FIRST_HERE_ALONE = Fixed('-# i kept a small note from this, something you like or are working on, just for this chat. '
+                         'ask “what do you remember about me?” or say “forget me” any time.')
+FIRST_HERE = '\n\n'+FIRST_HERE_ALONE.text
 MAX_PROVENANCE = 200
 MAX_DRAWN = 1000  # As many messages as the controller keeps for a turn (gene #141).
 ERROR_BODY = 5  # Seconds for a refusal's small body, well inside the watch's 10 s read.
@@ -102,9 +114,11 @@ CHANNELS_MOVED = 'something i was reading changed while i was on it. ask again.'
 REREADS = 2  # How often a request's saved context is read again past a channel's withdrawal (see chat_once).
 # What a request reads again then: what ChannelWithdrawals.drop takes that the controller's chat context holds.
 REREAD = ('turns', 'pending', 'elsewhere', 'personal_memory', 'note_sources', 'profile_origins', 'member_summary')
-WITHDRAWN = 'the message i was answering got edited or deleted while i was on it. ask again if you still want it.'
+WITHDRAWN_FIXED = Fixed('the message i was answering got edited or deleted while i was on it. ask again if you still want it.')
+WITHDRAWN = WITHDRAWN_FIXED.text
 # A /fri panel turn that stopped, as a DM's goes quiet: the panel says so rather than keep thinking (fri #288).
-PANEL_SKIPPED = 'skipped that one, something changed while i was on it. ask again if you still want it.'
+PANEL_SKIPPED_FIXED = Fixed('skipped that one, something changed while i was on it. ask again if you still want it.')
+PANEL_SKIPPED = PANEL_SKIPPED_FIXED.text
 CLOSED ='a channel i was pulling from just went private while i was replying, so that stays unsaid. ask again.'
 # Reads of other channels, archives, learning reports or diagnostics stay neutral breadcrumbs.
 PRIVATE_READS = frozenset({'read_recent', 'history_search', 'learning_overview', 'run_learning', 'gene_diagnose'})
@@ -319,11 +333,15 @@ class Fri(discord.Client):
             self.heard[message.id] = (now, age < HEARD_SECONDS and server_wide(message.channel))
         return self.heard[message.id][1]
 
-    def first_memory(self, saved):
+    def first_alone(self, saved):
         """Where the first kept note will show, once the controller keeps member profiles."""
         if not self.profiles:
-            return FIRST_MEMORY
-        return {'server': FIRST_PROFILE, 'conversation': FIRST_HERE}.get(saved.get('memory_scope'), FIRST_MEMORY)
+            return FIRST_MEMORY_ALONE
+        return {'server': FIRST_PROFILE_ALONE, 'conversation': FIRST_HERE_ALONE}.get(saved.get('memory_scope'),
+                                                                                    FIRST_MEMORY_ALONE)
+
+    def first_memory(self, saved):
+        return '\n\n'+self.first_alone(saved).text
 
     async def setup_hook(self):
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
@@ -332,6 +350,7 @@ class Fri(discord.Client):
             raise RuntimeError('unsupported gene controller contract; fri did not start')
         self.capabilities = frozenset(contract['capabilities'])
         from .fri_agent import Agent
+        install_discord(self)
         self.agent = Agent(self)
         await patiently(self, self.agent.start)
         self.add_view(HomeView(self))
@@ -1461,7 +1480,8 @@ class Fri(discord.Client):
                 if len(content.encode('utf-16-le'))//2 <= 2000:
                     await sent.edit(content=content)
                 else:  # No room left in a long reply: say it on its own rather than lose it.
-                    await sent.reply(notice.strip(), allowed_mentions=NO_MENTIONS)
+                    await out('message.reply', sent, event=sent.id, content=self.first_alone(saved),
+                              allowed_mentions=MENTIONS_OFF)
             except discord.HTTPException:
                 LOG.info('First-memory notice was not added')
         return saved
@@ -1674,18 +1694,32 @@ class Fri(discord.Client):
     # goes by the channel. discord.py sends a thread event for each thread under it that the cache holds; the
     # controller knows the others from the turns saved in them. A permission change withdraws nothing.
     async def on_guild_channel_delete(self, channel):
+        await scope.channel_removed(channel)  # The kernel's epochs move before any await (see fri_scope).
         if self.agent and channel.guild:
             self.agent.channel_withdrawals.withdraw(channel.guild.id, channel.id)
 
     async def on_raw_thread_delete(self, payload):
+        await scope.thread_removed(payload.thread_id)
         if self.agent:
             self.agent.channel_withdrawals.withdraw(payload.guild_id, payload.thread_id)
+
+    # A channel that narrows (its overwrites, age restriction or category, a category's overwrites, the default
+    # role's permissions) or leaves moves its epoch, so evidence read from it goes stale at the sink.
+    async def on_guild_channel_update(self, before, after):
+        await scope.channel_updated(before, after)
+
+    async def on_guild_role_update(self, before, after):
+        await scope.role_updated(before, after)
+
+    async def on_guild_remove(self, guild):
+        await scope.guild_removed(guild)
 
     async def on_raw_message_edit(self, payload):
         if self.agent:
             self.agent.edit(payload.channel_id, payload.message, self.agent.saved_in(payload))
 
     async def on_message(self, message):
+        note_incoming(message)  # Before any await: this DM's member is what its later ops resolve against.
         from .fri_fixes import seen
         seen(self, message)  # A requester notice whose send's answer was lost, as Discord posted it (fri #221).
         try:
@@ -1701,7 +1735,8 @@ class Fri(discord.Client):
                 owner = self.get_user(self.owner_id) or await self.fetch_user(self.owner_id)
                 channel = await owner.create_dm()  # Opened here, so a failure to open it retries next tick.
                 self.noticed_refusal = refused  # At most once: a send whose response was lost isn't repeated.
-                await channel.send(SIGN_IN_NOTICE, allowed_mentions=NO_MENTIONS)
+                await out('message.send', channel, event=f'sign-in:{refused}', content=SIGN_IN_NOTICE,
+                          allowed_mentions=MENTIONS_OFF)
             day = time.strftime('%Y-%m-%d', time.gmtime())
             notice = self.data / 'claude-notice.json'  # The UTC day the owner last heard Claude is skipped.
             try:
@@ -1712,7 +1747,8 @@ class Fri(discord.Client):
                 owner = self.get_user(self.owner_id) or await self.fetch_user(self.owner_id)
                 channel = await owner.create_dm()
                 private_json(notice, {'day': day})
-                await channel.send(CLAUDE_NOTICE.format(latch['reason']), allowed_mentions=NO_MENTIONS)
+                await out('message.send', channel, event=f'claude:{day}', content=CLAUDE_NOTICES[latch['reason']],
+                          allowed_mentions=MENTIONS_OFF)
         except Exception as exc:  # A failed lookup retries next tick; a failed send waits for the next refusal.
             LOG.warning('Owner sign-in notice not sent: %s', type(exc).__name__)
 

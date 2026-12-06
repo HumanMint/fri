@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager, nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import discord
 import pytest
 from fastapi.testclient import TestClient
 from gene.api import create_app
@@ -92,7 +93,7 @@ MESSAGE_IDS = itertools.count(1000)
 
 def owner_message():
     return SimpleNamespace(id=next(MESSAGE_IDS), guild=None, author=SimpleNamespace(id=10), reply=AsyncMock(),
-                           channel=SimpleNamespace(typing=Mock(side_effect=nullcontext)))
+                           channel=Mock(spec=discord.DMChannel, guild=None, id=3, recipient=SimpleNamespace(id=10), typing=Mock(side_effect=nullcontext)))
 
 
 @pytest.mark.parametrize('text', ["you'd be a terrible model lol", 'make a meme about bob',

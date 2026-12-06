@@ -2,7 +2,7 @@ import threading
 
 import pytest
 
-from fri.kernel import epochs, sinks
+from fri.kernel import discord_transport, epochs, sinks
 
 
 @pytest.fixture(autouse=True)
@@ -15,3 +15,12 @@ def source(monkeypatch):
     monkeypatch.setattr(sinks, "on_commit", [])
     monkeypatch.setattr(sinks, "on_commit_errors", [])
     return source
+
+
+@pytest.fixture(autouse=True)
+def fresh_discord_state(monkeypatch):
+    """No client installed and no remembered DM or thread bindings from another test."""
+    monkeypatch.setattr(discord_transport, "_client", None)
+    monkeypatch.setattr(discord_transport, "_dm_members", {}, raising=False)
+    monkeypatch.setattr(discord_transport, "_thread_parents", {}, raising=False)
+    monkeypatch.setattr(discord_transport, "_thread_guilds", {}, raising=False)

@@ -1,8 +1,10 @@
 """Separate a definite controller refusal from an uncertain transport outcome."""
 
 from . import feedback as commands
+from .kernel.evidence import Fixed
 
-UNREACHABLE = 'can’t reach my memory rn, so i’m sitting this one out. try again in a few.'
+UNREACHABLE_FIXED = Fixed('can’t reach my memory rn, so i’m sitting this one out. try again in a few.')
+UNREACHABLE = UNREACHABLE_FIXED.text
 # The controller's answer for something held back while a member summary it depends on is read again: refused for now,
 # not for good (fri #355). A delivery it puts back this way isn't recorded as failed.
 HELD = 423

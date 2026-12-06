@@ -5,8 +5,9 @@ path, and the Claude latch in fri health and the owner's DMs."""
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
+import discord
 import pytest
 
 from fri import fri as runtime
@@ -182,7 +183,8 @@ def test_a_controller_outage_keeps_both_files(bot):
 def test_the_owner_hears_once_a_day_that_claude_is_skipped_across_restarts(bot, monkeypatch, tmp_path):
     bot.chat.claude_off = (runtime.time.monotonic() + 600, 'auth', runtime.time.time())
     sent = []
-    channel = SimpleNamespace(send=AsyncMock(side_effect=lambda text, **_: sent.append(text)))
+    channel = Mock(spec=discord.DMChannel, id=5, guild=None, recipient=SimpleNamespace(id=7))
+    channel.send = AsyncMock(side_effect=lambda text, **_: sent.append(text))
     owner = SimpleNamespace(create_dm=AsyncMock(return_value=channel))
     bot.get_user = lambda _: owner
     asyncio.run(bot.subscription_notice())
