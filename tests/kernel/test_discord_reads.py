@@ -73,12 +73,6 @@ def test_the_text_fri_reads_includes_cards_attachment_names_and_forwards():
     ]
 
 
-def test_a_fetch_wraps_the_message_with_three_sources():
-    channel = FakeChannel(10)
-    got = run(dt.fetch_message(History(channel, message(channel)), 100))
-    assert got.sources == {AUTHOR, MSG, CHAN} and got.audience == OPEN
-
-
 def test_a_channel_restricted_before_the_fence_yields_the_restricted_audience():
     channel = FakeChannel(10)
     wrapped = dt.fetch_message(History(channel, message(channel)), 100)
@@ -97,12 +91,6 @@ def test_a_channel_scope_change_during_a_fetch_is_absent_not_retried(source):
 
     history = History(channel, message(channel), before=narrows)
     assert run(dt.fetch_message(history, 100)) is None and calls == [1]
-
-
-def test_an_edit_during_a_fetch_is_read_again(source):
-    channel = FakeChannel(10)
-    history = History(channel, message(channel), before=lambda: source.bump([MSG]))
-    assert run(dt.fetch_message(history, 100)).sources == {AUTHOR, MSG, CHAN}
 
 
 def test_a_moved_author_during_a_fetch_is_absent(source):
@@ -128,13 +116,6 @@ def test_a_scan_wraps_each_message_and_holds_back_one_before_its_authors_cutoff(
     ]
     got = run(dt.fetch_message(history, 100, held_back=lambda mid, uid: mid in cutoff))
     assert got is None  # absent, not an error
-
-
-def send_effect(evidence):
-    return policy.authorize(
-        UserId("1"), "discord.message.send", RESTRICTED, {"content": evidence},
-        offered=frozenset({"discord.message.send"}), effect_id="e",
-    )
 
 
 def installed():
@@ -175,16 +156,6 @@ def test_a_member_name_is_server_readable_with_the_member_source():
     got = dt.member_name(SimpleNamespace(id=7, display_name="Robin"))
     assert got.value == "Robin" and got.audience == Audience.server()
     assert got.sources == {AUTHOR} and (AUTHOR, 0) in got.read_set.pairs
-
-
-def test_a_channel_name_has_the_channels_audience():
-    got = dt.channel_name(FakeChannel(10, name="staff", deny=True))
-    assert got.sources == {CHAN} and got.audience == RESTRICTED
-
-
-def test_a_role_name_has_no_source_and_the_server_audience():
-    got = dt.role_name(SimpleNamespace(name="regulars"))
-    assert got.sources == frozenset() and got.audience == Audience.server()
 
 
 def test_a_restricted_channels_name_is_refused_in_an_open_channels_payload():

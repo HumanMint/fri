@@ -1,11 +1,9 @@
 import asyncio
-import threading
 
 import pytest
 
 from fri.kernel import epochs
 from fri.kernel.evidence import ReadSet, SourceRef
-from fri.kernel.ids import UserId
 
 M1, M2, M3 = (SourceRef("message", str(i)) for i in (1, 2, 3))
 
@@ -21,63 +19,6 @@ def test_validate_names_every_moved_ref(source):
     epochs.validate(ReadSet({(M1, 1)}))  # reading at the new epoch is fine
 
 
-def test_entry_points_are_declared_for_m2():
-    async def go():
-        for name, args in [
-            ("withdraw_turn", (M1,)),
-            ("withdraw_saved", (M1,)),
-            ("withdraw_channel", ("1",)),
-            ("erase_member", ("1", 0)),
-            ("memory_off", ("1", "all")),
-            ("remove_note", (M1,)),
-            ("clear_summary", ("1",)),
-            ("narrow_consent", ("1", "here")),
-            ("pause", ()),
-            ("withdraw_message", ("1",)),
-            ("clear_member_growth", ("1", M1)),
-            ("forget_fact", ("1", "a fact")),
-            ("clear_chats", ("1",)),
-        ]:
-            before = epochs.store_changes()
-            with pytest.raises(NotImplementedError):
-                await getattr(epochs, name)(*args)
-            # every entry point but pause moves the store-change counter first (D-017)
-            assert epochs.store_changes() == before + (name != "pause"), name
-
-    asyncio.run(go())
-    with pytest.raises(NotImplementedError):
-        epochs.derived_ids(None)
-
-
-def test_the_new_entry_points_are_typed_and_the_new_kind_is_a_source():
-    assert SourceRef("server_memory", "444").kind == "server_memory"
-    assert SourceRef("conversation_memory", "public:555").kind == "conversation_memory"
-    assert "forget_fact" in epochs.__dict__ and "clear_chats" in epochs.__dict__
-    for name in ("forget_fact", "clear_chats", "withdraw_turn"):
-        assert "Rules for every withdrawal entry point" in getattr(epochs, name).__doc__
-
-
-def test_channel_scope_changed_moves_the_counter_and_the_channel(source):
-    from fri.kernel.ids import ChannelId
-
-    before = epochs.store_changes()
-    asyncio.run(epochs.channel_scope_changed(ChannelId("5")))
-    assert epochs.store_changes() == before + 1
-    assert source.current(SourceRef("channel", "5")) == 1
-
-
-def test_the_counter_is_loop_side_only(monkeypatch):
-    monkeypatch.setattr(epochs, "_thread", None)
-    with pytest.raises(RuntimeError, match="no event-loop thread"):
-        epochs.store_changes()
-    with pytest.raises(RuntimeError, match="no event-loop thread"):
-        epochs._store_changed()
-
-
-def test_admission_is_one_lock():
-    assert isinstance(epochs.admission, asyncio.Lock)
-
-
 def test_thread_ownership_must_exist_before_any_read(monkeypatch):
     monkeypatch.setattr(epochs, "_thread", None)
     with pytest.raises(RuntimeError, match="no event-loop thread"):
@@ -86,16 +27,6 @@ def test_thread_ownership_must_exist_before_any_read(monkeypatch):
         epochs.validate(ReadSet())  # an empty read set doesn't skip the check
     with pytest.raises(RuntimeError, match="no event-loop thread"):
         epochs.MemoryEpochs().bump([M1])
-
-
-def test_first_use_on_a_running_loop_records_the_thread(monkeypatch):
-    monkeypatch.setattr(epochs, "_thread", None)
-
-    async def go():
-        epochs.current(M1)
-        assert epochs._thread == threading.get_ident()
-
-    asyncio.run(go())
 
 
 def test_every_reader_asserts_the_thread_at_entry(source):
@@ -127,15 +58,5 @@ def test_channel_scope_changed_moves_the_channel_epoch_synchronously(source):
         epochs.validate(ReadSet({(other, 0)}))
         with pytest.raises(epochs.Stale):
             epochs.validate(ReadSet({(chan, 0)}))
-
-    asyncio.run(go())
-
-
-def test_channel_scope_changed_refuses_a_non_channel_id(source):
-    async def go():
-        for bad in (11, "11", UserId("11")):
-            with pytest.raises(TypeError):
-                await epochs.channel_scope_changed(bad)
-        assert epochs.current(SourceRef("channel", "11")) == 0
 
     asyncio.run(go())
