@@ -97,15 +97,6 @@ def bind(action: str, audience: Audience, payload: Mapping[str, Any], asker: Use
     return policy.Confirmation(asker, policy.payload_digest(action, audience, payload))
 
 
-def confirm(confirmation: policy.Confirmation, clicker: UserId, action: str, audience: Audience,
-            payload: Mapping[str, Any]) -> None:
-    """Refuse (`policy.Refused`) another member's click or a payload changed since it was prepared."""
-    if confirmation.member != clicker:
-        raise policy.Refused('only the member asked can confirm')
-    if confirmation.payload_digest != policy.payload_digest(action, audience, payload):
-        raise policy.Refused('the payload changed since it was prepared')
-
-
 def turn_audience(public: bool, channel: Any, member: Any) -> Audience:
     """The audience of the turn's place, from its constructors."""
     conversation = ConversationId(f"{'public' if public else 'private'}:{channel}")

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from fri import fri_runner
-from fri.agent.tools.executor import Executor, bind, confirm, turn_audience
+from fri.agent.tools.executor import Executor
 from fri.agent.tools.records import ToolCall, ToolResult, Transcript, rendered
 from fri.fri_chat import ChatResult
 from fri.fri_outcomes import Outcome, fallback
@@ -76,19 +76,6 @@ def test_the_effect_id_ignores_the_provenance_wrapper_and_the_step():
     assert executor.effect_id(wrapped) == executor.effect_id(call())
     assert executor.effect_id(wrapped) == policy.effect_id('t', 'say', GOOD)
     assert Executor('u').effect_id(call()) != executor.effect_id(call())
-
-
-def test_a_prepared_payload_confirms_only_unchanged_and_only_for_the_member_asked():
-    audience = turn_audience(False, '77', 101)
-    payload = {'changes': {'voice_notes': 'dry'}, 'version': 3}
-    confirmation = bind('preview_voice', audience, payload, UserId('101'))
-    confirm(confirmation, UserId('101'), 'preview_voice', audience, payload)
-    with pytest.raises(policy.Refused):
-        confirm(confirmation, UserId('101'), 'preview_voice', audience, {**payload, 'version': 4})
-    with pytest.raises(policy.Refused):
-        confirm(confirmation, UserId('102'), 'preview_voice', audience, payload)
-    with pytest.raises(policy.Refused):
-        confirm(confirmation, UserId('101'), 'preview_voice', turn_audience(True, '77', 101), payload)
 
 
 def test_rendering_a_transcript_gives_the_receipts_the_prompt_always_read():
@@ -203,17 +190,3 @@ def test_read_result_carries_the_ledger_effect_id(monkeypatch):
     [(call, result)] = steps
     assert result.effect_id == executor.effect_id(call)
     assert executor.outcomes == {result.effect_id: Outcome.COMPLETED}
-
-
-def test_a_prepared_voice_preview_carries_its_bound_confirmation():
-    preview = {'changes': {'voice_notes': 'dry'}, 'version': 1}
-    actions = Actions([{'kind': 'preview_voice', 'settings_preview': preview}])
-    steps = []
-    asyncio.run(fri_runner._run(Fri(), actions, 'hi', {'actions': {'preview_voice': {}}, 'model': 'm'},
-                                act('preview_voice', voice_notes='dry'),
-                                {'steps': steps, 'research': None, 'active': None}))
-    confirmation = steps[0][1].receipt
-    audience = turn_audience(False, '77', 101)
-    confirm(confirmation, UserId('101'), 'preview_voice', audience, preview)
-    with pytest.raises(policy.Refused):
-        confirm(confirmation, UserId('101'), 'preview_voice', audience, {**preview, 'version': 2})
