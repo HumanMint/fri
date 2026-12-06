@@ -102,6 +102,15 @@ class Finish(BaseModel):
     before_model: bool = False
 
 
+def context_scope(settings, body):
+    if settings.chat_channel_allowed(body.guild_id, body.channel_id):
+        return True
+    history = body.guild_id == settings.guild_id and body.channel_id in settings.agent_history_channels.split(',')
+    if not history and not settings.meme_channel_allowed(body.guild_id, body.channel_id):
+        raise HTTPException(403, 'Channel is outside Fri scope')
+    return False
+
+
 def register(app, store, settings, auth, actor):
     agent = AgentStore(store, settings)
     app.state.agent = agent
@@ -129,10 +138,7 @@ def register(app, store, settings, auth, actor):
 
     @app.post('/agent/context', dependencies=[auth('fri')])
     def context(body: Context):
-        if not settings.chat_channel_allowed(body.guild_id, body.channel_id):
-            history = body.guild_id == settings.guild_id and body.channel_id in settings.agent_history_channels.split(',')
-            if not history and not settings.meme_channel_allowed(body.guild_id, body.channel_id):
-                raise HTTPException(403, 'Channel is outside Fri scope')
+        if not context_scope(settings, body):
             profile = agent.context(body.channel_id, body.user_id, body.guild_id)
             keys = ('enabled', 'revision', 'removed_at', *(('removed_at_discord',) if body.discord_cutoffs else ()))
             return {key: profile[key] for key in keys}
