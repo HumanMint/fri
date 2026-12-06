@@ -242,15 +242,17 @@ class ImageShare:
                 'candidates_checked': attempts}
 
 
-async def send_reply(message, result, *, still=None, **kwargs):
+async def send_reply(message, result, *, still=None, read_guard=None, **kwargs):
     """One reply, current event only. Never retry an ambiguous file send. `still()`, awaited: whether the reply may
     still go out, checked after the image's own check reads, with nothing awaited after it before the send (fri #375's
     round 1, B3). A reply with no image reads nothing here."""
     media = result.media
     if media is None:
+        if read_guard and not await read_guard():
+            return None
         return await message.reply(result.reply[:1950], **kwargs)
     try:
-        if not await media.guard.current() or (still and not await still()):
+        if not await media.guard.current() or (still and not await still()) or (read_guard and not await read_guard()):
             return None  # No send at all after access is revoked or the request is removed.
         attribution = media.attribution()
         content = result.reply[:1800-len(attribution)].rstrip()+'\n\n'+attribution
@@ -266,7 +268,7 @@ async def send_reply(message, result, *, still=None, **kwargs):
             except discord.HTTPException as exc:
                 if exc.status not in (400, 403, 413):
                     raise  # A timeout/server failure can mean sent; no duplicate retry.
-                if not await media.guard.current() or (still and not await still()):
+                if not await media.guard.current() or (still and not await still()) or (read_guard and not await read_guard()):
                     return None
                 return await message.reply('discord rejected the image upload. '+attribution, **kwargs)
             finally:
