@@ -2,6 +2,8 @@
 call, no host, no real key."""
 
 import asyncio
+import fcntl
+import hashlib
 import json
 import os
 import re
@@ -100,13 +102,11 @@ def release_snapshot(tmp_path, monkeypatch, capsys):
 
 def test_the_release_path_is_unchanged_by_dev_mode(tmp_path, monkeypatch, capsys):
     """Golden captured from the base commit: stdout lines, exit text, plan requests, controller posts and records."""
-    snapshot = json.loads(json.dumps(release_snapshot(tmp_path, monkeypatch, capsys)))
-    if os.environ.get('FRI_WRITE_GOLDEN'):
-        with open(GOLDEN, 'w') as out:
-            json.dump(snapshot, out, indent=1, sort_keys=True)
-            out.write('\n')
+    snapshot = release_snapshot(tmp_path, monkeypatch, capsys)
+    digests = {suite: {name: hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+                       for name, value in sections.items()} for suite, sections in snapshot.items()}
     with open(GOLDEN) as golden:
-        assert snapshot == json.load(golden)
+        assert digests == json.load(golden)
 
 
 @pytest.fixture(autouse=True)
@@ -427,3 +427,70 @@ def test_other_openai_looking_variables_do_not_stop_a_dev_run(dev_env, monkeypat
     monkeypatch.setenv('OPENAI_ORG_NAME', 'fictional')  # No key, token, secret, file or path in the name.
     dev_run(dev_env)
     assert len(ledger_lines(dev_env)) == 2
+
+
+def refused(env, *args, **kwargs):
+    with pytest.raises(SystemExit):
+        dev_run(env, *args, **kwargs)
+    assert not env.fake.requests
+
+
+def test_a_ledger_held_by_another_run_refuses_before_any_call(dev_env):
+    seed(dev_env)
+    with open(dev_env.ledger, 'a+b') as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        refused(dev_env)
+    dev_run(dev_env)  # Released: the next run goes ahead.
+    assert len(ledger_lines(dev_env)) == 4
+
+
+def test_a_negative_row_cannot_mask_month_spend(dev_env):
+    seed(dev_env, suite='sass', total_micros=49_900_000, cases=22)
+    seed(dev_env, suite='sass', total_micros=-1_000_000, cases=22)
+    refused(dev_env)
+
+
+def test_compare_refuses_an_incomplete_record_either_side(dev_env, tmp_path):
+    seed(dev_env, total_micros=3)
+    full, short = dev_env.tmp / 'full.json', dev_env.tmp / 'short.json'
+    dev_run(dev_env, record=str(full))
+    seed(dev_env, total_micros=3)
+    with pytest.raises(SystemExit, match='incomplete'):
+        dev_run(dev_env, max_usd=1.5 * REPLY_COST / 1e6, record=str(short))
+    full_run, short_run = json.loads(full.read_text()), json.loads(short.read_text())
+    history = tmp_path / 'history'
+    baselines.append(history, full_run)
+    with pytest.raises(ValueError, match='incomplete'):
+        baselines.compare([short_run], history)
+    other = tmp_path / 'other'
+    baselines.append(other, short_run)
+    with pytest.raises(ValueError, match='incomplete'):
+        baselines.compare([full_run], other)
+
+
+def test_after_a_violation_the_guard_refuses_every_further_request(dev_env, monkeypatch):
+    async def evaluate(chat, *args, **kwargs):
+        async with httpx2.AsyncClient() as client:
+            for url in ('https://chatgpt.com/x', 'https://api.anthropic.com/v1/messages'):
+                with pytest.raises(httpx2.ConnectError):
+                    await client.post(url, json={})
+        yield {'name': 'x', 'expect': 'x'}, SimpleNamespace(
+            reply='', action=None, draft=None, status='failed', response_kind='reply', reaction=None,
+            allow_closing=False, error='', detail='', counters={}, provider=None, elapsed_ms=1, cost_micros=None,
+            model=None, effort=None, failover=None)
+    monkeypatch.setattr(fri_eval, 'evaluate', evaluate)
+    with pytest.raises(SystemExit, match='stopped'):
+        dev_run(dev_env)
+    assert not dev_env.fake.requests
+
+
+@pytest.mark.parametrize('how', ['same', 'hardlink'])
+def test_the_record_can_never_be_the_ledger(dev_env, how):
+    seed(dev_env, total_micros=9000)
+    original = dev_env.ledger.read_bytes()
+    target = dev_env.ledger
+    if how == 'hardlink':
+        target = dev_env.tmp / 'alias.json'
+        target.hardlink_to(dev_env.ledger)
+    refused(dev_env, record=str(target))
+    assert dev_env.ledger.read_bytes() == original
