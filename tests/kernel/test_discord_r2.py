@@ -134,7 +134,7 @@ def test_r2_item02_an_unresolved_guild_handle_is_conversation_only_and_a_member_
 
 
 def test_r2_item02_a_partial_dm_handle_is_a_dm_through_its_bound_member(out_ready):
-    handle = discord.PartialMessageable(state_with(), 50)
+    handle = discord.PartialMessageable(state_with(), 50, type=discord.ChannelType.private)
     with pytest.raises(Refused):
         dt.audience_of_target(handle)
     dt.note_incoming(gateway_dm_message(7))
@@ -198,3 +198,67 @@ def test_r2_item03_a_guild_removal_tells_an_archived_thread(monkeypatch):
     told = told_by(monkeypatch)
     run(fri_scope.guild_removed(guild))
     assert told == [10, 30]
+
+
+# ---- round 3 (narrow): A's K3 and Sol r3's two holds ------------------------------------------
+
+
+def test_r3_k3_a_guildless_partial_that_is_not_a_dm_is_refused_and_binds_nothing(out_ready):
+    handle = discord.PartialMessageable(state_with(), 555)  # what `get_partial_messageable(id)` builds for any channel
+    with pytest.raises(Refused):
+        dt.audience_of_target(handle, message=gateway_dm_message(7, channel_id=555))
+    assert 555 not in dt._dm_members
+
+
+def gateway_webhook_dm_message(app_id, channel_id=50, message_id=102):
+    """An application's webhook response in a DM, as discord.py 2.7.1's gateway builds it."""
+    seen = []
+    state = state_with()
+    state.dispatch = lambda event, *args: seen.append(args)
+    state.parse_message_create({
+        "id": str(message_id), "channel_id": str(channel_id), "content": "synthetic", "attachments": [],
+        "embeds": [], "pinned": False, "mention_everyone": False, "tts": False, "type": 20, "edited_timestamp": None,
+        "timestamp": "2026-12-05T00:00:00+00:00", "mentions": [], "mention_roles": [], "flags": 0,
+        "webhook_id": str(app_id), "application_id": str(app_id),
+        "author": {"id": str(app_id), "username": "someapp", "discriminator": "0", "avatar": None,
+                   "global_name": None, "bot": True}})
+    return seen[0][0]
+
+
+def test_r3_a_webhook_or_bot_author_never_names_a_dms_member(out_ready):
+    dt.note_incoming(gateway_dm_message(7))
+    dt.note_incoming(gateway_webhook_dm_message(83))
+    assert dt.audience_of_target(gateway_dm_message(FRI_ID, message_id=103).channel) == \
+        Audience.dm(UserId("7"), ConversationId("private:50"))
+    dt._dm_members.clear()
+    dt.note_incoming(gateway_webhook_dm_message(83))
+    assert 50 not in dt._dm_members
+
+
+def test_r3_a_guild_removal_tells_an_archived_thread_whose_parent_is_uncached(monkeypatch):
+    state = state_with(GUILD_DATA)
+    guild = state._get_guild(1)
+
+    def payload(archived):
+        return {"id": "30", "guild_id": "1", "parent_id": "10", "owner_id": "7", "name": "side", "type": 11,
+                "member_count": 1, "message_count": 0, "rate_limit_per_user": 0,
+                "thread_metadata": {"archived": archived, "auto_archive_duration": 60, "locked": False,
+                                    "archive_timestamp": "2026-12-05T00:00:00+00:00"}}
+
+    side = discord.Thread(guild=guild, state=state, data=payload(False))
+    guild._add_thread(side)
+    assert side.parent is None
+    dt.cached_message(message(side))
+    state.parse_thread_update(payload(True))
+    told = told_by(monkeypatch)
+    run(fri_scope.guild_removed(guild))
+    assert told == [30]
+
+
+def test_r3_on_message_binds_the_dm_before_anything_else():
+    import ast
+    import inspect
+    import textwrap
+    tree = ast.parse(textwrap.dedent(inspect.getsource(runtime.Fri.on_message)))
+    first = tree.body[0].body[0]
+    assert ast.unparse(first) == "note_incoming(message)"

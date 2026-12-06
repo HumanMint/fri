@@ -65,6 +65,7 @@ _client = None  # The client `make_transport` was given: the gateway cache and t
 # volume grows (A).
 _dm_members: dict[int, str] = {}  # DM channel ID -> member ID, filled only from the trusted sources in `_dm_member`
 _thread_parents: dict[int, int] = {}  # thread ID -> parent ID, for threads that later leave the cache
+_thread_guilds: dict[int, int] = {}  # thread ID -> guild ID, for a thread whose parent isn't cached either
 
 
 def threads_under(parent_id) -> list[int]:
@@ -72,9 +73,15 @@ def threads_under(parent_id) -> list[int]:
     return [t for t, p in _thread_parents.items() if p == parent_id]
 
 
+def threads_in_guild(guild_id) -> list[int]:
+    """Threads this module has resolved in that guild, cached or not (see `fri_scope`)."""
+    return [t for t, g in _thread_guilds.items() if g == guild_id]
+
+
 def _dm_member(channel, message=None) -> str | None:
     """The member of a DM, from trusted gateway data: the channel's recipient, the client's cached DM
-    for that ID, or the author of `message` when that isn't Fri (a DM has two participants). A gateway
+    for that ID, or the author of `message` when that is a person other than Fri (a DM has two participants;
+    a webhook or another bot, such as an app's response, is never one of them). A gateway
     builds a DM channel with no recipient, so what is found is remembered for the channel's later ops."""
     user = getattr(channel, "recipient", None)
     if user is None:
@@ -82,7 +89,8 @@ def _dm_member(channel, message=None) -> str | None:
         user = getattr(cached, "recipient", None) if isinstance(cached, discord.DMChannel) else None
     fri = getattr(getattr(_client, "user", None), "id", None)
     author = getattr(message, "author", None)
-    if user is None and author is not None and fri is not None and str(author.id) != str(fri):
+    person = getattr(message, "webhook_id", None) is None and getattr(author, "bot", False) is not True
+    if user is None and author is not None and person and fri is not None and str(author.id) != str(fri):
         user = author
     if user is not None:
         _dm_members[channel.id] = str(user.id)
@@ -92,9 +100,16 @@ def _dm_member(channel, message=None) -> str | None:
 def note_incoming(message) -> None:
     """Bind a DM's channel to its member from the gateway message that opened the turn (trusted: its author,
     unless that is Fri), synchronously and before any await, so Fri's later ops in that DM resolve."""
-    channel = message.channel
-    if getattr(channel, "guild", None) is None and getattr(channel, "guild_id", None) is None:
-        _dm_member(channel, message)
+    if _is_dm(message.channel):
+        _dm_member(message.channel, message)
+
+
+def _is_dm(channel) -> bool:
+    """A DM: a `DMChannel`, or a `PartialMessageable` typed private. `get_partial_messageable(id)` builds a
+    guildless, untyped partial for any channel, so a guildless partial alone is not a DM."""
+    if isinstance(channel, discord.PartialMessageable):
+        return channel.guild_id is None and channel.type is discord.ChannelType.private
+    return isinstance(channel, discord.DMChannel)
 
 
 def _cached(channel_id):
@@ -119,6 +134,8 @@ def audience_of_target(target, fetched=None, *, message=None) -> Audience:
             target = cached
         elif target.guild_id is not None:  # Unresolved: the narrowest audience, as `audience_of` gives.
             return Audience.channel(ConversationId(f"public:{target.id}"), everyone_can_read=False)
+        elif not _is_dm(target):
+            raise Refused("no audience for this target")
     if isinstance(target, (discord.DMChannel, discord.PartialMessageable)):
         member = _dm_member(target, message)
         if member is None:
@@ -134,6 +151,8 @@ def audience_of_target(target, fetched=None, *, message=None) -> Audience:
     parent_id = getattr(target, "parent_id", None)
     if isinstance(target, discord.Thread) and isinstance(parent_id, int):
         _thread_parents[target.id] = parent_id
+        if getattr(target, "guild", None) is not None:
+            _thread_guilds[target.id] = target.guild.id
     return Audience.channel(
         ConversationId(f"public:{target.id}"), everyone_can_read=everyone_can_read(target, fetched)
     )

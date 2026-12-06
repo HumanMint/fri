@@ -23,3 +23,4 @@ def fresh_discord_state(monkeypatch):
     monkeypatch.setattr(discord_transport, "_client", None)
     monkeypatch.setattr(discord_transport, "_dm_members", {}, raising=False)
     monkeypatch.setattr(discord_transport, "_thread_parents", {}, raising=False)
+    monkeypatch.setattr(discord_transport, "_thread_guilds", {}, raising=False)

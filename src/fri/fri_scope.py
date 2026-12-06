@@ -11,7 +11,7 @@ only to restricted; over-approximating is cheap, missing one isn't. `notify` is 
 import discord
 
 from .kernel import epochs
-from .kernel.discord_transport import everyone_can_read, threads_under
+from .kernel.discord_transport import everyone_can_read, threads_in_guild, threads_under
 from .kernel.ids import ChannelId
 
 
@@ -62,4 +62,4 @@ async def thread_removed(thread_id):
 
 
 async def guild_removed(guild):
-    await _tell(i for c in [*guild.channels, *guild.threads] for i in _family(c))
+    await _tell([*(i for c in [*guild.channels, *guild.threads] for i in _family(c)), *threads_in_guild(guild.id)])

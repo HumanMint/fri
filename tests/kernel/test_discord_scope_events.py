@@ -122,7 +122,7 @@ def test_the_listeners_move_the_epoch_as_their_first_await(source, monkeypatch):
     for listener, args, channel in (
         (Fri.on_guild_channel_delete, (FakeChannel(10),), "10"),
         (Fri.on_raw_thread_delete, (SimpleNamespace(guild_id=1, thread_id=31),), "31"),
-        (Fri.on_guild_remove, (SimpleNamespace(channels=[FakeChannel(20)], threads=[]),), "20"),
+        (Fri.on_guild_remove, (SimpleNamespace(id=1, channels=[FakeChannel(20)], threads=[]),), "20"),
         (Fri.on_guild_channel_update, (FakeChannel(12), FakeChannel(12, nsfw=True)), "12"),
     ):
         ref = SourceRef("channel", channel)
