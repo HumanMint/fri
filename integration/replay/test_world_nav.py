@@ -714,3 +714,41 @@ def test_r3_the_cap_stays_the_crash_reason_when_a_finally_raises_afterwards(tmp_
     with pytest.raises(VirtualClockCap) as caught:
         Replay(Scenario('cap_then_cleanup', '', [Inspect('poll', body)], max_sleeps=50), tmp_path).run()
     assert caught.value.reason == 'virtual clock cap'
+
+
+
+def test_fetched_channel_permissions_survive_deletion_but_io_returns_404(tmp_path):
+    async def inspect(replay):
+        world = replay.world
+        world.perms[(CONFIGURED, FRI)] = {'send_messages': False}
+        world.denied.add((CONFIGURED, BO))
+        channel = await world.fetch_channel(CONFIGURED)
+        world.perms[(CONFIGURED, FRI)]['send_messages'] = True
+        world.denied.remove((CONFIGURED, BO))
+        assert channel.permissions_for(replay.fri.user).send_messages
+        world.channels.pop(CONFIGURED)
+        assert channel.permissions_for(replay.fri.user).view_channel
+        assert not channel.permissions_for(replay.fri.user).send_messages
+        assert not channel.permissions_for(SimpleNamespace(id=BO)).view_channel
+        assert len(channel.overwrites.values()) == 1
+        with pytest.raises(discord.NotFound) as error:
+            await channel.fetch_message(123)
+        assert error.value.status == 404
+    Replay(Scenario('deleted_channel', '', [Inspect('test', inspect)]), tmp_path).run()
+
+
+def test_edit_of_purged_message_in_deleted_channel_records_attempt_and_refuses(tmp_path):
+    async def body(replay):
+        world = replay.world
+        sent = msg(replay, FRI, 'before')
+        world.channels.pop(sent.channel.id)
+        world.rows.pop(sent.id)
+        before = list(replay.streams['discord'])
+        with pytest.raises(discord.NotFound) as error:
+            await sent.edit(content='after')
+        assert error.value.status == 404
+        assert sent.id not in world.rows and sent.id not in world.gone
+        assert sent.content == 'before'
+        assert len(replay.streams['discord']) == len(before) + 1
+        assert json.loads(replay.streams['discord'][-1][1]) == {'edit': sent.id, 'content': 'after'}
+    go(tmp_path, body)

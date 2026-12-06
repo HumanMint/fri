@@ -736,13 +736,16 @@ def test_tripwire_provider_receives_a_member_image_unchanged(tmp_path):
 
 
 def test_sqlite_randomblob_coerces_its_argument_like_sqlite(tmp_path):
-    def sample(replay):
-        with sqlite3.connect(':memory:') as db:
-            return [len(db.execute(f'SELECT randomblob({arg})').fetchone()[0])
-                    for arg in ('NULL', "'5'", '2.9', "'abc'", "X'03'", '-3', "'2.9x'")]
+    args = ('NULL', "'5'", '2.9', "'abc'", "X'03'", '-3', "'2.9x'", '-1e999', "'\u00a05'", "' 5'", "'\t7'")
 
-    assert counted(Scenario('randomblob_args', '', [Inspect('sample', sample)]), tmp_path).inspections['sample'] == [
-        1, 5, 2, 1, 1, 1, 2]
+    def lengths():
+        with sqlite3.connect(':memory:') as db:
+            return [len(db.execute(f'SELECT randomblob({arg})').fetchone()[0]) for arg in args]
+
+    real = lengths()  # Unpatched SQLite, outside any replay.
+    assert real == [1, 5, 2, 1, 1, 1, 2, 1, 1, 5, 7]
+    assert counted(Scenario('randomblob_args', '', [Inspect('sample', lambda replay: lengths())]),
+                   tmp_path).inspections['sample'] == real
 
 
 def test_a_generator_started_by_another_ones_cleanup_is_closed_within_the_limit(tmp_path):
@@ -1010,3 +1013,36 @@ def test_an_unscripted_cleanup_call_names_the_cancellation_step(tmp_path, monkey
 
     with pytest.raises(UnscriptedCall, match="in step 'cancellation'"):
         counted(Scenario('cleanup_refusal', '', [Inspect('spawn', spawn)]), tmp_path)
+
+
+@pytest.mark.parametrize('fail', [False, True])
+def test_guarded_discord_transport_is_scoped_even_on_error(tmp_path, monkeypatch, fail):
+    from fri import discord_out
+    from fri.kernel import discord_transport, sinks
+
+    old_client, old_kernel_client, old_send = object(), object(), object()
+    monkeypatch.setattr(discord_out, '_client', old_client)
+    monkeypatch.setattr(discord_transport, '_client', old_kernel_client)
+    monkeypatch.setitem(sinks._transport, 'send', old_send)
+    monkeypatch.setitem(discord_transport._dm_members, 123, 'original')
+
+    def inspect_transport(replay):
+        assert discord_out._client is replay.fri
+        assert discord_transport._client is replay.fri
+        assert callable(sinks._transport['send']) and sinks._transport['send'] is not old_send
+        assert 123 not in discord_transport._dm_members
+        discord_transport._dm_members[456] = 'synthetic'
+        if fail:
+            raise ValueError('synthetic failure')
+
+    scenario = Scenario('transport_scope', '', [Inspect('transport', inspect_transport)])
+    if fail:
+        with pytest.raises(ValueError, match='synthetic failure'):
+            Replay(scenario, tmp_path).run()
+    else:
+        Replay(scenario, tmp_path).run()
+    assert discord_out._client is old_client
+    assert discord_transport._client is old_kernel_client
+    assert sinks._transport['send'] is old_send
+    assert discord_transport._dm_members[123] == 'original'
+    assert 456 not in discord_transport._dm_members

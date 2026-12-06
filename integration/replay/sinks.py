@@ -54,6 +54,16 @@ def dump_files(directory):
     return '\n'.join(parts)
 
 
+def canary_rows(dump, canaries):
+    """{table: number of its rows holding a canary} from `dump_rows()` text: one `table: repr(row)` line per row."""
+    counts = {}
+    for line in dump.split('\n'):
+        table, _, row = line.partition(': ')
+        if row and any(canary in row for canary in canaries):
+            counts[table] = counts.get(table, 0)+1
+    return counts
+
+
 # Images reach a provider base64-encoded: a data URL (the plan) or a base64 `data` source field (Claude).
 BASE64 = re.compile(r'data:[\w/+.-]+;base64,([A-Za-z0-9+/=]+)|"data":\s*"([A-Za-z0-9+/=]{16,})"')
 
