@@ -62,6 +62,7 @@ class Options:
     max_usd: float = 5
     month_cap: float = 50
     bundle: str | None = None
+    selected: tuple[str, ...] = ()
 
 
 # --- ledger and limits ----------------------------------------------------------------------------------
@@ -123,7 +124,7 @@ def preflight(suite, options, rows, now):
         if not (isinstance(getattr(options, name), (int, float)) and math.isfinite(getattr(options, name))
                 and 0 < getattr(options, name) <= MAX_LIMIT_USD):
             raise SystemExit(f'--{name.replace("_", "-")} must be a number above 0 and at most {MAX_LIMIT_USD:g}')
-    cases = case_count(suite)
+    cases = len(options.selected) if options.selected else case_count(suite)
     guess, cap = estimate(suite, cases, rows), round(options.max_usd * 1_000_000)
     if guess > cap:
         raise SystemExit(f'Dev eval refused: estimated ${guess/1e6:.2f} for {cases} {suite} cases is over '
@@ -189,6 +190,8 @@ class Dev:
         """One response's cost, once: whatever usage its stream showed, even if the stream then failed. Only a stream
         read to its end, with whole integer usage, counts as resolved: the run may refund its reservation on those alone."""
         self.calls += 1
+        if self.options.selected and (not model or not baselines.same_model(model, 'claude-opus-5-5')):
+            self.lose('a selected-case response used the wrong model')
         self.outstanding -= ceiling
         known = priced(model) if model else None
         if known is None:

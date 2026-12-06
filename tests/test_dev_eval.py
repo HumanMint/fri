@@ -20,7 +20,7 @@ from fri import fri_eval
 from fri.evals import baselines
 from fri.evals import dev as dev_eval
 from fri.fri_agent_model import analyze
-from fri.fri_chat import Chat
+from fri.fri_chat import Chat, ChatResult
 from fri.fri_provider import cost_micros
 from fri.subscription import SubscriptionError
 
@@ -265,6 +265,50 @@ def test_a_dev_run_without_dev_flag_options_is_refused_at_the_command_line():
         fri_eval.arguments(['--ledger', 'somewhere'])
     assert fri_eval.arguments(['--dev', '--ledger', 'x', '--max-usd', '0.5']).dev.max_usd == 0.5
     assert fri_eval.arguments([]).dev is None
+
+
+def test_selected_cases_are_counted_graded_and_keyed(dev_env, unit_ceiling):
+    record = dev_env.tmp / 'selected.json'
+    options = dev_eval.Options(str(dev_env.ledger), 0.2, 50, selected=('gene_queued_receipt',))
+    asyncio.run(fri_eval.main('controls', record=str(record), dev=options))
+    saved = json.loads(record.read_text())
+    fixture = [case for case in baselines.fixtures('controls') if case['name'] == 'gene_queued_receipt']
+    assert saved['key']['fixtures'] == baselines.canonical_digest(fixture)
+    assert set(saved['cases']) == {'gene_queued_receipt', 'gene_queued_receipt:grade'}
+    assert len(dev_env.fake.requests) == 2
+    assert ledger_lines(dev_env)[-1]['cases'] == 1
+
+
+@pytest.mark.parametrize('selected', [('missing',), ('serious_moment', 'serious_moment')])
+def test_selected_cases_refuse_before_reservation(dev_env, selected):
+    options = dev_eval.Options(str(dev_env.ledger), selected=selected)
+    with pytest.raises(SystemExit, match='known unique'):
+        asyncio.run(fri_eval.main('friend', record=str(dev_env.tmp / 'result.json'), dev=options))
+    assert not dev_env.fake.requests and not ledger_lines(dev_env)
+
+
+def test_selected_estimate_and_model_refusal(dev_env):
+    options = dev_eval.Options(str(dev_env.ledger), 0.19, 50, selected=('serious_moment',))
+    with pytest.raises(SystemExit, match='over --max-usd'):
+        asyncio.run(fri_eval.main('friend', record=str(dev_env.tmp / 'result.json'), dev=options))
+    assert not dev_env.fake.requests and not ledger_lines(dev_env)
+    run = dev_eval.Dev(options, 'friend')
+    run.settle('claude-sonnet-5-5', {'fresh': 1, 'output': 1}, True, 0)
+    with pytest.raises(SystemExit, match='wrong model'):
+        run.check()
+
+
+@pytest.mark.parametrize('result', [ChatResult(status='failed'),
+    ChatResult(status='completed', provider='chatgpt', model='claude-opus-5-5')])
+def test_selected_incomplete_or_wrong_responder_stops(dev_env, monkeypatch, result):
+    async def fake_evaluate(*args, **kwargs):
+        yield {'name': 'serious_moment', 'expect': 'care'}, result
+    monkeypatch.setattr(fri_eval, 'evaluate', fake_evaluate)
+    options = dev_eval.Options(str(dev_env.ledger), selected=('serious_moment',))
+    record = dev_env.tmp / 'result.json'
+    with pytest.raises(SystemExit, match='incomplete or used the wrong responder'):
+        asyncio.run(fri_eval.main('friend', record=str(record), dev=options))
+    assert not record.exists() and not dev_env.fake.requests
 
 
 def test_an_estimate_over_max_usd_refuses_before_any_call(dev_env):
