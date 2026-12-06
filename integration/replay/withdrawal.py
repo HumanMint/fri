@@ -223,7 +223,7 @@ def where(text, canary, split, name):
 
 
 def tables(text, canary):
-    """Tables of the SQL dump with a row holding the canary."""
+    """Tables of the final snapshot with a row holding the canary."""
     return sorted(canary_rows(text, [canary]))
 
 
@@ -259,8 +259,8 @@ def contents(replay, canaries, after=None):
     found = []
     for sink, position in replay.crossings(canaries, after):
         text = sinks[sink][position]
-        text = text.decode(errors='replace') if isinstance(text, bytes) else text
-        found.append(f'{sink}:{hashlib.sha256(text.encode()).hexdigest()[:16]}')
+        body = text if isinstance(text, bytes) else text.encode()
+        found.append(f'{sink}:{hashlib.sha256(body).hexdigest()}')
     return sorted(found)
 
 

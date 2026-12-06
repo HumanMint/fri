@@ -145,7 +145,17 @@ def mutated(mutant, variant):
 
 def run_case(variant, mutant=None):
     with tempfile.TemporaryDirectory(prefix='fri-live-') as root, mutated(mutant, variant):
-        replay = Replay(scenario(variant), root).run()
+        replay = Replay(scenario(variant), root)
+        to_thread = asyncio.to_thread
+
+        async def inline_plan_token(fn, *args, **kwargs):
+            if fn is replay.subscription.access_token:
+                # The token is already in memory. A real worker race would spend the scheduler budget on fake auth.
+                return fn(*args, **kwargs)
+            return await to_thread(fn, *args, **kwargs)
+
+        with patch.object(asyncio, 'to_thread', inline_plan_token):
+            replay.run()
     a, b = replay.inspections['withdrawal'], replay.inspections['dispatch']
     return {'hung_reached': replay.inspections['hung'], 'withdrawal_steps': a, 'dispatch_steps': b, 'bound': BOUND, 'withdrawal_ok': a is not None,
             'dispatch_ok': b is not None, 'pending': replay.inspections['pending']}

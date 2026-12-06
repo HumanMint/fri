@@ -5,6 +5,7 @@ the first (scenario, kind, family) it was caught at; the liveness case. The full
 `python -m replay.withdrawal` (about 25 minutes on 6 workers).
 """
 
+import asyncio
 import fcntl
 import json
 import sqlite3
@@ -174,7 +175,8 @@ def test_liveness_and_its_lock_mutants_behave_as_recorded(baseline):
                for v, cases in got.items()}
     assert verdict == {v: {k: {x: case.get(x) for x in ('withdrawal_ok', 'dispatch_ok', 'caught')} for k, case in cases.items()}
                        for v, cases in baseline['liveness'].items()}
-    for variant in baseline['liveness'].values():
+    for variant in got.values():
+        assert all(case['hung_reached'] and case['bound'] == liveness.BOUND for case in variant.values())
         assert variant['baseline']['withdrawal_ok'] and variant['baseline']['dispatch_ok']
         assert all(variant[mutant]['caught'] for mutant in liveness.MUTANTS)
 
@@ -402,6 +404,24 @@ def test_a_withdrawal_that_raises_is_not_a_finished_withdrawal(monkeypatch):
 def test_the_hung_transport_was_reached_before_the_checks(variant):
     case = liveness.run_case(variant)
     assert case['hung_reached'] is True and case['withdrawal_ok'] and case['dispatch_ok']
+
+
+def test_fake_plan_auth_does_not_spend_the_dispatch_step_budget(monkeypatch):
+    to_thread, yield_loop = asyncio.to_thread, asyncio.sleep
+    fake_auth_calls = 0
+
+    async def late_worker(fn, *args, **kwargs):
+        nonlocal fake_auth_calls
+        if getattr(fn, '__qualname__', None) == 'Replay.__init__.<locals>.<lambda>':
+            fake_auth_calls += 1
+            if fake_auth_calls == 2:
+                for _ in range(liveness.BOUND + 1):
+                    await yield_loop(0)
+        return await to_thread(fn, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, 'to_thread', late_worker)
+    case = liveness.run_case('provider')
+    assert case['hung_reached'] and case['withdrawal_ok'] and case['dispatch_ok'], case
 
 
 def log_of(*events):

@@ -157,9 +157,9 @@ Cancellation and generator cleanup run in asyncio's own order, which is not fixe
 - **Transient state.** Rows and files are read only at the end. A row or state file written and removed during the run is not seen there; controller writes still show in the `controller` stream.
 - **Transcripts.** The writer checks every field for ID-sized numbers and validates the SHA. It does not look for paths or host names in scenario text: that text is authored and reviewed in the repo like any source.
 - **Real timers.** Code that reads `time.monotonic()` or `loop.time()` directly sees real time, not the virtual clock. Only the patched `time.time` and `asyncio.sleep` are virtual. A real-time timeout can therefore make a run nondeterministic; the determinism test is the check.
-- **Worker threads.** `asyncio.to_thread` and `run_in_executor` work runs on real threads here; its result comes back
-  through the loop. F-5 runs it inline (its design, point 1), and a real thread hand-off is tested with M2's writer
-  (category A).
+- **Worker threads.** `asyncio.to_thread` and `run_in_executor` work runs on real threads here. The withdrawal liveness
+  case resolves the in-memory plan token inline, so its scheduler budget measures the dispatch rather than the worker
+  scheduling a synthetic token read.
 - **Fake Discord state.** The fake World records edits as sink bytes, but a delete is not recorded (it carries no content) and neither updates the stored message (E-11 adds this).
 
 ## Withdrawal simulation (`withdrawal.py`, `liveness.py`)
