@@ -21,7 +21,7 @@ import httpx
 from . import isolation, repair
 from .client import Job, JobClient
 from .gate import GateRefused, Policy, check_commit, check_worktree, kernel_globs
-from .gitpolicy import Credentials, changed_in_checkout, git
+from .gitpolicy import Credentials, changed_in_checkout, exclude_held_out, git
 
 log = logging.getLogger("fri_forge.job")
 IDENTITY = ("-c", "user.name=Fri forge", "-c", "user.email=forge@fri.invalid",
@@ -150,6 +150,7 @@ class Run:
         job, cfg = self.job, self.cfg
         self.root.mkdir(parents=True)
         git(self.root, "init", "-q")
+        exclude_held_out(self.root)
         if cfg.fetch:
             cfg.fetch(self.root, job)
         else:  # through the proxy, with the job token as a header; git never sees a credential store
