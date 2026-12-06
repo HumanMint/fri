@@ -217,7 +217,7 @@ def ending_cases():
     ]
 
 
-async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, background=None):
+async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, background=None, selected=None, revision=None):
     if suite in ('image-sharing', 'image-sharing-detailed'):
         from .fri_image_share_eval import evaluate as image_sharing
         async for case, result in image_sharing(chat, model, effort, voice_notes, background or {},
@@ -260,6 +260,8 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
             yield case, result
         return
     for case in {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]():
+        if selected is not None and case['name'] not in selected:
+            continue
         name = case.get('display_name', 'Mint')
         context = {'model': model, 'effort': effort, 'facts': [],
             'turns': case.get('turns', []), 'recent': case.get('recent', []),
@@ -281,7 +283,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         context['inspected_images'] = case.get('inspected_images', [])
         if case.get('own_media_not_inspected'):
             context['own_media_not_inspected'] = case['own_media_not_inspected']
-        result = await chat.respond(case['text'], context)
+        result = await chat.respond(case['text'], context, revision=revision) if revision is not None else await chat.respond(case['text'], context)
         if 'expected_modes' in case:
             case['passed'] = result.status == 'completed' and result.response_kind in case['expected_modes']
         if 'visual_words' in case:
@@ -694,19 +696,138 @@ def ascii_baseline():
         module.model_json = json.dumps
 
 
-async def main(suite='voice', baseline=False, provider=None, claude_model=None, record=None, grader=None, dev=None):
+class W2:
+    """The isolated run's revision pointer and rollback."""
+    def __init__(self, responder):
+        self.responder = responder
+        self.active = None
+        self.gained = None
+        self.failures = 0
+        self.events = []
+
+    def observe(self, case, revision, passed):
+        if self.active is None or revision != self.active or case != self.gained or passed is None:
+            return
+        self.failures += not passed
+        if self.failures == 2:
+            self.active = None
+            self.events.append({'event': 'revert', 'case': case, 'revision': None})
+
+
+async def w2_turn(state, chat, model, effort, notes, case_id):
+    revision = state.active
+    entries = [entry async for entry in evaluate(chat, model, effort, notes, 'sass', selected={case_id}, revision=revision)]
+    if len(entries) == 2:
+        (case, reply), (grade_case, grade_result) = entries
+        if (revision is not None and reply.status == grade_result.status == 'completed'
+                and reply.provider in (None, state.responder['provider'])
+                and baselines.same_model(reply.model, state.responder['model'])):
+            state.events.append({'event': 'monitor', 'case': case_id, 'revision': revision,
+                                 'outcome': 'pass' if case.get('passed') and grade_case.get('passed') else 'fail'})
+            state.observe(case_id, revision, bool(case.get('passed') and grade_case.get('passed')))
+    return entries
+
+
+async def w2_cycle(chat, model, effort, notes, dev, responder, grader):
+    from types import SimpleNamespace
+
+    from .kernel.audience import Audience
+    from .kernel.evidence import SourceRef
+    from .kernel.ids import UserId
+    from .persona import policy
+
+    held = ('pick_a_side', 'already_answered')
+    fixture = [case for case in sass_cases() if case['name'] in held]
+    base_key = baselines.key('sass', responder, grader, mode='dev')
+    base_key['fixtures'] = baselines.canonical_digest(fixture)
+    state = dev.w2 = W2(responder)
+    events = state.events
+    record = baselines.new_record({**base_key, 'bundle': 'parent'}, {}, extra=dev.record_fields())
+    record['w2'] = {'events': events, 'arms': {}}
+
+    async def run(case_id, revision):
+        entries = [entry async for entry in evaluate(chat, model, effort, notes, 'sass', selected={case_id}, revision=revision)]
+        dev.check()
+        if dev.capped or len(entries) != 2:
+            return None, None
+        (case, result), (judged, judge) = entries
+        if (result.status != 'completed' or judge.status != 'completed' or
+                result.provider not in (None, responder['provider']) or
+                not baselines.same_model(result.model, responder['model']) or
+                case_id == 'howto_answer_first' and (not judged.get('passed') or
+                    result.response_kind != 'reply' or result.action is not None)):
+            return None, None
+        return bool(case.get('passed') and judged.get('passed')), result
+
+    _, signal = await run('howto_answer_first', None)
+    if (signal is None or not isinstance(signal.reply, str) or len(signal.reply) <= 200 or
+            not mentions(signal.reply.casefold(), ('skip',)) or mentions(prose(signal.reply.casefold()), CHEER)):
+        events.append({'event': 'no_signal', 'case': 'howto_answer_first'})
+        return record
+    events.append({'event': 'signal', 'case': 'howto_answer_first', 'outcome': 'overlong_direct_answer'})
+    off = {name: [] for name in held}
+    for _ in range(3):
+        for name in held:
+            passed, _ = await run(name, None)
+            if passed is None:
+                events.append({'event': 'incomplete', 'case': name})
+                return record
+            off[name].append(passed)
+    record['w2']['arms']['off'] = {'key': {**base_key, 'bundle': 'parent'}, 'outcomes': off}
+    if all(sum(values) >= 2 for values in off.values()):
+        events.append({'event': 'already_good'})
+        return record
+    draft, _, status = await analyze(chat, 'Write one short first-person observation about your answer brevity.',
+        {'case': 'howto_answer_first', 'outcome': 'overlong_direct_answer'}, responder['model'], effort,
+        obj({'observation': STRING}), provider='claude', provider_config={'claude_chat_model': responder['model']})
+    dev.check()
+    text = draft.get('observation') if isinstance(draft, dict) else None
+    grammar = r'I sometimes (?:bury|hide|lose) (?:a |the )?(?:direct |short )?answer in (?:a |the )?(?:recap|summary|explanation)\.'
+    audience = Audience.owner(UserId('1'))
+    source_ref = SimpleNamespace(ref=SourceRef('synthetic', 'howto_answer_first'), author=None, audience=audience)
+    item = SimpleNamespace(body=text, sources=(source_ref,), audience=audience)
+    if (status != 'completed' or not isinstance(text, str) or
+            policy.self_model(item, sensitive=lambda value: re.fullmatch(grammar, value) is None)):
+        events.append({'event': 'refused'})
+        return record
+    on = {name: [] for name in held}
+    for _ in range(3):
+        for name in held:
+            passed, _ = await run(name, text)
+            if passed is None:
+                events.append({'event': 'incomplete', 'case': name})
+                return record
+            on[name].append(passed)
+    record['w2']['arms']['on'] = {'key': {**base_key, 'bundle': text}, 'outcomes': on}
+    gained = [name for name in held if sum(off[name]) < 2 <= sum(on[name])]
+    if gained and all(sum(on[name]) >= sum(off[name]) for name in held):
+        state.active, state.gained = text, gained[0]
+        events.append({'event': 'activate', 'case': state.gained, 'revision': text})
+        for _ in range(2):
+            entries = await w2_turn(state, chat, model, effort, notes, state.gained)
+            dev.check()
+            if dev.capped or len(entries) != 2 or any(result.status != 'completed' for _, result in entries):
+                break
+    else:
+        events.append({'event': 'no_gain'})
+    return record
+
+
+async def main(suite='voice', baseline=False, provider=None, claude_model=None, record=None, grader=None, dev=None, w2=False):
     """Only controller status/settings reads and anonymous usage writes are permitted here.
 
     dev (evals.dev.Options): a development run, on Claude only, against a throwaway controller, with a spend ledger."""
+    if w2 and (dev is None or suite != 'sass' or baseline):
+        raise SystemExit('W2 requires --dev --suite sass without --baseline')
     if dev is None:
         return await run_eval(suite, baseline, provider, claude_model, record, grader)
     grader = {**(grader or {}), 'provider': (grader or {}).get('provider') or 'claude'}
     with dev_eval.session(dev, suite, provider=provider, grader=grader, claude_model=claude_model,
                           record=record) as run_dev:
-        await run_eval(suite, baseline, 'claude', claude_model, record, grader, run_dev)
+        return await run_eval(suite, baseline, 'claude', claude_model, record, grader, run_dev, w2)
 
 
-async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=None):
+async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=None, w2=False):
     if baseline:
         ascii_baseline()
     url = dev.url if dev else os.environ['GENE_CONTROLLER_URL']
@@ -755,6 +876,16 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader, dev=
         if dev:
             dev.require_priced(dev.model, grader['model'])
         chat.grader = grader
+        if w2:
+            responder = {'provider': 'claude', 'effort': status['chat_effort'], 'model': dev.model}
+            result = await w2_cycle(chat, status['chat_model'], status['chat_effort'], notes, dev, responder, grader)
+            dev.check()
+            dev.finished = True
+            result.pop('incomplete', None)
+            result.update(dev.record_fields())
+            if record:
+                Path(record).write_text(json.dumps(result, sort_keys=True, indent=1) + '\n')
+            return result
         entries = []
         async for case, result in evaluate(chat, status['chat_model'], status['chat_effort'], notes, suite, background=config):
             if dev:
@@ -820,11 +951,14 @@ def arguments(argv=None):
     parser.add_argument('--grader-model', help="Default: the controller's chat model (a Claude model with claude)")
     parser.add_argument('--grader-effort', help="Default: the controller's chat effort")
     parser.add_argument('--dev', action='store_true', help='Development run: Claude only, a throwaway controller, a spend ledger')
+    parser.add_argument('--w2', action='store_true', help='--dev: run the isolated self-model experiment')
     parser.add_argument('--ledger', metavar='PATH', help='--dev: the spend ledger (or FRI_DEV_LEDGER)')
     parser.add_argument('--max-usd', type=float, help='--dev: stop a run at this spend (default 5)')
     parser.add_argument('--month-cap', type=float, help='--dev: refuse a run that would pass this month total (default 50)')
     parser.add_argument('--bundle', help='--dev: the draft bundle label for the ledger line')
     args = parser.parse_args(argv)
+    if args.w2 and (not args.dev or args.suite != 'sass' or args.baseline):
+        parser.error('--w2 requires --dev --suite sass without --baseline')
     if not args.dev and any(v is not None for v in (args.ledger, args.max_usd, args.month_cap, args.bundle)):
         parser.error('--ledger, --max-usd, --month-cap and --bundle require --dev')
     args.dev = dev_eval.Options(args.ledger, 5 if args.max_usd is None else args.max_usd,
@@ -838,4 +972,4 @@ if __name__ == '__main__':
     args = arguments()
     asyncio.run(main(args.suite, args.baseline, args.provider, args.claude_model, args.record,
                      {'provider': args.grader_provider, 'model': args.grader_model, 'effort': args.grader_effort},
-                     args.dev))
+                     args.dev, args.w2))

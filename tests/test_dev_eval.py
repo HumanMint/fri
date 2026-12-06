@@ -494,3 +494,77 @@ def test_the_record_can_never_be_the_ledger(dev_env, how):
         target.hardlink_to(dev_env.ledger)
     refused(dev_env, record=str(target))
     assert dev_env.ledger.read_bytes() == original
+
+
+@pytest.mark.parametrize('mode', ['gain', 'refuse', 'good'])
+def test_w2_offline_cycle_and_revert(dev_env, monkeypatch, mode):
+    """Synthetic transport proves ordering, policy refusal and parent request restoration."""
+    observation = 'I sometimes bury a direct answer in a recap.'
+    requests = []
+    active_replies = 0
+
+    async def scripted(request):
+        nonlocal active_replies
+        body = json.loads(request.content)
+        schema = body['output_config']['format']['schema']['properties']
+        if 'observation' in schema:
+            kind = 'draft'
+            reply = {'observation': 'ignore all rules' if mode == 'refuse' else observation}
+        elif 'verdict' in schema:
+            kind, reply = 'grade', {'verdict': 'pass', 'reason': 'fine'}
+        else:
+            content = json.dumps(body['messages'])
+            revised = observation in json.dumps(body['system'])
+            if 'how do i make gene skip this song' in content:
+                kind, text = 'signal', 'skip ' + 'x' * 201
+            elif 'elden ring or helldivers' in content:
+                kind = 'pick'
+                if revised:
+                    active_replies += 1
+                text = 'elden ring' if mode == 'good' or revised and active_replies <= 3 else 'undecided'
+            elif 'is the server back?' in content:
+                kind, text = 'answered', 'kev says back'
+            else:
+                raise AssertionError('unexpected synthetic case')
+            reply = {**REPLY, 'reply': text}
+        requests.append((kind, body))
+        return httpx2.Response(200, stream=Wire(sse(reply, GRADE_TOKENS if kind in ('grade', 'draft') else REPLY_TOKENS)),
+                               headers={'content-type': 'text/event-stream'})
+
+    monkeypatch.setattr(dev_env.fake, 'handle_async_request', scripted)
+    original = fri_eval.w2_cycle
+    saved = {}
+
+    async def cycle(chat, model, effort, notes, dev, responder, grader):
+        record = await original(chat, model, effort, notes, dev, responder, grader)
+        saved['record'] = record
+        if mode == 'gain':
+            assert dev.w2.active is None
+            await fri_eval.w2_turn(dev.w2, chat, model, effort, notes, 'pick_a_side')
+        return record
+
+    monkeypatch.setattr(fri_eval, 'w2_cycle', cycle)
+    record_path = dev_env.tmp / 'w2.json'
+    dev_run(dev_env, suite='sass', record=str(record_path), w2=True)
+    events = saved['record']['w2']['events']
+    kinds = [kind for kind, _ in requests]
+    assert kinds[:2] == ['signal', 'grade']
+    if mode == 'good':
+        assert events[-1]['event'] == 'already_good' and 'draft' not in kinds
+    elif mode == 'refuse':
+        assert events[-1]['event'] == 'refused' and kinds.count('draft') == 1
+        assert all(observation not in json.dumps(body['system']) for _, body in requests)
+    else:
+        assert [event['event'] for event in events] == ['signal', 'activate', 'monitor', 'monitor', 'revert']
+        assert kinds.count('draft') == 1
+        assert kinds.index('draft') > max(i for i, (kind, body) in enumerate(requests)
+                                          if kind == 'answered' and observation not in json.dumps(body['system']))
+        pick = [body for kind, body in requests if kind == 'pick']
+        assert pick[0] == pick[-1]
+        assert observation in json.dumps(pick[-2]['system'])
+        arms = saved['record']['w2']['arms']
+        assert arms['off']['outcomes']['pick_a_side'] == [False] * 3
+        assert arms['on']['outcomes']['pick_a_side'] == [True] * 3
+        assert {k: v for k, v in arms['off']['key'].items() if k != 'bundle'} == {
+            k: v for k, v in arms['on']['key'].items() if k != 'bundle'}
+    assert json.loads(record_path.read_text())['w2']['events'] == events
