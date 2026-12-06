@@ -469,7 +469,7 @@ def claude_failover(anthropic, exc):
     return None
 
 
-def legacy_turn(text, context):
+def legacy_turn(text, context, revision=None):
     """shortcut: today's plain dicts handed to persona.assemble as one LegacyTurn, the only caller-facing shape until
     B's TurnContext (B-6) builds the user message as one Readable. `text` is the cleaned current message."""
     memory = context.get('personal_memory', {'enabled': False, 'notes': []})
@@ -509,7 +509,7 @@ def legacy_turn(text, context):
         **({'message_link_cards': context['message_link_cards']} if context.get('message_link_cards') else {}),
         'speaker': context.get('speaker', {}), 'source': context.get('source'),
         'speaker_display_name': context.get('display_name', ''), 'message': text}
-    return LegacyTurn(context, data, shows_links(context), model_json)  # looked up here: fri_eval.ascii_baseline swaps it
+    return LegacyTurn(context, data, shows_links(context), model_json, revision)  # fri_eval.ascii_baseline swaps it
 
 
 class Payload(dict):
@@ -548,7 +548,7 @@ class Chat:
                 raise SubscriptionError('The subscription model list could not be refreshed. Try reconnecting Fri.')
             return sorted({m['slug'] for m in response.json()['models'] if m.get('visibility') == 'list'})
 
-    async def respond(self, text, context, *, ready=None):
+    async def respond(self, text, context, *, ready=None, revision=None):
         """ready: the caller's last checks, run once signed in so nothing waits between them and the request. They run
         again, in full, before a second provider's request and before Claude's flat retry (fri #424 round 1): what was
         taken back meanwhile never reaches it, and a refusal there sends nothing. The turn's fence may add
@@ -567,7 +567,7 @@ class Chat:
                     await ready()
                 if provider == 'claude' and spend_guarded():
                     raise Failover('spend_guard')
-                return self.payload(text, context)
+                return self.payload(text, context, revision) if revision is not None else self.payload(text, context)
 
             if provider == 'claude':
                 if spend_guarded():
@@ -587,9 +587,9 @@ class Chat:
         result.elapsed_ms = round((time.monotonic()-began)*1000)
         return result
 
-    def payload(self, text, context):
+    def payload(self, text, context, revision=None):
         """The plan's request for this turn; Claude's is laid out from it (claude_request)."""
-        turn = legacy_turn(clean(text, 4000), context)
+        turn = legacy_turn(clean(text, 4000), context, revision) if revision is not None else legacy_turn(clean(text, 4000), context)
         parts = assemble(Step.single, turn, provider='chatgpt')
         schema = SCHEMA
         if context.get('force_text_reply'):
