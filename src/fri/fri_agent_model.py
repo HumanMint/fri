@@ -89,6 +89,8 @@ class Analysis:
 
 
 def analysis_order(chat, model, effort, config, provider):
+    if getattr(chat, 'lab_reply_budget', None) is not None:
+        return []
     forced = provider or getattr(chat, 'force_provider', None)
     plan = [('chatgpt', model, effort)]
     if forced == 'chatgpt' or (not config and forced != 'claude'):
@@ -191,6 +193,8 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
 
 
 async def claude_sdk(chat):
+    if getattr(chat, 'lab_reply_budget', None) is not None:
+        raise Failover('spend_guard')
     if (latch := chat.latched()) is not None:
         raise Failover(latch['reason'])
     if not (key := claude_key()):
