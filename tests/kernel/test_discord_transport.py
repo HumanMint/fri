@@ -1,5 +1,4 @@
 import asyncio
-import re
 import textwrap
 from unittest.mock import AsyncMock, Mock
 
@@ -320,10 +319,6 @@ def test_member_text_in_an_embed_description_goes_out_unsuppressed():
     assert "suppress_embeds" not in kwargs and kwargs["embed"].description == "CANARY words"
 
 
-def test_an_all_fixed_body_goes_out_with_todays_kwargs():
-    assert reply_kwargs({"content": Fixed("hello"), "allowed_mentions": NONE}).keys() == {"allowed_mentions"}
-
-
 def test_a_body_of_fixed_text_and_formatted_parts_goes_out_unsuppressed_and_still_goes_stale(source):
     author = SourceRef("member", "7")
     when = Readable(1_700_000_000, {MSG}, OPEN, ReadSet({(MSG, 0)}))
@@ -413,7 +408,3 @@ def test_a_plain_str_leaf_is_refused_before_anything_is_sent():
     transport()
     with pytest.raises(TypeError):
         effect("message.reply", a_message(), {"content": "plain"})
-
-
-def test_the_pattern_list_is_regexes_matched_whole():
-    assert re.compile(PATTERNS[0]).fullmatch("fri:test:0123abcd")

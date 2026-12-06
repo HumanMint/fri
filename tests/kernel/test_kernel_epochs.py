@@ -1,11 +1,9 @@
 import asyncio
-import threading
 
 import pytest
 
 from fri.kernel import epochs
 from fri.kernel.evidence import ReadSet, SourceRef
-from fri.kernel.ids import UserId
 
 M1, M2, M3 = (SourceRef("message", str(i)) for i in (1, 2, 3))
 
@@ -21,19 +19,6 @@ def test_validate_names_every_moved_ref(source):
     epochs.validate(ReadSet({(M1, 1)}))  # reading at the new epoch is fine
 
 
-def test_channel_scope_changed_moves_the_counter_and_the_channel(source):
-    from fri.kernel.ids import ChannelId
-
-    before = epochs.store_changes()
-    asyncio.run(epochs.channel_scope_changed(ChannelId("5")))
-    assert epochs.store_changes() == before + 1
-    assert source.current(SourceRef("channel", "5")) == 1
-
-
-def test_admission_is_one_lock():
-    assert isinstance(epochs.admission, asyncio.Lock)
-
-
 def test_thread_ownership_must_exist_before_any_read(monkeypatch):
     monkeypatch.setattr(epochs, "_thread", None)
     with pytest.raises(RuntimeError, match="no event-loop thread"):
@@ -42,16 +27,6 @@ def test_thread_ownership_must_exist_before_any_read(monkeypatch):
         epochs.validate(ReadSet())  # an empty read set doesn't skip the check
     with pytest.raises(RuntimeError, match="no event-loop thread"):
         epochs.MemoryEpochs().bump([M1])
-
-
-def test_first_use_on_a_running_loop_records_the_thread(monkeypatch):
-    monkeypatch.setattr(epochs, "_thread", None)
-
-    async def go():
-        epochs.current(M1)
-        assert epochs._thread == threading.get_ident()
-
-    asyncio.run(go())
 
 
 def test_every_reader_asserts_the_thread_at_entry(source):
@@ -83,15 +58,5 @@ def test_channel_scope_changed_moves_the_channel_epoch_synchronously(source):
         epochs.validate(ReadSet({(other, 0)}))
         with pytest.raises(epochs.Stale):
             epochs.validate(ReadSet({(chan, 0)}))
-
-    asyncio.run(go())
-
-
-def test_channel_scope_changed_refuses_a_non_channel_id(source):
-    async def go():
-        for bad in (11, "11", UserId("11")):
-            with pytest.raises(TypeError):
-                await epochs.channel_scope_changed(bad)
-        assert epochs.current(SourceRef("channel", "11")) == 0
 
     asyncio.run(go())

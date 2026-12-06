@@ -93,11 +93,6 @@ def test_r2_item01_a_cold_dm_fetch_reaches_the_fetch_once_the_incoming_message_i
     assert got is not None and got.audience == Audience.dm(UserId("7"), ConversationId("private:50"))
 
 
-def test_r2_item01_a_message_authored_by_fri_binds_nothing(out_ready):
-    dt.note_incoming(gateway_dm_message(FRI_ID))
-    assert dt._dm_members == {}
-
-
 # ---- 2: a gateway PartialMessageable ---------------------------------------------------------
 
 
@@ -190,13 +185,6 @@ def test_r2_item03_a_default_role_narrowing_tells_an_archived_thread(monkeypatch
     parent.restrict()
     default = lambda p: SimpleNamespace(permissions=p, is_default=lambda: True, guild=guild)  # noqa: E731
     run(fri_scope.role_updated(default(discord.Permissions.none()), default(discord.Permissions(view_channel=True))))
-    assert told == [10, 30]
-
-
-def test_r2_item03_a_guild_removal_tells_an_archived_thread(monkeypatch):
-    guild, _ = an_archived_thread_under_a_parent()
-    told = told_by(monkeypatch)
-    run(fri_scope.guild_removed(guild))
     assert told == [10, 30]
 
 

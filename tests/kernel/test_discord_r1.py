@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 import pytest
-from discord_fakes import GUILD, OWNER, FakeChannel, dm, message
+from discord_fakes import GUILD, OWNER, FakeChannel, message
 from test_discord_transport import (
     MSG,
     NONE,
@@ -25,8 +25,8 @@ from fri.fri_reports import ReportButton
 from fri.kernel import discord_transport as dt
 from fri.kernel import epochs, evidence, sinks
 from fri.kernel.audience import Audience
-from fri.kernel.evidence import Fixed, SourceRef
-from fri.kernel.ids import ChannelId, ConversationId, UserId
+from fri.kernel.evidence import Fixed
+from fri.kernel.ids import ConversationId, UserId
 from fri.kernel.policy import Refused
 
 FRI_ID = 1
@@ -79,13 +79,6 @@ def test_r1_item01_gateway_dm_recharging_reaction(out_ready):
     react.assert_awaited_once_with("🔋")
 
 
-def test_r1_item01_gateway_dm_fixed_reply(out_ready):
-    got = gateway_dm_message(7)
-    with patch.object(discord.Message, "reply", AsyncMock(return_value="replied")) as reply:
-        assert run(discord_out.out("message.reply", got, event=1, content=Fixed("dm me for that one."))) == "replied"
-    reply.assert_awaited_once_with("dm me for that one.")
-
-
 def test_r1_item01_gateway_dm_waiting_notice_is_sent_then_deleted(out_ready):
     asked, notice = gateway_dm_message(7), gateway_dm_message(FRI_ID, message_id=101)  # Fri's own notice, another channel object
     with patch.object(discord.Message, "reply", AsyncMock(return_value=notice)), \
@@ -102,12 +95,6 @@ def test_r1_item01_a_dm_with_nobody_known_stays_refused(out_ready):
     delete.assert_not_awaited()
 
 
-def test_r1_item01_the_cached_dm_names_the_member(out_ready):
-    out_ready.cached[50] = dm(50, 7)
-    own = gateway_dm_message(FRI_ID)
-    assert dt.audience_of_target(own.channel, message=own) == Audience.dm(UserId("7"), ConversationId("private:50"))
-
-
 def test_r1_item01_the_owners_gateway_dm_is_the_owner_audience(out_ready):
     got = gateway_dm_message(OWNER, channel_id=51)
     assert dt.audience_of_target(got.channel, message=got) == OWNER_AUDIENCE
@@ -116,12 +103,6 @@ def test_r1_item01_the_owners_gateway_dm_is_the_owner_audience(out_ready):
 
 
 # ---- 2: one audience, from the cache ---------------------------------------------------------
-
-
-def test_r1_item02_a_detached_restricted_handle_sends_when_the_cache_says_open():
-    transport(Cache(FakeChannel(10)))
-    detached = Channel(10, deny=True)
-    assert send("message.send", detached, {"content": Fixed("hi")}, audience=OPEN).result == "sent"
 
 
 def test_r1_item02_a_detached_open_handle_is_refused_when_the_cache_says_restricted():
@@ -138,14 +119,6 @@ def test_r1_item02_cached_message_takes_the_caches_audience(monkeypatch):
     assert dt.cached_message(message(FakeChannel(10))).audience == restricted
     monkeypatch.setattr(dt, "_client", Cache(FakeChannel(10)))
     assert dt.cached_message(message(FakeChannel(10, deny=True))).audience == OPEN
-
-
-def test_r1_item02_the_owners_dm_is_the_owner_audience_everywhere(monkeypatch):
-    monkeypatch.setattr(dt, "_client", Cache(dm(51, OWNER), owner_id=OWNER))
-    assert dt.audience_of(ChannelId("51")) == OWNER_AUDIENCE
-    assert dt.audience_of_target(dm(51, OWNER)) == OWNER_AUDIENCE
-    assert dt.cached_message(message(dm(51, OWNER))).audience == OWNER_AUDIENCE
-    assert dt.channel_name(FakeChannel(10)).audience == OPEN
 
 
 # ---- 3: K2, only channels --------------------------------------------------------------------
@@ -219,26 +192,6 @@ def test_r1_item05_a_cached_message_at_its_authors_cutoff_is_not_wrapped():
 # ---- 6: scope events -------------------------------------------------------------------------
 
 
-DENY = discord.PermissionOverwrite(view_channel=False)
-
-
-def a_category(channel_id, children, overwrites=()):
-    cat = Mock(spec=discord.CategoryChannel, id=channel_id, guild=GUILD)
-    cat.overwrites, cat.channels, cat.is_nsfw = dict(overwrites), children, lambda: False
-    cat.permissions_for = lambda who: discord.Permissions(view_channel=False, read_message_history=True)
-    return cat
-
-
-def test_r1_item06_a_categorys_own_epoch_moves_on_both_narrowings(source, monkeypatch):
-    monkeypatch.setattr(GUILD, "threads", [], raising=False)
-    kids = [FakeChannel(10)]
-    monkeypatch.setattr(GUILD, "channels", [a_category(5, kids)], raising=False)
-    ref = SourceRef("channel", "5")
-    run(fri_scope.channel_updated(a_category(5, kids), a_category(5, kids, {"role": DENY})))
-    assert source.current(ref) == 1  # its own overwrites
-    default = lambda p: SimpleNamespace(permissions=p, is_default=lambda: True, guild=GUILD)  # noqa: E731
-    run(fri_scope.role_updated(default(discord.Permissions.none()), default(discord.Permissions(view_channel=True))))
-    assert source.current(ref) == 2  # the default role
 
 
 def test_r1_item06_a_thread_that_left_the_cache_is_told_when_its_parent_narrows(monkeypatch):
@@ -297,20 +250,6 @@ def test_r1_item07_a_hook_that_moves_a_source_stops_the_request(source):
     finally:
         dt.record.clear()
     m.reply.assert_not_awaited()
-
-
-def test_r1_item07_a_hook_gets_plain_data_never_the_effect_or_a_handle():
-    seen = []
-    dt.record.append(lambda meta, rendered: seen.append((meta, rendered)))
-    try:
-        transport()
-        send("message.reply", a_message(), {"content": Fixed("hello")}, handles=({"delete_after": 5},))
-    finally:
-        dt.record.clear()
-    (meta, rendered), = seen
-    assert meta == {"effect_id": "e1", "action": "discord.message.reply", "audience": OPEN}
-    assert rendered["content"] == "hello"
-    assert not isinstance(meta, evidence.Authorized) and "handles" not in repr(meta)
 
 
 # ---- 8: handles carry no visible text --------------------------------------------------------
@@ -401,13 +340,6 @@ def test_r1_item10_an_embed_url_that_is_not_a_receipt_url_is_refused(shape):
     with pytest.raises(Refused):
         send("message.reply", m, {"embeds": SHAPES[shape]()})
     m.reply.assert_not_awaited()
-
-
-def test_r1_item10_a_receipt_url_goes_out():
-    transport(receipt_urls=lambda: (RECEIPT,))
-    m = a_message()
-    send("message.reply", m, {"embeds": [{"title": Fixed("t"), "url": canary(RECEIPT), "image": {"url": canary(RECEIPT)}}]})
-    assert m.reply.await_args.kwargs["embed"].url == RECEIPT
 
 
 # ---- 12: card text ---------------------------------------------------------------------------

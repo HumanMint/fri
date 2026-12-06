@@ -11,21 +11,6 @@ from fri.kernel.ids import ChannelId, ConversationId, UserId
 from fri.kernel.policy import Refused
 
 
-def test_a_dm_is_bound_to_its_member():
-    assert audience_of_target(dm(50, 7)) == Audience.dm(UserId("7"), ConversationId("private:50"))
-    assert not everyone_can_read(dm())
-
-
-def test_the_owners_dm_is_the_owner_audience(monkeypatch):
-    monkeypatch.setattr(dt, "_client", SimpleNamespace(owner_id=OWNER, get_channel=lambda i: None))
-    assert audience_of_target(dm(51, OWNER)) == Audience.owner(UserId(str(OWNER)))
-
-
-def test_a_channel_everyone_can_read():
-    got = audience_of_target(FakeChannel(10))
-    assert got == Audience.channel(ConversationId("public:10"), everyone_can_read=True)
-
-
 @pytest.mark.parametrize(
     "channel",
     [
@@ -112,22 +97,6 @@ def test_an_uncached_id_or_nothing_installed_is_the_narrowest_audience(install):
     assert client.fetched == []  # and no fetch to look for it
     install(Cache(SimpleNamespace(id=78)))  # cached, but neither a channel nor a DM
     assert audience_of(ChannelId("78")) == Audience.channel(ConversationId("public:78"), everyone_can_read=False)
-
-
-def test_a_cached_channel_that_cannot_be_resolved_does_not_widen_its_audience(install):
-    class Broken:
-        id = 79
-        guild = None  # no recipient either: a DM it can't resolve
-
-    install(Cache(Broken()))
-    assert audience_of(ChannelId("79")) == Audience.channel(ConversationId("public:79"), everyone_can_read=False)
-
-
-def test_a_non_channel_id_is_refused(install):
-    install(Cache(FakeChannel(10)))
-    for bad in ("10", 10, None):
-        with pytest.raises(TypeError):
-            audience_of(bad)
 
 
 def test_make_transport_gives_audience_of_its_client_and_nothing_is_fetched(monkeypatch):

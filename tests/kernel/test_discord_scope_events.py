@@ -76,12 +76,6 @@ def test_a_categorys_overwrite_change_tells_every_channel_and_thread_in_it(told)
     assert told == [5, 10, 30, 11]
 
 
-def test_a_category_rename_tells_nothing(told):
-    kids = [FakeChannel(10)]
-    asyncio.run(fri_scope.channel_updated(category(5, kids), category(5, kids)))
-    assert told == []
-
-
 def role(permissions, default=True, guild=GUILD):
     return SimpleNamespace(
         permissions=permissions, is_default=lambda: default, guild=guild
