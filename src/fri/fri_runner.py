@@ -84,6 +84,7 @@ async def _run(fri, actions, text, context, result, progress):
         if not action:
             break
         kind = action['kind']
+        actions.web_attribution = None
         call = ToolCall(f'{turn_id}:{number}', turn_id, STEP_NUMBERS[number-1], kind,
                         wrap_step({key: value for key, value in action.items() if key != 'kind'}),
                         (result.provider or '', result.model or context.get('model') or ''))
@@ -172,6 +173,7 @@ async def _run(fri, actions, text, context, result, progress):
         except commands.UserFeedbackCheckFailure:
             result = ChatResult(reply=fallback(receipts()), status='completed')
         if result.action and not offered:
+            actions.web_attribution = None
             return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
     if result.action:
         return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research

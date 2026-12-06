@@ -1114,6 +1114,8 @@ class Fri(discord.Client):
                     result.notes = []
                     diagnosis = (receipt if action_kind == 'gene_diagnose'
                                  else receipt.get('gene_result', receipt).get('diagnostic', {}))
+                    from .fri_web import attributed_reply
+                    sourced_reply = attributed_reply(result, receipt, actions, text, (actions.pending or {}).get('request_text', ''))
                     # An action's proposal used to be discarded here. Keep the checked diagnosis
                     # as a real preview unless the controller accepted it for automatic verification.
                     proposal, result.draft = diagnosis.get('proposed_request', ''), None
@@ -1131,7 +1133,7 @@ class Fri(discord.Client):
                         link_request = links_requested(text) or links_requested((actions.pending or {}).get('request_text', ''))
                         # Dropping a citation can join what's around it into a post link: the reply's filter runs
                         # again, against what the reply was written from (fri #222).
-                        result.reply = link_posts(cite_reply(result.reply, research or receipt,
+                        result.reply = link_posts(sourced_reply or cite_reply(result.reply, research or receipt,
                             include_sources=action_kind == 'web_sources' or (link_request and action_kind != 'image_search')),
                             {**context, 'action_result': receipt, 'action_results': receipts})
                     if action_kind == 'image_search' and receipt.get('image_status') == 'prepared':
@@ -1586,8 +1588,9 @@ class Fri(discord.Client):
                     result, receipts, research = await run(self, actions, text, context, result)
                     receipt = research or receipts[-1]
                     if receipt.get('sources'):
-                        from .fri_web import cite_reply, links_requested
-                        result.reply = link_posts(cite_reply(result.reply, receipt,  # Filtered again, as in talk (fri #222).
+                        from .fri_web import attributed_reply, cite_reply, links_requested
+                        sourced_reply = attributed_reply(result, receipts[-1], actions, text)
+                        result.reply = link_posts(sourced_reply or cite_reply(result.reply, receipt,  # Filtered again, as in talk (fri #222).
                             include_sources=receipts[-1]['kind'] == 'web_sources' or links_requested(text)),
                             {**context, 'action_result': receipts[-1], 'action_results': receipts})
                 result = force_text(result)

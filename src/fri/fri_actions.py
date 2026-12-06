@@ -846,11 +846,13 @@ class Actions:
         return None
 
     async def lookup_public(self, query, previous=None):
+        self.web_attribution = None
         if not routing_enabled(self.agent):
             options = {'previous': previous} if previous else {}
             result, counters, status = await lookup(self.fri.chat, query, self.model, self.effort,
                                                    ready=self.fenced, **options)
             await self.agent.record('web_search', self.model, self.effort, counters, status)
+            self.web_attribution = getattr(result, 'attribution', None) if status == 'completed' else None
             return result, status
 
         async def ready():
@@ -863,6 +865,7 @@ class Actions:
                                              **options)
         finally:
             self.fri.deliver_usage()
+        self.web_attribution = getattr(result, 'attribution', None) if status == 'completed' else None
         return result, status
 
     async def invited_web(self, action):

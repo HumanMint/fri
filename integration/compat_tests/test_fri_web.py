@@ -187,3 +187,19 @@ def test_first_request_for_a_link_is_fulfilled_without_an_extra_sources_turn(mon
         finally:
             await fri.close()
     asyncio.run(scenario())
+
+
+def test_native_plan_attribution_requires_the_whole_final_part():
+    answer, url = 'A sourced answer.', 'https://www.python.org/downloads/'
+    source = {'type': 'url_citation', 'url': url, 'start_index': 0, 'end_index': len(answer)}
+    def run(part, extra=()):
+        output = [{'type': 'web_search_call', 'id': 'ws', 'status': 'completed'}, {'type': 'message', 'id': 'm', 'content': [part]}]
+        stream = list(extra) + [{'type': 'response.completed', 'response': {'output': output}}]
+        return asyncio.run(lookup(Chat(SimpleNamespace(access_token=lambda: 'plan'), transport(stream)), 'Python', 'model', 'high'))[0]
+    part = {'type': 'output_text', 'text': answer, 'annotations': [source]}
+    assert run(part).attribution == (answer, url)
+    assert run({**part, 'annotations': [{**source, 'end_index': 1}]}).attribution is None
+    assert run({**part, 'annotations': []}, [{'type': 'response.output_text.annotation.added', 'annotation': source}]).attribution is None
+    assert run({**part, 'text': answer + ' more'}).attribution is None
+    assert run({**part, 'annotations': [source, source]}).attribution is None
+    assert run({**part, 'text': '[A](https://example.org)', 'annotations': [source]}).attribution is None
