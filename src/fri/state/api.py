@@ -327,15 +327,14 @@ def check_scope(settings, body):
         raise HTTPException(403, 'Lab chat is limited to the configured public testing channel')
 
 
-def chat_context(settings, store, body: ContextRequest):
-    """`/chat/context`: its checks, then the pure read (`context_read.read_context`). The route and the state facade both call
-    this, so they refuse the same requests with the same status and detail (HTTPException)."""
-    from .context_read import read_context
+def read_chat_context(settings: Settings, store: Store, body: ContextRequest):
     if body.mention_grant:
         check_actor(settings, body)
-    else:
-        check_scope(settings, body)
-    return read_context(store, body)
+        from .fri_mentions import context
+        return context(store, body)
+    check_scope(settings, body)
+    return store.chat_context(body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
+                              body.sources, body.dependencies)
 
 
 async def validated_context_request(app, body):
@@ -574,8 +573,8 @@ def create_app(settings: Settings | None = None):
         return store.claim()
 
     @app.post('/chat/context', dependencies=[auth('fri')])
-    def context(body: ContextRequest):
-        return chat_context(settings, store, body).response
+    def chat_context(body: ContextRequest):
+        return read_chat_context(settings, store, body)
 
     @app.post('/chat/pending', dependencies=[auth('fri')])
     def chat_pending(body: ChatScope):

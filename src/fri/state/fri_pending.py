@@ -59,34 +59,24 @@ def _current(db, sources):
     return True
 
 
-def standing(db, guild, conversation, user, revision, now, horizon=None):
-    """The member's pending question as it stands at `now`, with no write: `(body, stale)`. `body` is None when there
-    is none, it has expired (TTL), or it is stale. stale: it exists but goes, as `read` removes it: a question shaped by
-    another member's words goes when their privacy changes. So does one from a request sent before the member last
-    turned memory off, once it's on again: an older controller saved those (HumanMint/fri#337), and save_chat now
-    leaves none. While memory is still off, it's read as before, so their answer can finish it. horizon: an erasure
-    older than this is gone (see `_erased_since`)."""
-    row = db.execute('SELECT * FROM chat_pending WHERE guild_id=? AND conversation_id=? AND user_id=? '
-                     'AND revision=? AND created>=?', (guild, conversation, user, revision, now-TTL)).fetchone()
-    if not row:
-        return None, False
-    body = json.loads(row['body'])
-    if not _current(db, body.get('provenance', [])) or _erased_since(db, user, body, horizon):
-        return None, True
-    return body, False
-
-
 def read(db, guild, conversation, user, revision):
-    now = time.time()
-    db.execute('DELETE FROM chat_pending WHERE created<?', (now-TTL,))
-    body, stale = standing(db, guild, conversation, user, revision, now)
-    if stale:
+    db.execute('DELETE FROM chat_pending WHERE created<?', (time.time()-TTL,))
+    row = db.execute('SELECT * FROM chat_pending WHERE guild_id=? AND conversation_id=? AND user_id=? '
+                     'AND revision=?', (guild, conversation, user, revision)).fetchone()
+    if not row:
+        return None
+    body = json.loads(row['body'])
+    # A question shaped by another member's words goes when their privacy changes. So does one from a request sent
+    # before the member last turned memory off, once it's on again: an older controller saved those (HumanMint/fri#337),
+    # and save_chat now leaves none. While memory is still off, it's read as before, so their answer can finish it.
+    if not _current(db, body.get('provenance', [])) or _erased_since(db, user, body):
         clear(db, guild, conversation, user)
+        return None
     return body
 
 
-def _erased_since(db, user, body, horizon=None):
-    from .fri_memory_store import before_erasure, erased
+def _erased_since(db, user, body):
+    from .fri_memory_store import before_erasure
     enabled = db.execute('SELECT enabled FROM personal_preferences WHERE user_id=?', (user,)).fetchone()
     if enabled is not None and not enabled[0]:
         return False
@@ -94,9 +84,6 @@ def _erased_since(db, user, body, horizon=None):
         source = ChatSource.model_validate(body['source'])
     except (KeyError, TypeError, ValueError):
         return True  # Nothing to date it by: it can't be shown to be from after.
-    at = erased(db, user)
-    if horizon is not None and at is not None and at < horizon:
-        return False  # Its record is past the horizon the controller keeps it for.
     return before_erasure(db, user, source)
 
 

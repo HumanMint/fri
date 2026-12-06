@@ -10,7 +10,6 @@ from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.fri_member_summary import NEXT, claim
 from fri.state.fri_protocol import compatible, contract
-from fri.state.read_passes import run_passes
 from state.test_api import headers
 from state.test_fri_endings import source
 
@@ -400,11 +399,11 @@ def test_the_fence_holds_no_words_and_lapses(world):
     assert (fence['guild_id'], fence['user_id'], fence['message_id']) == ('123', '20', taken)
     with store.connection() as db:  # Kept a week, as long as a saved exchange is: no turn runs that long.
         db.execute('UPDATE chat_turn_withdrawals SET at=at-7*86400+60')
-    run_passes(store)
+    store.chat_context('123', 'public:51', '20')
     assert len(fences(store)) == 1
     with store.connection() as db:
         db.execute('UPDATE chat_turn_withdrawals SET at=at-120')
-    run_passes(store)
+    store.chat_context('123', 'public:51', '20')
     assert fences(store) == []
 
 

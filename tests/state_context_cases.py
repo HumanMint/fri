@@ -1,4 +1,4 @@
-"""Synthetic stores for `/chat/context`'s byte goldens (A-3b PR 1, D-024, D-028).
+"""Synthetic stores for `/chat/context`'s byte goldens (A-3b PR 1).
 
 Every case is built at a frozen clock (T0) with deterministic ids, so its response is the same bytes on any run.
 `tests/golden/state_context.json` holds what the route answered for each case before the handler body moved out of
@@ -29,14 +29,11 @@ from state_world import (  # noqa: E402
     FRI,
     FRIEND,
     GUILD,
-    OTHER_CHANNEL,
     USER,
     make,
     seed,
     src,
 )
-
-from fri.state.embed import Controller  # noqa: E402  the real one, as state_world has it: conftest swaps the module's name per test
 
 T0 = 1_796_400_000.0
 DAY = 86400
@@ -46,7 +43,6 @@ ALL = FLAGS[-1]
 DM = 'private:900'
 GOLDEN = Path(__file__).parent / 'golden' / 'state_context.json'
 ANSWER_KEY = re.compile(r'turn:[0-9a-f]{32}')
-CLAIM_MONTH = T0  # this month: the read takes its month from the clock
 
 
 def flag_key(flags):
@@ -75,8 +71,10 @@ class Frozen:
 
     def __enter__(self):
         self.clock = Clock()
+        gmtime = time.gmtime
         self.patches = [
             patch.object(time, 'time', self.clock),
+            patch.object(time, 'gmtime', lambda at=None: gmtime(self.clock() if at is None else at)),
             patch.object(uuid, 'uuid4', lambda: SimpleNamespace(hex=f'{next(_ids):032x}')),
             patch.object(state_world, 'SHIFT', T0 - state_world.NOW),
         ]
@@ -213,9 +211,9 @@ def pending_after_erasure(store, client):  # asked before the member last turned
          ('INSERT INTO personal_erasure_times VALUES (?,?,?)', USER, T0 - 1, T0 + 5000))
 
 
-def spend(store, client):  # this UTC month's Claude spend at the soft limit: the read says so, and used to write it down
+def spend(store, client):  # this UTC month's Claude spend at the soft limit: the read says so and writes it down
     from fri.state.store import CLAUDE_SOFT_LIMIT
-    many(store, ("INSERT INTO chat_usage(attempt_id,model,effort,status,at) VALUES ('a1','m','high','ok',?)", CLAIM_MONTH),
+    many(store, ("INSERT INTO chat_usage(attempt_id,model,effort,status,at) VALUES ('a1','m','high','ok',?)", T0),
          ("INSERT INTO chat_usage_cost VALUES ('a1','claude',?,NULL)", CLAUDE_SOFT_LIMIT))
 
 
@@ -361,6 +359,53 @@ def reminder_held_and_lapsed(store, client):  # going out now: kept, its text cl
     depend(store, 'fri_reminder_dependencies', 'r-held-only', FRIEND)
 
 
+def exchange_both_lapsed(store, client):
+    """One exchange draws on the writer's lapsed summary and on the friend's, which has lapsed too; an expired claimed
+    reminder depends on the friend, with others around it so that the receipt's slot decides what shows (Sol round 3, 1)."""
+    lapsed_friend(store)
+    many(store, ('INSERT INTO fri_member_summary_generations VALUES (?,?,0)', GUILD, USER),
+         ('UPDATE fri_member_summaries SET refreshed=? WHERE user_id=?', T0 - 31 * DAY, USER),
+         ("UPDATE chat_turns SET summary_generation=0, summary_dependencies=? WHERE input='what did sam mean'",
+          json.dumps([{'user_id': FRIEND, 'generation': 0}])))
+    for n in range(4):
+        reminder(store, f'r-live-{n}', 'scheduled', body=f'live {n}', due=T0 + 60 + n)
+    reminder(store, 'r-late', 'claimed', body='remind me about sam', lease_until=T0 - 1, due=T0 - 10)
+    reminder(store, 'r-after', 'sent', body='sent after', due=T0 - 5, lease_until=T0 - 5, expires=T0 + 100)
+    depend(store, 'fri_reminder_dependencies', 'r-late', FRIEND)
+
+
+def draft_own_held_expired(store, client):  # its only link is the writer's own summary, which is held and has expired
+    work(store, 'w-own', 'own summary draft', updated=T0 - 20)
+    many(store, ('UPDATE fri_member_summaries SET refreshed=? WHERE user_id=?', T0 - 31 * DAY, USER),
+         ('INSERT INTO fri_member_summary_generations VALUES (?,?,0)', GUILD, USER),
+         ('INSERT INTO fri_own_summary_writes VALUES (?,?,?,?)', 'fri_work_dependencies', 'w-own', GUILD, USER))
+    hold(store, USER)
+
+
+def pending_stale_held(store, client):
+    """The turn that asked drew on a held summary, and its provenance has moved: trunk deletes it with the other stale
+    exchanges before it looks for the turn that asked, so the question stands (Sol round 3's pending witness)."""
+    pending_held(store, client)
+    many(store, ('INSERT INTO chat_revisions VALUES (?,1)', FRIEND),
+         ("UPDATE chat_pending SET body=json_set(body,'$.provenance',json('[]'))",))
+
+
+LATE_AT = T0 + 60  # B lapses between the two reads
+
+
+def lapse_between_reads(store, client):
+    """Two external summaries on one exchange. A has lapsed at T0, B lapses at T0 + 50; a claimed reminder with an expired
+    lease depends on B (Sol round 3, 3). Read at T0 and at LATE_AT."""
+    from fri.state.fri_member_summary import TTL
+    lapsed_friend(store)
+    many(store, ('INSERT INTO fri_member_summary_generations VALUES (?,?,0)', GUILD, '404'),
+         ('INSERT INTO fri_member_summaries VALUES (?,?,?,0,?,?,?,?)', GUILD, '404', 'later', '[]', '[]', T0 - TTL + 50, T0 - 100),
+         ("UPDATE chat_turns SET summary_dependencies=? WHERE input='what did sam mean'",
+          json.dumps([{'user_id': FRIEND, 'generation': 0}, {'user_id': '404', 'generation': 0}])))
+    reminder(store, 'r-b', 'claimed', body='remind me about b', lease_until=T0 + 30, due=T0 - 5)
+    depend(store, 'fri_reminder_dependencies', 'r-b', '404')
+
+
 # --- the cases ------------------------------------------------------------------------------------------------------
 
 def cases():
@@ -388,6 +433,9 @@ def cases():
         'reminder_late_live': (late_reminder(T0 + DAY), DM, every), 'reminder_late_expired': (late_reminder(T0 - 1), DM, one),
         'draft_held_and_lapsed': (draft_held_and_lapsed, CONVERSATION, one),
         'reminder_held_and_lapsed': (reminder_held_and_lapsed, DM, one),
+        'exchange_both_lapsed': (exchange_both_lapsed, DM, [ALL, FLAGS[0]]),
+        'draft_own_held_expired': (draft_own_held_expired, CONVERSATION, [FLAGS[0]]),
+        'pending_stale_held': (pending_stale_held, CONVERSATION, one),
     }
 
 
@@ -440,13 +488,23 @@ def record(only=None):
     out = {}
     root = Path(tempfile.mkdtemp())
     try:
-        with Frozen():
+        with Frozen() as frozen:
             for name, (builder, conversation, flag_sets) in cases().items():
                 if only and name not in only:
                     continue
                 for flags in flag_sets:
                     _, _, client, _ = build(root, name, builder, conversation, None)
                     out.setdefault(name, {})[flag_key(flags)] = route(client, **scope(conversation, **flags))
+            if not only or 'lapse_between' in only:
+                _, _, client, _ = build(root, 'lapse_between', lapse_between_reads, DM, None)
+                first = route(client, **scope(DM, **FLAGS[0]))
+                frozen.clock.now = LATE_AT
+                out['lapse_between'] = {'t1': first, 't2': route(client, **scope(DM, **ALL))}
+                frozen.clock.now = T0
+            if not only or 'flagless_twice' in only:
+                _, _, client, _ = build(root, 'flagless_twice', exchange_both_lapsed, DM, None)
+                request = scope(DM, **FLAGS[0])
+                out['flagless_twice'] = {'t1': route(client, **request), 't2': route(client, **request)}
             for name, factory in (() if only else (('mention', mention_case), ('mention_expired', expired_mention))):
                 _, _, client, _, request = factory(root)
                 out[name] = {flag_key({}): route(client, **request)}
@@ -456,19 +514,6 @@ def record(only=None):
         out = {**json.loads(GOLDEN.read_text()), **out}
     GOLDEN.write_text(json.dumps(out, indent=1, sort_keys=True) + '\n')
     print(f'recorded {sum(len(v) for v in out.values())} responses for {len(out)} cases')
-
-
-def open_copy(path):
-    """A controller on a copy of a case's database."""
-    from fastapi.testclient import TestClient
-
-    from fri.state.api import create_app
-    from fri.state.config import Settings
-    settings = Settings(Path(path), GUILD, '9', 'runtime-' + 'x' * 32, 'worker-' + 'x' * 32, 'deploy-' + 'x' * 32,
-                        workshop_channel_id='50', fri_token=FRI, agent_channels=f'{CHANNEL},{OTHER_CHANNEL},557',
-                        test_guild_id='777', test_channel_id='78')
-    app = create_app(settings)
-    return Controller(app, settings), TestClient(app), app.state.store
 
 
 if __name__ == '__main__':

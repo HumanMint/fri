@@ -9,7 +9,6 @@ import discord
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
-from fri.state.read_passes import run_passes
 from state.test_api import headers
 from state.test_fri_learning import learning as learning
 
@@ -124,7 +123,6 @@ def test_a_pending_question_an_older_controller_kept_from_before_the_erasure_isn
     with store.connection() as db:  # As the older controller saved it.
         save_pending(db, '123', 'public:456', '20', 2, 'fri play music', ChatSource.model_validate(queued), asked, [])
     assert store.chat_context('123', 'public:456', '20')['pending'] is None
-    run_passes(store)  # The read leaves it out; the pass clears it.
     with store.connection() as db:
         assert db.execute('SELECT count(*) FROM chat_pending').fetchone()[0] == 0
     store.personal_control('20', 'disable')

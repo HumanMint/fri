@@ -3,18 +3,20 @@ exist so far: `chat.context_evidence`. The rest arrive with the controller lift,
 
 from __future__ import annotations
 
-import asyncio
+import json
 import logging
 from typing import Callable
 
 from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
+from starlette.concurrency import run_in_threadpool
 
 from ..kernel.audience import Audience
 from ..kernel.fenced import fenced_store_read
 from ..kernel.ids import ChannelId
-from .api import ContextRequest, chat_context, check_service, validated_context_request
+from . import api
+from .api import ContextRequest
 from .context_evidence import ContextEvidence, rebuild_context, split_context
 from .errors import ContextRefused, ContextUnavailable
 
@@ -28,27 +30,29 @@ class Chat:
         self._controller = controller  # `.app` and `.settings`: the embedded controller (fri.state.embed)
 
     async def _read(self, body: ContextRequest) -> dict:
-        """`/chat/context` for `body`, on a worker thread: the route's own checks (`api.chat_context`), then the pure read,
-        called directly, with no route, no socket and no bearer."""
+        """Run the shared context handler on a worker thread after the route's admission checks."""
         if self._controller is None:
             raise ContextUnavailable('no controller')
         controller = self._controller
         try:
-            # What the route does before its handler: the Fri service gate (`auth('fri')`), then the request's validation
-            # from its fields (a copied model isn't validated again by being copied).
-            check_service(controller.settings, 'fri')
-            try:
-                body = await validated_context_request(controller.app, body)
-            except RequestValidationError as invalid:
-                raise ContextRefused(jsonable_encoder(invalid.errors()), 422) from None  # the route's own detail
-            read = await asyncio.to_thread(chat_context, controller.settings, controller.app.state.store, body)
-            return jsonable_encoder(read.response)  # what the route would have sent, and no more
-        except ContextRefused:
-            raise
+            api.check_service(controller.settings)
+            body = await api.validated_context_request(controller.app, body)
+            result = await run_in_threadpool(api.read_chat_context, controller.settings, controller.app.state.store, body)
+            return jsonable_encoder(result)
+        except RequestValidationError as invalid:
+            raise ContextRefused(jsonable_encoder(invalid.errors()), 422) from None
         except HTTPException as refusal:
-            raise ContextRefused(str(refusal.detail), refusal.status_code) from None
+            if refusal.status_code < 500:
+                raise ContextRefused(refusal.detail, refusal.status_code) from None
+            LOG.warning('controller /chat/context answered %s', refusal.status_code)
+            raise ContextUnavailable(f'the route answered {refusal.status_code}') from None
+        except (KeyError, ValueError) as refusal:
+            # Use the route's registered handler, including the more specific Conflict and Held cases.
+            handlers = controller.app.exception_handlers
+            handler = next(handlers[kind] for kind in type(refusal).__mro__ if kind in handlers)
+            response = await handler(None, refusal)
+            raise ContextRefused(json.loads(response.body)['detail'], response.status_code) from None
         except Exception as fault:
-            # nothing else logs a fault here (the route's server does when serving): its kind, never its message
             LOG.warning('the context read failed: %s', type(fault).__name__)
             raise ContextUnavailable('the context read failed') from None
 

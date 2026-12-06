@@ -10,17 +10,12 @@ anything. The writer thread's in-transaction check hops to the loop the same way
 from __future__ import annotations
 
 import asyncio
-import logging
 import threading
-import time
 from dataclasses import dataclass
-from typing import Callable, Iterable, Protocol, TypeVar
+from typing import Iterable, Protocol
 
 from .evidence import ReadSet, SourceRef
 from .ids import ChannelId, GuildId, MessageId, UserId
-
-LOG = logging.getLogger(__name__)
-T = TypeVar("T")
 
 
 class Stale(Exception):
@@ -119,40 +114,6 @@ def store_changes() -> int:
     """The counter's value, for `fenced_store_read` (a site rule keeps every other caller out)."""
     _assert_loop_thread()
     return _store_changes
-
-# The in-flight count of store maintenance (the pass `store_maintenance` runs), and who waits for it to reach zero. Loop thread
-# only, like the counter. It is the maintenance side of the pending count of D-019: a fenced store read never starts while
-# it is above zero (see `fenced_store_read`). The withdrawal entry points' own pending count joins it in M2.
-_passes = 0
-_pass_waiters: list[asyncio.Future] = []
-
-
-def maintenance_in_flight() -> int:
-    """How many maintenance passes are between their start and their end (for `fenced_store_read` and the tests)."""
-    _assert_loop_thread()
-    return _passes
-
-
-async def maintenance_idle(timeout: float) -> bool:
-    """Wait, at most `timeout` seconds, until no maintenance pass is in flight. True when none is (checked with no await
-    between it and the caller's next line, so a pass can't start in between); False on timeout. Cancellation passes through."""
-    _assert_loop_thread()
-    deadline = time.monotonic() + timeout
-    while _passes:
-        left = deadline - time.monotonic()
-        if left <= 0:
-            return False
-        waiter = asyncio.get_running_loop().create_future()
-        _pass_waiters.append(waiter)
-        try:
-            await asyncio.wait_for(waiter, left)
-        except asyncio.TimeoutError:
-            return False
-        finally:
-            if waiter in _pass_waiters:
-                _pass_waiters.remove(waiter)
-    return True
-
 
 # Serializes withdrawal entry points with each other. The sinks do not take it: a withdrawal moves
 # its epochs synchronously before its first await, so a sink's check sees them without a lock.
@@ -322,49 +283,6 @@ async def clear_chats(user: UserId) -> None:
     `server_memory` epoch."""
     _store_changed()
     raise NotImplementedError("M2")
-
-
-async def store_maintenance(run: Callable[[], T]) -> T:
-    """The store's housekeeping (D-024, D-028): retention, the cleanup of rows whose provenance revision moved, and
-    the lapse of expired member summaries. A stored read used to make these writes as it read; it filters now (so its
-    bytes don't depend on whether this ran), and this runs them, so the disk doesn't grow.
-
-    Unlike the withdrawal entry points it has a body, and it uses the same mechanism: an in-flight count (D-019's pending
-    count, for a pass) and the store-change counter. It raises the count first, then moves the counter, so a read in flight
-    retries; a fenced store read that starts after waits until the count is zero (bounded, `fenced.PASS_WAIT`), so no read
-    straddles any part of the pass, including the interval after its writes commit and before its worker returns. In
-    between, serialized with the entry points under `admission`, it runs `run` (a plain function, which opens its own
-    transactions) on a worker thread. After `run` returns, raises or the caller is cancelled, it moves the counter once
-    more and lowers the count, each in a `finally`, so the count always comes down. If the caller is cancelled
-    meanwhile, `admission` stays held until the worker has exited, a failure of the worker is logged by its type (never its
-    text, which could hold member content), and the cancellation propagates. `run` is the caller's: this module never
-    imports the store. Returns what `run` returns (a pass in batches says whether it has more to do)."""
-    global _passes
-    _passes += 1
-    try:
-        _store_changed()
-        try:
-            async with admission:
-                worker = asyncio.ensure_future(asyncio.to_thread(run))
-                try:
-                    return await asyncio.shield(worker)
-                except asyncio.CancelledError:
-                    while not worker.done():  # the pass may still write: keep `admission` until it can't
-                        try:
-                            await asyncio.wait({worker})
-                        except asyncio.CancelledError:
-                            pass
-                    if not worker.cancelled() and worker.exception() is not None:  # read, so it isn't reported as never retrieved
-                        LOG.warning("store maintenance failed during a cancellation: %s", type(worker.exception()).__name__)
-                    raise
-        finally:
-            _store_changed()
-    finally:
-        _passes -= 1
-        if not _passes:
-            for waiter in _pass_waiters:
-                if not waiter.done():
-                    waiter.set_result(None)
 
 
 for _entry in (

@@ -132,20 +132,19 @@ def test_the_mention_branch_returns_its_subset_and_rebuilds(tmp_path):
     assert json.dumps(rebuild(ev)) == json.dumps(route)
 
 
-def test_a_read_that_would_have_pruned_matches_the_route_and_prunes_nothing(tmp_path):
+def test_a_read_that_prunes_matches_the_route(tmp_path):
     controller, client, store = make(tmp_path)
     seed(store, client)
     old = time.time() - 8 * 86400
     with store.connection() as db:
         db.execute('UPDATE chat_turns SET at=? WHERE input=?', (old, 'i love chess'))  # past 7 days
         db.execute('UPDATE web_research SET created=?', (time.time() - 2 * 86400,))  # past 24 hours
-    def counts():
-        with store.connection() as db:
-            return (db.execute('SELECT count(*) FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,)).fetchone()[0],
-                    db.execute('SELECT count(*) FROM web_research').fetchone()[0])
-    assert counts() == (1, 1)
+        assert (db.execute('SELECT count(*) FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,)).fetchone()[0],
+                db.execute('SELECT count(*) FROM web_research').fetchone()[0]) == (1, 1)
     ev = read((controller, client, store), **ALL)
-    assert counts() == (1, 1)  # the read filters: the maintenance pass deletes (read_passes)
+    with store.connection() as db:
+        assert (db.execute('SELECT count(*) FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,)).fetchone()[0],
+                db.execute('SELECT count(*) FROM web_research').fetchone()[0]) == (0, 0)
     assert 'i love chess' not in [r.value['input'] for r in ev.turns] and ev.web_research.value == ()
     assert json.dumps(rebuild(ev)) == json.dumps(raw(client, **ALL).json())
 
@@ -254,14 +253,14 @@ def test_a_confirmed_share_is_not_asked_of_discord(world):
 
 def test_audience_of_runs_on_the_loop_while_the_rows_are_wrapped(world, monkeypatch):
     calls, workers = [], []
-    from fri.state import facade
-    real = facade.chat_context
+    store = world[2]
+    real = store.chat_context
 
     def spy(*a, **k):
         workers.append(threading.get_ident())
         return real(*a, **k)
 
-    monkeypatch.setattr(facade, 'chat_context', spy)
+    monkeypatch.setattr(store, 'chat_context', spy)
     read(world, audience_of=lambda channel: calls.append(threading.get_ident()) or everyone(channel), **ALL)
     assert calls and set(calls) == {threading.get_ident()}  # the loop's thread, never the worker's
     assert not set(calls) & set(workers)
@@ -271,14 +270,14 @@ def test_audience_of_runs_on_the_loop_while_the_rows_are_wrapped(world, monkeypa
 
 def test_the_store_read_runs_off_the_loop(world, monkeypatch):
     seen = []
-    from fri.state import facade
-    real = facade.chat_context
+    store = world[2]
+    real = store.chat_context
 
     def spy(*a, **k):
         seen.append(threading.get_ident())
         return real(*a, **k)
 
-    monkeypatch.setattr(facade, 'chat_context', spy)
+    monkeypatch.setattr(store, 'chat_context', spy)
     read(world)
     assert seen and threading.get_ident() not in seen
 
@@ -578,12 +577,12 @@ def test_B7_an_unparseable_public_origin_is_the_unknown_case(world):
 
 
 def test_B8_a_controller_fault_is_a_domain_error_and_is_logged_without_its_message(world, monkeypatch, caplog):
+    store = world[2]
 
     def broken(*a, **k):
         raise sqlite3.OperationalError('database is locked: a secret detail')
 
-    from fri.state import facade
-    monkeypatch.setattr(facade, 'chat_context', broken)
+    monkeypatch.setattr(store, 'chat_context', broken)
     with caplog.at_level(logging.WARNING), pytest.raises(ContextUnavailable):
         read(world)
     assert any('OperationalError' in r.getMessage() for r in caplog.records)

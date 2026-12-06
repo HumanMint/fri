@@ -16,7 +16,6 @@ from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
-from fri.state.read_passes import run_passes
 from state.test_api import headers
 from state.test_saved_dependencies import SAID, THEIRS, dm, reminder, rows, work, written
 from state.test_summary_dependencies import depending
@@ -176,9 +175,7 @@ def test_open_loops_retire_a_draft_title_or_reminder_whose_summary_lapsed_first(
         'guild_id': '123', 'channel_id': '50', 'conversation_id': 'private:19', 'user_id': '30'})
     assert answer.status_code == 200
     loops = answer.json()['loops']
-    assert MARKER not in str(loops)
-    run_passes(store)  # The lapse is written by the pass; the read already treats the summary as gone.
-    assert summary_generation_now(store) != generation
+    assert MARKER not in str(loops) and summary_generation_now(store) != generation
     # The draft stays open under its breadcrumb; the reminder, cancelled, no longer shows.
     assert ([item['title'] for item in loops['saved_work']], loops['reminders']) == (['Withdrawn draft'], [])
 
