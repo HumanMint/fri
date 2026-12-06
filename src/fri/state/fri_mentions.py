@@ -157,19 +157,25 @@ def save_turn(store, body):
             if not public_query(receipt['query'], body.input):
                 raise ValueError('Research needs a public topic from this mention request')
         db.execute('UPDATE mention_grants SET turn_hash=? WHERE token=?', (fingerprint, body.mention_grant))
-        db.execute('DELETE FROM web_requests WHERE guild_id=? AND channel_id=? AND user_id=? AND source_id=?',
-                   (body.guild_id, body.conversation_id, body.user_id, body.source.id))
+        for table in ('web_requests', 'web_request_sources'):
+            db.execute(f'DELETE FROM {table} WHERE guild_id=? AND channel_id=? AND user_id=? AND source_id=?',
+                       (body.guild_id, body.conversation_id, body.user_id, body.source.id))
+        from .fri_channel_withdrawal import turn_withdrawn
         from .fri_memory_store import before_erasure, predates
         # Nor a mention sent before the member last turned memory off, answered after it, as a turn's save holds one
-        # (HumanMint/fri#331): its research receipt and exchange are kept nowhere (Sol round 1 of #234, B2).
+        # (HumanMint/fri#331): its research receipt and exchange are kept nowhere (Sol round 1 of #234, B2). Nor one
+        # edited, deleted, or said in a channel deleted, since (gene #90, #141; HumanMint/fri#358), as save_chat holds.
+        said = [body.source.id]
         if (not store._personal_context(db, body.guild_id, body.conversation_id, body.user_id)['enabled'] or
                 predates(db, body.guild_id, body.conversation_id, body.user_id, body.source) or
-                before_erasure(db, body.user_id, body.source)):
+                before_erasure(db, body.user_id, body.source) or
+                store.taken_back(db, body.guild_id, body.user_id, said) or store.deleted_anywhere(db, body.guild_id, said)
+                or turn_withdrawn(db, body.guild_id, body.conversation_id, body.source.model_dump())):
             return {'ok': True, 'first_memory': False, 'kept': False}  # The grant is used; nothing stays.
         if body.web_receipt:
-            db.execute('INSERT INTO web_research(guild_id,user_id,channel_id,created,receipt) VALUES (?,?,?,?,?)',
-                       (body.guild_id, body.user_id, body.conversation_id, time.time(),
-                        body.web_receipt.model_dump_json()))
+            db.execute('INSERT INTO web_research(guild_id,user_id,channel_id,created,receipt,sources) '
+                       'VALUES (?,?,?,?,?,?)', (body.guild_id, body.user_id, body.conversation_id, time.time(),
+                                                body.web_receipt.model_dump_json(), json.dumps([str(body.source.id)])))
             db.execute('DELETE FROM web_research WHERE guild_id=? AND user_id=? AND channel_id=? '
                        'AND id NOT IN (SELECT id FROM web_research WHERE guild_id=? AND user_id=? '
                        'AND channel_id=? ORDER BY id DESC LIMIT 3)',
