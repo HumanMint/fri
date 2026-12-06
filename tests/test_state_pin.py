@@ -9,15 +9,17 @@ from pathlib import Path
 
 import fri.state
 
-# api.py shares the extracted context handler with the facade.
 # Source: Gene commit dfaab9f7b68840f0b0ab9643935b1e74310d5f7a, src/gene/<name>.
+# Five withdrawal modules follow Gene 67a50021ca20d7e2350def765950bb6fd34294a2.
+# api.py is pinned to the extracted context handler from Fri #478.
 LIFTED = {
+    'api.py': '6232c0e9e239cb5087b120ed22214cc51ff319bf849a0b6d8e985255ba7073ed',
     'config.py': '9b2b353dbc2f59baf220dbe96507d72d3c25828bc7e43ac80474e5510dbf7f43',
     'control_api.py': 'befd7adf3a9b28a992f368e86240387b5e4e2e86a64cc9b648bab2e895a077fe',
     'control_store.py': 'bf3ac9146ab0eaaccd6c26173ed341a7f8a2746d863d05c8a1cb3416fb980a4b',
     'fri_agent_api.py': '452c47af97fb8758fbb0ad1cb2b3ea8630375431837fca30c3fe915ed1f4f1da',
     'fri_agent_store.py': '7bc2f1daafe23025fcdd3e78b373adb9c1468888deccd1b6382f211c024c26d2',
-    'fri_channel_withdrawal.py': '1ca59630d0d71e466daa155b904ffeb21a6fe15726f2dcb8a7669d69eadc0a0c',
+    'fri_channel_withdrawal.py': 'f0a86b640f0dbd5bbb8029ba89596acf6a60b79010a35befc42d9f108c807454',
     'fri_context.py': 'e8f3ffc9d06a0849e12511dcabc32d7fdb6113c514362d5f52500f36b74aca67',
     'fri_conversation.py': '0f405fcd6f9e275c2736779b340e3a8b248969774fe66c17dc5f4d4a495a6c31',
     'fri_explore_store.py': 'a6fef4e7860cad05eb43e17f469bd538a6c69331c10f742d3f2f27772561d73a',
@@ -25,14 +27,14 @@ LIFTED = {
     'fri_member_summary.py': 'c4e58e3009f8d3c6cf284fa670d8e033cc5ac64211c119447c2c2dc5ad78dab1',
     'fri_memory.py': 'd014370e0963b792cf8cbac26db34fb74bb1fd8ead4543dfd0ccd95200d4a46a',
     'fri_memory_eval.py': 'e438c462735794dee7e7177e5a9a074b09a8c73e3f604c17a4f5fe7ecd8be826',
-    'fri_memory_store.py': '75975da25b88c219e16639c756c8fc3198a46b4fd60c6c0068095dbe34c8bfd1',
-    'fri_mentions.py': '78d5f628e686b33302e368e8771e27a0b3cd5365741a825771ed535896c0e9e6',
+    'fri_memory_store.py': '3797d019dab74710fc869888681b79fff0fb5ba24d24a2407b05d2432a7057f2',
+    'fri_mentions.py': '9c0287a3eadf7f0e356aa57b363fed34718808a601bfb2546dd01249235a5f31',
     'fri_operation_api.py': '69b99d892fe981c40ea874efe1cbd51a398f9b9f130fe2c6305fba779aeb8404',
     'fri_operation_store.py': '41e149aa98c2bf31fe218b37150624b037781c5c1f41e0324158899e0644b429',
     'fri_pending.py': '24ad5107388efd8734274585e1e251c692ce7379170e4ea0705b3a5384459e94',
     'fri_protocol.py': '8f60d1e43b50a052b3c6d926e539200743a23967b51a3adfe254785184c92aed',
     'fri_reply_checks.py': '3058cb81a49d4e382cf017d98a5efdb56f70b54139004c58e4ee4a01e03f7a1f',
-    'fri_research.py': '6365547299e3bdaf8c390f1f7d3b42de0fbdfd9b7a275d209064487c3960a257',
+    'fri_research.py': 'c85db9a5ebe1759e421ff89c7e341b96b9c15cc2e1663edb82a05e8f29e10bab',
     'fri_responses.py': 'fee7e00e3354f213ca7e78abdb876dd0637ba2b689b8b09ae2d05538990989ec',
     'fri_social_api.py': '6e944bae787910b5f2e147b211311828ccf34a9c4c4cd916d56773ed606a44f4',
     'fri_social_store.py': 'e24e2786aa2754804b4473b1cd621653f46f51efa1d42eb44cc3c491d2cfeea5',
@@ -49,14 +51,14 @@ LIFTED = {
     'reviews.py': 'e2946a6ffc20f05475724bd461246b5dac6e42e1a9d09a01a75d2bb646cd66d2',
     'runtime_state.py': '690a2eda2e2977fb4530b8881b0b2adde2ac09140a272e1d47030a4c92364203',
     'saved_answers.py': '70c97ea3309b9104190646ce131881e57e783b69af15af6ebfb558cf22758bb3',
-    'store.py': '6ce9c481ab7c666cbaf454a2ea7f4b4c0742ef94ab1ef0ba1fd0443df975a64d',
+    'store.py': '3b5c6e48af244dbaeccffaa4bd42c9b1017280349199ca295dce9aa128468396',
     'web_policy.py': '2b89d0b99bc8f3340d001f9f8c648318e0b50110196f2c7383b4854c891117ee',
 }
 
 
 def test_the_lifted_controller_modules_are_unchanged():
     root = Path(fri.state.__file__).parent
-    assert len(LIFTED) == 39
+    assert len(LIFTED) == 40
     changed = {name for name, digest in LIFTED.items()
                if hashlib.sha256((root / name).read_bytes()).hexdigest() != digest}
     assert not changed, changed

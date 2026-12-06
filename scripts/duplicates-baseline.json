@@ -378,10 +378,6 @@
   "fri.fri_reply_checks:describe",
   "fri_forge.proxy:describe"
  ],
- "same-name:422ed9d51c": [
-  "fri.state.fri_channel_withdrawal:withdraw",
-  "fri.state.fri_learning_sources:withdraw"
- ],
  "same-name:427c0a5866": [
   "fri.fri_conversation:Bursts",
   "fri.state.fri_conversation:Bursts"
@@ -680,6 +676,11 @@
   "fri.fri_eval:grade",
   "fri.state.fri_memory_eval:grade"
  ],
+ "same-name:aab71b0775": [
+  "fri.state.fri_channel_withdrawal:withdraw",
+  "fri.state.fri_learning_sources:withdraw",
+  "fri.state.fri_research:withdraw"
+ ],
  "same-name:ac5aade9f0": [
   "fri.fri_panel:authorized",
   "fri.state.repair_policy:authorized"
@@ -766,6 +767,11 @@
   "fri.fri_conversation:readable",
   "fri.fri_member_summary:readable"
  ],
+ "same-name:c5091f655f": [
+  "fri.state.fri_learning_sources:naming",
+  "fri.state.fri_member_summary:naming",
+  "fri.state.fri_research:naming"
+ ],
  "same-name:c71c2ae79e": [
   "fri.fri:carried",
   "fri.fri_memes:carried",
@@ -824,10 +830,6 @@
  "same-name:cfb425fedd": [
   "fri.fri_agent:gene_command",
   "fri.surface.tools.specs:gene_command"
- ],
- "same-name:d01693b69f": [
-  "fri.state.fri_learning_sources:naming",
-  "fri.state.fri_member_summary:naming"
  ],
  "same-name:d274c7fdf0": [
   "fri.gene_controls:quoted_title",

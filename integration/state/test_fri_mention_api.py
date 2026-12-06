@@ -276,6 +276,25 @@ def test_public_research_uses_exact_event_and_cannot_continue_after_turn(h):
     assert post(h, '/chat/turn', turn(scope, input='weather in Seoul', web_receipt=receipt)).status_code == 200
     assert post(h, '/chat/context', scope).json()['web_research'] == [receipt]
     assert post(h, '/chat/research/start', research).status_code == 409
+    # Its mention deleted, the receipt goes with it.
+    h.store.withdraw_turn(scope['guild_id'], scope['conversation_id'], scope['user_id'], scope['source']['id'],
+                          deleted=True)
+    with h.store.connection() as db:
+        assert db.execute('SELECT count(*) FROM web_research').fetchone()[0] == 0
+
+
+def test_a_mention_withdrawn_before_its_save_keeps_nothing(h):
+    _, scope, _ = invited(h, content='<@99> weather in Seoul')
+    research = {**scope, 'revision': 0, 'input': 'weather in Seoul', 'query': 'weather in Seoul'}
+    assert post(h, '/chat/research/start', research).status_code == 200
+    h.store.withdraw_turn(scope['guild_id'], scope['conversation_id'], scope['user_id'], scope['source']['id'])
+    receipt = {'query': 'weather in Seoul', 'answer': 'Clear today.',
+               'sources': ['https://example.org/weather'], 'checked_at': '2026-10-23T00:00:00+00:00'}
+    saved = post(h, '/chat/turn', turn(scope, input='weather in Seoul', web_receipt=receipt))
+    assert saved.json() == {'ok': True, 'first_memory': False, 'kept': False}
+    with h.store.connection() as db:
+        assert db.execute('SELECT count(*) FROM web_research').fetchone()[0] == 0
+        assert db.execute('SELECT count(*) FROM chat_turns').fetchone()[0] == 0
 
 
 @pytest.mark.parametrize('prior_permit', [False, True])
