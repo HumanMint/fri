@@ -19,7 +19,7 @@ from gene.fri_memory_store import edit, entries, save
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_chat import CONTEXT, response_event
-from compat_tests.test_fri_mentions import environment
+from compat_tests.test_fri_mentions import TextChannel, environment
 from compat_tests.test_fri_runtime import configured
 from fri import feedback as commands
 from fri.fri import FIRST_HERE, FIRST_MEMORY, FIRST_PROFILE, NO_MENTIONS, Fri
@@ -75,8 +75,8 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
         return fetch_message
 
     def text_channel(cid, name, nsfw=False):
-        item = SimpleNamespace(id=cid, guild=guild, parent_id=None, name=name, typing=typing, history=history,
-                               fetch_message=fetching(cid))
+        item = TextChannel(id=cid, guild=guild, parent_id=None, name=name, typing=typing, history=history,
+                           fetch_message=fetching(cid))
         item.is_nsfw = lambda: nsfw
         item.permissions_for = lambda who: (discord.Permissions(view_channel=readable[cid], read_message_history=True)
                                             if who is everyone else discord.Permissions.all())
