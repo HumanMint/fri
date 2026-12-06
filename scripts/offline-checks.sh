@@ -11,7 +11,7 @@
 # `git archive` and given its own venv from that commit's uv.lock, with the controller coming from
 # fri.state. `setup fri` and `check unit state integration ruff` never touch Gene.
 # Environment overrides: GENE_SHA, GENE_REPO (default ../gene), FRI_OFFLINE_CACHE, FRI_OFFLINE_KEEP (cached Gene commits kept besides the current one, default 10;
-# setup removes older ones unused for 7 days), FRI_VENV (default .venv), OFFLINE_ISOLATION=python to accept the Python-only
+# setup removes older ones unused for 7 days), FRI_VENV (default .venv), FRI_OFFLINE_LEG_TIMEOUT (a coreutils `timeout` duration per leg, default 45m), OFFLINE_ISOLATION=python to accept the Python-only
 # guard (best effort) inside an outer network-denied sandbox. Bash 3.2 compatible (macOS /bin/bash).
 # Nothing runs Python with the caller's environment before `check` clears it.
 set -euo pipefail
@@ -197,13 +197,19 @@ network-denied sandbox and set OFFLINE_ISOLATION=python to accept the Python-onl
   fi
 }
 
-# run PYTHONPATH SANDBOXED(0|1) COMMAND...: cleared environment, temporary home/config.
+# run PYTHONPATH SANDBOXED(0|1) COMMAND...: cleared environment, temporary home/config. A set RUN_LIMIT stops the
+# command after that long: TERM, then KILL 10s later; -v names the signal in the log. --foreground keeps the leg in
+# this script's process group, so stopping the script (Ctrl-C, an outer timeout) stops the leg too. Its cost: at the
+# limit only the leg's own process is signalled, not processes its tests started; in CI the job's cleanup takes those.
 run() {
   local pythonpath=$1 sandboxed=$2
   shift 2
   local prefix=()
   if [ "$sandboxed" = 1 ]; then
     prefix=(${SANDBOX[@]+"${SANDBOX[@]}"})
+  fi
+  if [ -n "${RUN_LIMIT:-}" ]; then
+    prefix=(${prefix[@]+"${prefix[@]}"} timeout --foreground -v --kill-after=10 "$RUN_LIMIT")
   fi
   env -i PATH=/usr/bin:/bin HOME="$WORK/home" TMPDIR="$WORK/tmp" XDG_CONFIG_HOME="$WORK/config" \
     XDG_CACHE_HOME="$WORK/cache" PYTHONDONTWRITEBYTECODE=1 RUFF_NO_CACHE=true PYTHONPATH="$pythonpath" \
@@ -273,6 +279,26 @@ canaries() {
   fi
 }
 
+# suite NAME COMMAND...: one leg, its output kept in $WORK/logs/NAME.log and shown only when it ends; sets failed=1.
+# A leg past LEG_LIMIT is stopped by run() and reported with a longer tail (the faulthandler dump is in it).
+suite() {
+  local name=$1 tail_lines=60
+  shift
+  if RUN_LIMIT=$LEG_LIMIT "$@" > "$WORK/logs/$name.log" 2>&1; then
+    printf '%-12s ok      %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
+    grep '^SKIPPED' "$WORK/logs/$name.log" | sed 's/^/    /' || :  # each skip's reason, from -rs
+  else
+    if [ -n "$LEG_LIMIT" ] && grep -q '^timeout: sending signal' "$WORK/logs/$name.log"; then
+      echo "$name TIMED OUT after $LEG_LIMIT"
+      tail_lines=300
+    else
+      printf '%-12s FAILED  %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
+    fi
+    sed 's/^/    /' "$WORK/logs/$name.log" | tail -n "$tail_lines"
+    failed=1
+  fi
+}
+
 check() {
   local legs=${*:-unit state integration red ruff} leg
   LEGS=$legs
@@ -298,31 +324,24 @@ check() {
   write_guard "$WORK/guard"
   choose_isolation
   echo "check: legs: $legs, isolation: $ISOLATION, no credentials in environment"
+  LEG_LIMIT=${FRI_OFFLINE_LEG_TIMEOUT:-45m}
+  if [ ! -x /usr/bin/timeout ] && [ ! -x /bin/timeout ]; then
+    echo 'check: no timeout command here, so the legs have no time limit'
+    LEG_LIMIT=
+  fi
   canaries
   cd "$FRI"
-  local failed=0 name
-  suite() {
-    name=$1
-    shift
-    if "$@" > "$WORK/logs/$name.log" 2>&1; then
-      printf '%-12s ok      %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
-      grep '^SKIPPED' "$WORK/logs/$name.log" | sed 's/^/    /' || :  # each skip's reason, from -rs
-    else
-      printf '%-12s FAILED  %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
-      sed 's/^/    /' "$WORK/logs/$name.log" | tail -n 60
-      failed=1
-    fi
-  }
+  failed=0
   # Every test is in exactly one leg: tests marked `red` need a real Red bot and run only in the red leg.
   for leg in $legs; do
     case $leg in
-      unit) suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider tests ;;
+      unit) suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider tests ;;
       state) suite state run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_STATE_SHARD="${FRI_STATE_SHARD:-}" \
-        "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -p shard -rs -m 'not red' integration/state ;;
+        "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard -rs -m 'not red' integration/state ;;
       integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
-        "$FRI_VENV/bin/python" -m pytest -q -p no:cacheprovider -m 'not red' integration/compat_tests integration/replay ;;
+        "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -m 'not red' integration/compat_tests integration/replay ;;
       red) suite red run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
-        env FRI_RED_LEG=1 "$GENE_VENV/bin/python" -m pytest -q -p no:cacheprovider -m red integration/compat_tests integration/state ;;
+        env FRI_RED_LEG=1 "$GENE_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -m red integration/compat_tests integration/state ;;
       ruff) suite ruff run '' 1 "$FRI_VENV/bin/ruff" check --no-cache . ;;
     esac
   done

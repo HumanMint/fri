@@ -15,6 +15,7 @@ permissions:
   contents: read
 jobs:
   runtime:
+    timeout-minutes: 20
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,6 +63,7 @@ jobs:
     # The keyless forge and its egress proxy: both images build, import cleanly as an unprivileged user with no
     # network and a read-only root, the agent uid is walled off inside the forge image, and the compose fragment
     # parses. Nothing here runs against anything real.
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -93,6 +95,7 @@ jobs:
     # The unit, integration and replay suites against the in-repo controller (fri.state), plus the red leg, as
     # scripts/offline-checks.sh runs them locally. Only the red leg needs Gene (a Red bot): it is public, so its
     # exact paired commit is fetched without credentials. Only setup uses the network.
+    timeout-minutes: 90
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -126,6 +129,7 @@ jobs:
   state-shard:
     # Gene's controller tests, ported to fri.state: no Gene checkout, run in parallel with the integration job.
     # Split per test across four runners (integration/shard.py), so the leg takes about integration's time.
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -157,6 +161,7 @@ jobs:
 
   state:
     # One check named `state`, green only when every shard passed.
+    timeout-minutes: 5
     needs: state-shard
     if: always()
     runs-on: ubuntu-latest
