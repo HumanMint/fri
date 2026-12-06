@@ -1035,7 +1035,7 @@ def test_guarded_discord_transport_is_scoped_even_on_error(tmp_path, monkeypatch
         if fail:
             raise ValueError('synthetic failure')
 
-    scenario = Scenario('transport_scope', '', [Inspect(inspect_transport)])
+    scenario = Scenario('transport_scope', '', [Inspect('transport', inspect_transport)])
     if fail:
         with pytest.raises(ValueError, match='synthetic failure'):
             Replay(scenario, tmp_path).run()
