@@ -1,4 +1,4 @@
-"""F-8: the dev eval's throwaway controller is the pinned Gene on a fresh database, with its own token."""
+"""F-8: the dev eval's throwaway controller is the in-tree controller on a fresh database, with its own token."""
 
 import asyncio
 

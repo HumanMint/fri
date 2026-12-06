@@ -1,7 +1,7 @@
 """Dev eval mode (F-8): `python -m fri.fri_eval --dev`. The only place development spends money.
 
 A dev run never touches the production controller, Fri's ChatGPT sign-in or any host but the Anthropic API:
-it starts a throwaway controller from the pinned Gene on a fresh database, answers and grades on Claude through
+it starts a throwaway controller from this Fri tree on a fresh database, answers and grades on Claude through
 `FRI_ANTHROPIC_KEY_FILE`, counts every call's cost, and appends one line to a spend ledger. Limits fail closed.
 The key is read only by `claude_key()` and appears in no output, record or ledger line.
 """
@@ -382,24 +382,12 @@ class NoPlan:
 
 
 def start_controller(root):
-    """(transport, token) of a fresh controller from the pinned Gene, on a new temporary database."""
+    """Return the in-tree controller transport and token for a new temporary database."""
     import secrets
-    pair = json.loads((baselines.PACKAGE.parent.parent / 'docs' / 'integration-pair.json').read_text())
-    sha = pair['verified_controller_commit']
-    cache = Path(os.environ.get('FRI_OFFLINE_CACHE') or Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
-                 / 'fri-offline') / sha
-    try:
-        import gene
-    except ImportError:
-        if not cache.joinpath('.ready').exists() or cache.joinpath('.ready').read_text().strip() != sha:
-            raise SystemExit(f'Gene {sha} is not prepared; run scripts/offline-checks.sh setup') from None
-        # Appended, so Fri's own packages win; Gene's venv only supplies what Fri's lacks (the controller's web stack).
-        sys.path += [str(cache / 'src' / 'src'), *map(str, (cache / 'venv').glob('lib/python*/site-packages'))]
-        import gene
-    if sha not in Path(getattr(gene, '__file__', None) or '/').resolve().parts:  # Prepared copies live in <sha>/.
-        raise SystemExit(f'The importable Gene is not the pinned checkout {sha}; run from the offline-checks environment')
-    from gene.api import create_app
-    from gene.config import Settings
+
+    from ..state.api import create_app
+    from ..state.config import Settings
+
     token = secrets.token_hex(16)
     settings = Settings(Path(root) / 'controller.sqlite3', '1', '2', 'runtime-' + secrets.token_hex(16),
                         'worker-' + secrets.token_hex(16), 'deploy-' + secrets.token_hex(16),

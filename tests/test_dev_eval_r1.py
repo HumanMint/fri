@@ -8,7 +8,7 @@ import json
 import os
 import signal
 import sys
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import httpx2
 import pytest
@@ -32,8 +32,6 @@ from test_dev_eval import (  # noqa: F401
 from fri import fri_agent_model, fri_eval
 from fri.evals import baselines
 from fri.evals import dev as dev_eval
-
-REAL_START = dev_eval.start_controller
 
 
 def refused(env, *args, **kwargs):
@@ -67,7 +65,7 @@ def test_an_unterminated_last_row_stays_parseable(dev_env):
 
 def test_no_empty_ledger_is_left_when_the_controller_cannot_start(dev_env, monkeypatch):
     def broken(root):
-        raise SystemExit('Gene is not prepared')
+        raise SystemExit('The eval controller could not start')
     monkeypatch.setattr(dev_eval, 'start_controller', broken)
     refused(dev_env)
     assert not dev_env.ledger.exists()
@@ -332,15 +330,9 @@ def test_the_record_can_never_be_the_ledger(dev_env, how):
 
 # --- 10. controller provenance --------------------------------------------------------------------------
 
-def test_a_gene_that_is_not_the_pinned_checkout_is_refused(dev_env, tmp_path, monkeypatch):
-    hits = []
-
-    def wrong_app(settings):
-        hits.append(settings)
-    fake_config, fake_api = ModuleType('gene.config'), ModuleType('gene.api')
-    fake_config.Settings, fake_api.create_app = lambda *args, **kwargs: None, wrong_app
-    for module in (ModuleType('gene'), fake_config, fake_api):
-        monkeypatch.setitem(sys.modules, module.__name__, module)
-    with pytest.raises(SystemExit, match='pinned'):
-        REAL_START(tmp_path)
-    assert not hits
+def test_the_dev_controller_starts_without_an_external_gene_checkout(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, 'gene', None)
+    monkeypatch.setenv('FRI_OFFLINE_CACHE', str(tmp_path / 'no-cache'))
+    _, token = dev_eval.start_controller(tmp_path)
+    assert token
+    assert (tmp_path / 'controller.sqlite3').is_file()
