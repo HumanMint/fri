@@ -41,6 +41,7 @@ from fastapi.testclient import TestClient
 from fri import fri_agent_model, fri_chat, fri_panel
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
+from fri.fri_conversation import Bursts
 from fri.fri_protocol import compatible
 from fri.state.api import create_app
 from fri.state.config import Settings
@@ -346,6 +347,14 @@ def web(answer, url):
     return {'answer': answer, 'url': url}
 
 
+class Hang:
+    """A scripted provider row whose request never returns (a future nobody resolves); the turn is cancelled at teardown."""
+
+
+def hang():
+    return Hang()
+
+
 def _stream(output, payload):
     estimate = len(json.dumps(payload.get('input', [])))//4
     event = {'type': 'response.completed', 'response': {'output': output, 'usage': {
@@ -388,6 +397,8 @@ class ModelTransport(httpx.AsyncBaseTransport):
             self.refusal = UnscriptedCall(f'unscripted {kind} model call in step {self.replay.current().label!r}')
             raise self.refusal
         row = rows.pop(0)
+        if isinstance(row, Hang):
+            await asyncio.get_running_loop().create_future()
         self.last_payload = payload  # Lets a scripted callable assert what the model was shown.
         if callable(row):  # A scripted response may change the world mid-turn, e.g. an erasure.
             row = row(self.replay)
@@ -468,6 +479,7 @@ class Overwrites:
         self.world, self.cid = world, cid
 
     def values(self):
+        self.world.replay.mark('permission', self.cid, None)
         return [discord.PermissionOverwrite(view_channel=False, read_message_history=False)
                 for cid, _ in self.world.denied if cid == self.cid]
 
@@ -513,8 +525,8 @@ class World:
     (`act`) is not Fri's output, so it does neither. Both check the actor's permissions (a Forbidden otherwise).
     FailNextWrite makes Fri's next write end in an HTTPException, with the effect applied or not."""
 
-    def __init__(self, fri, clock, steps, replay, names=NAMES, channels=CHANNELS):
-        self.fri, self.clock, self.steps, self.replay, self.names = fri, clock, steps, replay, names
+    def __init__(self, fri, clock, steps, replay, names=NAMES, channels=CHANNELS, dms=None):
+        self.fri, self.clock, self.steps, self.replay, self.names, self.dms = fri, clock, steps, replay, names, dms or {}
         self.rows, self.labels, self.channels, self.denied = {}, {}, {}, set()
         self.perms = {}  # (channel, member) -> {flag: bool} set by SetPermission, over the default of all
         self.pinned = {}  # message id -> pin order; the newest pin is listed first
@@ -525,7 +537,7 @@ class World:
         self.gone = {}  # deleted messages by id
         self.refusals = []  # (error, kind, actor) for a member action Discord refused
         self.ambiguous = None  # 'applied' | 'not_applied': how Fri's next write fails
-        self.fail_next_delivery = False
+        self.fail_next_delivery = self.hang_next_delivery = False
         self.last_id = 0
         self.guild = SimpleNamespace(id=GUILD, me=fri.user, unavailable=False, filesize_limit=8 << 20)
         self.guild.default_role = SimpleNamespace(id=GUILD)  # Deny(channel, GUILD) restricts a channel.
@@ -545,6 +557,8 @@ class World:
 
     async def fetch_channel(self, cid):
         self.replay.checkpoint('discord.fetch')
+        if cid not in self.channels:  # Deleted since: Discord answers Unknown Channel.
+            raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'Unknown Channel')
         return self.channels[cid]
 
     async def fetch_roles(self):
@@ -565,6 +579,7 @@ class World:
         async def history(*, limit=100, before=None, after=None, oldest_first=None, around=None):
             world.replay.checkpoint('discord.fetch')
             world.readable(cid)
+            world.replay.mark('history', cid)  # The listing below is the snapshot a later check compares with.
             items = [m for m in world.rows.values() if m.channel.id == cid]
             if before is not None:
                 items = [m for m in items if m.id < getattr(before, 'id', before)]
@@ -584,6 +599,7 @@ class World:
             return world.rows[mid]
 
         def permissions_for(member):
+            world.replay.mark('permission', cid, getattr(member, 'id', None))
             return world.permissions(cid, getattr(member, 'id', None))
 
         async def pins(*, limit=50, before=None, oldest_first=False):
@@ -599,9 +615,21 @@ class World:
             for mid in reversed(order) if oldest_first else order:  # The newest page, then turned round, as discord.py does.
                 yield world.rows[mid]
 
-        channel = TextChannel(id=cid, guild=self.guild, parent_id=None, nsfw=False, is_nsfw=lambda: False,
-                              name=name, typing=typing, history=history, permissions_for=permissions_for,
-                              overwrites=Overwrites(world, cid), threads=[])
+        attributes = dict(id=cid, guild=self.guild, parent_id=None, nsfw=False, is_nsfw=lambda: False,
+                          name=name, typing=typing, history=history, permissions_for=permissions_for,
+                          overwrites=Overwrites(world, cid), threads=[])
+        if cid in self.dms:  # A DMChannel subclass, as Fri's isinstance checks need; no guild, one recipient.
+            attributes.pop('guild')
+            attributes['recipient'] = SimpleNamespace(
+                id=self.dms[cid], display_name=self.names.get(self.dms[cid], ''), bot=False)
+            data = {key: value for key, value in attributes.items() if not callable(value)}  # Override properties.
+            kind = type('FakeDM', (discord.DMChannel,), {**data, 'guild': None})
+            channel = kind.__new__(kind)
+            for key, value in attributes.items():
+                if callable(value):
+                    setattr(channel, key, value)
+        else:
+            channel = TextChannel(**attributes)
         async def send(content=None, **kwargs):
             return await world._sent(None, channel, content, kwargs)
 
@@ -614,14 +642,15 @@ class World:
         self.channels[cid] = channel
         return channel
 
-    def message(self, user, text, channel, *, reference=None, label=''):
-        mid = self.snowflake()
+    def message(self, user, text, channel, *, reference=None, label='', mid=None, edited_at=None):
+        if mid is None:
+            mid = self.snowflake()
         author = SimpleNamespace(id=user, display_name=self.names.get(user, f'member {user}'), bot=user == FRI,
                                  name=self.names.get(user, str(user)))
         target = self.rows.get(self.resolve(reference))
         item = Mock(spec=discord.Message, id=mid, content=text, channel=self.channels[channel],
-                    guild=self.guild, author=author, webhook_id=None, attachments=[], embeds=[],
-                    stickers=[], reactions=[], edited_at=None, pinned=False, created_at=discord.utils.snowflake_time(mid),
+                    guild=self.channels[channel].guild, author=author, webhook_id=None, attachments=[], embeds=[],
+                    stickers=[], reactions=[], edited_at=edited_at, pinned=False, created_at=discord.utils.snowflake_time(mid),
                     mentions=[self.fri.user] if f'<@{FRI}>' in text or f'<@!{FRI}>' in text else [],
                     jump_url=f'https://discord.com/channels/{GUILD}/{channel}/{mid}',
                     reference=SimpleNamespace(message_id=target.id, channel_id=channel, resolved=target)
@@ -841,6 +870,12 @@ class World:
         delivery = Delivery('reply', channel.id, target.id if target else 0, content or '',
                             view=kwargs.get('view') is not None)
         self.replay.current().deliveries.append(delivery)
+        if self.hang_next_delivery:  # The payload left Fri; Discord never answers.
+            self.hang_next_delivery = False
+            await asyncio.get_running_loop().create_future()
+        if channel.id not in self.channels:  # The channel was deleted: Discord refuses the send.
+            delivery.failed = True
+            raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'Unknown Channel')
         def apply():
             sent = self.message(FRI, content or '', channel.id, reference=None)
             delivery.message_id = sent.id
@@ -861,6 +896,7 @@ class Say:
     label: str = ''
     reply_to: str = ''
     canary: bool = False  # Append a unique invented token, tracked by Replay.canaries and leaks().
+    wait: bool = True  # False: dispatch the handler as a task and move on (it is cancelled at teardown if still running).
 
 
 @dataclass
@@ -871,6 +907,24 @@ class Wait:
 @dataclass
 class FailNextDelivery:
     pass
+
+
+@dataclass
+class HangNextDelivery:
+    """The next Discord send leaves Fri and never completes."""
+
+
+@dataclass
+class Pump:
+    """Let the loop run `steps` more scheduler steps (tasks resume as they would), however many tasks are pending."""
+    steps: int
+
+
+@dataclass
+class Settle:
+    """After the last step: advance the virtual clock and let queued work (withdrawal queues, usage reports) run."""
+    seconds: float = 120
+    steps: int = 50
 
 
 @dataclass
@@ -949,6 +1003,7 @@ class Scenario:
     names: dict | None = None  # {actor id: invented display name}; default NAMES.
     channels: dict | None = None  # {channel id: name}; default CHANNELS.
     edits_stick: bool = False  # Fri's own edits change what later reads see (off: older scenarios' bytes stay as they were).
+    dms: dict | None = None  # {channel id: recipient actor id}: those channels are DMs (also list them in channels).
     claude: bool = False  # Claude answers from the script (scripted runs). Off: Claude has no key and fails over.
     max_sleeps: int = MAX_SLEEPS  # Virtual sleeps one run may make before it crashes with VirtualClockCap.
 
@@ -978,6 +1033,9 @@ class Replay:
         self.sched = Scheduler(self, injector)
         self.canaries = {}  # step label -> token appended by Say(canary=True)
         self.streams = {'provider': [], 'controller': [], 'discord': []}  # The exact sinks.
+        self.born = {}  # step label -> (scheduler steps, checkpoints) when its message first existed
+        self.marks = []  # (log position, name, *info) of the counted run: see mark()
+        self.turns = []  # Tasks of Say(wait=False) dispatches
         self.final = None  # rows and files as they stood when the run ended
         self.sleeps = 0  # Virtual sleeps so far, teardown included.
 
@@ -1055,6 +1113,12 @@ class Replay:
         return self.sched.log[:cut], {sink: [item for item in items if item[0] < cut]
                                       for sink, items in self.streams.items()}
 
+    def mark(self, name, *info):
+        """A named point of the counted run, kept as its place in the event log (what a later event's position is compared
+        with): the checks the withdrawal windows are measured from. Nothing is logged, so no position moves."""
+        if not self.sched.paused and self.sched.cancel_at is None:
+            self.marks.append((len(self.sched.log), name, *info))
+
     def checkpoint(self, kind):
         """Called by every fake I/O boundary; a pending Injector fires here."""
         if self.sched.checkpoint(kind):
@@ -1108,6 +1172,16 @@ class Replay:
     def step(self, label):
         return next(step for step in self.steps if step.label == label)
 
+    async def pump(self, steps):
+        """Yield to the loop until `steps` more scheduler steps have run (this task's own resumptions count too)."""
+        target = len(self.sched.sequence)+steps
+        while len(self.sched.sequence) < target:
+            await self.yield_loop(0)
+
+    def pending(self):
+        """Names of the tasks still running, for a liveness report."""
+        return sorted(task.get_coro().__qualname__ for task in asyncio.all_tasks() if not task.done())
+
     def stored(self, user, channel=CONFIGURED):
         return self.store.chat_context(str(GUILD), f'public:{channel}', str(user))
 
@@ -1129,6 +1203,8 @@ class Replay:
         subscription_time = types.ModuleType('time')
         subscription_time.__dict__.update(vars(time))
         subscription_time.time = real_time
+
+        self.yield_loop = real_sleep
 
         async def sleep(delay, result=None):
             nonlocal cap
@@ -1205,6 +1281,7 @@ class Replay:
             stack.enter_context(patch.object(asyncio, 'sleep', sleep))
             stack.enter_context(patch.object(fri.subscription, 'time', subscription_time))
             stack.enter_context(patch.object(Actions, 'execute', self._spy(Actions.execute)))
+            stack.enter_context(patch.object(Bursts, 'add', self._marking(Bursts.add)))
             for item in clock_patches(clock):
                 stack.enter_context(item)
             try:
@@ -1222,6 +1299,12 @@ class Replay:
             self.results = self.evaluate()  # Store reads purge by TTL, so judge on the virtual clock.
             self.sched.reraise()  # A check that wrote to a sink after capture ended.
         return self
+
+    def _marking(self, add):
+        def registering(bursts, message, *args, **kwargs):  # The turn takes the message into its burst.
+            self.mark('burst.add', message.id)
+            return add(bursts, message, *args, **kwargs)
+        return registering
 
     def _spy(self, execute):
         async def spy(actions, action):
@@ -1257,7 +1340,8 @@ class Replay:
         self.transport.live = self.live() if owned else self.live
         fri.chat = Chat(self.subscription, self.transport)
         self.world = World(fri, clock, self.steps, self, NAMES if self.scenario.names is None else self.scenario.names,
-                           CHANNELS if self.scenario.channels is None else self.scenario.channels)
+                           CHANNELS if self.scenario.channels is None else self.scenario.channels,
+                           self.scenario.dms)
         self.world.edits_stick = self.scenario.edits_stick
         try:
             contract = await fri.api('GET', '/fri/contract')
@@ -1279,6 +1363,13 @@ class Replay:
                     self.inspections[action.label] = await result if inspect.iscoroutine(result) else result
                 elif isinstance(action, (Pin, Edit, Delete, React, SetPermission, FailNextWrite)):
                     self.world.act(action)
+                elif isinstance(action, HangNextDelivery):
+                    self.world.hang_next_delivery = True
+                elif isinstance(action, Pump):
+                    await self.pump(action.steps)
+                elif isinstance(action, Settle):
+                    clock.advance(action.seconds)
+                    await self.pump(action.steps)
                 else:
                     label = action.label or f'step-{index}'
                     text = action.text
@@ -1287,12 +1378,23 @@ class Replay:
                         text = f'{text} {canary}'
                     self.steps.append(Step(index, label, action.actor, action.channel,
                                            t=round(clock.now-self.start, 3), text=text, reply_to=action.reply_to))
+                    if action.channel not in self.world.channels:  # Deleted: nobody can post there any more.
+                        clock.advance(1)
+                        continue
                     event = self.world.message(action.actor, text, action.channel,
                                                reference=action.reply_to, label=action.label)
+                    self.born[label] = (len(self.sched.sequence), len(self.sched.kinds))  # First point it can be withdrawn.
+                    if not action.wait:
+                        self.turns.append(asyncio.ensure_future(fri.on_message(event)))
+                        clock.advance(1)
+                        continue
                     await fri.on_message(event)
                     await asyncio.gather(*fri.usage_deliveries)  # Sent off the reply's path: count it with its step.
                     clock.advance(1)
         finally:
+            for turn in self.turns:  # A turn left hanging by a hung transport.
+                turn.cancel()
+            ended = await asyncio.gather(*self.turns, return_exceptions=True)
             await fri.close()
             # Work still running (a re-answer, a queued withdrawal) can reach a sink while it finishes: keep recording
             # until no task is left. What outlives SETTLE is cancelled, and its cancellation handling is recorded too.
@@ -1300,6 +1402,9 @@ class Replay:
             self.sched.stop()  # Harness cleanup from here on (the live transport, evaluate's reads) is not recorded.
             if owned:
                 await self.transport.live.aclose()
+            for outcome in ended:  # A dispatched turn that failed (a cancelled one is just teardown).
+                if isinstance(outcome, Exception):
+                    raise outcome
 
     def evaluate(self):
         results = []

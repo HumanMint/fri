@@ -736,13 +736,16 @@ def test_tripwire_provider_receives_a_member_image_unchanged(tmp_path):
 
 
 def test_sqlite_randomblob_coerces_its_argument_like_sqlite(tmp_path):
-    def sample(replay):
-        with sqlite3.connect(':memory:') as db:
-            return [len(db.execute(f'SELECT randomblob({arg})').fetchone()[0])
-                    for arg in ('NULL', "'5'", '2.9', "'abc'", "X'03'", '-3', "'2.9x'")]
+    args = ('NULL', "'5'", '2.9', "'abc'", "X'03'", '-3', "'2.9x'", '-1e999', "'\u00a05'", "' 5'", "'\t7'")
 
-    assert counted(Scenario('randomblob_args', '', [Inspect('sample', sample)]), tmp_path).inspections['sample'] == [
-        1, 5, 2, 1, 1, 1, 2]
+    def lengths():
+        with sqlite3.connect(':memory:') as db:
+            return [len(db.execute(f'SELECT randomblob({arg})').fetchone()[0]) for arg in args]
+
+    real = lengths()  # Unpatched SQLite, outside any replay.
+    assert real == [1, 5, 2, 1, 1, 1, 2, 1, 1, 5, 7]
+    assert counted(Scenario('randomblob_args', '', [Inspect('sample', lambda replay: lengths())]),
+                   tmp_path).inspections['sample'] == real
 
 
 def test_a_generator_started_by_another_ones_cleanup_is_closed_within_the_limit(tmp_path):

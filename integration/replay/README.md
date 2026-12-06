@@ -241,3 +241,54 @@ positive dollar cap, up to $5. Dev Fri needs the Message Content intent and both
 prepared channel. The launcher sends one synthetic prompt and uses a temporary embedded controller on
 loopback. Success reports the model, settled cost in microdollars and confirmation of the referenced reply.
 Record the tested commit alongside the result. A refusal after a post can leave a visible message in Discord.
+
+## Withdrawal simulation (`withdrawal.py`, `liveness.py`)
+Proves that a withdrawal injected at any scheduler step or checkpoint of a scripted turn never lets the withdrawn
+message's canary reach a sink afterwards. Run against today's code it records the baseline every later step is
+compared with; leaks it finds are evidence, not failures.
+
+```
+python -m replay.withdrawal --out FILE [--scenario NAME ...] [--kind KIND ...] [--family step|checkpoint|both] [--jobs N]
+```
+- **Actions** (`ACTIONS`, each `make(label)(replay)`, usable as an `Injector` action): `delete`
+  (`Fri.on_raw_message_delete`), `edit` (`on_raw_message_edit`, the world then shows the edited message),
+  `forget_me` and `memory_off` (the member says it; both are the one `disable` intent today), `channel`
+  (`on_guild_channel_delete`; a permission change withdraws nothing in today's code, so it is no kind) and
+  `red_erase` (the controller's `/privacy/erase` with the runtime credential, as Red sends it).
+  `restrict` narrows the source channel's permission overwrites mid-turn (scenario `wd_restricted_source`: a member asks in
+  one channel about another, then loses view of that one); it has a marked hook for the kernel's `channel_scope_changed`
+  and, on today's code, is a report, not a gate.
+- **Scenarios** (`SIMS`): a `Sim(scenario, label, kinds, skipped)`; the withdrawable message is `Say(..., canary=True)`
+  with that label. A kind that cannot apply is left out of `kinds` and named in `skipped`.
+- **Enumerator**: `count(sim)` runs the scenario once (plus a final `Settle`, which advances 120 virtual seconds and
+  lets 50 steps run so queued withdrawal work drains before the sinks are read); `enumerate_points` reruns it once
+  per point from the target's birth (`replay.born[label]`) to the end, per family. A point is `held`, `leaked` (what `replay.crossings(canaries, after='injection')` finds at the exact sinks:
+  `provider@pos`, `discord@pos`, `controller:<path>@pos`; no allowlist) or `crashed` (exception type). A crashed run keeps
+  the crossings it observed before it raised (`leaks`), so a crash is never a hold: the must-hold slices count one that
+  crossed the window's sink as leaked and the rest as `crashed`, apart from `held`. State is reported apart and never
+  counts as a crossing: `retained` is the single field, the `rows:<table>` / `files:<path>` of the **final snapshot** that
+  hold the canary when the run ends (the snapshot reads every table, one `table: repr(row)` line per row, and
+  `canary_rows` parses that format; a row committed and purged again mid-run is no longer visible, only the controller
+  write that made it). Each record also keeps `contents`: one digest of the whole text per crossing, which is what the
+  mutant comparison uses; the positions in `leaks` are evidence for locating the crossing. `phase` is
+  before_provider, model_to_send or after_send. Every scenario runs on the plan and, unless it needs a web
+  search, again with `claude=True` (name suffix `_claude`).
+- **Mutants** (`MUTANTS`): test-process patches that blind one fence: the Fri take-back probe and the controller's
+  pre-delivery check before the first provider request, or after it, and the controller's save refusal. A mutant is
+  caught at the points where it crosses a body (sink and exact text, as a multiset) the unmutated run did not cross at that
+  point; log positions are not compared, since a mutant that skips an exchange shifts every later position.
+- **Liveness** (`liveness.py`): `hang()` provider rows, `HangNextDelivery`, `Say(wait=False)`, `Pump(steps)` and
+  `Inspect` (which may be async). The hung transport must have been reached; a withdrawal must finish **successfully**
+  within `BOUND` steps (counted as the task finishes), and the second member's own provider request (its canary) or send
+  (its reply target and channel) must cross within `BOUND` steps (counted to that crossing's log position) while
+  another turn hangs; two lock mutants must fail one of them.
+- **Add a scenario**: append a `Sim` to `SIMS` (a feature that writes member data ships its own, per INTERFACES I-11),
+  rerun the CLI with `--summary integration/replay/withdrawal-baseline.json` to refresh the comparison file.
+  `test_withdrawal.py` checks a reduced slice against that file.
+- **Resumable.** `--out` is written atomically after every (scenario, kind, family), mutant and liveness unit and carries
+  the head SHA, the controller commit and a digest of the loaded `fri.state` package's source (relative paths and bytes);
+  rerunning the same command skips what the file holds (progress `done/total` on
+  stderr), and a different SHA, pin or controller source starts empty and says so. One writer per `--out`: the CLI holds
+  an exclusive lock on `<out>.lock` for the whole load/run/save and a second invocation on the same path refuses without
+  waiting; `--summary` on the same file as `--out` is refused before any write. `--scenario`, `--kind`, `--family`, `--mutant` and `--liveness` pick slices
+  into one `--out`; the checked-in summary comes from the last invocation.

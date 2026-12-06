@@ -1,0 +1,169 @@
+name: withdrawal replay
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: withdrawal-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  paths:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.paths.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if scripts/withdrawal-paths.sh "$BASE" HEAD; then
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          else
+            status=$?
+            if [ "$status" != 1 ]; then exit "$status"; fi
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          fi
+  withdrawal-shard:
+    needs: paths
+    if: needs.paths.outputs.run == 'true'
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install uv==0.11.30
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-withdrawal-${{ runner.os }}-${{ hashFiles('uv.lock', 'docs/integration-pair.json') }}
+          restore-keys: uv-withdrawal-${{ runner.os }}-
+      - name: Prepare dependencies
+        run: |
+          if scripts/offline-checks.sh setup fri > "$RUNNER_TEMP/setup.log" 2>&1; then
+            echo 'Dependencies prepared'
+          else
+            status=$?
+            echo "Dependency setup failed: status $status" >&2
+            exit "$status"
+          fi
+      - name: Run the shard offline
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          if timeout --foreground 45m unshare -rn env PYTHONPATH="$PWD/integration:$PWD/src" .venv/bin/python -m replay.withdrawal --jobs 2 --shard "$SHARD/4" --out "withdrawal-$SHARD.json" > "$RUNNER_TEMP/replay.log" 2>&1; then
+            echo 'Shard completed'
+          else
+            status=$?
+            echo "Shard $SHARD replay failed with status $status" >&2
+            grep -E '^[0-9]+/[0-9]+ [a-zA-Z0-9_/]+ [0-9]+s$' "$RUNNER_TEMP/replay.log" | tail -1 || true
+            exit "$status"
+          fi
+      - name: Check the artifact
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: python integration/replay/withdrawal_artifact.py "withdrawal-$SHARD.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: withdrawal-${{ matrix.shard }}
+          path: withdrawal-${{ matrix.shard }}.json
+          if-no-files-found: error
+  withdrawal:
+    needs: [paths, withdrawal-shard]
+    if: always()
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every shard when selected
+        env:
+          PATH_RESULT: ${{ needs.paths.result }}
+          SELECTED: ${{ needs.paths.outputs.run }}
+          SHARDS: ${{ needs.withdrawal-shard.result }}
+        run: |
+          test "$PATH_RESULT" = success
+          if [ "$SELECTED" = true ]; then test "$SHARDS" = success; else test "$SHARDS" = skipped; fi
+      - uses: actions/checkout@v4
+        if: needs.paths.outputs.run == 'true'
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: needs.paths.outputs.run == 'true'
+        with:
+          python-version: '3.11'
+      - if: needs.paths.outputs.run == 'true'
+        run: python -m pip install uv==0.11.30
+      - name: Prepare dependencies
+        if: needs.paths.outputs.run == 'true'
+        run: |
+          if scripts/offline-checks.sh setup fri > "$RUNNER_TEMP/setup.log" 2>&1; then
+            echo 'Dependencies prepared'
+          else
+            status=$?
+            echo "Dependency setup failed: status $status" >&2
+            exit "$status"
+          fi
+      - uses: actions/download-artifact@v4
+        if: needs.paths.outputs.run == 'true'
+        with:
+          pattern: withdrawal-*
+          path: shards
+          merge-multiple: true
+      - name: Merge shards
+        if: needs.paths.outputs.run == 'true'
+        run: |
+          export PYTHONPATH="$PWD/integration:$PWD/src"
+          if .venv/bin/python -m replay.withdrawal --summary withdrawal-summary.json --merge withdrawal-full.json shards/withdrawal-{0,1,2,3}.json > "$RUNNER_TEMP/merge.log" 2>&1; then
+            echo 'Shard merge completed'
+          else
+            status=$?
+            echo "Shard merge failed with status $status" >&2
+            exit "$status"
+          fi
+      - name: Check merged artifact
+        id: artifact
+        if: needs.paths.outputs.run == 'true'
+        run: python integration/replay/withdrawal_artifact.py withdrawal-full.json withdrawal-summary.json
+      - name: Compare covered verdicts
+        if: needs.paths.outputs.run == 'true'
+        run: |
+          export PYTHONPATH="$PWD/integration:$PWD/src"
+          if .venv/bin/python -m replay.withdrawal_compare withdrawal-full.json integration/replay/withdrawal-baseline.json integration/replay/withdrawal-coverage.json > "$RUNNER_TEMP/compare.log" 2>&1; then
+            echo 'Covered withdrawal verdicts match'
+          else
+            status=$?
+            echo "Covered comparison failed with status $status" >&2
+            grep -E '^(scenario|mutant|must_hold|liveness)/[a-zA-Z0-9_/]+$|^settle$' "$RUNNER_TEMP/compare.log" || true
+            exit "$status"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.artifact.outcome == 'success'
+        with:
+          name: withdrawal-merged
+          path: |
+            withdrawal-full.json
+            withdrawal-summary.json
+          if-no-files-found: error
