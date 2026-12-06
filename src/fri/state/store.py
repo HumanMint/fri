@@ -334,6 +334,7 @@ class Store:
             db.execute('DELETE FROM personal_notes WHERE at<?', (time.time() - TTL,))
             db.execute('DELETE FROM web_research WHERE created<?', (time.time()-86400,))
             db.execute('DELETE FROM web_requests WHERE created<?', (time.time()-600,))
+            db.execute('DELETE FROM web_request_sources WHERE created<?', (time.time()-600,))
             db.execute('DELETE FROM mention_grants WHERE expires<?', (time.time()-600,))
             db.execute('DELETE FROM chat_message_fences WHERE at<?', (time.time()-WITHDRAWN_SECONDS,))  # Gene #149.
             from .fri_reply_checks import prune as prune_reply_checks
@@ -833,6 +834,7 @@ class Store:
         with self.connection() as db:
             db.execute('DELETE FROM web_research WHERE created<?', (time.time()-86400,))
             db.execute('DELETE FROM web_requests WHERE created<?', (time.time()-600,))
+            db.execute('DELETE FROM web_request_sources WHERE created<?', (time.time()-600,))
             db.execute('DELETE FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,))
             db.execute('DELETE FROM chat_turn_withdrawals WHERE at<?', (time.time() - WITHDRAWN_SECONDS,))
             db.execute('DELETE FROM chat_turn_deletions WHERE at<?', (time.time() - WITHDRAWN_SECONDS,))
@@ -1362,9 +1364,12 @@ class Store:
                 if not (public_query(web_receipt['query'], text) or authorized_receipt(db, guild_id,
                         channel_id, user_id, revision, source, web_receipt['query'])):
                     raise ValueError('Research has no matching public request for this turn')
+            from .fri_research import distinct, permit_sources
+            permitted = permit_sources(db, guild_id, channel_id, user_id, source.id) if source else []
             if source:
-                db.execute('DELETE FROM web_requests WHERE guild_id=? AND channel_id=? AND user_id=? AND source_id=?',
-                           (guild_id, channel_id, user_id, source.id))
+                for table in ('web_requests', 'web_request_sources'):
+                    db.execute(f'DELETE FROM {table} WHERE guild_id=? AND channel_id=? AND user_id=? AND source_id=?',
+                               (guild_id, channel_id, user_id, source.id))
             # Words sent before the member removed a note seen here, or before they last turned memory off, answered
             # after it (a queued message), can't bring them back: like memory off, the turn keeps nothing, and says
             # so (HumanMint/fri#331). Nor can a message of theirs withdrawn before this save landed (gene #90): its
@@ -1396,8 +1401,11 @@ class Store:
             if not profile['enabled'] or stale or erased:
                 return {'ok': True, 'first_memory': False, 'kept': False}
             if web_receipt:
-                db.execute('INSERT INTO web_research(guild_id,user_id,channel_id,created,receipt) VALUES (?,?,?,?,?)',
-                           (guild_id, user_id, channel_id, time.time(), json.dumps(web_receipt)))
+                # Every message of theirs it came from, so it goes when one is withdrawn: this turn's and its burst's,
+                # and those its permit was taken from (an earlier one it looked again at, or whose question it answered).
+                db.execute('INSERT INTO web_research(guild_id,user_id,channel_id,created,receipt,sources) '
+                           'VALUES (?,?,?,?,?,?)', (guild_id, user_id, channel_id, time.time(),
+                                                    json.dumps(web_receipt), json.dumps(distinct([*own, *permitted]))))
                 db.execute('DELETE FROM web_research WHERE guild_id=? AND user_id=? AND channel_id=? '
                            'AND id NOT IN (SELECT id FROM web_research WHERE guild_id=? AND user_id=? AND channel_id=? ORDER BY id DESC LIMIT 3)',
                            (guild_id, user_id, channel_id, guild_id, user_id, channel_id))
@@ -1547,6 +1555,7 @@ class Store:
                 db.execute('DELETE FROM chat_turns WHERE user_id=?', (user_id,))
                 db.execute('DELETE FROM chat_pending WHERE user_id=?', (user_id,))
                 db.execute('DELETE FROM web_requests WHERE user_id=?', (user_id,))
+                db.execute('DELETE FROM web_request_sources WHERE user_id=?', (user_id,))
                 db.execute("UPDATE gene_controls SET user_id='deleted',payload='{}',state='cancelled',result='{}' WHERE user_id=?", (user_id,))
                 for row in db.execute('SELECT channel_id,authors FROM agent_summaries').fetchall():
                     if user_id in json.loads(row['authors']):
@@ -1569,6 +1578,7 @@ class Store:
             db.execute('DELETE FROM agent_reports')
             db.execute('DELETE FROM chat_pending WHERE user_id=?', (user_id,))
             db.execute('DELETE FROM web_requests WHERE user_id=?', (user_id,))
+            db.execute('DELETE FROM web_request_sources WHERE user_id=?', (user_id,))
             db.execute("UPDATE gene_controls SET user_id='deleted',payload='{}',state='cancelled',result='{}' WHERE user_id=?", (user_id,))
             self.advance_revision(db, user_id)
 
@@ -1614,6 +1624,9 @@ class Store:
                    f'AND source_id IN ({marks})', (guild_id, conversation_id, user_id, *sources))
         db.execute(f'DELETE FROM web_requests WHERE guild_id=? AND channel_id=? AND user_id=? '
                    f'AND source_id IN ({marks})', (guild_id, conversation_id, user_id, *sources))
+        # And research that came from it, by ID: a receipt saved from it, and a permit asked by it or taken from it.
+        from .fri_research import withdraw as withdraw_research
+        withdraw_research(db, guild_id, sources, user_id)
         Store._withdraw_notes(db, guild_id, user_id, conversation_id, message_id)
         from .fri_learning_sources import withdraw as withdraw_learning
         # A learning report, channel summary or archive observation that read it (gene #244), said in this
@@ -1716,9 +1729,15 @@ class Store:
                    'coalesce((SELECT revision FROM chat_revisions r WHERE r.user_id=chat_message_fences.user_id), 0))',
                    (time.time()-WITHDRAWN_SECONDS,))
         from .fri_memory_store import CURRENT
+        from .fri_research import withdraw as withdraw_research
         for guild, user, message in db.execute('SELECT guild_id,user_id,message_id FROM chat_turn_withdrawals').fetchall():
             db.execute(f'DELETE FROM personal_notes WHERE guild_id=? AND user_id=? AND {CURRENT} AND instr(sources,?)>0',
                        (guild, user, json.dumps(str(message))))
+            withdraw_research(db, guild, [message], user)  # Research that came from it too: it kept that as well.
+        # A deletion it couldn't place (its exchange trimmed) left only a fence by ID.
+        for guild, message in db.execute('SELECT guild_id,message_id FROM chat_turn_deletions UNION '
+                                         'SELECT guild_id,message_id FROM chat_message_fences WHERE deleted=1').fetchall():
+            withdraw_research(db, guild, [message])
 
     def withdraw_saved(self, guild_id, message_ids, *, deleted=False):
         """Messages edited or deleted that Fri can't place: it knows only the exchanges it saved since it started, so
@@ -1748,9 +1767,12 @@ class Store:
         from .fri_learning_sources import withdraw as withdraw_learning
         from .fri_member_summary import naming as summaries_naming
         from .fri_member_summary import taken as summaries_taken
+        from .fri_research import naming as research_naming
+        from .fri_research import withdraw as withdraw_research
         with self.connection() as db:
             if not (deleted or self._learning(db) is not None or held(db) or noted(db)
-                    or naming(db, json.loads(ids)) or summaries_naming(db, guild_id, json.loads(ids))):
+                    or naming(db, json.loads(ids)) or summaries_naming(db, guild_id, json.loads(ids))
+                    or research_naming(db, guild_id, json.loads(ids))):
                 return {'ok': True, 'removed': 0}
             db.execute('BEGIN IMMEDIATE')  # Read again once locked: a save may have landed in between.
             # A learning report, channel summary or archive observation that read one, whatever else holds it (gene
@@ -1772,6 +1794,9 @@ class Store:
             if deleted or self._learning(db) is not None:
                 self._fence(db, guild_id, [message for message in json.loads(ids) if message not in placed], deleted,
                             now)
+            # Research that came from one, its exchange trimmed since or not saved yet (a permit in flight). Last: a
+            # fence learns a message's author from its permit (see _author).
+            withdraw_research(db, guild_id, json.loads(ids))
             return {'ok': True, 'removed': removed}
 
     @staticmethod

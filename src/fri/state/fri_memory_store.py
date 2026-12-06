@@ -492,11 +492,13 @@ def cleared(store, db, guild, user, scope, revision):
         db.execute('DELETE FROM chat_pending WHERE guild_id=? AND user_id=?', (guild, user))
         db.execute('DELETE FROM web_research WHERE guild_id=? AND user_id=?', (guild, user))
         db.execute('DELETE FROM web_requests WHERE guild_id=? AND user_id=?', (guild, user))
+        db.execute('DELETE FROM web_request_sources WHERE guild_id=? AND user_id=?', (guild, user))
     else:
         db.execute('DELETE FROM chat_turns WHERE guild_id=? AND channel_id=? AND user_id=?', (guild, scope, user))
         db.execute('DELETE FROM chat_pending WHERE guild_id=? AND conversation_id=? AND user_id=?', (guild, scope, user))
         db.execute('DELETE FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=?', (guild, scope, user))
         db.execute('DELETE FROM web_requests WHERE guild_id=? AND channel_id=? AND user_id=?', (guild, scope, user))
+        db.execute('DELETE FROM web_request_sources WHERE guild_id=? AND channel_id=? AND user_id=?', (guild, scope, user))
     for summary in db.execute('SELECT channel_id,authors FROM agent_summaries').fetchall():
         if user in json.loads(summary['authors']):
             db.execute('DELETE FROM agent_summaries WHERE channel_id=?', (summary['channel_id'],))

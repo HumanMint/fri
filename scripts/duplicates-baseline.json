@@ -267,6 +267,10 @@
   "fri.fri_addressing:named",
   "fri.state.fri_member_summary:named"
  ],
+ "same-name:16c0c52284": [
+  "fri.evals.baselines:append",
+  "fri.state.maintenance:append"
+ ],
  "same-name:19c2fe5fce": [
   "fri.fri_memory:memory_intent",
   "fri.state.fri_memory:memory_intent"
@@ -374,10 +378,6 @@
   "fri.fri_reply_checks:describe",
   "fri_forge.proxy:describe"
  ],
- "same-name:422ed9d51c": [
-  "fri.state.fri_channel_withdrawal:withdraw",
-  "fri.state.fri_learning_sources:withdraw"
- ],
  "same-name:427c0a5866": [
   "fri.fri_conversation:Bursts",
   "fri.state.fri_conversation:Bursts"
@@ -420,6 +420,10 @@
  "same-name:49d4ff8f69": [
   "fri.state.fri_memory_store:reconcile",
   "fri.state.runtime_state:reconcile"
+ ],
+ "same-name:4b86ee7032": [
+  "fri.evals.dev:Options",
+  "fri.kernel.requests:Options"
  ],
  "same-name:4baa204917": [
   "fri.fri_request_eval:request",
@@ -494,6 +498,10 @@
   "fri.gene_controls:control_text",
   "fri.state.gene_controls:control_text"
  ],
+ "same-name:6ad743c0ab": [
+  "fri.evals.dev:whole",
+  "fri.state.fri_memory:whole"
+ ],
  "same-name:6bb5c1b10e": [
   "fri.state.api:Memory",
   "fri.state.facade:Memory"
@@ -562,6 +570,11 @@
   "fri.fri_request_eval:cases",
   "fri.fri_stills_eval:cases",
   "fri.fri_times_eval:cases"
+ ],
+ "same-name:80cfa69574": [
+  "fri.evals.evidence:git",
+  "fri.state.policy:git",
+  "fri_forge.gitpolicy:git"
  ],
  "same-name:817a478ded": [
   "fri.fri_agent:Watch",
@@ -663,6 +676,11 @@
   "fri.fri_eval:grade",
   "fri.state.fri_memory_eval:grade"
  ],
+ "same-name:aab71b0775": [
+  "fri.state.fri_channel_withdrawal:withdraw",
+  "fri.state.fri_learning_sources:withdraw",
+  "fri.state.fri_research:withdraw"
+ ],
  "same-name:ac5aade9f0": [
   "fri.fri_panel:authorized",
   "fri.state.repair_policy:authorized"
@@ -723,10 +741,6 @@
   "fri.state.policy:validate_checkout",
   "fri_forge.gitpolicy:validate_checkout"
  ],
- "same-name:beaa9cbf4e": [
-  "fri.state.policy:git",
-  "fri_forge.gitpolicy:git"
- ],
  "same-name:c276c0194b": [
   "fri.fri_memory:describe_memory",
   "fri.state.fri_memory:describe_memory"
@@ -752,6 +766,11 @@
  "same-name:c4d91f3fb9": [
   "fri.fri_conversation:readable",
   "fri.fri_member_summary:readable"
+ ],
+ "same-name:c5091f655f": [
+  "fri.state.fri_learning_sources:naming",
+  "fri.state.fri_member_summary:naming",
+  "fri.state.fri_research:naming"
  ],
  "same-name:c71c2ae79e": [
   "fri.fri:carried",
@@ -811,10 +830,6 @@
  "same-name:cfb425fedd": [
   "fri.fri_agent:gene_command",
   "fri.surface.tools.specs:gene_command"
- ],
- "same-name:d01693b69f": [
-  "fri.state.fri_learning_sources:naming",
-  "fri.state.fri_member_summary:naming"
  ],
  "same-name:d274c7fdf0": [
   "fri.gene_controls:quoted_title",

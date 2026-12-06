@@ -8,6 +8,7 @@ records only anonymous usage.
 import datetime as dt
 import re
 
+from .evals import baselines
 from .fri_agent_model import STRING, analyze, obj
 from .fri_chat import ChatResult
 from .fri_times import ASK
@@ -106,7 +107,8 @@ def checked(case, result):
 
 async def evaluate(chat, model, effort, voice_notes, *, judge=None):
     async def grade(data):
-        return await analyze(chat, JUDGE, data, model, effort, VERDICT, encode=model_json, provider='chatgpt')
+        grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
+        return await analyze(chat, JUDGE, data, grader_model, grader_effort, VERDICT, encode=model_json, **extra)
     judge = judge or grade
     for case in cases():
         now = case.get('now', NOW)

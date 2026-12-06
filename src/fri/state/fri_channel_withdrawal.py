@@ -55,7 +55,8 @@ TRIGGER_NAMES = ('chat_turn_in_withdrawn_channel', 'personal_note_from_withdrawn
 # Tables holding what a public conversation saved, by conversation ("public:<id>"), and those keyed by the bare ID,
 # with no server named (what exploring read, which reads only Fri's own server). Learning reports, their cards,
 # channel summaries and archive observations go through gene #247's withdraw (see take).
-BY_CONVERSATION = (('chat_pending', 'conversation_id'), ('web_requests', 'channel_id'), ('web_research', 'channel_id'),
+BY_CONVERSATION = (('chat_pending', 'conversation_id'), ('web_requests', 'channel_id'),
+                   ('web_request_sources', 'channel_id'), ('web_research', 'channel_id'),
                    ('mention_grants', 'conversation_id'))
 BY_CHANNEL = ('fri_explore_members', 'fri_explore_queries', 'fri_explore_seen')
 # What held() lists by the bare ID: those, and what #247's withdraw takes by channel, so a channel holding only a
