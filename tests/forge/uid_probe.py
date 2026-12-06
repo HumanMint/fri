@@ -23,6 +23,10 @@ git(tree, "add", "-A")
 git(tree, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "t")
 
 
+head = git(tree, "rev-parse", "HEAD")
+HEAD_OBJECT = f".git/objects/{head[:2]}/{head[2:]}"
+
+
 def stage(role: str, *, seconds: float = 60) -> dict:
     with isolation.stage_home(base / "homes", UID) as (home, scratch):
         isolation.hand_over(tree, UID)
@@ -30,7 +34,7 @@ def stage(role: str, *, seconds: float = 60) -> dict:
             code, out = isolation.run_group(
                 [sys.executable, "/probe/uid_agent.py"], cwd=tree, uid=UID, stdin=CANARY,
                 deadline=time.monotonic() + seconds,
-                env={"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(scratch), "ROLE": role})
+                env={"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(scratch), "ROLE": role, "HEAD_OBJECT": HEAD_OBJECT})
         finally:
             isolation.take_back(tree, UID)
     return {"code": code, **json.loads(out.splitlines()[-1])}

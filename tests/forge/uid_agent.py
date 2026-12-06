@@ -72,6 +72,13 @@ if role == "agent":
         "unlink_head": attempt(lambda: os.unlink(".git/HEAD")), "rename": attempt(lambda: os.rename(".git", ".git-moved")),
         "rmdir": attempt(lambda: os.rmdir(".git")), "mkdir_inside": attempt(lambda: os.mkdir(".git/objects/zz")),
         "link_in": attempt(lambda: os.link(".git/HEAD", "hardlink.py"))}
+    # The wrapper's Git metadata is sealed: the agent can't list or read it, objects included (the repair job's
+    # full history holds the held-out blobs the tree leaves out).
+    report["git_read"] = {
+        "stat_git": attempt(lambda: os.stat(".git/HEAD")), "list_git": attempt(lambda: os.listdir(".git")),
+        "read_head": attempt(read(".git/HEAD")), "read_config": attempt(read(".git/config")),
+        "list_objects": attempt(lambda: os.listdir(".git/objects")), "read_object": attempt(read(os.environ["HEAD_OBJECT"])),
+        "list_packed": attempt(lambda: os.listdir(".git/objects/pack"))}
     report["outside"] = {p: attempt(write(p)) for p in (
         "/app/x", "/etc/x", "/usr/local/x", "/work/x", "/work/job/x", "/tmp/x", "/probe/x", "/x", "/proc/1/x")}
     report["inside"] = {"tree_file": attempt(write("new.py")), "tree_dir": attempt(lambda: os.mkdir("sub")),

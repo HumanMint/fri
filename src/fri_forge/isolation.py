@@ -66,11 +66,25 @@ def _chown_tree(top: Path, uid: int, gid: int, *, top_too: bool, giving: bool, s
                 stack.append(Path(entry.path))
 
 
+def _seal_git(git: Path) -> None:
+    """The wrapper's Git metadata, objects included, readable by no one else: the repair job fetches full
+    history, which holds the held-out blobs the working tree leaves out."""
+    for here, dirs, files in os.walk(git):
+        for name in dirs + files:
+            path = os.path.join(here, name)
+            if not os.path.islink(path):
+                os.chmod(path, 0o700 if name in dirs else 0o600)
+    os.chmod(git, 0o700)
+
+
 def hand_over(tree: Path, uid: int | None) -> None:
-    """Before a stage: everything but `.git` is the agent uid's; the top directory is root's, sticky and open."""
+    """Before a stage: everything but `.git` is the agent uid's; the top directory is root's, sticky and open.
+    `.git` stays the wrapper's and is mode 0700, so the agent uid can neither list nor read it."""
     if uid is None:
         return
     os.chmod(tree, 0o1777)
+    if (tree / ".git").is_dir() and not (tree / ".git").is_symlink():
+        _seal_git(tree / ".git")
     _chown_tree(tree, uid, uid, top_too=False, giving=True, skip=(".git",))
 
 
