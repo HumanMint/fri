@@ -11,8 +11,6 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import AgentStore
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_edit_reanswer import model
@@ -24,6 +22,8 @@ from fri.fri_chat import ChatResult
 from fri.fri_errors import UNREACHABLE, ControllerUnavailable
 from fri.fri_notices import notice_text
 from fri.panels import PrivatePanels
+from fri.state.api import create_app
+from fri.state.fri_agent_store import AgentStore
 
 QUESTION = 'what is the current Python release?'
 LEARNING_WITHDRAWALS = 'learning-withdrawals'  # Gene says which messages a pass holds it knows were withdrawn.

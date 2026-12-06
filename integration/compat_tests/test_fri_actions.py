@@ -9,7 +9,6 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
 
 from compat_tests.test_api import actor, headers
 from compat_tests.test_fri_agent import finish, record
@@ -19,6 +18,7 @@ from compat_tests.test_fri_runtime import configured, event
 from fri.fri_actions import CATCH_UP_CHARS, Actions
 from fri.fri_agent import Agent
 from fri.fri_chat import SCHEMA, Chat, ChatResult
+from fri.state.api import create_app
 
 GONE = {'code': 10008, 'message': 'Unknown Message'}  # Discord's 404 for a message that's gone, as it answers it.
 

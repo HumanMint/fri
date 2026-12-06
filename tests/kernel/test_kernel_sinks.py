@@ -177,6 +177,18 @@ def test_dispatch_refuses_a_hand_built_request_with_evidence_that_may_not_reach(
     assert len(seen["dispatch"]) == 1
 
 
+def test_a_readable_labelled_nowhere_reaches_no_sink(source, seen):
+    lost = readable(source, Audience.nowhere())
+    for audience in (OWN, DM1, PUB, Audience.server(), Audience.nowhere()):
+        with pytest.raises(Refused):
+            asyncio.run(sinks.dispatch(ProviderRequest(audience, (lost,))))
+        with pytest.raises(Refused):
+            policy.check_reach(lost.read_set, audience)
+        with pytest.raises(Refused):
+            sinks.check_commit_audience(Mutation("note", audience, {"a": 1}, lost.read_set))
+    assert not seen["dispatch"]
+
+
 def test_dispatch_output_is_evidence_with_the_requests_provenance(source, seen):
     evidence = readable(source, DM1)
     request = assemble(DM1, [Fixed("persona"), evidence])

@@ -11,11 +11,11 @@ from unittest.mock import AsyncMock, patch
 import discord
 import httpx
 import pytest
-from gene.store import CLAUDE_SOFT_LIMIT
 
 from compat_tests.test_fri_mention_rechecks import live_fetch
 from compat_tests.test_fri_mentions import environment
 from fri.fri_chat import Chat
+from fri.state.store import CLAUDE_SOFT_LIMIT
 
 NEARBY = 'synthetic nearby detail kept private'
 REPLY = {'response_kind': 'reply', 'allow_closing': False, 'reaction': None, 'reply': 'no idea',

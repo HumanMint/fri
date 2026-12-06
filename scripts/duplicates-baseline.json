@@ -1,11 +1,163 @@
 {
+ "exact:02de7ea402": [
+  "fri.gene_controls:correction_text",
+  "fri.state.gene_controls:correction_text"
+ ],
+ "exact:07b12a711d": [
+  "fri.fri_pending:Clarification",
+  "fri.state.fri_pending:Clarification"
+ ],
+ "exact:08a00b009c": [
+  "fri.gene_controls:grounded_song",
+  "fri.state.gene_controls:grounded_song"
+ ],
+ "exact:08e6934b31": [
+  "fri.fri_context:ChatSource",
+  "fri.state.fri_context:ChatSource"
+ ],
+ "exact:0da5a60c11": [
+  "fri.privacy:source_has_credentials",
+  "fri.state.privacy:source_has_credentials"
+ ],
+ "exact:137ae5c03f": [
+  "fri.reviews:owner_dm_component",
+  "fri.state.reviews:owner_dm_component"
+ ],
+ "exact:1c46312c76": [
+  "fri.fri_responses:quick_closure",
+  "fri.state.fri_responses:quick_closure"
+ ],
+ "exact:1d6a587c51": [
+  "fri.fri_conversation:checked_burst",
+  "fri.state.fri_conversation:checked_burst"
+ ],
+ "exact:3464cc92ae": [
+  "fri.fri_conversation:burst_continuation",
+  "fri.state.fri_conversation:burst_continuation"
+ ],
+ "exact:43c0273ce6": [
+  "fri.fri_context:discord_source",
+  "fri.state.fri_context:discord_source"
+ ],
+ "exact:45f630a8dd": [
+  "fri.kernel.policy:Refused",
+  "fri_forge.token:TokenError"
+ ],
+ "exact:46f86dbf0f": [
+  "fri.reviews:pending_review",
+  "fri.state.reviews:pending_review"
+ ],
+ "exact:56ebeb7713": [
+  "fri.state.web_policy:public_query",
+  "fri.web_policy:public_query"
+ ],
+ "exact:6162653f00": [
+  "fri.reviews:pending_notice",
+  "fri.state.reviews:pending_notice"
+ ],
+ "exact:6874035ff4": [
+  "fri.gene_controls:control_text",
+  "fri.state.gene_controls:control_text"
+ ],
+ "exact:6f083ada51": [
+  "fri.fri_pending:research_query",
+  "fri.state.fri_pending:research_query"
+ ],
+ "exact:72acc2d294": [
+  "fri.gene_controls:artist_first",
+  "fri.state.gene_controls:artist_first"
+ ],
+ "exact:73f6bc9c4f": [
+  "fri.gene_controls:handed_off",
+  "fri.state.gene_controls:handed_off"
+ ],
+ "exact:7a805c1687": [
+  "fri.fri_pending:cancelled",
+  "fri.state.fri_pending:cancelled"
+ ],
+ "exact:84da90de29": [
+  "fri.gene_controls:masked",
+  "fri.state.gene_controls:masked"
+ ],
+ "exact:851386c822": [
+  "fri.state.control_api:Scope",
+  "fri.state.fri_workspace_api:Scope"
+ ],
+ "exact:8e0b626fe4": [
+  "fri.gene_controls:music_control_intent",
+  "fri.state.gene_controls:music_control_intent"
+ ],
+ "exact:987667435e": [
+  "fri.gene_controls:correction",
+  "fri.state.gene_controls:correction"
+ ],
+ "exact:9b76efbcc8": [
+  "fri.fri_conversation:SourceText",
+  "fri.state.fri_conversation:SourceText"
+ ],
+ "exact:a05a5939a6": [
+  "fri.state.web_policy:public_url",
+  "fri.web_policy:public_url"
+ ],
+ "exact:a2bb62f72d": [
+  "fri.gene_controls:quick_control",
+  "fri.state.gene_controls:quick_control"
+ ],
+ "exact:b348f8f49d": [
+  "fri.gene_controls:requested",
+  "fri.state.gene_controls:requested"
+ ],
+ "exact:b39d6aa9ed": [
+  "fri.state.repair_policy:surface",
+  "fri_forge.repair:surface"
+ ],
+ "exact:b58600de97": [
+  "fri.fri_pending:completion",
+  "fri.state.fri_pending:completion"
+ ],
  "exact:b778a2a052": [
   "fri.kernel.requests:Role",
   "fri.persona.assemble:Role"
  ],
- "near:015fa8802c": [
-  "fri.fri_fixes:tell_component",
-  "fri.reviews:owner_dm_component"
+ "exact:b9f1921ea9": [
+  "fri.gene_controls:replacement",
+  "fri.state.gene_controls:replacement"
+ ],
+ "exact:bb69e4ea8c": [
+  "fri.state.api:SummaryDependency",
+  "fri.state.api:TurnSource"
+ ],
+ "exact:c276c0194b": [
+  "fri.fri_memory:describe_memory",
+  "fri.state.fri_memory:describe_memory"
+ ],
+ "exact:d274c7fdf0": [
+  "fri.gene_controls:quoted_title",
+  "fri.state.gene_controls:quoted_title"
+ ],
+ "exact:dc55a256bd": [
+  "fri.gene_controls:mutation_request",
+  "fri.state.gene_controls:mutation_request"
+ ],
+ "exact:e7669770d0": [
+  "fri.fri_responses:validate_response",
+  "fri.state.fri_responses:validate_response"
+ ],
+ "exact:e8d87414f6": [
+  "fri.gene_controls:artist_spans",
+  "fri.state.gene_controls:artist_spans"
+ ],
+ "exact:ef441c0f12": [
+  "fri.gene_controls:arguments",
+  "fri.state.gene_controls:arguments"
+ ],
+ "exact:fa8516428c": [
+  "fri.privacy:redact",
+  "fri.state.privacy:redact"
+ ],
+ "near:19c2fe5fce": [
+  "fri.fri_memory:memory_intent",
+  "fri.state.fri_memory:memory_intent"
  ],
  "near:29151ad9a0": [
   "fri.fri_loops_eval:evaluate",
@@ -20,9 +172,35 @@
   "fri.fri_fixes:noted",
   "fri.fri_fixes:watched"
  ],
+ "near:7cb80f3ecf": [
+  "fri.state.fri_memory:narrowed",
+  "fri.state.fri_memory:passive"
+ ],
+ "near:a71e96485d": [
+  "fri.fri_fixes:tell_component",
+  "fri.reviews:owner_dm_component",
+  "fri.state.reviews:owner_dm_component"
+ ],
  "near:b216759c64": [
   "fri.fri_meme_media:link_previews",
   "fri.fri_meme_media:video_previews"
+ ],
+ "near:c3d3203cb1": [
+  "fri.state.fri_memory:told_narrowly",
+  "fri.state.fri_memory:told_so"
+ ],
+ "same-name:00f0a97c45": [
+  "fri.state.fri_social_api:Bind",
+  "fri.state.fri_workspace_api:Bind"
+ ],
+ "same-name:025e48cf44": [
+  "fri.jpcall.discord_command:Controls",
+  "fri.state.control_store:Controls",
+  "fri.state.facade:Controls"
+ ],
+ "same-name:02de7ea402": [
+  "fri.gene_controls:correction_text",
+  "fri.state.gene_controls:correction_text"
  ],
  "same-name:03be9501ff": [
   "fri.fri_history_search:snowflake",
@@ -33,9 +211,77 @@
   "fri.fri_channel_withdrawal:when",
   "fri.fri_fixes:when"
  ],
+ "same-name:056700068d": [
+  "fri.state.fri_member_summary:purge",
+  "fri.state.fri_reply_checks:purge"
+ ],
+ "same-name:07aa4fcfa5": [
+  "fri.fri_fixes:mark",
+  "fri.state.runtime_state:mark"
+ ],
+ "same-name:07b12a711d": [
+  "fri.fri_pending:Clarification",
+  "fri.state.fri_pending:Clarification"
+ ],
+ "same-name:08a00b009c": [
+  "fri.gene_controls:grounded_song",
+  "fri.state.gene_controls:grounded_song"
+ ],
+ "same-name:08e6934b31": [
+  "fri.fri_context:ChatSource",
+  "fri.state.fri_context:ChatSource"
+ ],
  "same-name:0c16713388": [
   "fri.fri_social:deliver_one",
   "fri.fri_workspace:deliver_one"
+ ],
+ "same-name:0cfb17961b": [
+  "fri.fri_context:addressed_content",
+  "fri.state.fri_context:addressed_content"
+ ],
+ "same-name:0da5a60c11": [
+  "fri.privacy:source_has_credentials",
+  "fri.state.privacy:source_has_credentials"
+ ],
+ "same-name:0e53e7d16e": [
+  "fri.fri_fixes:expire",
+  "fri.state.fri_learning_sources:expire"
+ ],
+ "same-name:0f05cfaa1f": [
+  "fri.gene_controls:current_music_context",
+  "fri.state.gene_controls:current_music_context"
+ ],
+ "same-name:0fd28d710e": [
+  "fri.kernel.policy:authorize",
+  "fri.state.requester_notices:authorize"
+ ],
+ "same-name:100306d566": [
+  "fri.kernel.policy:_mac",
+  "fri_forge.token:_mac"
+ ],
+ "same-name:137ae5c03f": [
+  "fri.reviews:owner_dm_component",
+  "fri.state.reviews:owner_dm_component"
+ ],
+ "same-name:1644d3b708": [
+  "fri.fri_addressing:named",
+  "fri.state.fri_member_summary:named"
+ ],
+ "same-name:19c2fe5fce": [
+  "fri.fri_memory:memory_intent",
+  "fri.state.fri_memory:memory_intent"
+ ],
+ "same-name:1abfda347d": [
+  "fri.state.policy:validate_commit",
+  "fri_forge.gitpolicy:validate_commit"
+ ],
+ "same-name:1c46312c76": [
+  "fri.fri_responses:quick_closure",
+  "fri.state.fri_responses:quick_closure"
+ ],
+ "same-name:1d6a587c51": [
+  "fri.fri_conversation:checked_burst",
+  "fri.state.fri_conversation:checked_burst"
  ],
  "same-name:1e38843a90": [
   "fri.fri_chat:Refused",
@@ -45,22 +291,123 @@
   "fri.fri_conversation:thread_starter",
   "fri.fri_eval:thread_starter"
  ],
+ "same-name:226429b3aa": [
+  "fri.fri_patch_notes:kept",
+  "fri.state.fri_member_summary:kept"
+ ],
  "same-name:240760b6cf": [
   "fri.fri_member_summary:usable",
   "fri.subscription:usable"
+ ],
+ "same-name:2487637b80": [
+  "fri.kernel.policy:_canonical",
+  "fri_forge.token:_canonical"
+ ],
+ "same-name:26bc0d6bbd": [
+  "fri.fri_agent:unchanged",
+  "fri.fri_conversation:unchanged",
+  "fri.fri_images:unchanged",
+  "fri.state.fri_conversation:unchanged"
+ ],
+ "same-name:2a7060a45d": [
+  "fri.fri_protocol:compatible",
+  "fri.state.fri_protocol:compatible"
+ ],
+ "same-name:2a8723755a": [
+  "fri.fri_fixes:keep",
+  "fri.state.fri_member_summary:keep"
  ],
  "same-name:2a8ca9e1c6": [
   "fri.fri_eval:source",
   "fri.fri_request_eval:source",
   "fri.fri_times_eval:source"
  ],
+ "same-name:2ff83c3eaa": [
+  "fri.fri_operational:admit",
+  "fri.state.fri_operation_store:admit"
+ ],
+ "same-name:3464cc92ae": [
+  "fri.fri_conversation:burst_continuation",
+  "fri.state.fri_conversation:burst_continuation"
+ ],
+ "same-name:3756361914": [
+  "fri.state.facade:Social",
+  "fri.state.fri_social_store:Social"
+ ],
+ "same-name:37c6ffa64e": [
+  "fri.fri_turn_withdrawal:held",
+  "fri.state.fri_channel_withdrawal:held",
+  "fri.state.fri_member_summary:held"
+ ],
+ "same-name:387737868e": [
+  "fri.kernel.policy:verify",
+  "fri_forge.token:verify"
+ ],
+ "same-name:388fb91294": [
+  "fri.state.fri_channel_withdrawal:withdrawn",
+  "fri.state.fri_member_summary:withdrawn"
+ ],
+ "same-name:38e0ce5f5b": [
+  "fri.state.api:Lease",
+  "fri.state.control_api:Lease",
+  "fri.state.fri_social_api:Lease",
+  "fri.state.fri_workspace_api:Lease"
+ ],
  "same-name:39d9e47180": [
   "fri.kernel.epochs:install",
   "fri.kernel.sinks:install"
  ],
+ "same-name:3a6d5f89f4": [
+  "fri.state.fri_member_summary:_current",
+  "fri.state.fri_pending:_current"
+ ],
  "same-name:3c2bf0dd14": [
   "fri.fri_buttons:live",
   "fri.fri_fixes:live"
+ ],
+ "same-name:3cea8da370": [
+  "fri.state.repair_policy:validate_sources",
+  "fri_forge.repair:validate_sources"
+ ],
+ "same-name:3d7cdb5a4f": [
+  "fri.fri_ledger:describe",
+  "fri.fri_reply_checks:describe",
+  "fri_forge.proxy:describe"
+ ],
+ "same-name:422ed9d51c": [
+  "fri.state.fri_channel_withdrawal:withdraw",
+  "fri.state.fri_learning_sources:withdraw"
+ ],
+ "same-name:427c0a5866": [
+  "fri.fri_conversation:Bursts",
+  "fri.state.fri_conversation:Bursts"
+ ],
+ "same-name:430e1209ee": [
+  "fri.fri_fixes:settle",
+  "fri.state.fri_member_summary:settle",
+  "fri.state.fri_reply_checks:settle"
+ ],
+ "same-name:4325df80c3": [
+  "fri.state.fri_learning_sources:record",
+  "fri.state.maintenance:record",
+  "fri.state.repair_store:record"
+ ],
+ "same-name:43c0273ce6": [
+  "fri.fri_context:discord_source",
+  "fri.state.fri_context:discord_source"
+ ],
+ "same-name:46d19bc3ef": [
+  "fri.fri_image_share:read",
+  "fri.state.fri_member_summary:read",
+  "fri.state.fri_pending:read"
+ ],
+ "same-name:46f86dbf0f": [
+  "fri.reviews:pending_review",
+  "fri.state.reviews:pending_review"
+ ],
+ "same-name:4730749d52": [
+  "fri.fri_memory:before_erasure",
+  "fri.state.fri_memory_store:before_erasure"
  ],
  "same-name:47fc68323a": [
   "fri.fri_social:execute",
@@ -70,39 +417,141 @@
   "fri.fri_reply_checks:words",
   "fri.gene_controls:words"
  ],
+ "same-name:49d4ff8f69": [
+  "fri.state.fri_memory_store:reconcile",
+  "fri.state.runtime_state:reconcile"
+ ],
+ "same-name:4baa204917": [
+  "fri.fri_request_eval:request",
+  "fri.state.repair_store:request"
+ ],
  "same-name:4cce47856f": [
   "fri.fri_social:show_preview",
   "fri.fri_workspace:show_preview"
  ],
+ "same-name:4ebb2bb1d1": [
+  "fri.state.fri_member_summary:claim",
+  "fri.state.requester_notices:claim"
+ ],
+ "same-name:4fb9d70cd5": [
+  "fri.fri_conversation:evidence",
+  "fri.state.fri_conversation:evidence"
+ ],
+ "same-name:515e2e5689": [
+  "fri.fri_operational:Admission",
+  "fri.state.fri_agent_api:Admission",
+  "fri.state.fri_mentions:Admission"
+ ],
+ "same-name:52a8341477": [
+  "fri.reviews:request_reference",
+  "fri.state.reviews:request_reference"
+ ],
+ "same-name:537a450795": [
+  "fri.kernel.epochs:current",
+  "fri.state.fri_reply_checks:current",
+  "fri.state.runtime_state:current"
+ ],
+ "same-name:56ebeb7713": [
+  "fri.state.web_policy:public_query",
+  "fri.web_policy:public_query"
+ ],
  "same-name:5959b59be0": [
   "fri.fri_times:zone",
   "fri.kernel.evidence:zone"
+ ],
+ "same-name:5a07a10814": [
+  "fri.fri_responses:acknowledgment_allowed",
+  "fri.state.fri_responses:acknowledgment_allowed"
  ],
  "same-name:5e5eb929fd": [
   "fri.fri_buttons:tell",
   "fri.fri_fixes:tell",
   "fri.jpcall.discord_command:tell"
  ],
- "same-name:5f1c9fd544": [
-  "fri.fri_history_search:requested",
-  "fri.fri_image_share:requested",
-  "fri.gene_controls:requested"
+ "same-name:5ff69e67ad": [
+  "fri.fri_protocol:contract",
+  "fri.state.fri_protocol:contract"
+ ],
+ "same-name:6162653f00": [
+  "fri.reviews:pending_notice",
+  "fri.state.reviews:pending_notice"
+ ],
+ "same-name:62028c7d3f": [
+  "fri.fri_fixes:taken_back",
+  "fri.fri_workspace:taken_back",
+  "fri.state.fri_member_summary:taken_back"
+ ],
+ "same-name:62ffc9158f": [
+  "fri.state.policy:validate_paths",
+  "fri_forge.gitpolicy:validate_paths"
+ ],
+ "same-name:6746c26973": [
+  "fri.fri_provider:route",
+  "fri.fri_stills_eval:route",
+  "fri_forge.proxy:route"
+ ],
+ "same-name:6874035ff4": [
+  "fri.gene_controls:control_text",
+  "fri.state.gene_controls:control_text"
+ ],
+ "same-name:6bb5c1b10e": [
+  "fri.state.api:Memory",
+  "fri.state.facade:Memory"
  ],
  "same-name:6c13469e9d": [
   "fri.fri_agent:Agent",
   "fri.state.facade:Agent"
  ],
+ "same-name:6c24dcc9d2": [
+  "fri.state.fri_agent_api:Held",
+  "fri.state.store:Held"
+ ],
+ "same-name:6d68b05a4a": [
+  "fri.fri_eval:arguments",
+  "fri.gene_controls:arguments",
+  "fri.state.gene_controls:arguments"
+ ],
+ "same-name:6f083ada51": [
+  "fri.fri_pending:research_query",
+  "fri.state.fri_pending:research_query"
+ ],
+ "same-name:6f1502a9c1": [
+  "fri.gene_controls:request_text",
+  "fri.state.gene_controls:request_text"
+ ],
  "same-name:7169e5c4a8": [
   "fri.fri_fixes:note",
   "fri.fri_memory_eval:note"
  ],
- "same-name:77c95c30ac": [
-  "fri.jpcall.discord_command:Controls",
-  "fri.state.facade:Controls"
+ "same-name:72acc2d294": [
+  "fri.gene_controls:artist_first",
+  "fri.state.gene_controls:artist_first"
+ ],
+ "same-name:73f6bc9c4f": [
+  "fri.gene_controls:handed_off",
+  "fri.state.gene_controls:handed_off"
+ ],
+ "same-name:74cd10a95d": [
+  "fri.gene_controls:music_object",
+  "fri.state.gene_controls:music_object"
  ],
  "same-name:78079aee4d": [
   "fri.fri_memory_panel:place",
   "fri.fri_turn_withdrawal:place"
+ ],
+ "same-name:7a805c1687": [
+  "fri.fri_pending:cancelled",
+  "fri.state.fri_pending:cancelled"
+ ],
+ "same-name:7b3a78e798": [
+  "fri.fri_fixes:save",
+  "fri.state.fri_memory_store:save",
+  "fri.state.fri_pending:save"
+ ],
+ "same-name:7bc745fa33": [
+  "fri.agent.tools.__init__:Scope",
+  "fri.state.control_api:Scope",
+  "fri.state.fri_workspace_api:Scope"
  ],
  "same-name:7eabfa5add": [
   "fri.fri_eval:cases",
@@ -114,26 +563,30 @@
   "fri.fri_stills_eval:cases",
   "fri.fri_times_eval:cases"
  ],
- "same-name:80d79a44fa": [
-  "fri.fri_member_summary:recheck",
-  "fri.fri_runner:recheck"
- ],
  "same-name:817a478ded": [
   "fri.fri_agent:Watch",
   "fri.fri_watch:Watch"
  ],
- "same-name:81e902ea08": [
-  "fri.fri_fixes:taken_back",
-  "fri.fri_workspace:taken_back"
+ "same-name:826e67ea0a": [
+  "fri.state.facade:Workspace",
+  "fri.state.fri_workspace_store:Workspace"
  ],
- "same-name:82ff5d0f47": [
-  "fri.fri_ledger:describe",
-  "fri.fri_reply_checks:describe"
+ "same-name:84da90de29": [
+  "fri.gene_controls:masked",
+  "fri.state.gene_controls:masked"
  ],
- "same-name:8801f686cc": [
-  "fri.fri_agent:unchanged",
-  "fri.fri_conversation:unchanged",
-  "fri.fri_images:unchanged"
+ "same-name:852490ff31": [
+  "fri.fri_addressing:explicit_mention",
+  "fri.state.fri_mentions:explicit_mention"
+ ],
+ "same-name:85c4f83c49": [
+  "fri.privacy:clean",
+  "fri.state.privacy:clean",
+  "fri_forge.shortcuts:clean"
+ ],
+ "same-name:89cd433887": [
+  "fri.fri_conversation:live_rows",
+  "fri.state.fri_conversation:live_rows"
  ],
  "same-name:8aa401344e": [
   "fri.fri_stills_eval:post",
@@ -148,14 +601,52 @@
   "fri.fri_loops_eval:offered",
   "fri.fri_recall_eval:offered"
  ],
- "same-name:a000bc8fc0": [
-  "fri.agent.tools.__init__:register",
-  "fri.jpcall.discord_command:register",
-  "fri.persona.policy:register"
+ "same-name:8e0b626fe4": [
+  "fri.gene_controls:music_control_intent",
+  "fri.state.gene_controls:music_control_intent"
  ],
- "same-name:a3767b993d": [
-  "fri.fri:carried",
-  "fri.fri_memes:carried"
+ "same-name:8e2e4d808a": [
+  "fri.state.fri_member_summary:messages_of",
+  "fri.state.store:messages_of"
+ ],
+ "same-name:8e3bc1caae": [
+  "fri.fri_fixes:cleared",
+  "fri.state.fri_memory_store:cleared"
+ ],
+ "same-name:945098e030": [
+  "fri.state.fri_reply_checks:start",
+  "fri.state.fri_research:start",
+  "fri.state.serve:start"
+ ],
+ "same-name:957aea7d8f": [
+  "fri.state.fri_member_summary:finish",
+  "fri.state.requester_notices:finish"
+ ],
+ "same-name:987667435e": [
+  "fri.gene_controls:correction",
+  "fri.state.gene_controls:correction"
+ ],
+ "same-name:9998b6f128": [
+  "fri.fri_turn_withdrawal:entries",
+  "fri.state.fri_memory_store:entries"
+ ],
+ "same-name:9b76efbcc8": [
+  "fri.fri_conversation:SourceText",
+  "fri.state.fri_conversation:SourceText"
+ ],
+ "same-name:a05a5939a6": [
+  "fri.state.web_policy:public_url",
+  "fri.web_policy:public_url"
+ ],
+ "same-name:a0e3ccb79d": [
+  "fri.fri_history_search:requested",
+  "fri.fri_image_share:requested",
+  "fri.gene_controls:requested",
+  "fri.state.gene_controls:requested"
+ ],
+ "same-name:a2bb62f72d": [
+  "fri.gene_controls:quick_control",
+  "fri.state.gene_controls:quick_control"
  ],
  "same-name:a44fd6275c": [
   "fri.fri_continuity_eval:evaluate",
@@ -168,6 +659,45 @@
   "fri.fri_stills_eval:evaluate",
   "fri.fri_times_eval:evaluate"
  ],
+ "same-name:aa9d2a9ac3": [
+  "fri.fri_eval:grade",
+  "fri.state.fri_memory_eval:grade"
+ ],
+ "same-name:ac5aade9f0": [
+  "fri.fri_panel:authorized",
+  "fri.state.repair_policy:authorized"
+ ],
+ "same-name:b29b0c174f": [
+  "fri.fri_mentions:digest",
+  "fri.state.fri_memory_store:digest",
+  "fri.state.fri_social_store:digest",
+  "fri.state.repair_policy:digest",
+  "fri_forge.repair:digest"
+ ],
+ "same-name:b2f13f2290": [
+  "fri.state.fri_social_api:Decision",
+  "fri.state.fri_workspace_api:Decision"
+ ],
+ "same-name:b39d6aa9ed": [
+  "fri.state.repair_policy:surface",
+  "fri_forge.repair:surface"
+ ],
+ "same-name:b3fbd5e45a": [
+  "fri.state.fri_explore_store:erase",
+  "fri.state.fri_member_summary:erase",
+  "fri.state.fri_reply_checks:erase",
+  "fri.state.fri_social_store:erase",
+  "fri.state.fri_workspace_store:erase"
+ ],
+ "same-name:b56256afb5": [
+  "fri.fri_times_eval:checked",
+  "fri.state.fri_member_summary:checked",
+  "fri.state.saved_answers:checked"
+ ],
+ "same-name:b58600de97": [
+  "fri.fri_pending:completion",
+  "fri.state.fri_pending:completion"
+ ],
  "same-name:b668df7041": [
   "fri.kernel.requests:Part",
   "fri.persona.assemble:Part"
@@ -176,30 +706,62 @@
   "fri.kernel.requests:Role",
   "fri.persona.assemble:Role"
  ],
+ "same-name:b8f8a86346": [
+  "fri.state.fri_member_summary:edit",
+  "fri.state.fri_memory_store:edit"
+ ],
+ "same-name:b9f1921ea9": [
+  "fri.gene_controls:replacement",
+  "fri.state.gene_controls:replacement"
+ ],
  "same-name:bcf8579a28": [
   "fri.fri_social:render",
   "fri.fri_times:render",
   "fri.persona.assemble:render"
  ],
- "same-name:be9523e5c3": [
-  "fri.fri_provider:route",
-  "fri.fri_stills_eval:route"
+ "same-name:be61dab8fa": [
+  "fri.state.policy:validate_checkout",
+  "fri_forge.gitpolicy:validate_checkout"
  ],
- "same-name:bfb9cbce3d": [
-  "fri.fri_fixes:check",
-  "fri.fri_reply_checks:check"
+ "same-name:beaa9cbf4e": [
+  "fri.state.policy:git",
+  "fri_forge.gitpolicy:git"
+ ],
+ "same-name:c276c0194b": [
+  "fri.fri_memory:describe_memory",
+  "fri.state.fri_memory:describe_memory"
  ],
  "same-name:c3fb74eadf": [
   "fri.fri_chat:Chat",
   "fri.state.facade:Chat"
  ],
+ "same-name:c4c5a760c8": [
+  "fri.agent.tools.__init__:register",
+  "fri.jpcall.discord_command:register",
+  "fri.persona.policy:register",
+  "fri.state.control_api:register",
+  "fri.state.fri_agent_api:register",
+  "fri.state.fri_member_summary:register",
+  "fri.state.fri_mentions:register",
+  "fri.state.fri_operation_api:register",
+  "fri.state.fri_reply_checks:register",
+  "fri.state.fri_social_api:register",
+  "fri.state.fri_workspace_api:register",
+  "fri.state.repair_api:register"
+ ],
  "same-name:c4d91f3fb9": [
   "fri.fri_conversation:readable",
   "fri.fri_member_summary:readable"
  ],
- "same-name:c7a98bae17": [
-  "fri.fri_eval:arguments",
-  "fri.gene_controls:arguments"
+ "same-name:c71c2ae79e": [
+  "fri.fri:carried",
+  "fri.fri_memes:carried",
+  "fri.state.fri_memory:carried"
+ ],
+ "same-name:c9a07c2ed2": [
+  "fri.fri_member_summary:recheck",
+  "fri.fri_runner:recheck",
+  "fri.state.fri_member_summary:recheck"
  ],
  "same-name:c9e100d6f6": [
   "fri.fri_social:available",
@@ -209,17 +771,98 @@
   "fri.fri_member_summary:sources",
   "fri.fri_meme_media:sources"
  ],
+ "same-name:cdd9919465": [
+  "fri.state.fri_agent_api:Finish",
+  "fri.state.fri_member_summary:Finish",
+  "fri.state.fri_reply_checks:Finish",
+  "fri.state.fri_social_api:Finish",
+  "fri.state.fri_workspace_api:Finish"
+ ],
+ "same-name:ce54500734": [
+  "fri.fri_fixes:check",
+  "fri.fri_reply_checks:check",
+  "fri.state.fri_mentions:check"
+ ],
+ "same-name:ce8a5a2d27": [
+  "fri.state.control_store:initialize",
+  "fri.state.fri_agent_store:initialize",
+  "fri.state.fri_channel_withdrawal:initialize",
+  "fri.state.fri_explore_store:initialize",
+  "fri.state.fri_learning_sources:initialize",
+  "fri.state.fri_member_summary:initialize",
+  "fri.state.fri_memory_store:initialize",
+  "fri.state.fri_mentions:initialize",
+  "fri.state.fri_operation_store:initialize",
+  "fri.state.fri_pending:initialize",
+  "fri.state.fri_reply_checks:initialize",
+  "fri.state.fri_research:initialize",
+  "fri.state.fri_social_store:initialize",
+  "fri.state.fri_workspace_store:initialize",
+  "fri.state.maintenance:initialize",
+  "fri.state.repair_store:initialize",
+  "fri.state.requester_notices:initialize",
+  "fri.state.runtime_state:initialize",
+  "fri.state.saved_answers:initialize"
+ ],
+ "same-name:cf16573430": [
+  "fri.fri_ledger:Ledger",
+  "fri_forge.ledger:Ledger"
+ ],
  "same-name:cfb425fedd": [
   "fri.fri_agent:gene_command",
   "fri.surface.tools.specs:gene_command"
+ ],
+ "same-name:d01693b69f": [
+  "fri.state.fri_learning_sources:naming",
+  "fri.state.fri_member_summary:naming"
+ ],
+ "same-name:d274c7fdf0": [
+  "fri.gene_controls:quoted_title",
+  "fri.state.gene_controls:quoted_title"
+ ],
+ "same-name:da4010ae0e": [
+  "fri.state.fri_channel_withdrawal:channel_of",
+  "fri.state.fri_learning_sources:channel_of"
  ],
  "same-name:da97e2fcd1": [
   "fri.jpcall.config:load_config",
   "fri.jpcall.discord_runtime:load_config"
  ],
+ "same-name:db646360f7": [
+  "fri.state.fri_member_summary:prune",
+  "fri.state.fri_reply_checks:prune"
+ ],
+ "same-name:dc55a256bd": [
+  "fri.gene_controls:mutation_request",
+  "fri.state.gene_controls:mutation_request"
+ ],
+ "same-name:e1757bd846": [
+  "fri.fri_links:shown",
+  "fri.state.fri_learning_sources:shown"
+ ],
+ "same-name:e346615f8c": [
+  "fri.fri_pending:answer_text",
+  "fri.state.fri_pending:answer_text"
+ ],
+ "same-name:e7669770d0": [
+  "fri.fri_responses:validate_response",
+  "fri.state.fri_responses:validate_response"
+ ],
+ "same-name:e8d87414f6": [
+  "fri.gene_controls:artist_spans",
+  "fri.state.gene_controls:artist_spans"
+ ],
+ "same-name:e9b804c61f": [
+  "fri.gene_controls:song_words",
+  "fri.state.gene_controls:song_words"
+ ],
  "same-name:ecf661c74c": [
   "fri.fri_links:join",
   "fri.kernel.evidence:join"
+ ],
+ "same-name:efae5d0396": [
+  "fri.fri_conversation:reply_target",
+  "fri.state.fri_conversation:reply_target"
  ],
  "same-name:f179cbe10f": [
   "fri.fri_patch_notes:send",
@@ -232,5 +875,13 @@
  "same-name:f3e39c21b4": [
   "fri.fri_patch_notes:load",
   "fri.fri_stills_eval:load"
+ ],
+ "same-name:fa8516428c": [
+  "fri.privacy:redact",
+  "fri.state.privacy:redact"
+ ],
+ "same-name:ff5ac64c23": [
+  "fri.fri_turn_withdrawal:fresh",
+  "fri.state.fri_social_store:fresh"
  ]
 }

@@ -8,8 +8,6 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import DEFAULTS
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_actions import harness
@@ -20,6 +18,8 @@ from fri import feedback as commands
 from fri.fri_actions import Actions
 from fri.fri_agent import ERASED, BehaviorPreview
 from fri.fri_chat import ChatResult
+from fri.state.api import create_app
+from fri.state.fri_agent_store import DEFAULTS
 
 
 def test_voice_clarification_prepares_settings_without_a_feature_job(monkeypatch, tmp_path):

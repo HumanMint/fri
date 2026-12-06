@@ -1,0 +1,33 @@
+"""integration/shard.py: n shards together run every collected test exactly once."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+PLUGIN_DIR = Path(__file__).resolve().parents[1] / 'integration'
+
+
+def collected(tmp_path, shard):
+    env = {**os.environ, 'PYTHONPATH': str(PLUGIN_DIR), 'FRI_STATE_SHARD': shard}
+    result = subprocess.run(
+        [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-p', 'shard', '--collect-only',
+         str(tmp_path)], capture_output=True, text=True, env=env, cwd=tmp_path)
+    return result, {line for line in result.stdout.splitlines() if '::' in line}
+
+
+def test_shards_partition_the_collected_tests(tmp_path):
+    (tmp_path / 'test_a.py').write_text('\n'.join(f'def test_a{i}(): pass' for i in range(7)))
+    (tmp_path / 'test_b.py').write_text('\n'.join(f'def test_b{i}(): pass' for i in range(4)))
+    _, everything = collected(tmp_path, '')
+    assert len(everything) == 11
+    shards = [collected(tmp_path, f'{i}/3')[1] for i in range(3)]
+    assert set().union(*shards) == everything
+    assert sum(len(s) for s in shards) == len(everything)
+    assert all(shards)
+
+
+def test_a_bad_shard_is_an_error_not_a_full_or_empty_run(tmp_path):
+    (tmp_path / 'test_a.py').write_text('def test_a(): pass\n')
+    for bad in ('3/3', '-1/3', '1', 'a/b', '0/0'):
+        result, ids = collected(tmp_path, bad)
+        assert result.returncode != 0 and not ids, bad

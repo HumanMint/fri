@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_chat import response_event
@@ -21,6 +20,7 @@ from fri.fri_agent import Agent
 from fri.fri_agent_model import ATTENTION, analyze
 from fri.fri_chat import Chat
 from fri.fri_watch import STALL, Watch
+from fri.state.api import create_app
 
 
 def clocks(monkeypatch):

@@ -310,8 +310,8 @@ def test_help_does_not_offer_or_run_history_search(monkeypatch, tmp_path, text):
 
 
 def test_search_after_disable_and_reenable_excludes_pre_removal_posts(monkeypatch, tmp_path, setup_agent):
-    from gene.fri_agent_store import AgentStore
-    from gene.store import Store
+    from fri.state.fri_agent_store import AgentStore
+    from fri.state.store import Store
 
     async def scenario():
         store, settings, _ = setup_agent

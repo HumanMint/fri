@@ -5,9 +5,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import AgentStore, snowflake_floor
-from gene.store import Store
 
 from compat_tests.test_api import headers
 from compat_tests.test_fri_learning import dm_owner
@@ -16,6 +13,9 @@ from fri import feedback as commands
 from fri.fri import Fri
 from fri.fri_agent import Agent
 from fri.fri_explore import search
+from fri.state.api import create_app
+from fri.state.fri_agent_store import AgentStore, snowflake_floor
+from fri.state.store import Store
 
 
 def archive(learning):

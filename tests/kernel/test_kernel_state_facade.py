@@ -9,5 +9,6 @@ def test_state_has_its_ten_namespaces():
     for name in NAMESPACES:
         namespace = getattr(state, name)
         assert type(namespace).__name__ == name.capitalize()
-        assert not [m for m in vars(type(namespace)) if not m.startswith("__")]  # no methods yet
+        methods = [m for m in vars(type(namespace)) if not m.startswith("_")]
+        assert methods == (["context_evidence"] if name == "chat" else [])  # A-3b adds them one by one
     assert sorted(vars(state)) == sorted(NAMESPACES)
