@@ -677,3 +677,40 @@ def test_r2_reaction_users_filters_by_reaction_type(tmp_path):
         assert [u.id async for u in reaction.users(type=discord.ReactionType.normal)] == [FRI]
         assert [u.id async for u in reaction.users()] == [FRI]
     go(tmp_path, body)
+
+
+def test_r3_a_background_cap_interrupts_a_run_waiting_on_an_unset_event(tmp_path):
+    timed_out = False
+
+    async def poll():
+        for _ in range(51):
+            await asyncio.sleep(1)
+
+    async def body(replay):
+        nonlocal timed_out
+        task = asyncio.create_task(poll())
+        try:
+            async with asyncio.timeout(2):  # Bound a failing run independently of the virtual clock.
+                await asyncio.Event().wait()
+        except TimeoutError:
+            timed_out = True
+            raise
+        finally:
+            await asyncio.gather(task, return_exceptions=True)
+
+    with pytest.raises(VirtualClockCap) as caught:
+        Replay(Scenario('background_cap', '', [Inspect('wait', body)], max_sleeps=50), tmp_path).run()
+    assert not timed_out and caught.value.reason == 'virtual clock cap'
+
+
+def test_r3_the_cap_stays_the_crash_reason_when_a_finally_raises_afterwards(tmp_path):
+    async def body(replay):
+        try:
+            for _ in range(51):
+                await asyncio.sleep(1)
+        finally:
+            raise RuntimeError('cleanup failed')
+
+    with pytest.raises(VirtualClockCap) as caught:
+        Replay(Scenario('cap_then_cleanup', '', [Inspect('poll', body)], max_sleeps=50), tmp_path).run()
+    assert caught.value.reason == 'virtual clock cap'

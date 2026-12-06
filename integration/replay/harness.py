@@ -1114,6 +1114,8 @@ class Replay:
         clock = Clock(self.start)
         thread = threading.get_ident()
         real_sleep = asyncio.sleep
+        self._main_task = None
+        cap = None
         # Subscription expiry and refresh bookkeeping persist to disk: keep them on real time.
         import fri.subscription
         subscription_time = types.ModuleType('time')
@@ -1121,12 +1123,17 @@ class Replay:
         subscription_time.time = real_time
 
         async def sleep(delay, result=None):
+            nonlocal cap
             if threading.get_ident() == thread:
                 self.sleeps += 1
                 if self.sleeps > self.scenario.max_sleeps:
                     error = VirtualClockCap(f'virtual clock cap: {self.sleeps} sleeps in one run of '
                                             f'{self.scenario.name!r}: a task never ends')
-                    self.sched.error = self.sched.error or error  # A task that swallows it still fails the run.
+                    if cap is None:
+                        cap = error
+                        main = self._main_task
+                        if main is not None and main is not asyncio.current_task():
+                            main.cancel()  # A background task can hit the cap while the scenario waits elsewhere.
                     raise error
                 self.checkpoint('sleep')
                 clock.advance(delay)
@@ -1192,9 +1199,14 @@ class Replay:
             stack.enter_context(patch.object(Actions, 'execute', self._spy(Actions.execute)))
             for item in clock_patches(clock):
                 stack.enter_context(item)
-            with asyncio.Runner() as runner:
-                self.sched.install(runner.get_loop())  # Before the main task exists, so it is counted too.
-                runner.run(self._run(clock))
+            try:
+                with asyncio.Runner() as runner:
+                    self.sched.install(runner.get_loop())  # Before the main task exists, so it is counted too.
+                    runner.run(self._run(clock))
+            finally:
+                self._main_task = None
+                if cap is not None:  # Cleanup can fail after the cap; the cap still determines the crash reason.
+                    raise cap
             self.sched.reraise()
             if self.transport.refusal:
                 raise self.transport.refusal
@@ -1219,6 +1231,7 @@ class Replay:
     async def _run(self, clock):
         from fri.fri import Fri
         from fri.fri_agent import Agent
+        self._main_task = asyncio.current_task()
         settings = Settings(self.root/'controller.sqlite3', str(GUILD), str(OWNER), 'runtime-'+'x'*32,
                             'worker-'+'x'*32, 'deploy-'+'x'*32, workshop_channel_id=str(WORKSHOP),
                             fri_token=TOKEN, agent_channels=f'{CONFIGURED},{GAMING}', web_search_enabled=True)
