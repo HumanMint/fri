@@ -1,3 +1,4 @@
+import os
 import subprocess
 from pathlib import Path
 
@@ -27,6 +28,18 @@ def selection(tmp_path, base):
 
 def test_invalid_base_is_an_error(repo, tmp_path):
     assert selection(tmp_path, '0000000000000000000000000000000000000001') > 1
+
+
+def test_missing_diff_output_is_an_error(repo, tmp_path, monkeypatch):
+    _, base = repo
+    scratch = tmp_path / 'scratch'
+    scratch.mkdir()
+    fake_git = scratch / 'git'
+    fake_git.write_text('#!/bin/sh\nrm -f -- "$TMPDIR"/withdrawal-paths.*\n')
+    fake_git.chmod(0o755)
+    monkeypatch.setenv('TMPDIR', str(scratch))
+    monkeypatch.setenv('PATH', str(scratch), prepend=os.pathsep)
+    assert selection(tmp_path, base) > 1
 
 
 @pytest.mark.parametrize(('path', 'expected'), [
