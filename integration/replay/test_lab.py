@@ -229,6 +229,12 @@ def test_no_token_or_env_value_reaches_a_log_a_transcript_or_an_error(tmp_path, 
     assert not any(value in blob for value in [*TOKENS.values(), LAB, OTHER, *env.values()])
 
 
+def ready_after_free():
+    """A probe whose first answer (the check before the launch) is 'nothing there', then 'ready'."""
+    answers = iter([False])
+    return lambda url: next(answers, True)
+
+
 class FakeProcess:
     """Only poll(), terminate() and wait() exist: anything else (kill, send_signal, pid) fails the test."""
 
@@ -249,12 +255,12 @@ class FakeProcess:
 
 def test_the_controller_is_stopped_only_through_its_own_handle():
     process = FakeProcess()
-    with Controller(['serve'], URL, popen=lambda argv, **kw: process, probe=lambda url: True):
+    with Controller(['serve'], URL, popen=lambda argv, **kw: process, probe=ready_after_free()):
         assert process.calls == []
     assert process.calls == ['terminate', 'wait']
     hung = FakeProcess(hang=True)
     with pytest.raises(LabRefused, match='by hand'):
-        with Controller(['serve'], URL, popen=lambda argv, **kw: hung, probe=lambda url: True):
+        with Controller(['serve'], URL, popen=lambda argv, **kw: hung, probe=ready_after_free()):
             pass
     assert hung.calls == ['terminate', 'wait']  # no escalation to anything stronger
     with pytest.raises(LabRefused, match='local controller'):
@@ -364,18 +370,18 @@ def test_r1_a_controller_that_already_exited_is_refused_before_any_probe():
     with pytest.raises(LabRefused, match='exited'):
         with Controller(['serve'], URL, popen=lambda argv, **kw: process, probe=lambda url: asked.append(url)):
             raise AssertionError('entered')
-    assert asked == [] and process.calls == ['terminate', 'wait']  # stopped only through its own handle
+    assert asked == [URL] and process.calls == ['terminate', 'wait']  # stopped only through its own handle
 
 
 def test_r1_the_endpoint_is_handed_over_only_after_a_probe_succeeds_with_the_child_alive():
     process = FakeProcess()
-    with Controller(['serve'], URL, popen=lambda argv, **kw: process, probe=probe_after(process, [False, False, True]),
+    with Controller(['serve'], URL, popen=lambda argv, **kw: process, probe=probe_after(process, [False, False, False, True]),
                     pause=0) as controller:
         assert controller.url == URL and process.calls == []
     assert process.calls == ['terminate', 'wait']
     dying = FakeProcess()
     with pytest.raises(LabRefused, match='exited'):
-        with Controller(['serve'], URL, popen=lambda argv, **kw: dying, probe=probe_after(dying, ['exits']), pause=0):
+        with Controller(['serve'], URL, popen=lambda argv, **kw: dying, probe=probe_after(dying, [False, 'exits']), pause=0):
             raise AssertionError('entered')
     assert dying.calls == ['terminate', 'wait']
     silent = FakeProcess()
@@ -383,3 +389,100 @@ def test_r1_the_endpoint_is_handed_over_only_after_a_probe_succeeds_with_the_chi
         with Controller(['serve'], URL, popen=lambda argv, **kw: silent, probe=lambda url: False, tries=3, pause=0):
             raise AssertionError('entered')
     assert silent.calls == ['terminate', 'wait']
+
+
+class Gated(FakeDiscord):
+    """A REST door whose server-list answers can be held: each call to the list waits for its own gate."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.gates = []
+
+    async def __call__(self, token, method, path, body):
+        if path == '/users/@me/guilds' and self.gates:
+            answer = await super().__call__(token, method, path, body)
+            await self.gates.pop(0).wait()
+            return answer
+        return await super().__call__(token, method, path, body)
+
+
+def test_r2_an_older_check_answering_after_a_newer_refusal_never_restores_authorization(tmp_path):
+    async def body():
+        fake = Gated()
+        bot = lab(tmp_path, fake).bots['puppet1']
+        fake.servers[TOKENS['puppet1']] = [LAB, OTHER]
+        first = asyncio.Event()
+        fake.gates.append(first)
+        older = asyncio.ensure_future(bot.check())  # valid answer, held
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert fake.calls == [('GET', '/users/@me/guilds')]
+        fake.servers[TOKENS['puppet1']] = [LAB, OTHER, THIRD]
+        await caught(bot.check())  # the newer check refuses
+        first.set()
+        await asyncio.gather(older, return_exceptions=True)  # the older one answers last; whatever it raises
+        await caught(bot.send('555', 'hi'))
+        assert fake.calls == [('GET', '/users/@me/guilds')]*2
+    asyncio.run(body())
+
+
+def test_r2_text_holding_any_configured_token_or_path_is_refused_before_a_call_or_a_record(tmp_path):
+    fake = FakeDiscord()
+    env = environment(tmp_path)
+    harness = Lab(env, fake)
+    asyncio.run(harness.start('puppet1'))
+    sent = len(fake.calls)
+    others = [TOKENS['dev'], TOKENS['puppet2'], env[TOKEN_FILES['dev']], env[TOKEN_FILES['puppet1']], env[GUILD_FILE]]
+    bot = harness.bots['puppet1']
+    for secret in others:
+        for call in (lambda: bot.send('555', f'look {secret} here'), lambda: bot.edit('555', '1', secret),
+                     lambda: bot.react('555', '1', secret)):
+            assert 'holds a secret' in str(refusal(call()))
+    assert len(fake.calls) == sent and harness.transcript == []
+
+
+def test_r2_a_refusal_raised_by_the_transport_is_replaced_by_the_fixed_text(tmp_path):
+    leak = f'transport said {TOKENS["puppet1"]} {LAB} {tmp_path}'
+
+    class Leaky(FakeDiscord):
+        async def __call__(self, token, method, path, body):
+            if method == 'POST' or self.leak_list:
+                raise LabRefused(leak)
+            return await super().__call__(token, method, path, body)
+    fake = Leaky()
+    fake.leak_list = False
+    harness = Lab(environment(tmp_path), fake)
+    asyncio.run(harness.start('puppet1'))
+    error = refusal(harness.bots['puppet1'].send('555', 'hi'))
+    assert str(error) == 'puppet1: send failed' and error.__cause__ is None and error.__context__ is None
+    fake.leak_list = True
+    error = refusal(harness.bots['puppet1'].check())
+    assert str(error) == 'puppet1: could not read the server list' and error.__context__ is None
+    assert harness.transcript == []
+
+
+@pytest.mark.parametrize('failure', [FileNotFoundError(2, 'No such file or directory', '/opt/synthetic/bin/serve'),
+                                     PermissionError(13, 'Permission denied', '/opt/synthetic/bin/serve'),
+                                     OSError('cannot start /opt/synthetic/bin/serve'), ValueError('bad /opt/synthetic')])
+def test_r2_a_controller_that_cannot_start_is_a_fixed_text_refusal_with_no_path(failure):
+    def popen(argv, **kw):
+        raise failure
+    with pytest.raises(LabRefused) as caught_error:
+        with Controller(['/opt/synthetic/bin/serve'], URL, popen=popen, probe=lambda url: False):
+            raise AssertionError('entered')
+    error = caught_error.value
+    assert str(error) == 'the Lab controller could not be started'
+    assert error.__cause__ is None and error.__context__ is None and '/opt/synthetic' not in repr(error)
+
+
+def test_r2_a_listener_that_was_there_first_does_not_make_a_new_child_ready():
+    import socket
+    launched = []
+    with socket.socket() as listener:
+        listener.bind(('127.0.0.1', 0))
+        listener.listen()
+        url = f'http://127.0.0.1:{listener.getsockname()[1]}'
+        with pytest.raises(LabRefused, match='already answers'):
+            with Controller(['serve'], url, popen=lambda argv, **kw: launched.append(argv) or FakeProcess(), pause=0):
+                raise AssertionError('entered')
+    assert launched == []  # nothing was started beside it

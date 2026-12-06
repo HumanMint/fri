@@ -67,9 +67,11 @@ def read_setting(environ, variable):
 class Bot:
     """One Lab bot's REST door. The token stays in here; `repr` shows only the role."""
 
-    def __init__(self, role, token, call, lab_id, record):
+    def __init__(self, role, token, call, lab_id, record, secrets=()):
         self.role, self._token, self._call, self._lab_id, self._record, self.dropped = role, token, call, lab_id, record, 0
         self._authorized = False  # Set only by a passed check(), cleared by any refusal.
+        self._generation = 0  # Which check() is the latest: an older one's answer is never applied.
+        self._secrets = secrets  # Every configured token and file path (shared with the Lab; read live).
 
     def __repr__(self):
         return f'Bot({self.role})'
@@ -80,9 +82,7 @@ class Bot:
             raise LabRefused(f'{self.role}: {op} refused, the server-list check has not passed')
         try:
             return await self._call(self._token, method, path, body)
-        except LabRefused:
-            raise
-        except Exception:
+        except Exception:  # A LabRefused from the transport too: its text is the transport's, not ours.
             pass  # No `from exc`: a transport error may quote the token, the request or the server ID.
         raise LabRefused(f'{self.role}: {op} failed')
 
@@ -94,12 +94,16 @@ class Bot:
     async def check(self):
         """The server-list check; the first call a bot makes. A failure of any kind refuses."""
         self._authorized = False
+        self._generation += 1
+        mine = self._generation
         try:
             count, has_lab = await self.servers()
         except Exception:  # No `from exc`: a transport error may quote the request.
             count = None
         if count is None:
             raise LabRefused(f'{self.role}: could not read the server list')
+        if mine != self._generation:  # A newer check began meanwhile; its answer decides, not this older one's.
+            raise LabRefused(f'{self.role}: a newer server-list check superseded this one')
         if not (has_lab and count == SERVERS[self.role]):
             what = 'exactly the Lab server' if SERVERS[self.role] == 1 else 'exactly two servers, one of them the Lab server'
             raise LabRefused(f'{self.role} refused: its server list must be {what}, and has {count}')
@@ -109,7 +113,8 @@ class Bot:
     async def _write(self, kind, channel_id, method, path, body=None, **record):
         """Every write: the channel must belong to the Lab server, asked again each time. Text that holds the Lab
         server ID (a message link) or a token is refused, not redacted, so it never reaches Discord or the record."""
-        if any(self._lab_id in str(value) or self._token in str(value) for value in record.values()):
+        secrets = {self._lab_id, self._token, *self._secrets} - {''}
+        if any(secret in str(value) for value in record.values() for secret in secrets):
             raise LabRefused(f'{self.role}: {kind} refused, its text holds a secret')
         try:
             channel = await self._rest('channel lookup', 'GET', f'/channels/{channel_id}')
@@ -197,8 +202,12 @@ class Lab:
         if not re.fullmatch(r'\d{17,20}', lab_id):
             raise LabRefused(f'{GUILD_FILE} does not hold a server ID')
         self.transcript, self.started = [], {}
-        self.bots = {role: Bot(role, read_setting(environ, var), call, lab_id, self.transcript.append)
-                     for role, var in TOKEN_FILES.items() if environ.get(var)}
+        self._secrets = [environ[GUILD_FILE]]  # Paths, then tokens: no bot's text may hold another's secret.
+        self.bots = {}
+        for role, var in TOKEN_FILES.items():
+            if environ.get(var):
+                self._secrets += [environ[var], read_setting(environ, var)]
+                self.bots[role] = Bot(role, self._secrets[-1], call, lab_id, self.transcript.append, self._secrets)
         self.lab_id = lab_id
 
     def __repr__(self):
@@ -243,7 +252,14 @@ class Controller:
 
     def __enter__(self):
         """Start the child and hand the endpoint over only once a probe answers while that child is still alive."""
-        self._process = self._popen(self.argv, **self._options)
+        if self._probe(self.url):  # A listener that was there first could answer for a child that is still starting.
+            raise LabRefused('something already answers at the controller address; the Lab does not start one there')
+        try:
+            self._process = self._popen(self.argv, **self._options)
+        except Exception:
+            self._process = None  # No `from exc`: the error text holds the executable's path.
+        if self._process is None:
+            raise LabRefused('the Lab controller could not be started')
         try:
             for _ in range(self._tries):
                 if self._process.poll() is not None:
