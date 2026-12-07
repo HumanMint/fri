@@ -620,7 +620,7 @@ class Chat:
             raise Failover('auth', result) from None
         payload = await cleared()
         text_parts = {}
-        answered, produced, exempt = False, False, False
+        answered, produced, exempt, refused = False, False, False, False
         try:
             async with asyncio.timeout(MODEL_DEADLINE), httpx.AsyncClient(
                     timeout=httpx.Timeout(300, connect=30), trust_env=False,
@@ -639,6 +639,7 @@ class Chat:
                         return result
                     async for event in events(response.aiter_lines()):
                         kind = event.get('type')
+                        refused = refused or str(kind or '').startswith('response.refusal.')
                         # Only real output counts: output and reasoning events, or a terminal response carrying
                         # output. Status, error and unknown events don't, so they still drop the hint below.
                         produced = produced or str(kind or '').startswith(OUTPUT_EVENTS) or bool(
@@ -653,6 +654,10 @@ class Chat:
                         final = event.get('response') or {}
                         result.counters = usage(final)
                         result.status = event['type'].split('.')[1]
+                        if refused or any(part.get('type') == 'refusal' for item in final.get('output', [])
+                                          if item.get('type') == 'message' for part in item.get('content', [])):
+                            result.status, result.error, result.failover = 'failed', REFUSED, 'refusal'
+                            return result
                         if result.status != 'completed':
                             # A used-up plan answers 200, then fails the stream with a usage-limit code (2026-11-23).
                             error = final.get('error')
@@ -679,6 +684,9 @@ class Chat:
             if ('prompt_cache_key' in payload and answered and not produced and not exempt
                     and result.status != 'completed'):
                 self.cache_off = time.monotonic() + CACHE_RETRY
+        if refused:
+            result.status, result.error, result.failover = 'failed', REFUSED, 'refusal'
+            return result
         result.error = result.error or CUT_OFF
         return result
 

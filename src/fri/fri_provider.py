@@ -173,3 +173,41 @@ def settlement_micros(terms, usage):
     output_factor = Fraction(3, 2) if provider == 'openai' and factor == 2 else factor
     cost = factor * (fresh * rate[0] + read * rate[2] + written * rate[3]) + o * rate[1] * output_factor
     return ceil(cost + (usage['searches'] * WEB_SEARCH_MICROS if provider == 'claude' else 0))
+
+
+def terminal_cost(terms, final, *, complete):
+    """Price a complete native no-tools receipt, or retain the hold when any evidence is missing."""
+    if (request_ceiling(terms) is None or terms['role'] not in ('reply', 'flat_retry')
+            or complete is not True or not isinstance(final, dict)):
+        return None
+    try:
+        provider, data = terms['provider'], final['usage']
+        if provider == 'claude':
+            tools = data['server_tool_use']
+            if (data['speed'] != 'standard' or data['inference_geo'] != 'global' or not isinstance(tools, dict)
+                    or set(tools) - {'web_search_requests', 'web_fetch_requests'}
+                    or any(type(v) is not int or v != 0 for v in tools.values())):
+                return None
+            cache = data['cache_creation']
+            if not isinstance(cache, dict) or set(cache) != {'ephemeral_5m_input_tokens', 'ephemeral_1h_input_tokens'}:
+                return None
+            usage = dict(effective_model=final['model'], effective_tier=data['service_tier'], final=True,
+                         input=data['input_tokens'], output=data['output_tokens'], read=data['cache_read_input_tokens'],
+                         written=data['cache_creation_input_tokens'], write_5m=cache['ephemeral_5m_input_tokens'],
+                         write_1h=cache['ephemeral_1h_input_tokens'], searches=0)
+        else:
+            tools = final['tool_usage']
+            if (not isinstance(tools, dict) or set(tools) - {'web_search'} or
+                    ('web_search' in tools and not _exact(tools['web_search'], {'num_requests': 0}))):
+                return None
+            inp, out = data['input_tokens_details'], data['output_tokens_details']
+            cache = inp['cache_write_tokens_details']
+            if not isinstance(cache, dict) or set(cache) != {'ttl_30m_tokens', 'ttl_12h_tokens'}:
+                return None
+            usage = dict(effective_model=final['model'], effective_tier=final['service_tier'], final=True,
+                         input=data['input_tokens'], output=data['output_tokens'], read=inp['cached_tokens'],
+                         written=inp['cache_write_tokens'], write_30m=cache['ttl_30m_tokens'],
+                         write_12h=cache['ttl_12h_tokens'], reasoning=out['reasoning_tokens'], total=data['total_tokens'])
+        return settlement_micros(terms, usage)
+    except (KeyError, TypeError):
+        return None

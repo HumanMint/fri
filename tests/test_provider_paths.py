@@ -292,6 +292,36 @@ def final_usage(provider, model):
                   final=True, input=100, output=10, read=20, written=30)
     return dict(common, write_5m=30, write_1h=0, searches=0) if provider == 'claude' else dict(
         common, write_30m=30, write_12h=0, reasoning=5, total=110)
+def test_raw_terminal_refuses_unpriced_tools():
+    from fri.fri_provider import terminal_cost
+    terms = priced_terms('openai', 'gpt-6.2-sol')
+    raw = {'model': terms['model'], 'service_tier': 'default', 'tool_usage': {}, 'usage': {
+        'input_tokens': 922001, 'output_tokens': 128000, 'total_tokens': 1050001,
+        'input_tokens_details': {'cached_tokens': 0, 'cache_write_tokens': 922001,
+                                 'cache_write_tokens_details': {'ttl_30m_tokens': 922001, 'ttl_12h_tokens': 0}},
+        'output_tokens_details': {'reasoning_tokens': 5}}}
+    assert terminal_cost(terms, raw, complete=True) == 6530005
+    for tools in (None, {'web_search': {'num_requests': 1}}, {'web_search': {'num_requests': True}}, {'other': {}}):
+        assert terminal_cost(terms, {**raw, 'tool_usage': tools}, complete=True) is None
+    terms = priced_terms('claude', 'claude-opus-5-5')
+    data = {'speed': 'standard', 'inference_geo': 'global', 'service_tier': 'standard', 'server_tool_use': {}, 'input_tokens': 100, 'output_tokens': 10, 'cache_read_input_tokens': 20, 'cache_creation_input_tokens': 30,
+            'cache_creation': {'ephemeral_5m_input_tokens': 30, 'ephemeral_1h_input_tokens': 0}}
+    assert terminal_cost(terms, {'model': terms['model'], 'usage': data}, complete=True) == 754
+    for tools in (None, {'web_fetch_requests': 1}, {'web_search_requests': True}, {'unknown': 0}):
+        assert terminal_cost(terms, {'model': terms['model'], 'usage': {**data, 'server_tool_use': tools}}, complete=True) is None
+@pytest.mark.parametrize('terminal', [True, False])
+def test_responses_refusal_wins_over_prior_text(terminal):
+    from test_claude_fallback import REPLY, chat, context, sse
+
+    from fri.fri_chat import REFUSED
+    events = [{'type': 'response.output_text.delta', 'delta': json.dumps(REPLY)}]
+    if not terminal:
+        events.append({'type': 'response.refusal.delta', 'delta': 'no'})
+    final = {'usage': {'input_tokens': 3}, 'output': ([{'type': 'message', 'content': [{'type': 'refusal'}]}]
+                                                       if terminal else [])}
+    events.append({'type': 'response.completed', 'response': final})
+    result = asyncio.run(chat((200, sse(*events))).respond('hi', context()))
+    assert (result.error, result.failover, result.reply, result.counters['input_tokens']) == (REFUSED, 'refusal', '', 3)
 
 def test_pricing_ceilings_for_each_supported_shape():
     for model, reply, analysis, web in [('claude-opus-5-5', 5320000, 5120000, 50130000),
