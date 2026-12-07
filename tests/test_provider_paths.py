@@ -323,6 +323,35 @@ def test_responses_refusal_wins_over_prior_text(terminal):
     result = asyncio.run(chat((200, sse(*events))).respond('hi', context()))
     assert (result.error, result.failover, result.reply, result.counters['input_tokens']) == (REFUSED, 'refusal', '', 3)
 
+@pytest.mark.parametrize('mode', ['image', 'cache'])
+def test_raw_terminal_native_zero_shapes(mode):
+    from fri.fri_provider import terminal_cost
+    terms = priced_terms('openai', 'gpt-6.2-sol')
+    image = {'input_tokens': 0, 'input_tokens_details': {'image_tokens': 0, 'text_tokens': 0},
+             'output_tokens': 0, 'total_tokens': 0}
+    inputs = {'cached_tokens': 0, 'cache_write_tokens': 0}
+    final = {'model': terms['model'], 'service_tier': 'default', 'tool_usage': {'image_gen': image},
+             'usage': {'input_tokens': 10, 'input_tokens_details': inputs, 'output_tokens': 3,
+                       'output_tokens_details': {'reasoning_tokens': 1}, 'total_tokens': 13}}
+    if mode == 'image':
+        inputs['cache_write_tokens_details'] = {'ttl_30m_tokens': 0, 'ttl_12h_tokens': 0}
+    else:
+        final['tool_usage'] = {}
+    assert terminal_cost(terms, final, complete=True) == 50
+    inputs.pop('cache_write_tokens_details', None)
+    for extra in ({'cached_tokens': 0}, {'output_tokens_details': {'image_tokens': 0, 'text_tokens': 0}},
+                  {'cached_tokens_details': {'cached_image_tokens': 0, 'cached_text_tokens': 0}}):
+        assert terminal_cost(terms, {**final, 'tool_usage': {'image_gen': {**image, **extra}}}, complete=True) == 50
+    for bad in ({'input_tokens': True}, {'input_tokens': 1}, {'input_tokens': 0.0}, {'total_tokens': None}, {'unknown': 0},
+                {'input_tokens_details': {'image_tokens': 0}}, {'output_tokens_details': {'image_tokens': False, 'text_tokens': 0}},
+                {'cached_tokens_details': {'cached_image_tokens': 0, 'unknown': 0}}):
+        assert terminal_cost(terms, {**final, 'tool_usage': {'image_gen': {**image, **bad}}}, complete=True) is None
+    assert terminal_cost(terms, {**final, 'tool_usage': {'image_gen': {'input_tokens': 0}}}, complete=True) is None
+    for bad in (True, 1, None):
+        assert terminal_cost(terms, {**final, 'usage': {**final['usage'], 'input_tokens_details': {**inputs, 'cache_write_tokens': bad}}}, complete=True) is None
+    for bad in (None, {}, {'ttl_30m_tokens': 0, 'ttl_12h_tokens': 0, 'unknown': 0}):
+        assert terminal_cost(terms, {**final, 'usage': {**final['usage'], 'input_tokens_details': {**inputs, 'cache_write_tokens_details': bad}}}, complete=True) is None
+
 def test_pricing_ceilings_for_each_supported_shape():
     for model, reply, analysis, web in [('claude-opus-5-5', 5320000, 5120000, 50130000),
                                         ('claude-sonnet-5-5', 2660000, 2560000, 25080000),

@@ -639,7 +639,10 @@ class Chat:
                         return result
                     async for event in events(response.aiter_lines()):
                         kind = event.get('type')
-                        refused = refused or str(kind or '').startswith('response.refusal.') or (kind == 'response.content_part.added' and isinstance(event.get('part'), dict) and event['part'].get('type') == 'refusal')
+                        part = event.get('part')
+                        refused = (refused or str(kind or '').startswith('response.refusal.')
+                                   or (kind == 'response.content_part.added' and isinstance(part, dict)
+                                       and part.get('type') == 'refusal'))
                         # Only real output counts: output and reasoning events, or a terminal response carrying
                         # output. Status, error and unknown events don't, so they still drop the hint below.
                         produced = produced or str(kind or '').startswith(OUTPUT_EVENTS) or bool(

@@ -182,10 +182,14 @@ def terminal_cost(terms, final, *, complete):
         return None
     try:
         provider, data = terms['provider'], final['usage']
+        def blocks_ok(blocks, kinds):
+            return isinstance(blocks, list) and all(isinstance(block, dict) and block.get('type') in kinds
+                                                    for block in blocks)
+
         if provider == 'claude':
             tools = data['server_tool_use']
             if (data['speed'] != 'standard' or data['inference_geo'] != 'global' or not isinstance(tools, dict)
-                    or not isinstance(final.get('content', []), list) or any(not isinstance(v, dict) or v.get('type') not in ('text', 'thinking', 'redacted_thinking') for v in final.get('content', []))
+                    or not blocks_ok(final.get('content', []), ('text', 'thinking', 'redacted_thinking'))
                     or set(tools) - {'web_search_requests', 'web_fetch_requests'}
                     or any(type(v) is not int or v != 0 for v in tools.values())):
                 return None
@@ -198,12 +202,26 @@ def terminal_cost(terms, final, *, complete):
                          write_1h=cache['ephemeral_1h_input_tokens'], searches=0)
         else:
             tools = final['tool_usage']
-            if (not isinstance(tools, dict) or set(tools) - {'web_search'} or
-                    not isinstance(final.get('output', []), list) or any(not isinstance(v, dict) or v.get('type') not in ('message', 'reasoning') or (v.get('type') == 'message' and (not isinstance(v.get('content'), list) or any(not isinstance(p, dict) or p.get('type') not in ('output_text', 'refusal') for p in v['content']))) for v in final.get('output', [])) or
+            output = final.get('output', [])
+            if (not isinstance(tools, dict) or set(tools) - {'web_search', 'image_gen'} or
+                    not blocks_ok(output, ('message', 'reasoning')) or
+                    any(not blocks_ok(item.get('content'), ('output_text', 'refusal'))
+                        for item in output if item['type'] == 'message') or
                     ('web_search' in tools and not _exact(tools['web_search'], {'num_requests': 0}))):
                 return None
+            if 'image_gen' in tools:
+                image = tools['image_gen']
+                if not isinstance(image, dict):
+                    return None
+                expected = {'input_tokens': 0, 'input_tokens_details': {'image_tokens': 0, 'text_tokens': 0},
+                            'output_tokens': 0, 'total_tokens': 0}
+                optional = {'cached_tokens': 0, 'cached_tokens_details': {'cached_image_tokens': 0, 'cached_text_tokens': 0},
+                            'output_tokens_details': {'image_tokens': 0, 'text_tokens': 0}}
+                if not _exact(image, {**expected, **{k: v for k, v in optional.items() if k in image}}):
+                    return None
             inp, out = data['input_tokens_details'], data['output_tokens_details']
-            cache = inp['cache_write_tokens_details']
+            cache = (inp['cache_write_tokens_details'] if 'cache_write_tokens_details' in inp else
+                     {'ttl_30m_tokens': 0, 'ttl_12h_tokens': 0} if _exact(inp['cache_write_tokens'], 0) else None)
             if not isinstance(cache, dict) or set(cache) != {'ttl_30m_tokens', 'ttl_12h_tokens'}:
                 return None
             usage = dict(effective_model=final['model'], effective_tier=final['service_tier'], final=True,
