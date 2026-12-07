@@ -86,3 +86,93 @@ async def call(order, attempt, record=None):
         if failover is None:
             return result, attempts
     return last, attempts
+
+# Normalized, explicit terms: callers must prove the request matches these before pricing it.
+CLAUDE_WEB = {
+    'initial': (3, 2), 'refine': (2, 1),
+}
+OPENAI_PRICES = {
+    'gpt-6.2-sol': (2, 10, .1, 2.5), 'gpt-6.1-sol': (2, 10, .1, 2.5),
+    'gpt-6.1-terra': (1, 5, .05, 1.25), 'gpt-6-luna': (.1, .5, .01, .125),
+}
+
+def _exact(value, expected):
+    return type(value) is type(expected) and (
+        all(k in value and _exact(value[k], v) for k, v in expected.items()) and len(value) == len(expected)
+        if isinstance(expected, dict) else all(_exact(a, b) for a, b in zip(value, expected, strict=True))
+        if isinstance(expected, list) and len(value) == len(expected) else value == expected)
+
+def request_ceiling(terms):
+    """Price only an explicitly normalized, supported physical request; None means inapplicable."""
+    from fractions import Fraction
+    from math import ceil
+    if not isinstance(terms, dict) or any(type(terms.get(k)) is not str for k in ('provider', 'model', 'role')):
+        return None
+    provider, model, role = terms.get('provider'), terms.get('model'), terms.get('role')
+    common = {'provider': provider, 'model': model, 'role': role, 'region': 'global'}
+    if provider == 'claude' and model in PRICES:
+        web = role in CLAUDE_WEB
+        if role not in ('reply', 'flat_retry', 'analysis', *CLAUDE_WEB):
+            return None
+        tools = []
+        if web:
+            searches, fetches = CLAUDE_WEB[role]
+            tools = [dict(type='web_search_20260209', allowed_callers=['direct'], max_uses=searches),
+                     dict(type='web_fetch_20260209', allowed_callers=['direct'], max_uses=fetches,
+                          max_content_tokens=8000)]
+        output = 5000 if web else 6000 if role == 'analysis' else 16000
+        expected = {**common, 'speed': 'standard', 'cache_ttl': '5m', 'managed_fallback': False,
+                    'tools': tools, 'sampling_iterations': 10 if web else 1, 'max_output_tokens': output,
+                    'unpriced_fees': False}
+        if not _exact(terms, expected):
+            return None
+        rates = PRICES[model]
+        multiplier = 5 if model == 'claude-haiku-5-5' else 1
+        cost = (10 if web else 1) * 1_000_000 * Fraction(str(rates[3])) * multiplier
+        cost += output * Fraction(str(rates[1])) * multiplier
+        return ceil(cost + (searches * WEB_SEARCH_MICROS if web else 0))
+    if provider == 'openai' and model in OPENAI_PRICES and role in ('reply', 'analysis'):
+        expected = {**common, 'service_tier': 'default', 'cache_ttl': '30m', 'stateless': True,
+                    'truncation': 'disabled', 'tools': [], 'max_output_tokens': 128000, 'unpriced_fees': False}
+        if not _exact(terms, expected):
+            return None
+        rates = OPENAI_PRICES[model]
+        inputs = 922000 if model == 'gpt-6.2-sol' else 1050000
+        return ceil(inputs * Fraction(str(rates[3])) * 2 + 128000 * Fraction(str(rates[1])) * Fraction(3, 2))
+    return None
+def settlement_micros(terms, usage):
+    """Price verified final normalized counters, or return None when any evidence is missing or inconsistent."""
+    from fractions import Fraction
+    from math import ceil
+    if request_ceiling(terms) is None or not isinstance(usage, dict):
+        return None
+    provider, model, role = terms['provider'], terms['model'], terms['role']
+    keys = {'effective_model', 'effective_tier', 'final', 'input', 'output', 'read', 'written', 'write_5m',
+            'write_1h', 'searches'} if provider == 'claude' else {
+                'effective_model', 'effective_tier', 'final', 'input', 'output', 'read', 'written',
+                'write_30m', 'write_12h', 'reasoning', 'total'}
+    if set(usage) != keys or usage['effective_model'] != model or usage['effective_tier'] != (
+            'standard' if provider == 'claude' else 'default') or usage['final'] is not True:
+        return None
+    if any(type(usage[k]) is not int or usage[k] < 0 for k in keys - {'effective_model', 'effective_tier', 'final'}):
+        return None
+    i, o, read, written = (usage[k] for k in ('input', 'output', 'read', 'written'))
+    if provider == 'claude':
+        web = role in CLAUDE_WEB
+        if (usage['write_5m'] != written or usage['write_1h'] != 0
+                or usage['searches'] > (CLAUDE_WEB[role][0] if web else 0)
+                or i + read + written > (10 if web else 1) * 1000000 or o > terms['max_output_tokens']):
+            return None
+        fresh, rates = i, PRICES[model]
+        factor = 5 if model == 'claude-haiku-5-5' and i + read + written > 100000 else 1
+    else:
+        if (usage['write_30m'] != written or usage['write_12h'] != 0 or read + written > i
+                or usage['total'] != i + o or usage['reasoning'] > o
+                or i > (922000 if model == 'gpt-6.2-sol' else 1050000) or o > 128000):
+            return None
+        fresh, rates = i - read - written, OPENAI_PRICES[model]
+        factor = 2 if i > 272000 else 1
+    rate = [Fraction(str(x)) for x in rates]
+    output_factor = Fraction(3, 2) if provider == 'openai' and factor == 2 else factor
+    cost = factor * (fresh * rate[0] + read * rate[2] + written * rate[3]) + o * rate[1] * output_factor
+    return ceil(cost + (usage['searches'] * WEB_SEARCH_MICROS if provider == 'claude' else 0))

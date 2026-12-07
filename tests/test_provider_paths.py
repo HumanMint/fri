@@ -272,3 +272,78 @@ def test_claude_attribution_binds_only_the_final_answer_block(monkeypatch):
     result, _, _ = asyncio.run(fri_web.lookup(*args, **options))
     assert result.attribution == ('Maybe the answer.', cite.url)
     assert asyncio.run(fri_web.lookup(*args, previous=result, **options))[0].attribution is None
+
+
+def priced_terms(provider, model, role='reply'):
+    common = dict(provider=provider, model=model, role=role, region='global', tools=[], unpriced_fees=False)
+    if provider == 'openai':
+        return dict(common, service_tier='default', cache_ttl='30m', stateless=True,
+                    truncation='disabled', max_output_tokens=128000)
+    web = {'initial': (3, 2), 'refine': (2, 1)}.get(role)
+    if web:
+        common['tools'] = [dict(type='web_search_20260209', allowed_callers=['direct'], max_uses=web[0]),
+                           dict(type='web_fetch_20260209', allowed_callers=['direct'], max_uses=web[1],
+                                max_content_tokens=8000)]
+    return dict(common, speed='standard', cache_ttl='5m', managed_fallback=False,
+                sampling_iterations=10 if web else 1,
+                max_output_tokens=5000 if web else 6000 if role == 'analysis' else 16000)
+def final_usage(provider, model):
+    common = dict(effective_model=model, effective_tier='standard' if provider == 'claude' else 'default',
+                  final=True, input=100, output=10, read=20, written=30)
+    return dict(common, write_5m=30, write_1h=0, searches=0) if provider == 'claude' else dict(
+        common, write_30m=30, write_12h=0, reasoning=5, total=110)
+
+def test_pricing_ceilings_for_each_supported_shape():
+    from fri.fri_provider import request_ceiling
+    for model, reply, analysis, web in [('claude-opus-5-5', 5320000, 5120000, 50130000),
+                                        ('claude-sonnet-5-5', 2660000, 2560000, 25080000),
+                                        ('claude-haiku-5-5', 665000, 640000, 6292500)]:
+        for role, expected in [('reply', reply), ('flat_retry', reply), ('analysis', analysis),
+                               ('initial', web), ('refine', web - 10000)]:
+            assert request_ceiling(priced_terms('claude', model, role)) == expected
+    for model, expected in [('gpt-6.2-sol', 6530000), ('gpt-6.1-sol', 7170000),
+                            ('gpt-6.1-terra', 3585000), ('gpt-6-luna', 358500)]:
+        for role in ('reply', 'analysis'):
+            assert request_ceiling(priced_terms('openai', model, role)) == expected
+
+def test_settlement_prices_cache_thresholds_and_hidden_output_once():
+    from fri.fri_provider import settlement_micros
+    model = 'claude-haiku-5-5'
+    terms, usage = priced_terms('claude', model), final_usage('claude', model)
+    assert settlement_micros(terms, usage) == 19
+    usage.update(input=99950, read=20, written=30, write_5m=30, output=0)
+    assert settlement_micros(terms, usage) == 9999
+    usage['input'] += 1
+    assert settlement_micros(terms, usage) == 49996
+    model = 'gpt-6.2-sol'
+    terms, usage = priced_terms('openai', model), final_usage('openai', model)
+    assert settlement_micros(terms, usage) == 277
+    usage.update(input=272000, read=20, written=30, output=10, total=272010)
+    assert settlement_micros(terms, usage) == 544077
+    usage.update(input=272001, total=272011)
+    assert settlement_micros(terms, usage) == 1088108
+    terms, usage = priced_terms('claude', 'claude-opus-5-5', 'initial'), final_usage('claude', 'claude-opus-5-5')
+    usage['searches'] = 3
+    assert settlement_micros(terms, usage) == 30754
+
+def test_pricing_rejects_unverified_terms_and_usage():
+    from fri.fri_provider import request_ceiling, settlement_micros
+    terms = priced_terms('claude', 'claude-opus-5-5', 'initial')
+    for change in ({'sampling_iterations': 9}, {'managed_fallback': True}, {'unpriced_fees': True},
+                   {'tools': []}, {'max_output_tokens': True}):
+        assert request_ceiling({**terms, **change}) is None
+    changed = priced_terms('claude', 'claude-opus-5-5', 'initial')
+    changed['tools'][0]['type'] = 'web_search_older'
+    assert request_ceiling(changed) is None
+    assert request_ceiling(priced_terms('openai', 'gpt-6.2-sol', 'initial')) is None
+    for provider, model in [('claude', 'claude-opus-5-5'), ('openai', 'gpt-6.2-sol')]:
+        terms, usage = priced_terms(provider, model), final_usage(provider, model)
+        for change in ({'effective_model': 'other'}, {'effective_tier': 'auto'}, {'final': False},
+                       {'input': True}, {'output': -1}, {'written': 31}):
+            assert settlement_micros(terms, {**usage, **change}) is None
+        incomplete = usage.copy()
+        del incomplete['read']
+        assert settlement_micros(terms, incomplete) is None
+    assert settlement_micros(terms, {**usage, 'reasoning': 11}) is None
+    assert settlement_micros(terms, {**usage, 'total': 111}) is None
+    assert settlement_micros(terms, {**usage, 'read': 101}) is None
