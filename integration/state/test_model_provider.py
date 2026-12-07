@@ -285,3 +285,181 @@ def test_an_older_gene_still_records_usage_in_a_database_this_one_wrote(tmp_path
     rows = {r['provider']: r for r in Store(path).chat_usage()}
     assert rows['claude']['cost_micros'] == 5
     assert rows['chatgpt']['attempts'] == (2 if code is not None else 1)
+
+
+def test_provider_budget_durable_accounting(tmp_path, monkeypatch):
+    import asyncio
+
+    from fri.kernel import budget as facade
+    from fri.state.provider_budget import ProviderBudget
+
+    path = tmp_path / 'budget.db'
+    store = Store(path)
+    ledger = ProviderBudget(store)
+    clock = ['2026-12']
+    monkeypatch.setattr(facade, 'month', lambda: clock[0])
+
+    def seed(scope, amount, month='2026-12', exclusive=1):
+        with store.connection() as db:
+            db.execute('INSERT INTO provider_budget_opening VALUES (?,?,?,?,0)', (scope, month, amount, exclusive))
+
+    async def scenario():
+        budget = facade.Budget(ledger)
+        with pytest.raises(facade.BudgetUnavailable):
+            await budget.reserve('claude', 'missing', 1)
+        with pytest.raises(ValueError):
+            await budget.reserve('other', 'unknown', 1)
+        seed('claude', 99_999_990)
+        seed('openai', 49_999_990)
+        for scope in ('claude', 'openai'):
+            results = await asyncio.gather(*(budget.reserve(scope, f'{scope}-{i}', 10) for i in range(2)),
+                                           return_exceptions=True)
+            permits = [r for r in results if isinstance(r, facade.Reservation)]
+            assert len(permits) == 1 and sum(isinstance(r, facade.OverBudget) for r in results) == 1
+            assert permits[0].used_before_micros == facade.CAPS[scope] - 10
+            permits[0].authorize_send(10)
+            with pytest.raises(facade.PermitInvalid):
+                permits[0].authorize_send(10)
+            with pytest.raises(facade.PermitInvalid):
+                await permits[0].release_proven_unsent()
+        # Restart cannot reconstruct a send permit, and unresolved exposure still occupies capacity.
+        budget = facade.Budget(ProviderBudget(Store(path)))
+        with pytest.raises(facade.OverBudget):
+            await budget.reserve('claude', 'new', 1)
+        with store.connection() as db:
+            claude_id = db.execute("SELECT attempt_id FROM provider_budget_attempt WHERE scope='claude'").fetchone()[0]
+        with pytest.raises(facade.PermitInvalid):
+            await budget.reserve('claude', claude_id, 1)
+        for billed in ('2026-11', '2027-01'):
+            with pytest.raises(facade.PermitInvalid):
+                await budget.settle_verified('claude', claude_id, 8, billed_month=billed)
+            with pytest.raises(facade.OverBudget):
+                await budget.reserve('claude', 'still-held', 1)
+        await budget.settle_verified('claude', claude_id, 8, billed_month='2026-12')
+        clock[0] = '2026-11'
+        await budget.settle_verified('claude', claude_id, 8, billed_month='2026-12')
+        clock[0] = '2026-12'
+        with pytest.raises(facade.PermitInvalid):
+            await budget.settle_verified('claude', claude_id, 9, billed_month='2026-12')
+        unused = await budget.reserve('claude', 'unused', 2)
+        await unused.release_proven_unsent()
+        with pytest.raises(facade.PermitInvalid):
+            unused.authorize_send(1)
+        with pytest.raises(facade.PermitInvalid):
+            await budget.reserve('claude', 'unused', 1)
+        old = await budget.reserve('claude', 'old', 2)
+        old.authorize_send(2)
+        clock[0] = '2027-01'
+        carry = await budget.reserve('claude', 'next', 99_999_998)
+        assert carry.used_before_micros == 2
+        await carry.release_proven_unsent()
+        await budget.settle_verified('claude', 'old', 3, billed_month='2027-01')
+        with pytest.raises(facade.BudgetUnavailable):
+            await facade.Budget(ProviderBudget(Store(path))).reserve('claude', 'stopped', 1)
+        with store.connection() as db:
+            assert tuple(db.execute("SELECT actual,billed_month FROM provider_budget_attempt WHERE attempt_id='old'").fetchone()) == ('3', '2027-01')
+        # A cancelled reserve may have committed: the recorded identity cannot be replayed.
+        gate = asyncio.Event()
+        real = ledger.reserve
+        def paused(*args):
+            result = real(*args)
+            asyncio.run_coroutine_threadsafe(gate.wait(), loop).result()
+            return result
+        ledger.reserve = paused
+        budget = facade.Budget(ledger)
+        task = asyncio.create_task(budget.reserve('openai', 'cancelled', 1))
+        for _ in range(500):
+            await asyncio.sleep(0.01)
+            with store.connection() as db:
+                if db.execute("SELECT 1 FROM provider_budget_attempt WHERE attempt_id='cancelled'").fetchone():
+                    break
+        else:
+            gate.set()
+            pytest.fail('reservation did not reach the cancellation gate')
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        gate.set()
+        ledger.reserve = real
+        with pytest.raises(facade.PermitInvalid):
+            await budget.reserve('openai', 'cancelled', 1)
+        after_cancel = await budget.reserve('openai', 'after-cancel', 1)
+        assert after_cancel.used_before_micros == 11
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(scenario())
+    finally:
+        loop.run_until_complete(loop.shutdown_default_executor())
+        loop.close()
+
+
+def test_provider_budget_untrusted_opening(store):
+    import asyncio
+
+    from fri.kernel.budget import Budget, BudgetUnavailable
+    from fri.state.provider_budget import ProviderBudget
+
+    ledger = ProviderBudget(store)
+    with store.connection() as db:
+        db.execute("INSERT INTO provider_budget_opening VALUES ('claude','bad',0,1,0)")
+    with pytest.raises(BudgetUnavailable):
+        asyncio.run(Budget(ledger).reserve('claude', 'one', 1))
+
+
+def test_provider_budget_survives_exact_base_rollback(tmp_path):
+    import asyncio
+
+    from fri.kernel.budget import Budget, PermitInvalid
+    from fri.state.provider_budget import ProviderBudget
+
+    path = tmp_path / 'current.sqlite3'
+    store = Store(path)
+    budget = Budget(ProviderBudget(store))
+    with store.connection() as db:
+        db.execute("INSERT INTO provider_budget_opening VALUES ('claude','2026-01',0,1,0)")
+    asyncio.run(budget.reserve('claude', 'held', 17))
+    archive = subprocess.run(['git', '-C', str(ROOT), 'archive',
+                              '182259fb092e301046b41e49dc07bf76c8cd2183', 'src'],
+                             capture_output=True, check=True)
+    old = tmp_path / 'old'
+    old.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+        tar.extractall(old, **({'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}))
+    script = ('from pathlib import Path\nfrom fri.state.store import Store\nimport sys\n'
+              's=Store(Path(sys.argv[1]))\n'
+              "\nwith s.connection() as db: assert db.execute(\"SELECT ceiling FROM provider_budget_attempt "
+              "WHERE attempt_id='held'\").fetchone()[0] == 17\n")
+    done = subprocess.run([sys.executable, '-c', script, str(path)], cwd=old, capture_output=True, text=True,
+                          env={**os.environ, 'PYTHONPATH': str(old / 'src')})
+    assert done.returncode == 0, done.stderr
+    restored = Budget(ProviderBudget(Store(path)))
+    with pytest.raises(PermitInvalid):
+        asyncio.run(restored.reserve('claude', 'held', 1))
+    permit = asyncio.run(restored.reserve('claude', 'after', 1))
+    assert permit.used_before_micros == 17
+
+
+@pytest.mark.parametrize('expired', [False, True])
+def test_provider_budget_refused_authorization_can_release(store, monkeypatch, expired):
+    import asyncio
+
+    from fri.kernel import budget as facade
+    from fri.state.provider_budget import ProviderBudget
+    clock = ['2026-12']
+    monkeypatch.setattr(facade, 'month', lambda: clock[0])
+    ledger = ProviderBudget(store)
+    with store.connection() as db:
+        db.execute("INSERT INTO provider_budget_opening VALUES ('claude','2026-12',0,1,0)")
+    async def run():
+        budget = facade.Budget(ledger)
+        permit = await budget.reserve('claude', 'refused', 10)
+        clock[0] = '2027-01' if expired else '2026-12'
+        with pytest.raises(facade.PermitInvalid):
+            permit.authorize_send(1 if expired else 11)
+        clock[0] = '2026-12'
+        with pytest.raises(facade.PermitInvalid):
+            permit.authorize_send(1)
+        await permit.release_proven_unsent()
+        assert (await budget.reserve('claude', 'next-refused', 1)).used_before_micros == 0
+    asyncio.run(run())
