@@ -2634,6 +2634,9 @@ class Agent:
             if getattr(result, 'followup', None) and not await self.followup_current(
                     message, result.followup, lambda: not taken_back() and not dms_off()):
                 return False
+            if actions and not await actions.history.dm_valid():
+                missed('read changed')
+                return False
             if any(self.forgotten.get(i, 0) != revision for i, revision in revisions.items()):
                 missed('author privacy changed')
                 return False

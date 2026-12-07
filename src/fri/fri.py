@@ -700,6 +700,8 @@ class Fri(discord.Client):
                     context['recent'] = [row for row in context['recent']
                                          if row.get('gene_error') or int(row['id']) not in self.agent.unsent]
                     attempt_messages.update(int(row['id']) for row in context['recent'] if not row.get('gene_error'))
+            if actions and not await actions.history.dm_valid():
+                raise GateClosed('read changed')
             # The DM switch again, with nothing to wait on between it and the request: the checks above
             # wait on Discord and Gene, and the owner can turn DMs off meanwhile.
             if fence and fence.get('dms') and not fence['dms']():
