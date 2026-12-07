@@ -482,3 +482,151 @@ def test_pricing_rejects_unverified_terms_and_usage():
     assert settlement_micros(terms, {**usage, 'reasoning': 11}) is None
     assert settlement_micros(terms, {**usage, 'total': 111}) is None
     assert settlement_micros(terms, {**usage, 'read': 101}) is None
+
+
+def test_metered_web_wire_and_separate_continuation_permits(tmp_path, monkeypatch):
+    import anthropic
+    from test_claude_fallback import claude_sse, sse
+
+    from fri.kernel.budget import CAPS, Budget, month
+    from fri.state.provider_budget import ProviderBudget
+    from fri.state.store import Store
+
+    sdk_http = pytest.importorskip('httpx2')
+    store = Store(tmp_path / 'web-budget.db')
+    budget = Budget(ProviderBudget(store))
+    with store.connection() as db:
+        db.executemany('INSERT INTO provider_budget_opening VALUES (?,?,?,?,0)',
+                       [(scope, month(), 0, 1) for scope in CAPS])
+    calls = []
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        assert request.url.host == 'api.anthropic.com'
+        assert body['model'] == 'claude-opus-5-5'
+        assert (body['inference_geo'], body['service_tier'], body['speed'], body['max_tokens']) == (
+            'global', 'standard_only', 'standard', 5000)
+        assert body['tools'] == [
+            {'type': 'web_search_20260209', 'allowed_callers': ['direct'], 'max_uses': 3, 'name': 'web_search'},
+            {'type': 'web_fetch_20260209', 'allowed_callers': ['direct'], 'max_uses': 2, 'name': 'web_fetch',
+             'max_content_tokens': 8000, 'citations': {'enabled': True}}]
+        stream = claude_sse('partial' if len(calls) == 1 else 'answer', 'message_stop', speed='standard',
+            inference_geo='global', service_tier='standard', server_tool_use={'web_search_requests': 1, 'web_fetch_requests': 0},
+            cache_creation_input_tokens=0, cache_read_input_tokens=0,
+            cache_creation={'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 0})
+        if len(calls) == 1:
+            stream = stream.replace('"end_turn"', '"pause_turn"')
+            block = {'type': 'content_block_start', 'index': 1, 'content_block': {
+                'type': 'web_search_tool_result', 'tool_use_id': 'srvtoolu_1', 'content': [
+                    {'type': 'web_search_result', 'url': 'https://example.org/source', 'title': 'Source',
+                     'encrypted_content': 'synthetic', 'page_age': None}]}}
+            marker = 'event: message_delta\n'
+            stream = stream.replace(marker, 'event: content_block_start\n' + sse(block) +
+                                    'event: content_block_stop\n' + sse({'type': 'content_block_stop', 'index': 1}) + marker)
+        else:
+            citation = {'type': 'content_block_delta', 'index': 0, 'delta': {'type': 'citations_delta', 'citation': {
+                'type': 'web_search_result_location', 'url': 'https://example.org/source', 'title': 'Source',
+                'cited_text': 'answer', 'encrypted_index': 'synthetic'}}}
+            marker = 'event: content_block_stop\n'
+            stream = stream.replace(marker, 'event: content_block_delta\n' + sse(citation) + marker, 1)
+        return sdk_http.Response(200, text=stream)
+
+    client = anthropic.DefaultAsyncHttpxClient
+    monkeypatch.setattr(anthropic, 'DefaultAsyncHttpxClient',
+                        lambda **options: client(transport=sdk_http.MockTransport(handler), **options))
+    chat = Chat(None, reply_budget=budget, reply_keys={'claude': 'synthetic'})
+    ready = AsyncMock(return_value=True)
+    result, _, status = asyncio.run(fri_web.lookup(chat, 'Public question?', 'gpt-6.2-sol', 'low', ready=ready,
+                                                   metered=True))
+    assert status == 'completed' and result['answer'] == 'answer' and result['sources'] == ['https://example.org/source']
+    assert len(calls) == ready.await_count == 2
+    assert calls[1]['messages'][-1]['role'] == 'assistant'
+    with store.connection() as db:
+        rows = list(db.execute('SELECT scope,state,actual FROM provider_budget_attempt ORDER BY rowid'))
+    assert [tuple(row) for row in rows] == [('claude', 'pending', '10192'), ('claude', 'pending', '10192')]
+
+
+def test_metered_web_terminal_usage_is_fail_closed():
+    from fri.fri_provider import terminal_cost
+    terms = request_ceiling({'provider': 'claude', 'model': 'claude-haiku-5-5', 'role': 'initial'}, build=True)
+    data = dict(input_tokens=100, output_tokens=10, cache_read_input_tokens=0, cache_creation_input_tokens=0,
+                cache_creation={'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 0},
+                inference_geo='global', speed='standard', service_tier='standard',
+                server_tool_use={'web_search_requests': 2, 'web_fetch_requests': 1})
+    final = {'model': terms['model'], 'content': [{'type': 'text', 'text': 'ok'}], 'usage': data}
+    assert terminal_cost(terms, final, complete=True) == 20015
+    iteration = {'type': 'message', 'model': terms['model'], 'input_tokens': 100, 'output_tokens': 10,
+                 'cache_read_input_tokens': 0, 'cache_creation_input_tokens': 0, 'cache_creation': None}
+    assert terminal_cost(terms, {**final, 'usage': {**data, 'iterations': [iteration]}}, complete=True) == 20015
+    assert terminal_cost(terms, {**final, 'usage': {**data, 'iterations': [{**iteration, 'output_tokens': 9}]}},
+                         complete=True) is None
+    overage = {**data, 'server_tool_use': {'web_search_requests': 9, 'web_fetch_requests': 0}}
+    assert terminal_cost(terms, {**final, 'usage': overage}, complete=True) == 90015
+    for changed in ({'server_tool_use': {'web_search_requests': True}}, {'iterations': [{'type': 'compaction'}]},
+                    {'input_tokens': 100001}, {'fallback_credit': {'amount': 1}}, {'unexpected': 1}):
+        assert terminal_cost(terms, {**final, 'usage': {**data, **changed}}, complete=True) is None
+    assert terminal_cost(terms, {**final, 'content': [{'type': 'server_tool_use', 'name': 'code_execution'}]},
+                         complete=True) is None
+
+
+@pytest.mark.parametrize('case', ['withdrawn', 'refusal', 'redirect', 'exhausted', 'missing_key', 'refine',
+                                  'cheaper', 'continuation_denied'])
+def test_metered_web_denials_and_refine(tmp_path, monkeypatch, case):
+    import anthropic
+    from test_claude_fallback import claude_sse
+
+    from fri.kernel.budget import CAPS, Budget, month
+    from fri.state.provider_budget import ProviderBudget
+    from fri.state.store import Store
+
+    sdk_http = pytest.importorskip('httpx2')
+    store = Store(tmp_path / 'web-budget.db')
+    budget = Budget(ProviderBudget(store))
+    with store.connection() as db:
+        db.executemany('INSERT INTO provider_budget_opening VALUES (?,?,?,?,0)',
+                       [(scope, month(), cap if case == 'exhausted' else 90_000_000 if case == 'cheaper' and
+                         scope == 'claude' else 0, 1) for scope, cap in CAPS.items()])
+    calls = []
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        if case == 'redirect':
+            return sdk_http.Response(307, headers={'location': 'https://example.invalid'})
+        stream = claude_sse('unsafe partial', 'message_stop', speed='standard', inference_geo='global',
+            service_tier='standard', server_tool_use={'web_search_requests': 1, 'web_fetch_requests': 0},
+            cache_creation_input_tokens=0, cache_read_input_tokens=0,
+            cache_creation={'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 0})
+        reason = 'pause_turn' if case in ('withdrawn', 'continuation_denied') else 'refusal' if case == 'refusal' else 'end_turn'
+        if case == 'continuation_denied':
+            with store.connection() as db:
+                db.execute("UPDATE provider_budget_opening SET amount=90000000 WHERE scope='claude'")
+        if case == 'cheaper':
+            stream = stream.replace('claude-opus-5-5', 'claude-haiku-5-5')
+        return sdk_http.Response(200, text=stream.replace('"end_turn"', json.dumps(reason)))
+    client = anthropic.DefaultAsyncHttpxClient
+    monkeypatch.setattr(anthropic, 'DefaultAsyncHttpxClient',
+                        lambda **options: client(transport=sdk_http.MockTransport(handler), **options))
+    chat = Chat(None, reply_budget=budget,
+                reply_keys={} if case == 'missing_key' else {'claude': 'synthetic'})
+    ready = AsyncMock(side_effect=[True, False] if case == 'withdrawn' else [True, True])
+    previous = {'answer': 'old answer', 'sources': ['https://example.org'], 'private': 'excluded'} if case == 'refine' else None
+    result, _, status = asyncio.run(fri_web.lookup(chat, 'Question?', 'gpt-6.2-sol', 'low', ready=ready,
+                                                   previous=previous, metered=True))
+    assert 'error' in result
+    assert status == ('erased' if case == 'withdrawn' else 'incomplete' if case == 'refusal' else
+                      'invalid_output' if case in ('refine', 'cheaper') else 'failed')
+    assert len(calls) == (0 if case in ('exhausted', 'missing_key') else 1)
+    if case == 'refine':
+        assert [tool['max_uses'] for tool in calls[0]['tools']] == [2, 1]
+        assert json.loads(calls[0]['messages'][0]['content'])['earlier_public_result'] == {
+            'answer': 'old answer', 'sources': ['https://example.org']}
+    if case == 'withdrawn':
+        with store.connection() as db:
+            rows = [tuple(row) for row in db.execute('SELECT state,actual FROM provider_budget_attempt ORDER BY rowid')]
+        assert rows == [('pending', '10192'), ('released', None)]
+    if case == 'cheaper':
+        assert calls[0]['model'] == 'claude-haiku-5-5'
+    if case == 'continuation_denied':
+        with store.connection() as db:
+            rows = [tuple(row) for row in db.execute('SELECT state FROM provider_budget_attempt ORDER BY rowid')]
+        assert rows == [('pending',), ('released',)]

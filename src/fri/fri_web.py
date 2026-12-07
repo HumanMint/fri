@@ -9,6 +9,7 @@ import httpx
 
 from .fri_agent_model import (
     Analysis,
+    AnalysisErased,
     analysis_order,
     claude_failed,
     claude_sdk,
@@ -16,7 +17,16 @@ from .fri_agent_model import (
     final_claude_message,
 )
 from .fri_chat import events, usage
-from .fri_provider import MAX_COST_MICROS, WEB_SEARCH_MICROS, Failover, call
+from .fri_provider import (
+    MAX_COST_MICROS,
+    WEB_SEARCH_MICROS,
+    Failover,
+    call,
+    request_ceiling,
+    route,
+    web_blocks_ok,
+)
+from .kernel.budget import PermitInvalid
 from .privacy import model_json
 from .subscription import RESOURCE, SubscriptionError
 from .web_policy import public_url
@@ -38,7 +48,7 @@ def attributed(value, answer, urls):
     return result
 
 
-async def lookup(chat, query, model, effort, *, previous=None, ready=None, provider_config=None, record=None):
+async def lookup(chat, query, model, effort, *, previous=None, ready=None, provider_config=None, record=None, metered=False):
     """No Discord context is accepted here. Only completed, cited searches become evidence. `ready`: the caller's last
     checks, run once signed in so nothing waits between them and the request; one that raises sends nothing."""
     limit = 3 if previous else 5
@@ -60,22 +70,31 @@ async def lookup(chat, query, model, effort, *, previous=None, ready=None, provi
     deadline = asyncio.get_running_loop().time()+110
 
     async def attempt(backend, attempted_model, attempted_effort, _gate=None):
-        async def cleared():
+        async def cleared(_eligible=False):
             if ready is None:
                 return True
             allowed = await ready(backend) if provider_config is not None else await ready()
+            if metered and allowed is False:
+                raise AnalysisErased
             return allowed is not False
 
         if backend == 'claude':
             return await claude_web(chat, messages, instruction, attempted_model, attempted_effort, limit, cleared,
-                                    deadline, record=record)
+                                    deadline, record=record, metered=metered, role='refine' if previous else 'initial')
         return await plan_web(chat, messages, instruction, attempted_model, attempted_effort, limit, cleared, deadline)
 
     routing = provider_config
     if routing is None and getattr(chat, 'force_provider', None) == 'claude':
         routing = {'claude_chat_model': chat.claude_chat_model}
-    order = analysis_order(chat, model, effort, routing, None)
-    result, _ = await call(order, attempt, record=record)
+    if metered and (not callable(ready) or not getattr(chat, 'metered_reply', False)):
+        return {'error': UNVERIFIED}, {}, 'failed'
+    order = route(routing or {}, model, effort, metered=True)[:1] if metered else analysis_order(chat, model, effort, routing, None)
+    if metered and (not order or order[0][0] != 'claude'):
+        return {'error': UNVERIFIED}, {}, 'failed'
+    try:
+        result, _ = await call(order, attempt, record=record)
+    except AnalysisErased:
+        return {'error': UNVERIFIED}, {}, 'erased'
     return (result.value, result.counters, result.status) if result is not None else ({'error': UNVERIFIED}, {}, 'failed')
 
 
@@ -163,8 +182,9 @@ async def plan_web(chat, messages, instruction, model, effort, limit, ready, dea
     return Analysis({'error': UNVERIFIED}, counters, status)
 
 
-async def claude_web(chat, messages, instruction, model, effort, limit, ready, deadline, *, record=None):
-    sdk, key = await claude_sdk(chat)
+async def claude_web(chat, messages, instruction, model, effort, limit, ready, deadline, *, record=None,
+                     metered=False, role='initial'):
+    sdk, key = await claude_sdk(chat, metered=True) if metered else await claude_sdk(chat)
     # Split the hard allowance between server tools. The API carries each tool's limit across pause_turn.
     searches = (limit+1)//2
     # Direct calls preserve the native citations Fri needs to verify evidence.
@@ -172,21 +192,49 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
               'allowed_callers': ['direct']},
              {'type': 'web_fetch_20260209', 'name': 'web_fetch', 'max_uses': limit-searches,
               'allowed_callers': ['direct'], 'citations': {'enabled': True}, 'max_content_tokens': 8000}]
-    counters, cost, blocks, opened = {}, 0, [], False
+    counters, cost, blocks, opened, funded_model = {}, 0, [], False, None
     try:
+        client_args = {'base_url': 'https://api.anthropic.com'} if metered else {}
+        http_args = {'follow_redirects': False} if metered else {}
         async with asyncio.timeout_at(deadline), sdk.AsyncAnthropic(api_key=key, max_retries=0,
-                http_client=sdk.DefaultAsyncHttpxClient(trust_env=False)) as client:
+                http_client=sdk.DefaultAsyncHttpxClient(trust_env=False, **http_args), **client_args) as client:
             for _ in range(3):  # At most two continuations.
-                if not await ready():
-                    return Analysis({'error': UNVERIFIED}, counters, 'erased', cost or None)
-                async with client.beta.messages.stream(model=model, max_tokens=5000, system=instruction,
-                        messages=messages, output_config={'effort': effort}, tools=tools) as stream:
+                def build(_payload, selected):
+                    if funded_model is not None and selected != funded_model:
+                        raise PermitInvalid('continuation model changed')
+                    terms = request_ceiling({'provider': 'claude', 'model': selected, 'role': role}, build=True)
+                    if not terms or request_ceiling(terms) is None:
+                        raise PermitInvalid('unpriced web request')
+                    search, fetch = terms['tools']
+                    return dict(model=selected, max_tokens=terms['max_output_tokens'], system=instruction,
+                                messages=messages, output_config={'effort': effort},
+                                tools=[{**search, 'name': 'web_search'},
+                                       {**fetch, 'name': 'web_fetch', 'citations': {'enabled': True}}],
+                                inference_geo=terms['region'], service_tier='standard_only', speed=terms['speed'])
+                if metered:
+                    request, attempt, terms = await chat.prepare_reply('claude', model, ready, build, role=role)
+                    model = funded_model = terms['model']
+                else:
+                    if not await ready():
+                        return Analysis({'error': UNVERIFIED}, counters, 'erased', cost or None)
+                    request = dict(model=model, max_tokens=5000, system=instruction, messages=messages,
+                                   output_config={'effort': effort}, tools=tools)
+                async with client.beta.messages.stream(**request) as stream:
                     opened = True
                     message, finished = await final_claude_message(stream)
+                if metered:
+                    final = message.model_dump()
+                    await chat.settle_reply(attempt, terms, final, complete=finished and message.stop_reason in
+                                            ('end_turn', 'pause_turn', 'refusal'))
+                    if (message.model != model or not web_blocks_ok(final.get('content')) or
+                            final.get('container') is not None or final.get('context_management') is not None):
+                        return Analysis({'error': UNVERIFIED}, counters, 'incomplete')
                 used, charge = claude_usage(message, model)
                 search_count = getattr(getattr(message.usage, 'server_tool_use', None), 'web_search_requests', 0) or 0
                 cost = (min(cost + charge + WEB_SEARCH_MICROS * search_count, MAX_COST_MICROS)
                         if cost is not None and charge is not None else None)
+                if metered:
+                    cost = None
                 for name, count in used.items():
                     counters[name] = counters.get(name, 0)+count if count is not None else None
                 if not finished:
@@ -199,6 +247,10 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
                 messages = [*messages, {'role': 'assistant', 'content': message.content}]
             else:
                 return Analysis({'error': UNVERIFIED}, counters, 'incomplete', cost)
+    except AnalysisErased:
+        return Analysis({'error': UNVERIFIED}, counters, 'erased', cost or None)
+    except PermitInvalid:
+        return Analysis({'error': UNVERIFIED}, counters, 'failed', cost or None)
     except Failover:
         if not opened:
             raise
@@ -216,7 +268,7 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
         if record is not None and counters:
             record('claude', model, effort, Analysis({}, counters, 'interrupted', cost), None)
         raise
-    text = [block for block in blocks if block.type == 'text']
+    text = [block for block in (message.content if metered else blocks) if block.type == 'text']
     answer = ''.join(block.text for block in text).strip()
     fetches = [block.content for block in blocks if block.type == 'web_fetch_tool_result']
     cited = [cited_url(citation, fetches) for block in text for citation in block.citations or ()]

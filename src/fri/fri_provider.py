@@ -181,9 +181,35 @@ def settlement_micros(terms, usage):
     return ceil(cost + (usage['searches'] * WEB_SEARCH_MICROS if provider == 'claude' else 0))
 
 
+def web_blocks_ok(blocks):
+    if not isinstance(blocks, list):
+        return False
+    for block in blocks:
+        if not isinstance(block, dict) or block.get('type') not in (
+                'text', 'thinking', 'redacted_thinking', 'server_tool_use',
+                'web_search_tool_result', 'web_fetch_tool_result'):
+            return False
+        if block['type'] in ('server_tool_use', 'web_search_tool_result', 'web_fetch_tool_result'):
+            if block.get('caller') not in (None, {'type': 'direct'}):
+                return False
+            if block['type'] == 'server_tool_use' and block.get('name') not in ('web_search', 'web_fetch'):
+                return False
+            if block['type'] == 'web_search_tool_result':
+                content = block.get('content')
+                if not (isinstance(content, list) and all(isinstance(item, dict) and item.get('type') == 'web_search_result'
+                                                          for item in content) or
+                        isinstance(content, dict) and content.get('type') == 'web_search_tool_result_error'):
+                    return False
+            if block['type'] == 'web_fetch_tool_result':
+                content = block.get('content')
+                if not isinstance(content, dict) or content.get('type') not in ('web_fetch_result', 'web_fetch_tool_result_error'):
+                    return False
+    return True
+
+
 def terminal_cost(terms, final, *, complete):
     """Price a complete native no-tools receipt, or retain the hold when any evidence is missing."""
-    if (request_ceiling(terms) is None or terms['role'] not in ('reply', 'flat_retry', 'analysis')
+    if (request_ceiling(terms) is None or terms['role'] not in ('reply', 'flat_retry', 'analysis', *CLAUDE_WEB)
             or complete is not True or not isinstance(final, dict)):
         return None
     try:
@@ -194,18 +220,54 @@ def terminal_cost(terms, final, *, complete):
 
         if provider == 'claude':
             tools = data['server_tool_use']
+            web = terms['role'] in CLAUDE_WEB
             if (data['speed'] != 'standard' or data['inference_geo'] != 'global' or not isinstance(tools, dict)
-                    or not blocks_ok(final.get('content', []), ('text', 'thinking', 'redacted_thinking'))
+                    or not (web_blocks_ok(final.get('content')) if web else
+                            blocks_ok(final.get('content', []), ('text', 'thinking', 'redacted_thinking')))
                     or set(tools) - {'web_search_requests', 'web_fetch_requests'}
-                    or any(type(v) is not int or v != 0 for v in tools.values())):
+                    or any(type(v) is not int or v < 0 or (not web and v != 0) for v in tools.values())
+                    or (web and 'web_search_requests' not in tools)):
                 return None
-            cache = data['cache_creation']
+            if web:
+                allowed = {'input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens',
+                           'cache_creation', 'inference_geo', 'iterations', 'output_tokens_details', 'server_tool_use',
+                           'service_tier', 'speed', 'fallback_credit'}
+                if (set(data) - allowed or data.get('fallback_credit') is not None or
+                        any(final.get(k) is not None for k in ('container', 'context_management', 'input_transformations'))):
+                    return None
+                details = data.get('output_tokens_details')
+                if details is not None and (not isinstance(details, dict) or set(details) != {'thinking_tokens'} or
+                        type(details['thinking_tokens']) is not int or not 0 <= details['thinking_tokens'] <= data['output_tokens']):
+                    return None
+                iterations = data.get('iterations')
+                if iterations is not None:
+                    if not isinstance(iterations, list) or not iterations or len(iterations) > 10:
+                        return None
+                    fields = ('input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')
+                    for item in iterations:
+                        if (not isinstance(item, dict) or set(item) - {*fields, 'type', 'model', 'cache_creation'} or
+                                item.get('type') != 'message' or item.get('model') not in (None, final['model']) or
+                                any(type(item.get(k)) is not int or item[k] < 0 for k in fields)):
+                            return None
+                        bucket = item.get('cache_creation')
+                        if bucket is not None and not _exact(bucket, {
+                                'ephemeral_5m_input_tokens': item['cache_creation_input_tokens'],
+                                'ephemeral_1h_input_tokens': 0}):
+                            return None
+                    if any(sum(item[k] for item in iterations) != data[k] for k in fields):
+                        return None
+                if (final['model'] == 'claude-haiku-5-5' and
+                        sum(data[k] for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')) > 100000):
+                    return None
+            cache = data.get('cache_creation')
+            if web and cache is None and type(data.get('cache_creation_input_tokens')) is int:
+                cache = {'ephemeral_5m_input_tokens': data['cache_creation_input_tokens'], 'ephemeral_1h_input_tokens': 0}
             if not isinstance(cache, dict) or set(cache) != {'ephemeral_5m_input_tokens', 'ephemeral_1h_input_tokens'}:
                 return None
             usage = dict(effective_model=final['model'], effective_tier=data['service_tier'], final=True,
                          input=data['input_tokens'], output=data['output_tokens'], read=data['cache_read_input_tokens'],
                          written=data['cache_creation_input_tokens'], write_5m=cache['ephemeral_5m_input_tokens'],
-                         write_1h=cache['ephemeral_1h_input_tokens'], searches=0)
+                         write_1h=cache['ephemeral_1h_input_tokens'], searches=tools['web_search_requests'] if web else 0)
         else:
             tools = final['tool_usage']
             output = final.get('output', [])
