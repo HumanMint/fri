@@ -185,6 +185,7 @@ def terminal_cost(terms, final, *, complete):
         if provider == 'claude':
             tools = data['server_tool_use']
             if (data['speed'] != 'standard' or data['inference_geo'] != 'global' or not isinstance(tools, dict)
+                    or not isinstance(final.get('content', []), list) or any(not isinstance(v, dict) or v.get('type') not in ('text', 'thinking', 'redacted_thinking') for v in final.get('content', []))
                     or set(tools) - {'web_search_requests', 'web_fetch_requests'}
                     or any(type(v) is not int or v != 0 for v in tools.values())):
                 return None
@@ -198,6 +199,7 @@ def terminal_cost(terms, final, *, complete):
         else:
             tools = final['tool_usage']
             if (not isinstance(tools, dict) or set(tools) - {'web_search'} or
+                    not isinstance(final.get('output', []), list) or any(not isinstance(v, dict) or v.get('type') not in ('message', 'reasoning') or (v.get('type') == 'message' and (not isinstance(v.get('content'), list) or any(not isinstance(p, dict) or p.get('type') not in ('output_text', 'refusal') for p in v['content']))) for v in final.get('output', [])) or
                     ('web_search' in tools and not _exact(tools['web_search'], {'num_requests': 0}))):
                 return None
             inp, out = data['input_tokens_details'], data['output_tokens_details']

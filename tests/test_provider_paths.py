@@ -300,25 +300,25 @@ def test_raw_terminal_refuses_unpriced_tools():
         'input_tokens_details': {'cached_tokens': 0, 'cache_write_tokens': 922001,
                                  'cache_write_tokens_details': {'ttl_30m_tokens': 922001, 'ttl_12h_tokens': 0}},
         'output_tokens_details': {'reasoning_tokens': 5}}}
-    assert terminal_cost(terms, raw, complete=True) == 6530005
-    for tools in (None, {'web_search': {'num_requests': 1}}, {'web_search': {'num_requests': True}}, {'other': {}}):
-        assert terminal_cost(terms, {**raw, 'tool_usage': tools}, complete=True) is None
+    assert terminal_cost(terms, {**raw, 'output': [{'type': 'message', 'content': [{'type': 'refusal'}]}, {'type': 'reasoning'}]}, complete=True) == 6530005
+    for change in ({'tool_usage': None}, {'tool_usage': {'web_search': {'num_requests': 1}}}, {'tool_usage': {'web_search': {'num_requests': True}}}, {'tool_usage': {'other': {}}}, {'output': [{'type': 'web_search_call'}]}, {'output': None}, {'output': [{}]}, {'output': [{'type': 'message'}]}, {'output': [{'type': 'message', 'content': [{'type': 'tool'}]}]}):
+        assert terminal_cost(terms, {**raw, **change}, complete=True) is None
     terms = priced_terms('claude', 'claude-opus-5-5')
     data = {'speed': 'standard', 'inference_geo': 'global', 'service_tier': 'standard', 'server_tool_use': {}, 'input_tokens': 100, 'output_tokens': 10, 'cache_read_input_tokens': 20, 'cache_creation_input_tokens': 30,
             'cache_creation': {'ephemeral_5m_input_tokens': 30, 'ephemeral_1h_input_tokens': 0}}
-    assert terminal_cost(terms, {'model': terms['model'], 'usage': data}, complete=True) == 754
-    for tools in (None, {'web_fetch_requests': 1}, {'web_search_requests': True}, {'unknown': 0}):
-        assert terminal_cost(terms, {'model': terms['model'], 'usage': {**data, 'server_tool_use': tools}}, complete=True) is None
-@pytest.mark.parametrize('terminal', [True, False])
+    assert terminal_cost(terms, {'model': terms['model'], 'usage': data, 'content': [{'type': 'text'}, {'type': 'thinking'}, {'type': 'redacted_thinking'}]}, complete=True) == 754
+    for change in ({'usage': {**data, 'server_tool_use': None}}, {'usage': {**data, 'server_tool_use': {'web_fetch_requests': 1}}}, {'usage': {**data, 'server_tool_use': {'web_search_requests': True}}}, {'usage': {**data, 'server_tool_use': {'unknown': 0}}}, {'content': [{'type': 'server_tool_use'}]}, {'content': None}, {'content': [{}]}):
+        assert terminal_cost(terms, {'model': terms['model'], 'usage': data, **change}, complete=True) is None
+@pytest.mark.parametrize('terminal', [True, False, 'part'])
 def test_responses_refusal_wins_over_prior_text(terminal):
     from test_claude_fallback import REPLY, chat, context, sse
 
     from fri.fri_chat import REFUSED
     events = [{'type': 'response.output_text.delta', 'delta': json.dumps(REPLY)}]
-    if not terminal:
-        events.append({'type': 'response.refusal.delta', 'delta': 'no'})
+    if terminal is not True:
+        events.append({'type': 'response.content_part.added', 'part': {'type': 'refusal'}} if terminal == 'part' else {'type': 'response.refusal.delta', 'delta': 'no'})
     final = {'usage': {'input_tokens': 3}, 'output': ([{'type': 'message', 'content': [{'type': 'refusal'}]}]
-                                                       if terminal else [])}
+                                                       if terminal is True else [])}
     events.append({'type': 'response.completed', 'response': final})
     result = asyncio.run(chat((200, sse(*events))).respond('hi', context()))
     assert (result.error, result.failover, result.reply, result.counters['input_tokens']) == (REFUSED, 'refusal', '', 3)
