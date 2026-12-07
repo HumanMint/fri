@@ -21,7 +21,9 @@ def save_receipt(usage, report, provider, cost_micros, failover=None):
     name = report['attempt_id'] + '.json'
     payload = report
     if provider == 'claude' or failover:
-        payload = {**report, 'provider': provider, 'cost_micros': cost_micros}
+        # The legacy Responses receipt schema uses the same tag for plan and keyed requests.
+        receipt_provider = 'chatgpt' if provider == 'openai' else provider
+        payload = {**report, 'provider': receipt_provider, 'cost_micros': cost_micros}
         if failover:
             payload['failover'] = failover
         # Write first so an interruption between the writes still leaves every field on disk.
