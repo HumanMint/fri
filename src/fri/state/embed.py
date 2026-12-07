@@ -4,9 +4,12 @@ import os
 import secrets
 from pathlib import Path
 
+from fri.kernel.budget import Budget
+
 from . import serve
 from .api import create_app
 from .config import Settings
+from .provider_budget import ProviderBudget
 
 LISTEN = 'FRI_CONTROLLER_LISTEN'  # host:port of the outside listener Red reaches.
 DEFAULT_LISTEN = '0.0.0.0:8787'
@@ -58,6 +61,7 @@ class Controller:
         settings, outside = settings_from_env(env), outside_address(env)
         # The store's migrations block on SQLite, so they run off the loop.
         self = cls(await asyncio.to_thread(create_app, settings), settings)
+        self.budget = Budget(await asyncio.to_thread(ProviderBudget, self.app.state.store))
         try:
             self.running.append(await serve.start(self.app))
             self.url = f'http://127.0.0.1:{self.running[0][2]}'
