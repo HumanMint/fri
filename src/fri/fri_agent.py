@@ -345,6 +345,30 @@ class Agent:
         return str(getattr(channel, 'parent_id', None) or channel.id) in {
             str(self.fri.workshop_id), *self.state['channels']}
 
+    async def followup_current(self, message, row, standing):
+        from .fri_memory import server_wide
+        channel, user, mid = message.channel, message.author.id, int(row['source_id'])
+        epoch = getattr(self, 'followup_epochs', {}).get(str(user), 0)
+        forgotten, channels = self.forgotten.get(user, 0), self.channel_withdrawals.generation
+        marks = (self.withdrawn.get(str(mid)), self.revised.get(mid), mid in self.unsent)
+        scope = {'guild_id': str(message.guild.id), 'channel_id': str(getattr(channel, 'parent_id', None) or channel.id),
+                 'conversation_id': f'public:{channel.id}', 'user_id': str(user), 'claim': row['claim']}
+        try:
+            source = await channel.fetch_message(mid)
+            member = await self.member(user, fresh=True, guild_id=message.guild.id)
+            fetched = await self.can_read(source, member) if member else None
+            valid = (source.author.id == user and source.channel.id == channel.id and source.guild.id == message.guild.id
+                     and str(source.edited_at or source.created_at) == row['source_version'] and fetched
+                     and server_wide(channel, fetched))
+            current = await self.fri.api('POST', '/chat/memory/followups/claim', scope)
+        except (discord.HTTPException, commands.UserFeedbackCheckFailure, ControllerUnavailable, ValueError, KeyError):
+            return False
+        return bool(valid and current and current['claim'] == row['claim'] and not any(marks) and
+                    marks == (self.withdrawn.get(str(mid)), self.revised.get(mid), mid in self.unsent) and
+                    forgotten == self.forgotten.get(user, 0) and channels == self.channel_withdrawals.generation and
+                    epoch == getattr(self, 'followup_epochs', {}).get(str(user), 0) and self.allowed(channel) and
+                    not self.calling(channel.id) and standing())
+
     def call_posts(self, message):
         """A running phone call's own posts (brief, transcript, questions, report), which `message` replying to one
         doesn't say to chat Fri: the call's requester answers with its buttons (see fri_addressing.addressed_text).
@@ -2356,6 +2380,7 @@ class Agent:
                     text, 'private' if dm else 'public', message.author.display_name, event=message,
                     burst=burst, inspect_images=not ambient, typing=typing, **({'invitation': invitation} if invitation else {}),
                     **({'revision': since[1], 'forgotten': since[0]} if since else {}),
+                    **({'addressed': True} if getattr(self.fri, 'followups_enabled', False) and addressed and not ambient else {}),
                     **({'last_look': room} if ambient else {}))
         except Continued:
             return
@@ -2606,6 +2631,9 @@ class Agent:
             if actions and actions.sources and not actions.sources <= set(await actions.channels(fresh=True, around=True)):
                 missed('source access changed')
                 return False
+            if getattr(result, 'followup', None) and not await self.followup_current(
+                    message, result.followup, lambda: not taken_back() and not dms_off()):
+                return False
             if any(self.forgotten.get(i, 0) != revision for i, revision in revisions.items()):
                 missed('author privacy changed')
                 return False
@@ -2620,7 +2648,8 @@ class Agent:
         try:
             sent = await send_reply(message, result, view=view, mention_author=False, allowed_mentions=NO_MENTIONS,
                                     suppress_embeds=True, still=standing,
-                                    read_guard=read_guard if getattr(result, 'read_actions', None) else None)
+                                    read_guard=read_guard if (getattr(result, 'read_actions', None) or
+                                                              getattr(result, 'followup', None)) else None)
             if invitation:
                 invitation.delivered()  # An outside answer's receipt lasts from here (see Invitation.answered).
             if sent is None:  # Nothing was delivered, so nothing is recorded as said.

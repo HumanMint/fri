@@ -257,6 +257,8 @@ class Store:
                 db.execute('ALTER TABLE chat_turns ADD COLUMN drew_on TEXT')
             from .saved_answers import initialize as initialize_answers
             initialize_answers(db)
+            from .fri_followup_store import initialize as initialize_followups
+            initialize_followups(db)
             columns = {r['name'] for r in db.execute('PRAGMA table_info(chat_turn_deletions)')}
             for column, kind in (('user_id', 'TEXT'), ('revision', 'INTEGER')):  # A deletion's author (see _deleted).
                 if column not in columns:
@@ -331,6 +333,8 @@ class Store:
             from .fri_pending import TTL as pending_ttl
             db.execute('DELETE FROM chat_pending WHERE created<?', (time.time()-pending_ttl,))
             db.execute('DELETE FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,))
+            from .fri_followup_store import prune as prune_followups
+            prune_followups(db, time.time())
             db.execute('DELETE FROM personal_notes WHERE at<?', (time.time() - TTL,))
             db.execute('DELETE FROM web_research WHERE created<?', (time.time()-86400,))
             db.execute('DELETE FROM web_requests WHERE created<?', (time.time()-600,))
@@ -1323,7 +1327,7 @@ class Store:
                   input_tokens=None, output_tokens=None, notes=(), source=None, web_receipt=None, clarification=None,
                   *, response_kind='reply', reaction=None, allow_closing=False, burst=(), provenance=None,
                   reply_message_id=None, verbatim=False, audience='conversation', summary_generation=None,
-                  summary_dependencies=(), drew_on=(), carried_answers=(), parent=None):
+                  summary_dependencies=(), drew_on=(), carried_answers=(), parent=None, followup_source_version=None):
         # None: a legacy companion that doesn't track sources. A list, even empty, is complete attribution.
         attributed = provenance is not None
         if audience not in ('server', 'conversation') or (audience == 'server' and not channel_id.startswith('public:')):
@@ -1449,7 +1453,7 @@ class Store:
             dependencies = json.dumps([{'user_id': user, 'generation': g} for user, g in dependencies]) if dependencies \
                 else None
             drawn = sorted({str(message) for message in drew_on} - set(own))  # Its own go with it already.
-            db.execute('INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,'
+            inserted = db.execute('INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,'
                        'input_tokens,output_tokens,source,response_kind,reaction,allow_closing,burst,provenance,'
                        'reply_message_id,verbatim,speaker_revision,attributed,audience,summary_generation,'
                        'summary_dependencies,drew_on,answer_messages_unknown) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -1458,7 +1462,7 @@ class Store:
                         reaction, allow_closing, json.dumps(burst), json.dumps(provenance), reply_message_id,
                         bool(verbatim), revision, attributed, audience, summary_generation, dependencies,
                         json.dumps(drawn) if drawn else None, ancestry_unknown))
-            turn_id = db.execute('SELECT last_insert_rowid()').fetchone()[0]
+            turn_id = inserted.lastrowid
             db.executemany('INSERT INTO chat_answer_messages VALUES (?,?,?)',
                            [(guild_id, message, turn_id) for message in inherited])
             db.executemany('INSERT INTO chat_answer_ancestors VALUES (?,?,?,?)',
@@ -1467,6 +1471,9 @@ class Store:
                        'AND id NOT IN (SELECT id FROM chat_turns WHERE guild_id=? AND channel_id=? '
                        'AND user_id=? ORDER BY id DESC LIMIT 6)',
                        (guild_id, channel_id, user_id, guild_id, channel_id, user_id))
+            if inserted.rowcount == 1 and source and followup_source_version and not burst and not clarification:
+                from .fri_followup_store import capture
+                capture(db, turn_id, source, revision, text, followup_source_version, time.time())
             shown = SERVER if SERVER in fresh else channel_id if fresh else scope  # The notice names the wider.
             return {'ok': True, 'first_memory': bool(fresh),
                     'memory_scope': 'server' if shown == SERVER else 'conversation'}
@@ -1523,6 +1530,8 @@ class Store:
             db.execute('INSERT INTO personal_preferences VALUES (?,?) ON CONFLICT(user_id) '
                        'DO UPDATE SET enabled=excluded.enabled', (user_id, action == 'enable'))
             if action == 'disable':
+                from .fri_followup_store import erase as erase_followups
+                erase_followups(db, user_id)
                 from .fri_explore_store import erase
                 erase(db, user_id)
                 from .fri_workspace_store import erase as erase_workspace
@@ -1565,6 +1574,13 @@ class Store:
                 db.execute('DELETE FROM agent_reports')
             # Invalidate even an in-flight reply that began before memory was toggled.
             self.advance_revision(db, user_id)
+
+    def downgrade_followups(self):
+        """Purge follow-up data transactionally before an older controller opens this database."""
+        from .fri_followup_store import purge
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            purge(db)
 
     def clear_chats(self, user_id):
         with self.connection() as db:

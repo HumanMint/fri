@@ -498,11 +498,12 @@ class Fri(discord.Client):
         attempt_messages = set()
         prepared = False
 
-        async def ready(depth=0):  # Signed in by now, so nothing waits between these checks and the request they clear.
+        async def ready(depth=0, *, followup_metered=False):  # No-argument callers never offer a follow-up.
             nonlocal prepared
             prepared = False
             attempt_messages.clear()
             fence = context.get('fence')
+            context.pop('follow_up', None)
 
             async def refreshed():
                 """A context read before a channel's withdrawal was accepted: what it held of the channel can't be told
@@ -616,6 +617,15 @@ class Fri(discord.Client):
             if actions and actions.sources:
                 if not actions.sources <= set(await actions.channels(fresh=True, around=True)):
                     raise GateClosed('source access changed')
+            if (followup_metered and fence and fence.get('followup_eligible') and not fence.get('restricted')
+                    and not context.get('pending') and fence.get('followup_grant') and not fence.get('followup_attempted')):
+                fence['followup_attempted'] = True
+                if re.fullmatch(r'(?i)(?:fri[, ]+)?(?:hi|hey|hello)[.! ]*', text.strip()):
+                    row = await fence['followup_grant']()
+                    if row:
+                        from .persona.assemble import FollowUp
+                        context['follow_up'] = FollowUp(row['event'])
+                        fence['followup'] = row
             # A message its author edited or deleted since the live view was copied: its old words stay out.
             # A row read again after that, as an edited message answered again is, holds what it says now.
             # So does one the live view no longer holds as copied: pushed out by newer lines while the turn
@@ -760,12 +770,16 @@ class Fri(discord.Client):
                 from .fri_turn_withdrawal import UNDATED
                 depends['summary'] = UNDATED
         result.shown, result.dependencies = seen, depends
+        if prepared and context.get('follow_up'):
+            if result.action or result.response_kind != 'reply' or result.clarification or result.media:
+                raise GateClosed('follow-up reply changed')
+            result.followup = context['fence']['followup']
         result.channels = (context.get('fence') or {}).get('channels')  # As its last read was (see ready).
         if agent := getattr(self, 'agent', None):  # What stops it from here was withheld after composing.
             agent.ledger.composed(context)
         return result
 
-    async def talk(self, guild_id, channel_id, user_id, text, visibility, display_name='', *, event=None, burst=(), inspect_images=True, invitation=None, revision=None, forgotten=None, typing=None, last_look=None):
+    async def talk(self, guild_id, channel_id, user_id, text, visibility, display_name='', *, event=None, burst=(), inspect_images=True, invitation=None, revision=None, forgotten=None, typing=None, last_look=None, addressed=False):
         # `revision`: the author's privacy revision as their message came in, if known. Gene fences the
         # reply against the one read below, so an erasure before that read must stop it here. `forgotten`: their
         # local erasures then (see Agent.erasure), which the turn's fence carries beside it (fri #265).
@@ -1042,6 +1056,14 @@ class Fri(discord.Client):
                                     'actions': actions, 'shown': set(), 'began': began, 'channels': channels,
                                     'settlements': settlements,
                                     'reread': reread if self.agent else None}
+                context['fence']['followup_eligible'] = bool(getattr(self, 'followups_enabled', False) and addressed and
+                    visibility == 'public' and not burst and not invitation and source.kind == 'discord_message' and
+                    self.agent and self.agent.allowed(event.channel) and not self.agent.calling(event.channel.id))
+                if context['fence']['followup_eligible']:
+                    async def followup_grant():
+                        row = await self.api('POST', '/chat/memory/followups/claim', scope)
+                        return row if row and await self.agent.followup_current(event, row, lambda: True) else None
+                    context['fence']['followup_grant'] = followup_grant
                 if self.agent and source.kind == 'discord_message':
                     context['fence']['commit'] = lambda: self.agent.commit(event)
                 if self.agent and forgotten is not None:
@@ -1194,6 +1216,8 @@ class Fri(discord.Client):
                 if context.get('gene_receipts') and not await actions.valid(outage=True, sending=True):
                     raise commands.UserFeedbackCheckFailure('my access changed mid-check. ask again.')
                 result = self.stage_turn(scope, source, text, context, result, actions=actions)
+                if context['fence']['followup_eligible'] and not context['fence'].get('restricted') and result.response_kind == 'reply':
+                    result.turn['followup_source_version'] = str(event.edited_at or event.created_at)
                 await looked(result)
                 # The save's privacy fence runs before delivery; the save itself waits for delivery.
                 await self.echoes_standing(context)
@@ -1238,6 +1262,12 @@ class Fri(discord.Client):
             **(self.summary_generation(context) if derived else {}),
             **self.drawn_on(context, derived),
             **({'audience': audience(context)} if context.get('audience') else {})}
+        if getattr(result, 'followup', None):
+            result.turn.update(reply='[follow-up reply omitted]', notes=[], verbatim=False)
+            for key in ('summary_generation', 'summary_dependencies', 'drew_on', 'carried_answers'):
+                result.turn.pop(key, None)
+            result.notes, result.echo = [], None
+            return result
         if derived and result.response_kind == 'reply' and not unattributed and not crossed and not recalled:
             result.echo = self.echo(scope, context, provenance, reply, draws_on_summary(result.turn), carried(context))
         return result

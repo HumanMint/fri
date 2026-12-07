@@ -21,7 +21,9 @@ def save_receipt(usage, report, provider, cost_micros, failover=None):
     name = report['attempt_id'] + '.json'
     payload = report
     if provider == 'claude' or failover:
-        payload = {**report, 'provider': provider, 'cost_micros': cost_micros}
+        # The legacy Responses receipt schema uses the same tag for plan and keyed requests.
+        receipt_provider = 'chatgpt' if provider == 'openai' else provider
+        payload = {**report, 'provider': receipt_provider, 'cost_micros': cost_micros}
         if failover:
             payload['failover'] = failover
         # Write first so an interruption between the writes still leaves every field on disk.
@@ -44,15 +46,15 @@ class Failover(Exception):
         self.reason, self.result = reason, result
 
 
-def route(config, plan_model, effort):
+def route(config, plan_model, effort, *, metered=False):
     """[(provider, model, effort), ...]: the primary, then the fallback. `config` is what the controller returned
     (/chat/context): its `provider` and `claude_chat_model` ('' = the tier map); an older controller sends neither, so
     the plan stays primary. Plan model ids only: the controller never stores a Claude id in them."""
-    plan = ('chatgpt', plan_model, effort)
+    plan = ('openai' if metered else 'chatgpt', plan_model, effort)
     if config.get('claude_spend_guard') is True:
         return [plan]
     claude = ('claude', config.get('claude_chat_model') or TIERS.get(plan_model, 'claude-opus-5-5'), effort)
-    return [claude, plan] if config.get('provider') == 'claude' else [plan, claude]
+    return [claude, plan] if metered or config.get('provider') == 'claude' else [plan, claude]
 
 
 def cost_micros(model, fresh, output, read=0, written=0, searches=0):
@@ -86,3 +88,152 @@ async def call(order, attempt, record=None):
         if failover is None:
             return result, attempts
     return last, attempts
+
+# Normalized, explicit terms: callers must prove the request matches these before pricing it.
+CLAUDE_WEB = {
+    'initial': (3, 2), 'refine': (2, 1),
+}
+OPENAI_PRICES = {
+    'gpt-6.2-sol': (2, 10, .1, 2.5), 'gpt-6.1-sol': (2, 10, .1, 2.5),
+    'gpt-6.1-terra': (1, 5, .05, 1.25), 'gpt-6-luna': (.1, .5, .01, .125),
+}
+
+def _exact(value, expected):
+    return type(value) is type(expected) and (
+        all(k in value and _exact(value[k], v) for k, v in expected.items()) and len(value) == len(expected)
+        if isinstance(expected, dict) else all(_exact(a, b) for a, b in zip(value, expected, strict=True))
+        if isinstance(expected, list) and len(value) == len(expected) else value == expected)
+
+def request_ceiling(terms, *, build=False):
+    """Price only an explicitly normalized, supported physical request; None means inapplicable."""
+    from fractions import Fraction
+    from math import ceil
+    if not isinstance(terms, dict) or any(type(terms.get(k)) is not str for k in ('provider', 'model', 'role')):
+        return None
+    provider, model, role = terms['provider'], terms['model'], terms['role']
+    common = {'provider': provider, 'model': model, 'role': role, 'region': 'global'}
+    if provider == 'claude' and model in PRICES:
+        web = role in CLAUDE_WEB
+        if role not in ('reply', 'flat_retry', 'analysis', *CLAUDE_WEB):
+            return None
+        tools = []
+        if web:
+            searches, fetches = CLAUDE_WEB[role]
+            tools = [dict(type='web_search_20260209', allowed_callers=['direct'], max_uses=searches),
+                     dict(type='web_fetch_20260209', allowed_callers=['direct'], max_uses=fetches,
+                          max_content_tokens=8000)]
+        output = 5000 if web else 6000 if role == 'analysis' else 16000
+        expected = {**common, 'speed': 'standard', 'cache_ttl': '5m', 'managed_fallback': False,
+                    'tools': tools, 'sampling_iterations': 10 if web else 1, 'max_output_tokens': output,
+                    'unpriced_fees': False}
+        if build:
+            return expected
+        if not _exact(terms, expected):
+            return None
+        rates = PRICES[model]
+        multiplier = 5 if model == 'claude-haiku-5-5' else 1
+        cost = (10 if web else 1) * 1_000_000 * Fraction(str(rates[3])) * multiplier
+        cost += output * Fraction(str(rates[1])) * multiplier
+        return ceil(cost + (searches * WEB_SEARCH_MICROS if web else 0))
+    if provider == 'openai' and model in OPENAI_PRICES and role in ('reply', 'analysis'):
+        expected = {**common, 'service_tier': 'default', 'cache_ttl': '30m', 'stateless': True,
+                    'truncation': 'disabled', 'tools': [], 'max_output_tokens': 128000, 'unpriced_fees': False}
+        if build:
+            return expected
+        if not _exact(terms, expected):
+            return None
+        rates = OPENAI_PRICES[model]
+        inputs = 922000 if model == 'gpt-6.2-sol' else 1050000
+        return ceil(inputs * Fraction(str(rates[3])) * 2 + 128000 * Fraction(str(rates[1])) * Fraction(3, 2))
+    return None
+def settlement_micros(terms, usage):
+    """Price verified final usage, including overages. Return None for incomplete or inconsistent evidence."""
+    from fractions import Fraction
+    from math import ceil
+    if request_ceiling(terms) is None or not isinstance(usage, dict):
+        return None
+    provider, model, role = terms['provider'], terms['model'], terms['role']
+    keys = {'effective_model', 'effective_tier', 'final', 'input', 'output', 'read', 'written', 'write_5m',
+            'write_1h', 'searches'} if provider == 'claude' else {
+                'effective_model', 'effective_tier', 'final', 'input', 'output', 'read', 'written',
+                'write_30m', 'write_12h', 'reasoning', 'total'}
+    if set(usage) != keys or usage['effective_model'] != model or usage['effective_tier'] != (
+            'standard' if provider == 'claude' else 'default') or usage['final'] is not True:
+        return None
+    if any(type(usage[k]) is not int or usage[k] < 0 for k in keys - {'effective_model', 'effective_tier', 'final'}):
+        return None
+    i, o, read, written = (usage[k] for k in ('input', 'output', 'read', 'written'))
+    if provider == 'claude':
+        if (usage['write_5m'] != written or usage['write_1h'] != 0
+                or (role not in CLAUDE_WEB and usage['searches'] != 0)):
+            return None
+        fresh, rates = i, PRICES[model]
+        factor = 5 if model == 'claude-haiku-5-5' and i + read + written > 100000 else 1
+    else:
+        if (usage['write_30m'] != written or usage['write_12h'] != 0 or read + written > i
+                or usage['total'] != i + o or usage['reasoning'] > o):
+            return None
+        fresh, rates = i - read - written, OPENAI_PRICES[model]
+        factor = 2 if i > 272000 else 1
+    rate = [Fraction(str(x)) for x in rates]
+    output_factor = Fraction(3, 2) if provider == 'openai' and factor == 2 else factor
+    cost = factor * (fresh * rate[0] + read * rate[2] + written * rate[3]) + o * rate[1] * output_factor
+    return ceil(cost + (usage['searches'] * WEB_SEARCH_MICROS if provider == 'claude' else 0))
+
+
+def terminal_cost(terms, final, *, complete):
+    """Price a complete native no-tools receipt, or retain the hold when any evidence is missing."""
+    if (request_ceiling(terms) is None or terms['role'] not in ('reply', 'flat_retry')
+            or complete is not True or not isinstance(final, dict)):
+        return None
+    try:
+        provider, data = terms['provider'], final['usage']
+        def blocks_ok(blocks, kinds):
+            return isinstance(blocks, list) and all(isinstance(block, dict) and block.get('type') in kinds
+                                                    for block in blocks)
+
+        if provider == 'claude':
+            tools = data['server_tool_use']
+            if (data['speed'] != 'standard' or data['inference_geo'] != 'global' or not isinstance(tools, dict)
+                    or not blocks_ok(final.get('content', []), ('text', 'thinking', 'redacted_thinking'))
+                    or set(tools) - {'web_search_requests', 'web_fetch_requests'}
+                    or any(type(v) is not int or v != 0 for v in tools.values())):
+                return None
+            cache = data['cache_creation']
+            if not isinstance(cache, dict) or set(cache) != {'ephemeral_5m_input_tokens', 'ephemeral_1h_input_tokens'}:
+                return None
+            usage = dict(effective_model=final['model'], effective_tier=data['service_tier'], final=True,
+                         input=data['input_tokens'], output=data['output_tokens'], read=data['cache_read_input_tokens'],
+                         written=data['cache_creation_input_tokens'], write_5m=cache['ephemeral_5m_input_tokens'],
+                         write_1h=cache['ephemeral_1h_input_tokens'], searches=0)
+        else:
+            tools = final['tool_usage']
+            output = final.get('output', [])
+            if (not isinstance(tools, dict) or set(tools) - {'web_search', 'image_gen'} or
+                    not blocks_ok(output, ('message', 'reasoning')) or
+                    any(not blocks_ok(item.get('content'), ('output_text', 'refusal'))
+                        for item in output if item['type'] == 'message') or
+                    ('web_search' in tools and not _exact(tools['web_search'], {'num_requests': 0}))):
+                return None
+            if 'image_gen' in tools:
+                image = tools['image_gen']
+                if not isinstance(image, dict):
+                    return None
+                expected = {'input_tokens': 0, 'input_tokens_details': {'image_tokens': 0, 'text_tokens': 0},
+                            'output_tokens': 0, 'total_tokens': 0}
+                optional = {'cached_tokens': 0, 'cached_tokens_details': {'cached_image_tokens': 0, 'cached_text_tokens': 0},
+                            'output_tokens_details': {'image_tokens': 0, 'text_tokens': 0}}
+                if not _exact(image, {**expected, **{k: v for k, v in optional.items() if k in image}}):
+                    return None
+            inp, out = data['input_tokens_details'], data['output_tokens_details']
+            cache = (inp['cache_write_tokens_details'] if 'cache_write_tokens_details' in inp else
+                     {'ttl_30m_tokens': 0, 'ttl_12h_tokens': 0} if _exact(inp['cache_write_tokens'], 0) else None)
+            if not isinstance(cache, dict) or set(cache) != {'ttl_30m_tokens', 'ttl_12h_tokens'}:
+                return None
+            usage = dict(effective_model=final['model'], effective_tier=final['service_tier'], final=True,
+                         input=data['input_tokens'], output=data['output_tokens'], read=inp['cached_tokens'],
+                         written=inp['cache_write_tokens'], write_30m=cache['ttl_30m_tokens'],
+                         write_12h=cache['ttl_12h_tokens'], reasoning=out['reasoning_tokens'], total=data['total_tokens'])
+        return settlement_micros(terms, usage)
+    except (KeyError, TypeError):
+        return None

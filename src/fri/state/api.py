@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import functools
 import hmac
+import time
 from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
@@ -150,6 +151,15 @@ class ChatScope(Actor):
     summaries: bool = False
 
 
+class FollowupControl(ChatScope):
+    action: Literal['on', 'off', 'clear']
+    revision: int = Field(ge=0)
+
+
+class FollowupClaim(ChatScope):
+    claim: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
+
+
 class SummaryDependency(BaseModel):
     """A member summary another reply of Fri's drew on, which this one may repeat, at the generation Fri was told."""
     model_config = ConfigDict(extra='forbid')
@@ -159,6 +169,7 @@ class SummaryDependency(BaseModel):
 
 class ChatTurn(ChatScope):
     source: ChatSource
+    followup_source_version: str | None = Field(default=None, min_length=1, max_length=80)
     web_receipt: ResearchReceipt | None = None
     clarification: Clarification | None = None
     revision: int = Field(ge=0)
@@ -612,7 +623,8 @@ def create_app(settings: Settings | None = None):
                               reply_message_id=body.reply_message_id, verbatim=body.verbatim, audience=body.audience,
                               summary_generation=body.summary_generation,
                               summary_dependencies=[row.model_dump() for row in body.summary_dependencies],
-                              drew_on=body.drew_on, carried_answers=body.carried_answers, parent=body.channel_id)
+                              drew_on=body.drew_on, carried_answers=body.carried_answers, parent=body.channel_id,
+                              followup_source_version=body.followup_source_version)
 
     @app.post('/chat/turn/check', dependencies=[auth('fri')])
     def chat_turn_check(body: ChatTurn):
@@ -697,6 +709,41 @@ def create_app(settings: Settings | None = None):
         from .fri_memory_store import entries
         return entries(store, body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
                        sources=body.sources)
+
+    @app.post('/chat/memory/followups', dependencies=[auth('fri')])
+    def followup_controls(body: FollowupControl):
+        chat_scope(body)
+        from .fri_followup_store import control
+        with store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if store._privacy_state(db, body.user_id)[0] != body.revision:
+                raise Conflict('Your memory changed. Open the panel again.')
+            control(db, body.user_id, body.action)
+        return {'ok': True}
+
+    @app.post('/chat/memory/followups/list', dependencies=[auth('fri')])
+    def followup_list(body: ContextRequest):
+        chat_scope(body)
+        with store.connection() as db:
+            enabled = bool(db.execute('SELECT 1 FROM followup_consent WHERE user_id=?', (body.user_id,)).fetchone())
+            pending = [dict(row) for row in db.execute(
+                'SELECT event,event_at,channel_id FROM followup_pending WHERE user_id=? AND claim IS NULL '
+                'AND expires_at>? ORDER BY event_at', (body.user_id, time.time()))]
+        return {'enabled': enabled, 'pending': pending}
+
+    @app.post('/chat/memory/followups/claim', dependencies=[auth('fri')])
+    def followup_claim(body: FollowupClaim):
+        chat_scope(body)
+        if not body.conversation_id.startswith('public:'):
+            raise Conflict('Follow-ups require a public channel')
+        from .fri_followup_store import claim, current
+        channel = body.conversation_id[7:]
+        with store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = current(db, body.claim) if body.claim else claim(db, body.guild_id, channel, body.user_id)
+            if row and (row['guild_id'], row['channel_id'], row['user_id']) == (body.guild_id, channel, body.user_id):
+                return dict(row)
+        return None
 
     @app.post('/chat/memory/summary', dependencies=[auth('fri')])
     def edit_summary(body: SummaryEdit):
