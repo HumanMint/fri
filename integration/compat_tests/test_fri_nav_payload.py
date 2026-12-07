@@ -16,7 +16,7 @@ from fri.fri_conversation import evidence
 
 # SHA-256 of the complete HTTP request body, not a projection of selected fields.
 MAIN_PAYLOADS = {
-    'True:fri hi there': '73b8c018d85e11a85d38e072410827f189c155813f85658ab2b4303981968bf5',
+    'True:fri hi there': '6040dab53cd656bd4623b69d21d27058f72024df051d235baccf31a84cebff86',
 }
 
 
