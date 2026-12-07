@@ -320,6 +320,8 @@ def test_provider_budget_durable_accounting(tmp_path, monkeypatch):
             permits[0].authorize_send(10)
             with pytest.raises(facade.PermitInvalid):
                 permits[0].authorize_send(10)
+            with pytest.raises(facade.PermitInvalid):
+                await permits[0].release_proven_unsent()
         # Restart cannot reconstruct a send permit, and unresolved exposure still occupies capacity.
         budget = facade.Budget(ProviderBudget(Store(path)))
         with pytest.raises(facade.OverBudget):
@@ -328,8 +330,15 @@ def test_provider_budget_durable_accounting(tmp_path, monkeypatch):
             claude_id = db.execute("SELECT attempt_id FROM provider_budget_attempt WHERE scope='claude'").fetchone()[0]
         with pytest.raises(facade.PermitInvalid):
             await budget.reserve('claude', claude_id, 1)
+        for billed in ('2026-11', '2027-01'):
+            with pytest.raises(facade.PermitInvalid):
+                await budget.settle_verified('claude', claude_id, 8, billed_month=billed)
+            with pytest.raises(facade.OverBudget):
+                await budget.reserve('claude', 'still-held', 1)
         await budget.settle_verified('claude', claude_id, 8, billed_month='2026-12')
+        clock[0] = '2026-11'
         await budget.settle_verified('claude', claude_id, 8, billed_month='2026-12')
+        clock[0] = '2026-12'
         with pytest.raises(facade.PermitInvalid):
             await budget.settle_verified('claude', claude_id, 9, billed_month='2026-12')
         unused = await budget.reserve('claude', 'unused', 2)
@@ -339,9 +348,8 @@ def test_provider_budget_durable_accounting(tmp_path, monkeypatch):
         with pytest.raises(facade.PermitInvalid):
             await budget.reserve('claude', 'unused', 1)
         old = await budget.reserve('claude', 'old', 2)
+        old.authorize_send(2)
         clock[0] = '2027-01'
-        with pytest.raises(facade.PermitInvalid):
-            old.authorize_send(1)
         carry = await budget.reserve('claude', 'next', 99_999_998)
         assert carry.used_before_micros == 2
         await carry.release_proven_unsent()
@@ -430,3 +438,28 @@ def test_provider_budget_survives_exact_base_rollback(tmp_path):
         asyncio.run(restored.reserve('claude', 'held', 1))
     permit = asyncio.run(restored.reserve('claude', 'after', 1))
     assert permit.used_before_micros == 17
+
+
+@pytest.mark.parametrize('expired', [False, True])
+def test_provider_budget_refused_authorization_can_release(store, monkeypatch, expired):
+    import asyncio
+
+    from fri.kernel import budget as facade
+    from fri.state.provider_budget import ProviderBudget
+    clock = ['2026-12']
+    monkeypatch.setattr(facade, 'month', lambda: clock[0])
+    ledger = ProviderBudget(store)
+    with store.connection() as db:
+        db.execute("INSERT INTO provider_budget_opening VALUES ('claude','2026-12',0,1,0)")
+    async def run():
+        budget = facade.Budget(ledger)
+        permit = await budget.reserve('claude', 'refused', 10)
+        clock[0] = '2027-01' if expired else '2026-12'
+        with pytest.raises(facade.PermitInvalid):
+            permit.authorize_send(1 if expired else 11)
+        clock[0] = '2026-12'
+        with pytest.raises(facade.PermitInvalid):
+            permit.authorize_send(1)
+        await permit.release_proven_unsent()
+        assert (await budget.reserve('claude', 'next-refused', 1)).used_before_micros == 0
+    asyncio.run(run())

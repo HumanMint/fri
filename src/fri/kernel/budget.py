@@ -40,16 +40,18 @@ class Reservation:
     def __init__(self, ledger, scope, attempt_id, ceiling, issued_month, used):
         self._ledger, self._scope, self._attempt = ledger, scope, attempt_id
         self._ceiling, self._month, self._open = ceiling, issued_month, True
+        self._checked = False
         self.used_before_micros = used
 
     def authorize_send(self, required_micros):
         if type(required_micros) is not int or required_micros <= 0:
             raise ValueError('invalid ceiling')
-        if not self._open:
+        if not self._open or self._checked:
             raise PermitInvalid('permit already consumed')
-        self._open = False
+        self._checked = True
         if month() != self._month or required_micros > self._ceiling:
             raise PermitInvalid('permit cannot authorize this send')
+        self._open = False
 
     async def release_proven_unsent(self):
         if not self._open:

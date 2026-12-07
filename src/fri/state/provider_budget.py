@@ -1,6 +1,7 @@
 """Durable, conservative accounting for the fixed provider billing slots."""
 import sqlite3
 
+from fri.kernel import budget as facade
 from fri.kernel.budget import CAPS, BudgetUnavailable, OverBudget, PermitInvalid, valid_month
 
 
@@ -63,6 +64,8 @@ class ProviderBudget:
                     return
                 if row['state'] != 'pending':
                     raise PermitInvalid('invalid attempt state')
+                if not row['month'] <= billed_month <= facade.month():
+                    raise PermitInvalid('billing month outside attempt lifetime')
                 db.execute("UPDATE provider_budget_attempt SET state='settled', actual=?, billed_month=? "
                            'WHERE attempt_id=?', (str(actual), billed_month, attempt_id))
                 if actual > row['ceiling']:
