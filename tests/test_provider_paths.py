@@ -484,7 +484,8 @@ def test_pricing_rejects_unverified_terms_and_usage():
     assert settlement_micros(terms, {**usage, 'read': 101}) is None
 
 
-def test_metered_web_wire_and_separate_continuation_permits(tmp_path, monkeypatch):
+@pytest.mark.parametrize('refine', [False, True])
+def test_metered_web_wire_and_separate_continuation_permits(tmp_path, monkeypatch, refine):
     import anthropic
     from test_claude_fallback import claude_sse, sse
 
@@ -504,11 +505,14 @@ def test_metered_web_wire_and_separate_continuation_permits(tmp_path, monkeypatc
         calls.append(body)
         assert request.url.host == 'api.anthropic.com'
         assert body['model'] == 'claude-opus-5-5'
+        assert set(body) == {'model', 'max_tokens', 'system', 'messages', 'output_config', 'tools',
+                             'inference_geo', 'service_tier', 'speed', 'stream'} and body['stream'] is True
         assert (body['inference_geo'], body['service_tier'], body['speed'], body['max_tokens']) == (
             'global', 'standard_only', 'standard', 5000)
         assert body['tools'] == [
-            {'type': 'web_search_20260209', 'allowed_callers': ['direct'], 'max_uses': 3, 'name': 'web_search'},
-            {'type': 'web_fetch_20260209', 'allowed_callers': ['direct'], 'max_uses': 2, 'name': 'web_fetch',
+            {'type': 'web_search_20260209', 'allowed_callers': ['direct'], 'max_uses': 2 if refine else 3,
+             'name': 'web_search'},
+            {'type': 'web_fetch_20260209', 'allowed_callers': ['direct'], 'max_uses': 1 if refine else 2, 'name': 'web_fetch',
              'max_content_tokens': 8000, 'citations': {'enabled': True}}]
         stream = claude_sse('partial' if len(calls) == 1 else 'answer', 'message_stop', speed='standard',
             inference_geo='global', service_tier='standard', server_tool_use={'web_search_requests': 1, 'web_fetch_requests': 0},
@@ -536,8 +540,9 @@ def test_metered_web_wire_and_separate_continuation_permits(tmp_path, monkeypatc
                         lambda **options: client(transport=sdk_http.MockTransport(handler), **options))
     chat = Chat(None, reply_budget=budget, reply_keys={'claude': 'synthetic'})
     ready = AsyncMock(return_value=True)
+    previous = {'answer': 'old', 'sources': ['https://example.org']} if refine else None
     result, _, status = asyncio.run(fri_web.lookup(chat, 'Public question?', 'gpt-6.2-sol', 'low', ready=ready,
-                                                   metered=True))
+                                                   previous=previous, metered=True))
     assert status == 'completed' and result['answer'] == 'answer' and result['sources'] == ['https://example.org/source']
     assert len(calls) == ready.await_count == 2
     assert calls[1]['messages'][-1]['role'] == 'assistant'
@@ -560,6 +565,9 @@ def test_metered_web_terminal_usage_is_fail_closed():
     assert terminal_cost(terms, {**final, 'usage': {**data, 'iterations': [iteration]}}, complete=True) == 20015
     assert terminal_cost(terms, {**final, 'usage': {**data, 'iterations': [{**iteration, 'output_tokens': 9}]}},
                          complete=True) is None
+    long_usage = {**data, 'input_tokens': 100001, 'iterations': [{**iteration, 'input_tokens': 100001}]}
+    assert terminal_cost(terms, {**final, 'usage': long_usage}, complete=True) == 70026
+    assert terminal_cost(terms, {**final, 'usage': {**data, 'cache_creation': None}}, complete=True) == 20015
     overage = {**data, 'server_tool_use': {'web_search_requests': 9, 'web_fetch_requests': 0}}
     assert terminal_cost(terms, {**final, 'usage': overage}, complete=True) == 90015
     for changed in ({'server_tool_use': {'web_search_requests': True}}, {'iterations': [{'type': 'compaction'}]},
@@ -570,7 +578,8 @@ def test_metered_web_terminal_usage_is_fail_closed():
 
 
 @pytest.mark.parametrize('case', ['withdrawn', 'refusal', 'redirect', 'exhausted', 'missing_key', 'refine',
-                                  'cheaper', 'continuation_denied'])
+                                  'cheaper', 'continuation_denied', 'unpriced', 'unconfirmed', 'cache_unknown', 'overage',
+                                  'openai_denied'])
 def test_metered_web_denials_and_refine(tmp_path, monkeypatch, case):
     import anthropic
     from test_claude_fallback import claude_sse
@@ -594,8 +603,11 @@ def test_metered_web_denials_and_refine(tmp_path, monkeypatch, case):
             return sdk_http.Response(307, headers={'location': 'https://example.invalid'})
         stream = claude_sse('unsafe partial', 'message_stop', speed='standard', inference_geo='global',
             service_tier='standard', server_tool_use={'web_search_requests': 1, 'web_fetch_requests': 0},
-            cache_creation_input_tokens=0, cache_read_input_tokens=0,
-            cache_creation={'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 0})
+            cache_creation_input_tokens=10 if case == 'cache_unknown' else 0, cache_read_input_tokens=0,
+            cache_creation=None if case == 'cache_unknown' else {
+                'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 0})
+        if case == 'overage':
+            stream = stream.replace('"input_tokens": 3', '"input_tokens": 12600000')
         reason = 'pause_turn' if case in ('withdrawn', 'continuation_denied') else 'refusal' if case == 'refusal' else 'end_turn'
         if case == 'continuation_denied':
             with store.connection() as db:
@@ -606,16 +618,20 @@ def test_metered_web_denials_and_refine(tmp_path, monkeypatch, case):
     client = anthropic.DefaultAsyncHttpxClient
     monkeypatch.setattr(anthropic, 'DefaultAsyncHttpxClient',
                         lambda **options: client(transport=sdk_http.MockTransport(handler), **options))
-    chat = Chat(None, reply_budget=budget,
+    chat = Chat(None, httpx.MockTransport(lambda _: pytest.fail('OpenAI web egress')), reply_budget=budget,
                 reply_keys={} if case == 'missing_key' else {'claude': 'synthetic'})
-    ready = AsyncMock(side_effect=[True, False] if case == 'withdrawn' else [True, True])
+    chat.headers = AsyncMock(side_effect=AssertionError('subscription sign-in'))
+    ready = AsyncMock(side_effect={'withdrawn': [True, False], 'unconfirmed': [None]}.get(case, [True, True]))
     previous = {'answer': 'old answer', 'sources': ['https://example.org'], 'private': 'excluded'} if case == 'refine' else None
+    config = {'unpriced': {'claude_chat_model': 'unpriced-model'},
+              'openai_denied': {'claude_spend_guard': True}}.get(case)
     result, _, status = asyncio.run(fri_web.lookup(chat, 'Question?', 'gpt-6.2-sol', 'low', ready=ready,
-                                                   previous=previous, metered=True))
+                                                   previous=previous, provider_config=config, metered=True))
+    chat.headers.assert_not_awaited()
     assert 'error' in result
-    assert status == ('erased' if case == 'withdrawn' else 'incomplete' if case == 'refusal' else
-                      'invalid_output' if case in ('refine', 'cheaper') else 'failed')
-    assert len(calls) == (0 if case in ('exhausted', 'missing_key') else 1)
+    assert status == ('erased' if case in ('withdrawn', 'unconfirmed') else 'incomplete' if case == 'refusal' else
+                      'invalid_output' if case in ('refine', 'cheaper', 'cache_unknown', 'overage') else 'failed')
+    assert len(calls) == (0 if case in ('exhausted', 'missing_key', 'unpriced', 'unconfirmed', 'openai_denied') else 1)
     if case == 'refine':
         assert [tool['max_uses'] for tool in calls[0]['tools']] == [2, 1]
         assert json.loads(calls[0]['messages'][0]['content'])['earlier_public_result'] == {
@@ -630,3 +646,13 @@ def test_metered_web_denials_and_refine(tmp_path, monkeypatch, case):
         with store.connection() as db:
             rows = [tuple(row) for row in db.execute('SELECT state FROM provider_budget_attempt ORDER BY rowid')]
         assert rows == [('pending',), ('released',)]
+    if case in ('unpriced', 'unconfirmed', 'cache_unknown', 'overage', 'openai_denied', 'refusal'):
+        with store.connection() as db:
+            rows = [tuple(row) for row in db.execute('SELECT state,actual FROM provider_budget_attempt')]
+            stopped = db.execute("SELECT stopped FROM provider_budget_opening WHERE scope='claude'").fetchone()[0]
+        assert rows == {
+            'unpriced': [], 'openai_denied': [], 'unconfirmed': [('released', None)],
+            'cache_unknown': [('pending', None)], 'overage': [('pending', '50410180')],
+            'refusal': [('pending', '10192')],
+        }[case]
+        assert stopped == (case == 'overage')

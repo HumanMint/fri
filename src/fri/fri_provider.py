@@ -208,7 +208,7 @@ def web_blocks_ok(blocks):
 
 
 def terminal_cost(terms, final, *, complete):
-    """Price a complete native no-tools receipt, or retain the hold when any evidence is missing."""
+    """Price a supported native terminal receipt, or retain the hold when evidence is missing."""
     if (request_ceiling(terms) is None or terms['role'] not in ('reply', 'flat_retry', 'analysis', *CLAUDE_WEB)
             or complete is not True or not isinstance(final, dict)):
         return None
@@ -256,12 +256,12 @@ def terminal_cost(terms, final, *, complete):
                             return None
                     if any(sum(item[k] for item in iterations) != data[k] for k in fields):
                         return None
-                if (final['model'] == 'claude-haiku-5-5' and
+                if (final['model'] == 'claude-haiku-5-5' and (iterations is None or len(iterations) != 1) and
                         sum(data[k] for k in ('input_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens')) > 100000):
                     return None
             cache = data.get('cache_creation')
-            if web and cache is None and type(data.get('cache_creation_input_tokens')) is int:
-                cache = {'ephemeral_5m_input_tokens': data['cache_creation_input_tokens'], 'ephemeral_1h_input_tokens': 0}
+            if web and cache is None and _exact(data.get('cache_creation_input_tokens'), 0):
+                cache = {'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 0}
             if not isinstance(cache, dict) or set(cache) != {'ephemeral_5m_input_tokens', 'ephemeral_1h_input_tokens'}:
                 return None
             usage = dict(effective_model=final['model'], effective_tier=data['service_tier'], final=True,

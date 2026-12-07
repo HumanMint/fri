@@ -74,7 +74,7 @@ async def lookup(chat, query, model, effort, *, previous=None, ready=None, provi
             if ready is None:
                 return True
             allowed = await ready(backend) if provider_config is not None else await ready()
-            if metered and allowed is False:
+            if metered and allowed is not True:
                 raise AnalysisErased
             return allowed is not False
 
