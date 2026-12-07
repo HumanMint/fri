@@ -15,6 +15,7 @@ from fri.kernel.evidence import Fixed
 from . import rules
 from .core import (
     CORE,
+    FOLLOWUP_CORE,
     MEME,
     MEME_CHAT_LINE,
     PATCH_NOTES_TASK,
@@ -22,14 +23,13 @@ from .core import (
     PRESENCE,
     core_for,
 )
+from .core import (
+    FOLLOWUP_VOICE as FOLLOWUP_VOICE,
+)
 
 # Off: every turn gets the whole core, today's bytes. On: a tool section only when one of its tools is offered. Stays off
 # until B's per-turn offers (I-4) feed `offered` and an eval with and without the change has run.
 SEND_OFFERED_SECTIONS_ONLY = False
-
-FOLLOWUP_VOICE = ('One exception: if the turn data has a follow_up, you may ask about it once, offhand and after '
-                  'answering what they actually said ("so did the interview happen"); if they don\'t pick it up, let it go.')
-
 
 @dataclass(frozen=True)
 class FollowUp:
@@ -126,12 +126,11 @@ def assemble(step: Step, ctx: LegacyTurn, recalled=None, offered=(), bundles=Non
     if recalled or bundles:
         raise ValueError('parity mode takes no recalled rows or bundles')
     context = ctx.context
-    core = core_for(offered) if SEND_OFFERED_SECTIONS_ONLY else CORE
     followup = context.get('follow_up')
+    use_followup = isinstance(followup, FollowUp) and step is not Step.tool
+    core = core_for(offered, follow_up=use_followup) if SEND_OFFERED_SECTIONS_ONLY else FOLLOWUP_CORE if use_followup else CORE
     data = ctx.data
-    if isinstance(followup, FollowUp) and step is not Step.tool:
-        marker = "need the answer."
-        core = Fixed(core.text.replace(marker, marker + ' ' + FOLLOWUP_VOICE, 1))
+    if use_followup:
         data = {**ctx.data, 'follow_up': followup.event}
     system = (Part(Role.system, core, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider, core)
     images = () if step is Step.tool else tuple(context.get('images') or ())

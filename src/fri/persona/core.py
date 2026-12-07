@@ -469,13 +469,18 @@ HASHES = {
     'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
 }
 CORE = Fixed(INSTRUCTIONS)  # a listed site (kernel/FIXED_SITES): the one place the core becomes request text
+FOLLOWUP_VOICE = ('One exception: if the turn data has a follow_up, you may ask about it once, offhand and after '
+                  'answering what they actually said ("so did the interview happen"); if they don\'t pick it up, let it go.')
+VOICE_WITH_FOLLOWUP = VOICE.replace('need the answer.', 'need the answer. ' + FOLLOWUP_VOICE, 1)
+FOLLOWUP_CORE = Fixed(VOICE_WITH_FOLLOWUP + ''.join(piece.text for piece in PIECES))
 
 # The side surfaces' texts (see assemble.side): each a listed site, like CORE.
 MEME, MEME_CHAT_LINE, PRESENCE, PATCH_NOTES_VOICE, PATCH_NOTES_TASK = (
     Fixed(text) for text in (INSTRUCTION, CHAT_LINE, PRESENCE_INSTRUCTION, VOICE, PATCH_NOTES))
 
 
-def core_for(offered: Iterable[str]) -> Fixed:
+def core_for(offered: Iterable[str], *, follow_up: bool = False) -> Fixed:
     """The core with only the tool sections whose tools are offered; core pieces keep their order."""
     offered = frozenset(offered)
-    return Fixed(VOICE + ''.join(p.text for p in PIECES if not p.tools or offered.intersection(p.tools)))
+    return Fixed((VOICE_WITH_FOLLOWUP if follow_up else VOICE) +
+                 ''.join(p.text for p in PIECES if not p.tools or offered.intersection(p.tools)))
