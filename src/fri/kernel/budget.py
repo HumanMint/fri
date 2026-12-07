@@ -72,6 +72,6 @@ class Budget:
 
     async def settle_verified(self, scope, attempt_id, actual_micros, *, billed_month):
         validate(scope, attempt_id, actual_micros)
-        if not valid_month(billed_month):
+        if billed_month is not None and not valid_month(billed_month):
             raise ValueError('invalid billing month')
         await asyncio.to_thread(self._ledger.settle, scope, attempt_id, actual_micros, billed_month)

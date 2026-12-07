@@ -385,6 +385,36 @@ def test_provider_budget_durable_accounting(tmp_path, monkeypatch):
             await budget.reserve('openai', 'cancelled', 1)
         after_cancel = await budget.reserve('openai', 'after-cancel', 1)
         assert after_cancel.used_before_micros == 11
+        store2 = Store(tmp_path / 'unattributed.db')
+        ledger2 = ProviderBudget(store2)
+        clock[0] = '2026-12'
+        with store2.connection() as db:
+            db.executemany('INSERT INTO provider_budget_opening VALUES (?,?,0,1,0)', [('claude', clock[0]), ('openai', clock[0])])
+        budget2 = facade.Budget(ledger2)
+        await budget2.reserve('claude', 'known', 10)
+        assert (await budget2.reserve('claude', 'unknown', 10)).used_before_micros == 10
+        for _ in range(2):
+            await budget2.settle_verified('claude', 'known', 4, billed_month=None)
+        assert (await budget2.reserve('claude', 'issue', 1)).used_before_micros == 14
+        await budget2.settle_verified('claude', 'issue', 0, billed_month=None)
+        with pytest.raises(facade.PermitInvalid):
+            ledger2.release('claude', 'issue')
+        clock[0] = '2027-01'
+        budget2 = facade.Budget(ProviderBudget(Store(tmp_path / 'unattributed.db')))
+        for amount, billed in [(1, None), (4, '2026-11'), (4, '2027-02')]:
+            with pytest.raises(facade.PermitInvalid):
+                await budget2.settle_verified('claude', 'known', amount, billed_month=billed)
+        assert (await budget2.reserve('claude', 'rollover', 1)).used_before_micros == 14
+        await budget2.settle_verified('claude', 'known', 4, billed_month='2026-12')
+        await budget2.settle_verified('claude', 'known', 4, billed_month=None)
+        with pytest.raises(facade.PermitInvalid):
+            await budget2.settle_verified('claude', 'known', 4, billed_month='2027-01')
+        await budget2.reserve('openai', 'over', 2)
+        await budget2.settle_verified('openai', 'over', 3, billed_month=None)
+        with pytest.raises(facade.BudgetUnavailable):
+            await facade.Budget(ProviderBudget(Store(tmp_path / 'unattributed.db'))).reserve('openai', 'stopped', 1)
+        with store2.connection() as db:
+            assert [tuple(row) for row in db.execute("SELECT attempt_id,state,actual,billed_month FROM provider_budget_attempt WHERE attempt_id IN ('known','over') ORDER BY attempt_id")] == [('known', 'settled', '4', '2026-12'), ('over', 'pending', '3', None)]
 
     loop = asyncio.new_event_loop()
     try:

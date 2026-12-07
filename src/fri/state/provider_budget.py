@@ -28,7 +28,7 @@ class ProviderBudget:
                 if db.execute('SELECT 1 FROM provider_budget_attempt WHERE attempt_id=?', (attempt_id,)).fetchone():
                     raise PermitInvalid('attempt already recorded')
                 used = anchor['amount'] if anchor['month'] == month else 0
-                used += db.execute("SELECT COALESCE(SUM(CASE WHEN state='pending' THEN ceiling "
+                used += db.execute("SELECT COALESCE(SUM(CASE WHEN state='pending' THEN COALESCE(actual, ceiling) "
                                    "WHEN state='settled' AND billed_month=? THEN actual ELSE 0 END), 0) "
                                    'FROM provider_budget_attempt WHERE scope=?', (month, scope)).fetchone()[0]
                 if used + ceiling > CAPS[scope]:
@@ -44,7 +44,7 @@ class ProviderBudget:
             with self.store.connection() as db:
                 db.execute('BEGIN IMMEDIATE')
                 changed = db.execute("UPDATE provider_budget_attempt SET state='released' "
-                                     "WHERE scope=? AND attempt_id=? AND state='pending'",
+                                     "WHERE scope=? AND attempt_id=? AND state='pending' AND actual IS NULL",
                                      (scope, attempt_id)).rowcount
                 if changed != 1:
                     raise PermitInvalid('attempt cannot be released')
@@ -59,15 +59,17 @@ class ProviderBudget:
                 if not row or row['scope'] != scope or row['state'] == 'released':
                     raise PermitInvalid('unknown or released attempt')
                 if row['state'] == 'settled':
-                    if (row['actual'], row['billed_month']) != (str(actual), billed_month):
+                    if row['actual'] != str(actual) or billed_month not in (None, row['billed_month']):
                         raise PermitInvalid('conflicting settlement')
                     return
                 if row['state'] != 'pending':
                     raise PermitInvalid('invalid attempt state')
-                if not row['month'] <= billed_month <= facade.month():
+                if row['actual'] is not None and row['actual'] != str(actual):
+                    raise PermitInvalid('conflicting settlement')
+                if billed_month is not None and not row['month'] <= billed_month <= facade.month():
                     raise PermitInvalid('billing month outside attempt lifetime')
-                db.execute("UPDATE provider_budget_attempt SET state='settled', actual=?, billed_month=? "
-                           'WHERE attempt_id=?', (str(actual), billed_month, attempt_id))
+                db.execute('UPDATE provider_budget_attempt SET state=?, actual=?, billed_month=? WHERE attempt_id=?',
+                           ('settled' if billed_month is not None else 'pending', str(actual), billed_month, attempt_id))
                 if actual > row['ceiling']:
                     db.execute('UPDATE provider_budget_opening SET stopped=1 WHERE scope=?', (scope,))
         except sqlite3.Error as exc:
