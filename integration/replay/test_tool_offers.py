@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import discord
+
 from fri.fri_actions import Actions
 from replay.harness import run
 from replay.scenarios import SCENARIOS
@@ -18,7 +20,12 @@ def test_replay_turns_are_offered_exactly_what_they_were(tmp_path, monkeypatch):
 
     async def spy(self):
         result = await original(self)
-        seen.append((current[0], NOW.sub(r'\1"T"', json.dumps(result))))
+        offered = result.copy()
+        old = json.loads(BASELINE['offers'][len(seen)]['available'])
+        if (self.public and isinstance(self.event, discord.Message) and
+                'read_recent' in old and 'history_search' not in old):
+            assert offered.pop('history_search') == self.history.descriptor(await self.channels())
+        seen.append((current[0], NOW.sub(r'\1"T"', json.dumps(offered))))
         return result
     monkeypatch.setattr(Actions, 'available', spy)
     for scenario in SCENARIOS:

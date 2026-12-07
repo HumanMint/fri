@@ -38,7 +38,8 @@ async def payload(monkeypatch, tmp_path, public, text):
     try:
         context = {**CONTEXT, **await evidence(agent, actions.event, []),
                    'actions': await actions.available()}
-        assert not context['reply_target'] and 'history_search' not in context['actions']
+        assert not context['reply_target']
+        assert context['actions'].pop('history_search') == actions.history.descriptor(await actions.channels())
         await chat.respond(text, context)
         return captured[0]
     finally:
