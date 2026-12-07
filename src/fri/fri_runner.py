@@ -8,14 +8,14 @@ import discord
 from . import feedback as commands
 from .agent.tools import registry, runner
 from .agent.tools.executor import UNAVAILABLE, Executor, bind, turn_audience
-from .agent.tools.records import ToolCall, ToolResult, Transcript, wrap_step
+from .agent.tools.records import ToolCall, ToolResult, Transcript, unwrapped, wrap_step
 from .agent.tools.text import WEB_REFINE
 from .fri_chat import ChatResult
 from .fri_errors import ControllerRejected, TurnUnreachable
 from .fri_images import require_current as require_current_images
 from .fri_outcomes import Outcome, fallback, queued_ack
 from .fri_outcomes import receipt as tool_receipt
-from .gene_controls import requested
+from .gene_controls import control_text, requested
 from .kernel.evidence import Fixed
 from .kernel.ids import UserId
 
@@ -178,7 +178,16 @@ async def _run(fri, actions, text, context, result, progress):
             return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
     if result.action:
         return ChatResult(reply=fallback(receipts()), status='completed'), receipts(), research
+    pin_ack = False
+    if len(steps) == 2 and getattr(actions, 'public', False):
+        read, play = receipts()
+        argument = unwrapped(steps[-1][0].args.get('argument'))
+        pin_ack = (read.get('kind') == 'read_recent' and read.get('outcome') == Outcome.COMPLETED
+                   and read.get('channel_id') == str(actions.channel) and read.get('window') == 'pins'
+                   and any(row.get('pinned') is True for row in read.get('messages', []))
+                   and isinstance(argument, str) and bool(argument.strip()) and queued_ack([play])
+                   and control_text(actions.message) == control_text(f'play {argument} from the pinned post'))
     if (result.status == 'completed' and result.response_kind == 'reply' and result.reply
-            and queued_ack(receipts()) and not actions.pending and requested(actions.message, 'play')):
+            and (pin_ack or queued_ack(receipts())) and not actions.pending and requested(actions.message, 'play')):
         result.reply = fallback(receipts())
     return result, receipts(), research

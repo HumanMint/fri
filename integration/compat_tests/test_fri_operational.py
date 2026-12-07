@@ -161,8 +161,9 @@ def test_inference_free_closing_does_not_charge_social_allowance(monkeypatch, tm
 
 
 @red
-@pytest.mark.parametrize('voice_allowed,explicit', [(True, False), (False, False), (True, True)])
-def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_checks(monkeypatch, tmp_path, controls_api, voice_allowed, explicit):  # noqa: F811
+@pytest.mark.parametrize('voice_allowed,explicit,tail', [(True, False, ''), (False, False, ''), (True, True, ''),
+    (True, True, ' from the pinned post'), (True, True, ' from the pinned post. Can you explain why?')])
+def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_checks(monkeypatch, tmp_path, controls_api, voice_allowed, explicit, tail):  # noqa: F811
     from compat_tests.red import runtime
     async def scenario():
         client, controls = controls_api
@@ -171,13 +172,20 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
         if not explicit:
             for _ in range(21):
                 client.app.state.agent.admit('20', 'public', '123')
-        fri, _, _, _ = harness(monkeypatch, tmp_path)
+        fri, agent, channels, _ = harness(monkeypatch, tmp_path)
         bot, runner, cog, _, member, channel, calls, message = await runtime()
         message.id, message.content = int(control_body()['source']['id']), 'fri play Sad Machine' if explicit else 'Sad Machine'
+        message.content += tail
         original = copy.copy(message)
         if pending:
             original.id, original.content = int(pending['source']['id']), pending['request_text']
         original.author = message.author = member
+        pin = copy.copy(message)
+        pin.id, pin.content, pin.pinned = message.id-100000000, 'Pick: Sad Machine', True
+        async def pins(**kwargs):
+            yield pin
+        channels[1].pins, channel.typing = pins, AsyncMock
+        fri._connection.user = bot.user
         member.voice = SimpleNamespace(channel=SimpleNamespace(id=8)) if voice_allowed else None
         channel.fetch_message = AsyncMock(side_effect=lambda mid: original if mid == original.id else message)
         paths = []
@@ -189,9 +197,11 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
             return response.json()
         fri.api = api
         cog.api = lambda method, path, value=None: api(method, path, value, 'runtime')
+        explanation = 'queued it because the pinned post picked Sad Machine.'
         fri.chat.respond = AsyncMock(side_effect=[
+            *([ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'pins'})] if tail else []),
             ChatResult(status='completed', action={'kind': 'gene_command', 'action': 'play', 'argument': 'Sad Machine'}),
-            ChatResult(status='completed', reply='Now playing by Imaginary Artist at 9:99.') if explicit else
+            ChatResult(status='completed', reply=explanation if 'explain' in tail else 'Now playing by Imaginary Artist at 9:99.') if explicit else
             ChatResult(status='failed', error='final reply disconnected')])
         async def deliver(_):
             claim = controls.poll(['play'])
@@ -199,8 +209,16 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
             outcome = await runner.execute(cog, claim)
             controls.finish(claim['id'], claim['lease'], outcome)
         try:
-            with patch('fri.fri_actions.asyncio.sleep', new=deliver):
-                result = await fri.talk(123, 1, 20, message.content, 'public', event=message)
+            with patch('fri.fri_actions.asyncio.sleep', new=deliver), patch.object(
+                    discord.Message, 'reply', autospec=True, return_value=SimpleNamespace(id=message.id+1, content='', edit=AsyncMock())) as sent:
+                if tail:
+                    await agent.reply_once(message, message.content, addressed=True)
+                    assert sent.await_count == 1 and sent.await_args.args[0] is message and calls[0][2] == message.id
+                    read, played = fri.chat.respond.await_args.args[1]['action_results']
+                    assert read['messages'][0]['source'] == pin.jump_url and read['messages'][0]['pinned'] is True
+                    assert played['outcome'] == 'completed' and played['output'].startswith('Track Enqueued\nSad Machine\n')
+                else:
+                    result = await fri.talk(123, 1, 20, message.content, 'public', event=message)
             assert ('/agent/admit' in paths) == explicit
             first_context = fri.chat.respond.await_args_list[0].args[1]
             if not explicit:
@@ -208,8 +226,7 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
             assert 'play' in first_context['actions']['gene_command']['commands']
             if voice_allowed:
                 assert len(calls) == 1 and calls[0][1] == 'Sad Machine'
-                assert result.reply == ('gene returned:\nTrack Enqueued\nSad Machine\n'
-                                        '04:10 until track playback: #2 in queue')
+                assert (sent.await_args.args[1] if tail else result.reply) == (explanation if 'explain' in tail else 'gene returned:\nTrack Enqueued\nSad Machine\n04:10 until track playback: #2 in queue')
             else:
                 assert not calls and 'rejected' in result.reply.casefold()
             assert Store(controls.store.path).chat_context('123', 'public:1', '20')['pending'] is None
