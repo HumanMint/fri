@@ -14,7 +14,8 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from fri.state.api import create_app
+from fri.fri_provider import SPOOL, save_receipt
+from fri.state.api import ChatUsage, create_app
 from fri.state.fri_protocol import contract
 from fri.state.store import CLAUDE_MODELS, CLAUDE_SOFT_LIMIT, Conflict, Store
 from state.conftest import owed, request
@@ -29,6 +30,14 @@ BEFORE = '2827e85'  # Gene main before the provider settings: what a rollback go
 def receipt(attempt, **extra):
     return {'attempt_id': attempt*32, 'model': 'claude-opus-5-5', 'effort': 'high', 'status': 'completed',
             'counters': {'input_tokens': 10, 'output_tokens': 2}, **extra}
+
+
+@pytest.mark.parametrize('provider,reason', [('openai', 'rate_limited'), ('openai', 'refusal'), ('chatgpt', 'refusal')])
+def test_responses_spool_receipt_matches_pinned_usage_schema(tmp_path, provider, reason):
+    report = receipt('a', model='gpt-6.2-sol', status='failed')
+    payload = save_receipt(tmp_path, report, provider, None, reason)
+    queued = ChatUsage.model_validate_json((tmp_path / SPOOL / ('a' * 32 + '.json')).read_bytes())
+    assert queued.model_dump(exclude_unset=True) == payload == {**report, 'provider': 'chatgpt', 'cost_micros': None, 'failover': reason}
 
 
 def guard_rows(store):

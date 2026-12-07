@@ -9,11 +9,13 @@ import os
 import re
 import sys
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import httpx
 
+from . import fri_provider
 from .agent.tools.schema import action_fields, action_union, work_actions
 from .fri_history_search import valid_action as valid_history_action
 from .fri_image_request import MAX_REQUEST
@@ -25,6 +27,7 @@ from .fri_responses import KINDS, REACTIONS, acknowledgment_allowed, validate_re
 from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
 from .fri_times import render as render_times
+from .kernel.budget import OverBudget, PermitInvalid
 from .persona.assemble import LegacyTurn, Role, Step, assemble, plain
 from .persona.core import INSTRUCTIONS, VOICE  # noqa: F401 (the old names stay importable)
 from .persona.rules import BESIDE_RULE, CARDS_RULE, SUMMARY_RULE, UNSEEN_RULE  # noqa: F401 (likewise)
@@ -428,7 +431,7 @@ def wire_content(part):
         {'type': 'input_image', 'image_url': value, 'detail': 'auto'} for value in part.images]
 
 
-def claude_request(payload, context, model, effort, flat=False):
+def claude_request(payload, context, model, effort, flat=False, *, metered=False):
     """The plan request as a Messages request, laid out for the prompt cache: the constant INSTRUCTIONS as system block 1
     (breakpoint 1), the turn's variable rules in block 2, then history with breakpoint 2 on the last saved turn's
     assistant message, and the final user message (context and images) uncached."""
@@ -446,9 +449,23 @@ def claude_request(payload, context, model, effort, flat=False):
                           {'type': 'text', 'text': ''.join(map(plain, system[1:]))}],
                'output_config': {'effort': effort, 'format': {'type': 'json_schema', 'schema': claude_schema(
                    payload['text']['format']['schema'], context.get('actions', {}), flat)}}}
-    if 'haiku' not in model:  # A refusal is retried on the model the API picks for it; Haiku has no such fallback.
+    if metered:
+        request.update(inference_geo='global', service_tier='standard_only', speed='standard')
+    elif 'haiku' not in model:  # A refusal is retried on the model the API picks for it; Haiku has no such fallback.
         request.update(betas=['server-side-fallback-2026-07-01'], fallbacks='default')
     return request
+
+
+def cache_markers(value):
+    if isinstance(value, list):
+        for item in value:
+            yield from cache_markers(item)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key in ('cache_control', 'prompt_cache_breakpoint'):
+                yield key, item
+            else:
+                yield from cache_markers(item)
 
 
 def claude_failover(anthropic, exc):
@@ -519,14 +536,53 @@ class Payload(dict):
 
 
 class Chat:
-    def __init__(self, subscription, transport=None):
+    def __init__(self, subscription, transport=None, *, reply_budget=None, reply_keys=None):
         self.subscription, self.transport = subscription, transport
+        self.reply_budget, self.reply_keys = reply_budget, reply_keys or {}
         self.cache_off = 0.0  # Monotonic time the plan's prompt_cache_key hint is sent again after a failure.
         self.claude_off = None  # (monotonic until, reason, since): Claude skipped after a billing or auth failover.
         self.force_provider = None  # Evals only (fri_eval --provider): that provider alone answers, no failover.
         self.claude_chat_model = ''  # Evals only: the controller's Claude reply model, which contexts there lack.
         self.claude_spend_guard = False  # Evals get this from status instead of /chat/context.
         self.lab_reply_budget = None  # Bound only to the isolated one-shot Lab Chat.
+
+    @property
+    def metered_reply(self):
+        return self.reply_budget is not None and self.lab_reply_budget is None
+
+    async def prepare_reply(self, provider, model, cleared, build, role='reply'):
+        while True:
+            terms = fri_provider.request_ceiling({'provider': provider, 'model': model, 'role': role}, build=True)
+            ceiling = fri_provider.request_ceiling(terms)
+            if ceiling is None:
+                raise PermitInvalid('unpriced reply terms')
+            attempt = uuid.uuid4().hex
+            cheaper = provider == 'claude' and model != 'claude-haiku-5-5'
+            try:
+                permit = await self.reply_budget.reserve(provider, attempt, ceiling)
+            except OverBudget:
+                if not cheaper:
+                    raise Failover('billing') from None
+            else:
+                if not cheaper or permit.used_before_micros < 90_000_000:
+                    break
+                await permit.release_proven_unsent()
+            model = 'claude-haiku-5-5'
+        try:
+            try:
+                payload = await cleared()
+            except Failover:
+                raise PermitInvalid('reply readiness refused') from None
+            body = build(payload, model)
+            permit.authorize_send(fri_provider.request_ceiling(terms))
+        except BaseException:
+            await permit.release_proven_unsent()
+            raise
+        return body, attempt, terms
+
+    async def settle_reply(self, attempt, terms, final, *, complete):
+        if (cost := fri_provider.terminal_cost(terms, final, complete=complete)) is not None:
+            await self.reply_budget.settle_verified(terms['provider'], attempt, cost, billed_month=None)
 
     def latched(self):
         """Why Claude is skipped right now, and until when (wall clock), or None."""
@@ -559,7 +615,7 @@ class Chat:
         began = time.monotonic()
 
         def spend_guarded():
-            return self.claude_spend_guard or context.get('claude_spend_guard') is True
+            return not self.metered_reply and (self.claude_spend_guard or context.get('claude_spend_guard') is True)
 
         async def attempt(provider, model, effort):
             async def cleared():
@@ -576,8 +632,8 @@ class Chat:
             return await self.plan(context, cleared)
 
         config = {'claude_chat_model': self.claude_chat_model, **context, 'claude_spend_guard': spend_guarded()}
-        order = route(config, context['model'], context['effort'])
-        provider = 'claude' if self.lab_reply_budget is not None else self.force_provider
+        order = route(config, context['model'], context['effort'], metered=self.metered_reply)
+        provider = None if self.metered_reply else 'claude' if self.lab_reply_budget is not None else self.force_provider
         if provider:
             order = [choice for choice in order if choice[0] == provider]
         fence = context.get('fence') or {}
@@ -612,19 +668,36 @@ class Chat:
     async def plan(self, context, cleared):
         """One request on the ChatGPT plan. Failover when it answered nothing it could: a rate or usage limit, sign-in,
         a server error, or a connection lost before any response."""
-        result = ChatResult(provider='chatgpt')
+        metered = self.metered_reply
+        result = ChatResult(provider='openai' if metered else 'chatgpt')
+        def build(payload, model):
+            if (set(payload) - {'model', 'reasoning', 'store', 'stream', 'instructions', 'input', 'text', 'prompt_cache_key'}
+                    or payload.get('model') != model or payload.get('store') is not False or payload.get('stream') is not True
+                    or any(cache_markers(payload))):
+                raise PermitInvalid('unpriced Responses body')
+            return {**payload, 'service_tier': 'default', 'prompt_cache_options': {'ttl': '30m'},
+                    'truncation': 'disabled', 'max_output_tokens': 128000}
         try:
-            headers = await self.headers()
+            if metered:
+                key = self.reply_keys.get('openai')
+                if not isinstance(key, str) or not key.strip():
+                    raise Failover('auth')
+                headers = {'Authorization': 'Bearer ' + key}
+            else:
+                headers = await self.headers()
         except SubscriptionError as exc:
             result.error, result.status = str(exc), 'failed'
             raise Failover('auth', result) from None
-        payload = await cleared()
+        payload = {} if metered else await cleared()
         text_parts = {}
-        answered, produced, exempt = False, False, False
+        answered, produced, exempt, refused, handed_off = False, False, False, False, False
         try:
             async with asyncio.timeout(MODEL_DEADLINE), httpx.AsyncClient(
                     timeout=httpx.Timeout(300, connect=30), trust_env=False,
-                    transport=self.transport) as client:
+                    transport=self.transport, follow_redirects=False) as client:
+                if metered:
+                    payload, attempt_id, terms = await self.prepare_reply('openai', context['model'], cleared, build)
+                handed_off = True
                 async with client.stream('POST', RESOURCE + '/responses', json=payload, headers=headers) as response:
                     answered = True
                     if response.status_code != 200:
@@ -639,6 +712,10 @@ class Chat:
                         return result
                     async for event in events(response.aiter_lines()):
                         kind = event.get('type')
+                        part = event.get('part')
+                        refused = (refused or str(kind or '').startswith('response.refusal.')
+                                   or (kind == 'response.content_part.added' and isinstance(part, dict)
+                                       and part.get('type') == 'refusal'))
                         # Only real output counts: output and reasoning events, or a terminal response carrying
                         # output. Status, error and unknown events don't, so they still drop the hint below.
                         produced = produced or str(kind or '').startswith(OUTPUT_EVENTS) or bool(
@@ -651,8 +728,14 @@ class Chat:
                         if event.get('type') not in ('response.completed', 'response.failed', 'response.incomplete'):
                             continue
                         final = event.get('response') or {}
+                        if metered:
+                            await self.settle_reply(attempt_id, terms, final, complete=True)
                         result.counters = usage(final)
                         result.status = event['type'].split('.')[1]
+                        if refused or any(part.get('type') == 'refusal' for item in final.get('output', [])
+                                          if item.get('type') == 'message' for part in item.get('content', [])):
+                            result.status, result.error, result.failover = 'failed', REFUSED, 'refusal'
+                            return result
                         if result.status != 'completed':
                             # A used-up plan answers 200, then fails the stream with a usage-limit code (2026-11-23).
                             error = final.get('error')
@@ -669,6 +752,8 @@ class Chat:
                         output = output or ''.join(text_parts[key] for key in sorted(text_parts))
                         return parse_reply(result, output, context)
         except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            if metered and not handed_off:
+                raise
             result.error = CUT_OFF
             if not answered and isinstance(exc, (TimeoutError, httpx.HTTPError)):  # Before any response at all.
                 raise Failover('connection', result) from None
@@ -679,18 +764,26 @@ class Chat:
             if ('prompt_cache_key' in payload and answered and not produced and not exempt
                     and result.status != 'completed'):
                 self.cache_off = time.monotonic() + CACHE_RETRY
+        if refused:
+            result.status, result.error, result.failover = 'failed', REFUSED, 'refusal'
+            return result
         result.error = result.error or CUT_OFF
         return result
 
     async def claude(self, context, model, effort, cleared):
         """The same request on Claude's API. Failover on a limit, an outage, a lost connection before any output, or a
         key that's missing or refused; billing and auth (a missing key too) also skip Claude for CLAUDE_LATCH seconds."""
-        if self.claude_spend_guard or context.get('claude_spend_guard') is True:
+        metered = self.metered_reply
+        if not metered and (self.claude_spend_guard or context.get('claude_spend_guard') is True):
             raise Failover('spend_guard')
-        if latch := self.latched():
+        if not metered and (latch := self.latched()):
             raise Failover(latch['reason'])
         budget = self.lab_reply_budget
-        key = budget.claim() if budget is not None else claude_key()
+        key = self.reply_keys.get('claude') if metered else budget.claim() if budget is not None else claude_key()
+        if metered and 'ANTHROPIC_CUSTOM_HEADERS' in os.environ:
+            raise PermitInvalid('unpriced Claude headers')
+        if metered and (not isinstance(key, str) or not key.strip()):
+            raise Failover('auth')
         if budget is not None and key is None:
             raise Failover('spend_guard')
         if key is None:  # Like a refused key: skipped a while, and the owner hears why (see Fri.owner_reviews).
@@ -700,26 +793,45 @@ class Chat:
             anthropic = sys.modules.get('anthropic') or await asyncio.to_thread(importlib.import_module, 'anthropic')
         except Exception:
             raise Failover('connection') from None
-        payload = await cleared()
+        payload = None if metered else await cleared()
         result = ChatResult(status='failed', error=FIZZLED, model=model, effort=effort, provider='claude')
         flat = False
         while True:
-            try:
-                request = claude_request(payload, context, model, effort, flat)
-            except ValueError:
-                result.error = IMAGE_LINK
-                return result
+            if not metered:
+                try:
+                    request = claude_request(payload, context, model, effort, flat)
+                except ValueError:
+                    result.error = IMAGE_LINK
+                    return result
             if budget is not None:
                 request.pop('betas', None)
                 request.pop('fallbacks', None)
                 if not budget.covers(request):
                     raise Failover('spend_guard')
-            opened, finished = False, False
+            opened, finished, handed_off = False, False, False
             try:
-                sdk_args = (budget.sdk_args() if budget is not None else
+                sdk_args = ({'base_url': 'https://api.anthropic.com',
+                             'http_client': anthropic.DefaultAsyncHttpxClient(trust_env=False, follow_redirects=False)}
+                            if metered else budget.sdk_args() if budget is not None else
                             {'http_client': anthropic.DefaultAsyncHttpxClient(trust_env=False)})
                 async with asyncio.timeout(MODEL_DEADLINE), anthropic.AsyncAnthropic(
                         api_key=key, max_retries=0, **sdk_args) as client:
+                    if metered:
+                        def build(payload, model):
+                            body = claude_request(payload, context, model, effort, flat, metered=True)
+                            if (set(body) != {'model', 'max_tokens', 'messages', 'system', 'output_config',
+                                              'inference_geo', 'service_tier', 'speed'} or
+                                    type(body['max_tokens']) is not int or
+                                    (body['model'], body['max_tokens'], body['inference_geo'], body['service_tier'], body['speed'])
+                                    != (model, 16000, 'global', 'standard_only', 'standard') or
+                                    any(key != 'cache_control' or marker != {'type': 'ephemeral'}
+                                        for key, marker in cache_markers(body))):
+                                raise PermitInvalid('unpriced Claude body')
+                            return body
+                        request, attempt_id, terms = await self.prepare_reply(
+                            'claude', model, cleared, build, 'flat_retry' if flat else 'reply')
+                        model = terms['model']
+                    handed_off = True
                     async with client.beta.messages.stream(**request) as stream:
                         opened = True
                         async for event in stream:
@@ -728,10 +840,12 @@ class Chat:
                         message = await stream.get_final_message()
                 break
             except Exception as exc:  # Any failure (API, a dropped or malformed stream) is a failed reply, never a dead turn.
+                if metered and not handed_off:
+                    raise
                 if (budget is None and not opened and not flat and isinstance(exc, anthropic.BadRequestError) and
                         ('grammar is too large' in str(exc) or 'too complex' in str(exc))):
                     # The offered actions' grammar is too large: flat, once, after the turn's full checks again.
-                    flat, payload = True, await cleared()
+                    flat, payload = True, None if metered else await cleared()
                     continue
                 reason = None if opened else claude_failover(anthropic, exc)
                 LOG.info('Claude attempt: model=%s stop_reason=None cache_read=0 failover=%s', model, reason)
@@ -741,6 +855,8 @@ class Chat:
                     result.error = RATE_LIMITED if reason in ('rate_limited', 'billing') else CUT_OFF
                     raise Failover(reason, result) from None
                 return result
+        if metered:
+            await self.settle_reply(attempt_id, terms, message.model_dump(), complete=finished and message.stop_reason is not None)
         data = message.usage
         cached, created = data.cache_read_input_tokens or 0, data.cache_creation_input_tokens or 0
         result.counters = {'input_tokens': data.input_tokens + cached + created, 'output_tokens': data.output_tokens,
