@@ -644,11 +644,11 @@ def test_one_info_line_per_claude_attempt_without_content(claude, caplog):
     assert 'private words' not in caplog.text
 
 
-def claude_sse(text, last_event):
+def claude_sse(text, last_event, **usage):
     """Synthetic Messages stream up to the given final event."""
     events = [('message_start', {'type': 'message_start', 'message': {
                   'id': 'msg_synthetic', 'type': 'message', 'role': 'assistant', 'model': OPUS, 'content': [],
-                  'stop_reason': None, 'stop_sequence': None, 'usage': {'input_tokens': 3, 'output_tokens': 1}}}),
+                  'stop_reason': None, 'stop_sequence': None, 'usage': {'input_tokens': 3, 'output_tokens': 1, **usage}}}),
               ('content_block_start', {'type': 'content_block_start', 'index': 0,
                                        'content_block': {'type': 'text', 'text': ''}}),
               ('content_block_delta', {'type': 'content_block_delta', 'index': 0,

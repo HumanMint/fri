@@ -134,6 +134,83 @@ def test_background_requests_encode_only_what_each_providers_gate_keeps(monkeypa
     assert [json.loads(request['messages'][0]['content']) for request in claude] == [{'messages': ['current']}]
 
 
+@pytest.mark.parametrize('case', [
+    'claude', 'fallback', 'withdrawn', 'exhausted', 'refusal', 'redirect', 'claude_redirect', 'unpriced'])
+def test_metered_background_transport(tmp_path, monkeypatch, case):
+    import anthropic
+    from test_claude_fallback import claude_sse, sse
+
+    from fri.kernel.budget import CAPS, Budget, month
+    from fri.state.provider_budget import ProviderBudget
+    from fri.state.store import Store
+
+    sdk_http = pytest.importorskip('httpx2')
+    store = Store(tmp_path / 'budget.db')
+    budget = Budget(ProviderBudget(store))
+    with store.connection() as db:
+        db.executemany('INSERT INTO provider_budget_opening VALUES (?,?,?,?,0)',
+                       [(scope, month(), cap if case == 'exhausted' else 0, 1) for scope, cap in CAPS.items()])
+    calls = []
+    value, data = {'answer': 'ok'}, {'current': 'before readiness'}
+
+    def rows():
+        with store.connection() as db:
+            return [tuple(row) for row in db.execute(
+                'SELECT scope,state,actual,billed_month FROM provider_budget_attempt ORDER BY rowid')]
+
+    async def ready(provider):
+        assert rows()[-1][:3] == (provider, 'pending', None)
+        data['current'] = provider
+        return not (case == 'withdrawn' and provider == 'openai')
+
+    def claude(request):
+        body = json.loads(request.content)
+        assert request.url.host == 'api.anthropic.com' and request.headers['authorization'] == 'Bearer synthetic'
+        assert body['max_tokens'] == 6000 and body['service_tier'] == 'standard_only' and 'tools' not in body
+        assert json.loads(body['messages'][0]['content']) == {'current': 'claude'}
+        calls.append('claude')
+        if case != 'claude':
+            return sdk_http.Response(307 if case == 'claude_redirect' else 503,
+                                     headers={'location': 'https://example.invalid/'})
+        return sdk_http.Response(200, text=claude_sse(json.dumps(value), 'message_stop', speed='standard',
+            inference_geo='global', service_tier='standard', server_tool_use={'web_search_requests': 0, 'web_fetch_requests': 0},
+            cache_creation_input_tokens=0, cache_read_input_tokens=0,
+            cache_creation={'ephemeral_5m_input_tokens': 0, 'ephemeral_1h_input_tokens': 0}))
+
+    def responses(request):
+        body = json.loads(request.content)
+        assert request.url.host == 'api.openai.com' and request.headers['authorization'] == 'Bearer synthetic'
+        assert body['service_tier'] == 'default' and body['truncation'] == 'disabled' and 'tools' not in body
+        assert json.loads(body['input'][0]['content']) == {'current': 'openai'}
+        calls.append('openai')
+        if case == 'redirect':
+            return httpx.Response(307, headers={'location': 'https://example.invalid/'})
+        terminal = dict(model=body['model'], service_tier='default', tool_usage={}, usage=dict(
+            input_tokens=10, output_tokens=3, total_tokens=13, input_tokens_details=dict(
+                cached_tokens=0, cache_write_tokens=0), output_tokens_details=dict(reasoning_tokens=1)))
+        delta = {'type': 'response.output_text.delta', 'delta': json.dumps(value)}
+        refusal = [{'type': 'response.content_part.added', 'part': {'type': 'refusal'}}] if case == 'refusal' else []
+        return httpx.Response(200, text=sse(delta, *refusal, {'type': 'response.completed', 'response': terminal}))
+
+    client = anthropic.DefaultAsyncHttpxClient
+    monkeypatch.setattr(anthropic, 'DefaultAsyncHttpxClient',
+                        lambda **options: client(transport=sdk_http.MockTransport(claude), **options))
+    instance = Chat(None, httpx.MockTransport(responses), reply_budget=budget,
+                    reply_keys={'claude': 'synthetic', 'openai': 'synthetic'})
+    model = 'unpriced' if case == 'unpriced' else 'gpt-6.2-sol'
+    run = analyze(instance, 'Check.', data, model, 'low', obj({'answer': STRING}), ready=ready, metered=True)
+    result, _, status = asyncio.run(run)
+    expected = {'withdrawn': 'erased', 'claude': 'completed', 'fallback': 'completed'}.get(case, 'failed')
+    assert (result, status) == (value if expected == 'completed' else {}, expected)
+    assert calls == ([] if case in ('exhausted', 'unpriced')
+                     else ['claude'] if case in ('claude', 'claude_redirect', 'withdrawn') else ['claude', 'openai'])
+    if case == 'claude':
+        assert rows() == [('claude', 'pending', '192', None)]
+    if case in ('fallback', 'refusal', 'withdrawn'):
+        assert rows()[-1] == (('openai', 'released', None, None) if case == 'withdrawn' else
+                              ('openai', 'pending', '50', None))
+
+
 def test_web_continues_public_only_tool_calls_with_same_budget_and_fresh_gate(monkeypatch):
     search = SimpleNamespace(type='web_search_tool_result', content=['verified'])
     text = SimpleNamespace(type='text', text='Public answer.',
