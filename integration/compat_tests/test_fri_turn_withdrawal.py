@@ -12,9 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-import anthropic
 import discord
-import httpx2
 import pytest
 
 from compat_tests.test_fri_mentions import environment
@@ -82,6 +80,9 @@ async def later_unrelated_request(w):
 
 @pytest.mark.parametrize('mode', ['send', 'withdraw', 'continuation', 'legacy', 'fallback'])
 def test_followup_on_captured_reply_and_last_send_guard(monkeypatch, tmp_path, mode):
+    import anthropic
+    import httpx2
+
     from fri.state.fri_followup_store import control
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'tests'))
     from test_claude_fallback import REPLY, claude_sse
