@@ -44,15 +44,15 @@ class Failover(Exception):
         self.reason, self.result = reason, result
 
 
-def route(config, plan_model, effort):
+def route(config, plan_model, effort, *, metered=False):
     """[(provider, model, effort), ...]: the primary, then the fallback. `config` is what the controller returned
     (/chat/context): its `provider` and `claude_chat_model` ('' = the tier map); an older controller sends neither, so
     the plan stays primary. Plan model ids only: the controller never stores a Claude id in them."""
-    plan = ('chatgpt', plan_model, effort)
+    plan = ('openai' if metered else 'chatgpt', plan_model, effort)
     if config.get('claude_spend_guard') is True:
         return [plan]
     claude = ('claude', config.get('claude_chat_model') or TIERS.get(plan_model, 'claude-opus-5-5'), effort)
-    return [claude, plan] if config.get('provider') == 'claude' else [plan, claude]
+    return [claude, plan] if metered or config.get('provider') == 'claude' else [plan, claude]
 
 
 def cost_micros(model, fresh, output, read=0, written=0, searches=0):
@@ -102,13 +102,13 @@ def _exact(value, expected):
         if isinstance(expected, dict) else all(_exact(a, b) for a, b in zip(value, expected, strict=True))
         if isinstance(expected, list) and len(value) == len(expected) else value == expected)
 
-def request_ceiling(terms):
+def request_ceiling(terms, *, build=False):
     """Price only an explicitly normalized, supported physical request; None means inapplicable."""
     from fractions import Fraction
     from math import ceil
     if not isinstance(terms, dict) or any(type(terms.get(k)) is not str for k in ('provider', 'model', 'role')):
         return None
-    provider, model, role = terms.get('provider'), terms.get('model'), terms.get('role')
+    provider, model, role = terms['provider'], terms['model'], terms['role']
     common = {'provider': provider, 'model': model, 'role': role, 'region': 'global'}
     if provider == 'claude' and model in PRICES:
         web = role in CLAUDE_WEB
@@ -124,6 +124,8 @@ def request_ceiling(terms):
         expected = {**common, 'speed': 'standard', 'cache_ttl': '5m', 'managed_fallback': False,
                     'tools': tools, 'sampling_iterations': 10 if web else 1, 'max_output_tokens': output,
                     'unpriced_fees': False}
+        if build:
+            return expected
         if not _exact(terms, expected):
             return None
         rates = PRICES[model]
@@ -134,6 +136,8 @@ def request_ceiling(terms):
     if provider == 'openai' and model in OPENAI_PRICES and role in ('reply', 'analysis'):
         expected = {**common, 'service_tier': 'default', 'cache_ttl': '30m', 'stateless': True,
                     'truncation': 'disabled', 'tools': [], 'max_output_tokens': 128000, 'unpriced_fees': False}
+        if build:
+            return expected
         if not _exact(terms, expected):
             return None
         rates = OPENAI_PRICES[model]
