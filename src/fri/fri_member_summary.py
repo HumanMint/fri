@@ -14,7 +14,14 @@ import aiohttp
 import discord
 
 from . import feedback as commands
-from .fri_agent_model import MODEL_CLAIM_READY, STRING, analyze, obj, routing_enabled
+from .fri_agent_model import (
+    MODEL_CLAIM_READY,
+    STRING,
+    analyze,
+    metered_analysis,
+    obj,
+    routing_enabled,
+)
 from .fri_errors import ControllerRejected, message_gone
 from .fri_memory import SUMMARIES, server_wide
 from .subscription import SubscriptionError
@@ -99,7 +106,10 @@ async def build(agent):
     # Claimed once the model is free and Fri is signed in, so nothing waits between reading the words
     # and sending them: anything erased before the claim is never sent.
     async with agent.slots:
-        routed = MODEL_CLAIM_READY in capabilities and routing_enabled(agent)
+        metered = metered_analysis(agent, 'summary')
+        if metered and MODEL_CLAIM_READY not in capabilities:
+            return None
+        routed = MODEL_CLAIM_READY in capabilities and (metered or routing_enabled(agent))
         headers = None
         if not routed:
             try:

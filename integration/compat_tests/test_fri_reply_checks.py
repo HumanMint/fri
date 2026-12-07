@@ -299,3 +299,68 @@ def test_describe_lists_counts_and_top_themes():
                     '- 2× games: wrong info → verify facts')
     assert describe({'enabled': False, 'days': 7, 'checked_pairs': 0, 'flagged': 0, 'categories': {},
                      'themes': []}).startswith('reply checks are off')
+
+@pytest.mark.parametrize('mode', ['success', 'withdrawn', 'missing', 'unpriced'])
+def test_metered_claim_uses_real_fallback_and_readiness(controller, monkeypatch, mode):
+    import anthropic
+    import httpx
+    import httpx2
+
+    from compat_tests.test_fri_chat import response_event
+    from fri.fri_chat import Chat
+
+    store, client = controller
+    capabilities = frozenset(client.get('/fri/contract', headers=headers('fri')).json()['capabilities'])
+    if MODEL_CLAIM_READY not in capabilities:
+        pytest.skip('needs controller claim readiness')
+    save(store, 'check a public schedule', 'which schedule?', ago=90)
+    save(store, 'the tournament schedule', 'here are the dates')
+    calls, sends = [], []
+    agent = runtime(client, calls, monkeypatch)
+    agent.fri.capabilities = capabilities - ({MODEL_CLAIM_READY} if mode == 'missing' else set())
+    agent.queue_usage = Mock()
+    permit = SimpleNamespace(used_before_micros=0, authorize_send=Mock(), release_proven_unsent=AsyncMock())
+    budget = SimpleNamespace(reserve=AsyncMock(return_value=permit), settle_verified=AsyncMock())
+    def claude(request):
+        sends.append('claude')
+        if mode == 'withdrawn':
+            store.clear_chats('20')
+        return httpx2.Response(429, json={'type': 'error', 'error': {'type': 'rate_limit_error', 'message': 'synthetic'}})
+    def openai(request):
+        sends.append('openai')
+        assert request.headers['authorization'] == 'Bearer synthetic-openai'
+        event = response_event(content='{"findings": []}')
+        final = event['response']
+        final.update(model=json.loads(request.content)['model'], service_tier='default', tool_usage={})
+        final['usage'].update(total_tokens=125)
+        final['usage']['input_tokens_details']['cache_write_tokens'] = 0
+        return httpx.Response(200, text='data: '+json.dumps(event)+'\n\n')
+    original = anthropic.DefaultAsyncHttpxClient
+    monkeypatch.setattr(anthropic, 'DefaultAsyncHttpxClient',
+                        lambda **kw: original(transport=httpx2.MockTransport(claude), **kw))
+    agent.fri.chat = Chat(SimpleNamespace(access_token=Mock(side_effect=AssertionError('sign-in'))),
+                          httpx.MockTransport(openai), reply_budget=budget,
+                          reply_keys={'claude': 'synthetic-claude', 'openai': 'synthetic-openai'})
+    if mode == 'unpriced':
+        original_api = agent.fri.api
+        async def api(method, path, payload=None):
+            result = await original_api(method, path, payload)
+            if path == '/agent/reply-checks/claim' and result:
+                result['model'] = 'unpriced-model'
+            return result
+        agent.fri.api = api
+    result = asyncio.run(check(agent))
+    assert 'sign-in' not in calls
+    if mode == 'missing':
+        assert result is None and calls == [] and sends == []
+    elif mode == 'unpriced':
+        assert sends == [] and budget.reserve.await_count == 0
+    else:
+        assert sends == (['claude', 'openai'] if mode == 'success' else ['claude'])
+        assert sum(path.endswith('/ready') for path in calls) == 2
+        assert agent.record.await_count == 0
+        if mode == 'success':
+            assert result == {'kept': 0, 'pairs': 1}
+            assert budget.settle_verified.await_count == 1
+        else:
+            assert permit.release_proven_unsent.await_count == 1

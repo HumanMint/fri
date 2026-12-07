@@ -47,6 +47,11 @@ def routing_enabled(agent):
     return state.get('model_provider', state.get('provider')) == 'claude'
 
 
+def metered_analysis(agent, role):
+    return (role in {'attention', 'owner_settings', 'summary', 'investigation', 'image_lookup', 'meme',
+                     'status', 'exploration_plan'} and getattr(agent.fri.chat, 'metered_reply', False))
+
+
 def progress():
     """The work running now took a step: the heartbeat tick it's part of, if any, isn't stuck (see Agent.heartbeat).
     Other work, for a member's message say, has no mark to make, so it can't hide a tick that is."""
