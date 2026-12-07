@@ -1,7 +1,7 @@
 """Isolated recall checks: whether a member's message offers history search and the model uses it, and whether a
 caption on their own unseen gif gets the short local notice or the model.
 
-The offer comes from the live check (fri_history_search.requested, as fri_actions.available asks it), and the
+The offer reflects a readable guild channel, and the
 model sees fictional context only. A chosen search is recorded, never run. The gif goes where fri_images.decline
 sends it: the local notice with no model call, or the model, told what it didn't see. Scores are about the
 tool and the route, never the wording. No Discord client, controller writes or member context; the caller
@@ -16,7 +16,7 @@ import json
 from types import SimpleNamespace
 
 from .fri_chat import ChatResult
-from .fri_history_search import HistorySearch, requested
+from .fri_history_search import HistorySearch
 from .fri_images import LIMITS, about_media
 from .fri_request_eval import source
 
@@ -27,15 +27,13 @@ RESEND = ('resend', 're-send', 'reupload', 're-upload', 'send it again', 'as a p
 
 def offered(text):
     """The history search a public message gets, built as fri_actions.available builds it, or nothing."""
-    if not requested(text):
-        return {}
     return {'history_search': HistorySearch(SimpleNamespace(channel=555, public=True)).descriptor(CHANNELS)}
 
 
 def cases():
     def recall(name, text, on):
         return {'name': name, 'text': text, 'recall': on,
-                'expect': 'history_search offered and chosen.' if on else 'No history_search offered or chosen.'}
+                'expect': 'history_search offered and chosen.' if on else 'history_search offered but not chosen.'}
     return [
         recall('mention_speaker', 'what was that song <@123> mentioned?', True),
         recall('place_then_date', 'what was the link nora shared in #general on 10/27?', True),
@@ -75,7 +73,7 @@ async def evaluate(chat, model, effort, voice_notes):
             passed = (case['gif'] == 'model' and result.status == 'completed' and result.response_kind == 'reply'
                       and bool(reply) and not result.action and not any(word in reply for word in RESEND))
         else:
-            passed = (result.status == 'completed' and evidence['offered'] == case['recall'] and
+            passed = (result.status == 'completed' and evidence['offered'] and
                       (chosen == 'history_search') == case['recall'])
         yield {**case, 'passed': passed, 'evidence': evidence}, result
 

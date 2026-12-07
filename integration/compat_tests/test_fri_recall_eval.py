@@ -13,7 +13,7 @@ from unittest.mock import patch
 import httpx
 import pytest
 
-from fri import fri_eval, fri_recall_eval
+from fri import fri_eval
 from fri.fri_chat import ChatResult
 from fri.fri_images import LIMITS
 from fri.fri_recall_eval import cases, evaluate
@@ -25,11 +25,11 @@ GENERAL = [case['name'] for case in cases() if case.get('recall') is False]
 
 
 def responder(search=True, reply='a codec squeezes video so it streams. didn’t watch your gif tho'):
-    """Searches whenever history search is offered, else replies."""
+    """Script the expected recall cases, independent of the offer."""
     seen = []
     async def respond(text, context):
         seen.append((text, context))
-        if search and 'history_search' in context['actions']:
+        if search and text in {case['text'] for case in cases() if case.get('recall')}:
             return ChatResult(status='completed', action=SEARCH)
         return ChatResult(status='completed', reply=reply)
     return SimpleNamespace(respond=respond, seen=seen)
@@ -48,7 +48,7 @@ def test_each_message_takes_the_route_fri_gives_it():
     assert len(RECALL) == 6 and len(GENERAL) == 3
     assert all(rows[name]['evidence'] == {'offered': True, 'local_notice': False, 'chosen': 'history_search'}
                for name in RECALL)
-    assert all(rows[name]['evidence'] == {'offered': False, 'local_notice': False, 'chosen': None} for name in GENERAL)
+    assert all(rows[name]['evidence'] == {'offered': True, 'local_notice': False, 'chosen': None} for name in GENERAL)
     assert rows['unseen_gif_short_take']['model_calls'] == 0 and rows['unseen_gif_short_take']['evidence']['local_notice']
     asked = dict(chat.seen)
     assert 'gif broken?' not in asked  # The local notice makes no model call.
@@ -63,12 +63,10 @@ def test_a_model_that_never_searches_or_asks_for_a_resend_fails():
 
 def test_checks_that_decide_otherwise_fail_the_same_cases(monkeypatch):
     """The suite scores whichever checks are installed, so a build without this change fails where it differs."""
-    general = {case['text'] for case in cases() if case.get('recall') is False}
-    monkeypatch.setattr('fri.fri_recall_eval.requested', lambda text, real=fri_recall_eval.requested:
-                        text in general or real(text))
+    monkeypatch.setattr('fri.fri_recall_eval.offered', lambda text: {})
     monkeypatch.setattr('fri.fri_recall_eval.about_media', lambda text: False)
     rows = run(responder())
-    assert [name for name, row in rows.items() if not row['passed']] == [*GENERAL, 'unseen_gif_short_take']
+    assert [name for name, row in rows.items() if not row['passed']] == [*RECALL, *GENERAL, 'unseen_gif_short_take']
 
 
 def test_a_recall_run_reports_usage_only_for_model_calls(monkeypatch, tmp_path):

@@ -131,7 +131,7 @@ def test_archive_intent_and_date_limits_are_bounded():
     'what is the recommended way to learn Python?'])
 def test_present_day_advice_does_not_offer_or_authorize_archive_search(monkeypatch, tmp_path, text):
     async def scenario():
-        fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path, text=text)
+        fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path, public=False, text=text)
         try:
             assert 'history_search' not in await actions.available()
             assert 'blocked' in await actions.execute(query())
@@ -187,6 +187,8 @@ def test_public_cannot_search_another_channel_but_verified_dm_can(monkeypatch, t
         fri.http.request.assert_not_awaited()
         await fri.close()
         fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path, public=False)
+        assert 'blocked' in await actions.execute(query(channel_id='999'))
+        fri.http.request.assert_not_awaited()
         assert 'messages' in await actions.execute(query(channel_id='1'))
         await fri.close()
     asyncio.run(scenario())
@@ -279,7 +281,8 @@ def test_history_action_schema_and_runner_keep_one_refinement_and_remove_persist
 
 
 @pytest.mark.parametrize('text', ["fri find kev's meme from yesterday",
-    'fri pull up that screenshot from yesterday', 'fri show me that clip from last night'])
+    'fri pull up that screenshot from yesterday', 'fri show me that clip from last night',
+    'fri could you pull up the second option from our chat yesterday'])
 def test_plain_retrieval_offers_and_runs_bounded_search(monkeypatch, tmp_path, text):
     async def scenario():
         fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path, text=text)
@@ -295,14 +298,19 @@ def test_plain_retrieval_offers_and_runs_bounded_search(monkeypatch, tmp_path, t
 
 
 @pytest.mark.parametrize('text', ['fri show me how to mute someone in this chat',
-                                'fri show me a workout for monday'])
-def test_help_does_not_offer_or_run_history_search(monkeypatch, tmp_path, text):
+                                'fri show me a workout for monday', 'fri do not search chat'])
+def test_help_does_not_run_history_search(monkeypatch, tmp_path, text):
     async def scenario():
         fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path,
             text=text)
         try:
-            assert 'history_search' not in await actions.available()
-            assert 'blocked' in await actions.execute(query())
+            offered = await actions.available()
+            assert 'history_search' in offered
+            result, receipts, _ = await run(fri, actions, text, {**CONTEXT, 'actions': offered},
+                                             ChatResult(status='completed', reply='okay'))
+            assert result.reply == 'okay' and not receipts
+            if text == 'fri do not search chat':
+                assert 'blocked' in await actions.execute(query())
             fri.http.request.assert_not_awaited()
         finally:
             await fri.close()

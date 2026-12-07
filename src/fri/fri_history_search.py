@@ -149,9 +149,17 @@ RETRIEVAL = re.compile(ASK+r'(?:'+RETRIEVE+PAST_POST+r'|that\s+'+POST_KIND+r'\s+
                        +THEN+r'(?='+END+r'))', re.I)
 
 
+def visible_request(text):
+    return re.sub(r'```[\s\S]*?```|`[^`]*`|(?m:^>.*$)', '', text)
+
+
+def search_veto(visible):
+    return bool(re.search(r"(?i)\b(?:don't|do not|stop)\s+(?:search|look|read|find|pull|show|dig)\w*\b", visible))
+
+
 def requested(text):
-    visible = re.sub(r'```[\s\S]*?```|`[^`]*`|(?m:^>.*$)', '', text)
-    if re.search(r"(?i)\b(?:don't|do not|stop)\s+(?:search|look|read|find|pull|show|dig)\w*\b", visible):
+    visible = visible_request(text)
+    if search_veto(visible):
         return False
     # A participle alone ("recommended settings") is not past attribution.
     return any(in_order(visible, run) for run in RECALL) or bool(RETRIEVAL.search(visible)) or bool(NAMED.search(visible))
@@ -262,7 +270,8 @@ class HistorySearch:
         from . import feedback as commands
 
         a = self.actions
-        if not valid_action(action) or not requested(a.message) or not isinstance(a.event, discord.Message):
+        if (not valid_action(action) or not isinstance(a.event, discord.Message)
+                or (search_veto(visible_request(a.message)) if a.public else not requested(a.message))):
             return {'blocked': 'Ask a current question about server history to search it.'}
         if self.remaining <= 0:
             return {'blocked': 'The two-search allowance for this question is used up.'}

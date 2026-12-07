@@ -26,7 +26,10 @@ STRING = {'type': 'string'}
 
 
 async def history_search(actions, offering):
-    if isinstance(actions.event, discord.Message) and history_requested(actions.message):
+    if isinstance(actions.event, discord.Message) and (
+        (actions.public and str(actions.channel) in offering.channels)
+        or (not actions.public and history_requested(actions.message))
+    ):
         return actions.history.descriptor(offering.channels)
 
 

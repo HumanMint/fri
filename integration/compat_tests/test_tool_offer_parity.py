@@ -65,5 +65,8 @@ async def offers(case, monkeypatch, tmp_path):
         actions.web_research = [{'query': 'q', 'answer': 'a', 'sources': [], 'checked_at': 'now'}]
     if 'invitation' in extra:
         actions.invitation = SimpleNamespace(outside=extra['invitation'], current=AsyncMock(return_value=True))
-    assert NOW.sub(r'\1"T"', json.dumps(await actions.available())) == BASELINE['cases'][name]
+    offered = await actions.available()
+    if name in ('public, pending web', 'invitation inside'):
+        assert offered.pop('history_search') == actions.history.descriptor(await actions.channels())
+    assert NOW.sub(r'\1"T"', json.dumps(offered)) == BASELINE['cases'][name]
     await fri.close()
