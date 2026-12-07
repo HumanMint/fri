@@ -13,7 +13,7 @@ from .fri_reports import privacy_change
 
 NO_MENTIONS = discord.AllowedMentions.none()
 SHOWN = 25  # Discord's limit for one select menu.
-COMPONENT = re.compile(r'^fri:memory:(?:(?:open|choose|remove|replace|edit|share|confirm|keep|summary|clear|rewrite|previous|next):'
+COMPONENT = re.compile(r'^fri:memory:(?:(?:open|choose|remove|replace|edit|share|confirm|keep|summary|clear|rewrite|previous|next|followup):'
                        r'[a-f0-9]{32}|open:[0-9]{1,20})$')
 OPEN = r'fri:memory:open:(?P<member>[0-9]{1,20})'
 
@@ -103,6 +103,8 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     if not await allowed(cog, interaction, scope, message=False, tell=True):
         return
     state = state or await cog.api('POST', '/chat/memory/notes', scope)
+    followups = (await cog.api('POST', '/chat/memory/followups/list', scope)
+                 if getattr(cog, 'followups_enabled', False) else None)
     state = await screened(cog, scope, state)
     if state.get('summary') and not summaries_usable(cog):  # As a request would use it (Sol round 1 of #354).
         state = {**state, 'summary': None}
@@ -114,12 +116,16 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
               'you’re working on always starts there. '
               'At most three per category. Each expires after 90 days.' if profiles else
               'Up to ten preferences here, at most three per category. Each expires after 90 days.']
+    if followups is not None:
+        lines.append('Follow-ups are ' + ('on.' if followups['enabled'] else 'off.'))
+        for item in followups['pending']:
+            lines.append(f"• {item['event']} · <t:{int(item['event_at'])}:f> · <#{item['channel_id']}>")
     summary = state.get('summary')
     if summary:  # Fri's own words, kept apart from the member's: it's the one thing here a model wrote.
         lines.append(f"**My summary of what we’ve talked about lately** (from channels everyone in the server can "
                      f"read; updated <t:{int(summary['refreshed'])}:d>, expires <t:{int(summary['expires_at'])}:d>)\n"
                      + discord.utils.escape_markdown(summary['text']))
-    view = MemoryView(cog, scope, state, selected, confirm=confirm, page=page)
+    view = MemoryView(cog, scope, state, selected, confirm=confirm, page=page, followups=followups)
     page_entries = state['entries'][view.page*SHOWN:(view.page+1)*SHOWN]
     lines.append(f"page {view.page+1} of {max(1, (len(state['entries'])+SHOWN-1)//SHOWN)}")
     listed = []
@@ -163,6 +169,8 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         """Gene's word that the listing still stands: their revision as it was read under. With a summary, Gene's
         check of it as a turn would carry it: their revision, the revisions of everyone it drew on, and its
         generation, so one it dropped since (an erasure of theirs, a message taken back) counts (fri #315)."""
+        if followups is not None and await cog.api('POST', '/chat/memory/followups/list', scope) != followups:
+            return False
         if drawn is None:
             return await cog.agent.revision(interaction.user.id) == state['revision']
         if drawn.get('text') != summary.get('text'):  # Not the one listed, so it can't be checked: as if moved.
@@ -255,10 +263,28 @@ class MemoryLauncher(discord.ui.View):
 
 
 class MemoryView(discord.ui.View):
-    def __init__(self, cog, scope, state, selected=None, *, confirm=False, page=0):
+    def __init__(self, cog, scope, state, selected=None, *, confirm=False, page=0, followups=None):
         super().__init__(timeout=600)
         self.cog, self.scope = cog, scope
         self.state = state
+        if followups is not None:
+            for action, label in (('off' if followups['enabled'] else 'on',
+                                   'Turn follow-ups off' if followups['enabled'] else 'Turn follow-ups on'),
+                                  ('clear', 'Clear follow-ups')):
+                button = discord.ui.Button(label=label, custom_id='fri:memory:followup:'+uuid.uuid4().hex,
+                                           disabled=action == 'on' and not state['enabled'])
+
+                async def change_followups(interaction, action=action):
+                    if await self.interaction_check(interaction):
+                        agent = cog.agent
+                        epochs = agent.__dict__.setdefault('followup_epochs', {})
+                        epochs[scope['user_id']] = epochs.get(scope['user_id'], 0) + 1
+                        await cog.api('POST', '/chat/memory/followups',
+                                      {**scope, 'action': action, 'revision': state['revision']})
+                        await show(cog, interaction, scope)
+
+                button.callback = change_followups
+                self.add_item(button)
         self.page = max(0, min(page, (len(state['entries'])-1)//SHOWN))
         self.selected = next((row for row in state['entries'] if row['id'] == selected), None)
         if state['entries']:

@@ -15,6 +15,7 @@ from fri.kernel.evidence import Fixed
 from . import rules
 from .core import (
     CORE,
+    FOLLOWUP_CORE,
     MEME,
     MEME_CHAT_LINE,
     PATCH_NOTES_TASK,
@@ -22,10 +23,23 @@ from .core import (
     PRESENCE,
     core_for,
 )
+from .core import (
+    FOLLOWUP_VOICE as FOLLOWUP_VOICE,
+)
 
 # Off: every turn gets the whole core, today's bytes. On: a tool section only when one of its tools is offered. Stays off
 # until B's per-turn offers (I-4) feed `offered` and an eval with and without the change has run.
 SEND_OFFERED_SECTIONS_ONLY = False
+
+@dataclass(frozen=True)
+class FollowUp:
+    """A closed event label supplied only after the caller has validated its claim."""
+
+    event: str
+
+    def __post_init__(self):
+        if self.event not in ('exam', 'interview'):
+            raise ValueError('Invalid follow-up event')
 
 
 class Step(enum.Enum):
@@ -112,11 +126,16 @@ def assemble(step: Step, ctx: LegacyTurn, recalled=None, offered=(), bundles=Non
     if recalled or bundles:
         raise ValueError('parity mode takes no recalled rows or bundles')
     context = ctx.context
-    core = core_for(offered) if SEND_OFFERED_SECTIONS_ONLY else CORE
+    followup = context.get('follow_up')
+    use_followup = isinstance(followup, FollowUp) and step is not Step.tool
+    core = core_for(offered, follow_up=use_followup) if SEND_OFFERED_SECTIONS_ONLY else FOLLOWUP_CORE if use_followup else CORE
+    data = ctx.data
+    if use_followup:
+        data = {**ctx.data, 'follow_up': followup.event}
     system = (Part(Role.system, core, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider, core)
     images = () if step is Step.tool else tuple(context.get('images') or ())
     growth = (Part(Role.system, '\n' + ctx.revision),) if ctx.revision and step is not Step.tool else ()
-    return (*system, *growth, *history_parts(context, ctx.encode), Part(Role.user, render(ctx.data, ctx.encode), images=images))
+    return (*system, *growth, *history_parts(context, ctx.encode), Part(Role.user, render(data, ctx.encode), images=images))
 
 
 def side(surface: str, data: dict) -> Parts:

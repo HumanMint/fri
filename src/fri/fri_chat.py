@@ -551,6 +551,7 @@ class Chat:
         return self.reply_budget is not None and self.lab_reply_budget is None
 
     async def prepare_reply(self, provider, model, cleared, build, role='reply'):
+        original_model = model
         while True:
             terms = fri_provider.request_ceiling({'provider': provider, 'model': model, 'role': role}, build=True)
             ceiling = fri_provider.request_ceiling(terms)
@@ -570,7 +571,8 @@ class Chat:
             model = 'claude-haiku-5-5'
         try:
             try:
-                payload = await cleared()
+                payload = await cleared(provider == 'claude' and role == 'reply' and model == original_model
+                                        and permit.used_before_micros < 90_000_000)
             except Failover:
                 raise PermitInvalid('reply readiness refused') from None
             body = build(payload, model)
@@ -618,9 +620,9 @@ class Chat:
             return not self.metered_reply and (self.claude_spend_guard or context.get('claude_spend_guard') is True)
 
         async def attempt(provider, model, effort):
-            async def cleared():
+            async def cleared(followup_metered=False):
                 if ready:
-                    await ready()
+                    await ready(followup_metered=True) if followup_metered and context.get('fence', {}).get('followup_eligible') else await ready()
                 if provider == 'claude' and spend_guarded():
                     raise Failover('spend_guard')
                 return self.payload(text, context, revision) if revision is not None else self.payload(text, context)
