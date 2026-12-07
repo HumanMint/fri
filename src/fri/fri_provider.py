@@ -141,7 +141,7 @@ def request_ceiling(terms):
         return ceil(inputs * Fraction(str(rates[3])) * 2 + 128000 * Fraction(str(rates[1])) * Fraction(3, 2))
     return None
 def settlement_micros(terms, usage):
-    """Price verified final normalized counters, or return None when any evidence is missing or inconsistent."""
+    """Price verified final usage, including overages. Return None for incomplete or inconsistent evidence."""
     from fractions import Fraction
     from math import ceil
     if request_ceiling(terms) is None or not isinstance(usage, dict):
@@ -158,17 +158,14 @@ def settlement_micros(terms, usage):
         return None
     i, o, read, written = (usage[k] for k in ('input', 'output', 'read', 'written'))
     if provider == 'claude':
-        web = role in CLAUDE_WEB
         if (usage['write_5m'] != written or usage['write_1h'] != 0
-                or usage['searches'] > (CLAUDE_WEB[role][0] if web else 0)
-                or i + read + written > (10 if web else 1) * 1000000 or o > terms['max_output_tokens']):
+                or (role not in CLAUDE_WEB and usage['searches'] != 0)):
             return None
         fresh, rates = i, PRICES[model]
         factor = 5 if model == 'claude-haiku-5-5' and i + read + written > 100000 else 1
     else:
         if (usage['write_30m'] != written or usage['write_12h'] != 0 or read + written > i
-                or usage['total'] != i + o or usage['reasoning'] > o
-                or i > (922000 if model == 'gpt-6.2-sol' else 1050000) or o > 128000):
+                or usage['total'] != i + o or usage['reasoning'] > o):
             return None
         fresh, rates = i - read - written, OPENAI_PRICES[model]
         factor = 2 if i > 272000 else 1

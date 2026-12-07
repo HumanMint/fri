@@ -10,7 +10,7 @@ from fri import fri_agent_model, fri_continuity_eval, fri_web
 from fri.fri_agent_model import STRING, analyze, obj
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_errors import AuthorErased, GateClosed, TurnUnreachable
-from fri.fri_provider import Failover
+from fri.fri_provider import Failover, request_ceiling, settlement_micros
 
 
 def plan_output(value):
@@ -294,7 +294,6 @@ def final_usage(provider, model):
         common, write_30m=30, write_12h=0, reasoning=5, total=110)
 
 def test_pricing_ceilings_for_each_supported_shape():
-    from fri.fri_provider import request_ceiling
     for model, reply, analysis, web in [('claude-opus-5-5', 5320000, 5120000, 50130000),
                                         ('claude-sonnet-5-5', 2660000, 2560000, 25080000),
                                         ('claude-haiku-5-5', 665000, 640000, 6292500)]:
@@ -307,7 +306,6 @@ def test_pricing_ceilings_for_each_supported_shape():
             assert request_ceiling(priced_terms('openai', model, role)) == expected
 
 def test_settlement_prices_cache_thresholds_and_hidden_output_once():
-    from fri.fri_provider import settlement_micros
     model = 'claude-haiku-5-5'
     terms, usage = priced_terms('claude', model), final_usage('claude', model)
     assert settlement_micros(terms, usage) == 19
@@ -322,12 +320,13 @@ def test_settlement_prices_cache_thresholds_and_hidden_output_once():
     assert settlement_micros(terms, usage) == 544077
     usage.update(input=272001, total=272011)
     assert settlement_micros(terms, usage) == 1088108
+    usage.update(input=922001, output=128000, read=0, written=922001, write_30m=922001, reasoning=0, total=1050001)
+    assert settlement_micros(terms, usage) == 6530005
     terms, usage = priced_terms('claude', 'claude-opus-5-5', 'initial'), final_usage('claude', 'claude-opus-5-5')
-    usage['searches'] = 3
-    assert settlement_micros(terms, usage) == 30754
+    for searches in (3, 4):
+        assert settlement_micros(terms, {**usage, 'searches': searches}) == 754 + 10000 * searches
 
 def test_pricing_rejects_unverified_terms_and_usage():
-    from fri.fri_provider import request_ceiling, settlement_micros
     terms = priced_terms('claude', 'claude-opus-5-5', 'initial')
     for change in ({'sampling_iterations': 9}, {'managed_fallback': True}, {'unpriced_fees': True},
                    {'tools': []}, {'max_output_tokens': True}):
