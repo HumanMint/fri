@@ -121,9 +121,11 @@ def test_an_edit_after_a_tool_ran_gets_the_notice_and_is_not_redone(monkeypatch,
 
 def test_actions_mark_a_tool_that_may_change_something_but_not_a_read():
     from fri.fri_actions import Actions
+    from fri.fri_history_search import HistorySearch
     marked = []
     actions = SimpleNamespace(event=SimpleNamespace(id=5), agent=SimpleNamespace(act=marked.append),
-                              invitation=None, private_evidence=False, conversation={})
+                              public=True, invitation=None, private_evidence=False, conversation={})
+    actions.history = HistorySearch(actions)
     async def scenario(kind):
         try:
             await Actions.execute(actions, {'kind': kind})

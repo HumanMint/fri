@@ -316,6 +316,11 @@ class Actions:
                 return {}
             order, channels = ('web_search', 'web_sources'), {}
         else:
+            if self.history.dm_candidate():
+                if not await self.history.dm_offer() or self.history.pages:
+                    return {}
+                offer = await specs['history_search'].offer(self, Offering({}, {}, {}))
+                return {'history_search': offer} if offer else {}
             channels = await self.channels()
             if not channels:
                 return {}
@@ -348,6 +353,11 @@ class Actions:
             'history_channels': [c for c in overview['history_channels'] if c in channels]}
 
     async def execute(self, action):
+        dm = self.history.dm_candidate() or self.history.dm_request is not None
+        if dm:
+            if action.get('kind') != 'history_search' or self.history.dm_request is not None:
+                return {'blocked': 'This private history request permits one search only.'}
+            self.history.dm_reserve()
         if action.get('kind') not in READ_ONLY_AFTER_HISTORY and self.event is not None:
             self.agent.act(self.event.id)  # Tried, so not tried twice by answering an edit of it again.
         if self.invitation:
@@ -364,8 +374,8 @@ class Actions:
         from .fri_images import require_current
         await require_current(self.image_context, self.event)  # Fresh: the conversation check above awaited.
         kind = action.get('kind')
-        channels = await self.channels(fresh=True, around=kind == 'read_recent')
-        if not channels:
+        channels = {} if dm else await self.channels(fresh=True, around=kind == 'read_recent')
+        if not channels and not dm:
             return {'blocked': 'No approved channels are currently readable.'}
         await self.summary_unchanged()  # After those waits; a write sends the generation too, for its own wait.
         fence = (self.turn_context or {}).get('fence') or {}
@@ -376,7 +386,7 @@ class Actions:
         if self.history.pages and kind not in READ_ONLY_AFTER_HISTORY:
             return {'blocked': 'Archive evidence cannot authorize another action. Ask for that action in a fresh message.'}
         if kind == 'history_search':
-            return await self.history.execute(action, channels)
+            return await self.history.execute(action, channels, dm=dm)
         from .fri_social import KINDS as SOCIAL_KINDS
         from .fri_social import execute as social_execute
         if kind in SOCIAL_KINDS:
@@ -779,6 +789,8 @@ class Actions:
                 return False
             if not await self.reads_unchanged():
                 return False
+            if self.history.dm_request is not None:
+                return await self.history.dm_valid()
             if not await self.history.valid(await self.channels(around=True)):
                 return False
             # Access after those Discord waits, so a channel restricted during the refetches still counts.

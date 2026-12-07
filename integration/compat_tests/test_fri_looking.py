@@ -459,6 +459,7 @@ def test_a_channel_they_lose_mid_read_never_reaches_the_next_model_request(monke
 def test_each_model_request_checks_access_first_and_privacy_last(monkeypatch, tmp_path):
     """Nothing waits between the privacy check and the request. Gene receipts count as sources too."""
     from compat_tests.test_fri_member_profiles import model, world
+    from fri.fri_history_search import HistorySearch
 
     async def scenario():
         w = world(monkeypatch, tmp_path)
@@ -478,6 +479,7 @@ def test_each_model_request_checks_access_first_and_privacy_last(monkeypatch, tm
         # A Gene receipt from #1 on an ordinary turn: no read, so no private evidence.
         actions = SimpleNamespace(sources={'1'}, private_evidence=False, channels=channels, image_context={}, event=None,
                                   conversation={}, reads_unchanged=AsyncMock(return_value=True))
+        actions.history = HistorySearch(actions)
         context = {'model': 'm', 'effort': 'high', 'fence': {'turn': {'user_id': '20'}, 'actions': actions,
                                                               'shown': set()}}
         monkeypatch.setattr('fri.fri.turn_provenance', lambda *_: [])

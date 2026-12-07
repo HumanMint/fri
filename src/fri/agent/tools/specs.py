@@ -26,6 +26,9 @@ STRING = {'type': 'string'}
 
 
 async def history_search(actions, offering):
+    if actions.history.dm_candidate():
+        return {'channels': [], 'default_channel_id': '', 'remaining_searches': 1, 'max_age_days': 30,
+                'description': 'Search this DM for text. Leave channel_id, author, has and cursor blank.'}
     if isinstance(actions.event, discord.Message) and (
         (actions.public and str(actions.channel) in offering.channels)
         or (not actions.public and history_requested(actions.message))
