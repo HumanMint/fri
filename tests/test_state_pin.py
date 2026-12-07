@@ -16,7 +16,7 @@ import fri.state
 # These history changes are Fri-only until ported to Gene.
 # gene_controls.py holds shared grounding. These intentional Fri-side changes are not yet ported to Gene.
 LIFTED = {
-    'api.py': '1827af796dd26dfb2b7ddbdbe984ed695a38a1dec31f6e2050009984a8094cdf',
+    'api.py': '82101589291e12d526e7d72350a5ef5e0d421f28884272af0f78791f2d10d6aa',
     'config.py': '9b2b353dbc2f59baf220dbe96507d72d3c25828bc7e43ac80474e5510dbf7f43',
     'control_api.py': '1ee71a5a9617a93f46ff75526fcd6559242e79850693607652766e68fa9e88fe',
     'control_store.py': 'd4f171fc7d06b673023e468ec89f28c3575027a6940b1086b41d419fd2c2f086',
@@ -54,7 +54,7 @@ LIFTED = {
     'reviews.py': 'e2946a6ffc20f05475724bd461246b5dac6e42e1a9d09a01a75d2bb646cd66d2',
     'runtime_state.py': '690a2eda2e2977fb4530b8881b0b2adde2ac09140a272e1d47030a4c92364203',
     'saved_answers.py': '70c97ea3309b9104190646ce131881e57e783b69af15af6ebfb558cf22758bb3',
-    'store.py': '3b5c6e48af244dbaeccffaa4bd42c9b1017280349199ca295dce9aa128468396',
+    'store.py': '2b48cbd4603d146541b54a00f45935367aea8f228daf293f07722b3874f30e6d',
     'web_policy.py': '2b89d0b99bc8f3340d001f9f8c648318e0b50110196f2c7383b4854c891117ee',
 }
 

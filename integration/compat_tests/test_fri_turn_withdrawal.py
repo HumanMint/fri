@@ -4,17 +4,24 @@ Against the real controller. One that offers turn-withdrawal drops the exchange;
 """
 import asyncio
 import copy
+import datetime as dt
+import json
 import logging
+import time
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
+import anthropic
 import discord
+import httpx2
 import pytest
 
 from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_unsend import no_debounce
 from compat_tests.test_fri_withdrawn_rows import model as real_model
 from fri.fri_turn_withdrawal import CAPABILITY
+from fri.persona.assemble import FOLLOWUP_VOICE
 
 MARKER = 'synthetic-private-marker'
 WITHDRAW = '/chat/turn/withdraw'
@@ -71,6 +78,81 @@ async def later_unrelated_request(w):
     await w.agent.handle(w.said('fri hi'))
     assert w.requests
     return str(w.requests)
+
+
+@pytest.mark.parametrize('mode', ['send', 'withdraw', 'continuation', 'legacy', 'fallback'])
+def test_followup_on_captured_reply_and_last_send_guard(monkeypatch, tmp_path, mode):
+    from fri.state.fri_followup_store import control
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / 'tests'))
+    from test_claude_fallback import REPLY, claude_sse
+    async def scenario():
+        w = await world(monkeypatch, tmp_path)
+        w.fri.followups_enabled = True
+        monkeypatch.setattr('fri.fri_memory.server_wide', lambda *_: True)
+        monkeypatch.setattr('fri.fri.server_wide', lambda *_: True)
+        original = w.said('i have an exam')
+        original.created_at = discord.utils.snowflake_time(original.id)
+        event = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)
+        source = {'kind': 'discord_message', 'id': str(original.id), 'user_id': '20', 'channel_id': '1', 'guild_id': '123', 'display_name': 'member 20'}
+        with w.store.connection() as db:
+            control(db, '20', 'on')
+            db.execute('UPDATE followup_consent SET started=?', (time.time()-5,))
+        w.store.save_chat('123', 'public:1', '20', 0, f'i have an exam at {event:%Y-%m-%d %H:%M} UTC', 'okay', 'model', 'high', source=source, provenance=[], audience='server', followup_source_version=str(original.created_at))
+        with w.store.connection() as db:
+            event_at = time.time()-1
+            db.execute('UPDATE followup_pending SET event_at=?', (event_at,))
+            db.execute('UPDATE followup_spent SET event_at=?', (event_at,))
+        greeting = w.said('fri hi')
+        claude_requests = []
+        def provider(request):
+            claude_requests.append(json.loads(request.content))
+            return httpx2.Response(429, json={'type': 'error', 'error': {'type': 'rate_limit_error', 'message': 'synthetic'}}) if mode == 'fallback' else httpx2.Response(200, headers={'content-type': 'text/event-stream'}, text=claude_sse(json.dumps(REPLY), 'message_stop'))
+        client = anthropic.DefaultAsyncHttpxClient
+        monkeypatch.setattr(anthropic, 'DefaultAsyncHttpxClient', lambda **kw: client(transport=httpx2.MockTransport(provider), **kw))
+        if mode != 'legacy':
+            w.fri.chat.reply_budget = SimpleNamespace(reserve=AsyncMock(side_effect=lambda *_: SimpleNamespace(used_before_micros=0, authorize_send=Mock(), release_proven_unsent=AsyncMock())), settle_verified=AsyncMock())
+            w.fri.chat.reply_keys = {'claude': 'synthetic', 'openai': 'synthetic'}
+        if mode == 'continuation':
+            current = w.agent.followup_current
+            async def interrupted(*args):
+                stood = await current(*args)
+                w.agent.commit = lambda _: False
+                return stood
+            w.agent.followup_current = interrupted
+        if mode == 'withdraw':
+            calls = 0
+            async def fetch(mid):
+                nonlocal calls
+                if mid != original.id:
+                    return w.rows[mid]
+                calls += 1
+                if calls == 2:
+                    w.agent.withdraw(original)
+                return original
+            w.channel.fetch_message.side_effect = fetch
+        try:
+            await w.agent.handle(greeting)
+            if mode == 'continuation':
+                assert not claude_requests and not w.requests and not greeting.reply.await_count
+                return
+            if mode == 'legacy':
+                assert FOLLOWUP_VOICE not in w.requests[-1]['instructions'] and 'follow_up' not in json.dumps(w.requests[-1])
+                assert not any(path.endswith('/followups/claim') for path, _ in w.calls)
+                return
+            assert FOLLOWUP_VOICE in claude_requests[0]['system'][0]['text'] and 'follow_up' in json.dumps(claude_requests[0])
+            if mode == 'fallback':
+                assert 'follow_up' not in json.dumps(w.requests[-1]) and greeting.reply.await_count == 1
+                return
+            if mode == 'withdraw':
+                assert not greeting.reply.await_count and 'fri hi' not in saved(w)
+            else:
+                assert greeting.reply.await_count == 1
+                with w.store.connection() as db:
+                    saved_turn = db.execute('SELECT input,reply,verbatim FROM chat_turns ORDER BY id DESC').fetchone()
+                    assert saved_turn['input'] == 'fri hi' and saved_turn['reply'] == '[follow-up reply omitted]' and not saved_turn['verbatim'] and not w.agent.drawn and not db.execute('SELECT 1 FROM personal_notes').fetchone()
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
 
 
 def test_a_withdrawn_messages_saved_turn_stays_out_of_a_later_unrelated_request(monkeypatch, tmp_path):

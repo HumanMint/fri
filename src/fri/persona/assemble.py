@@ -27,6 +27,20 @@ from .core import (
 # until B's per-turn offers (I-4) feed `offered` and an eval with and without the change has run.
 SEND_OFFERED_SECTIONS_ONLY = False
 
+FOLLOWUP_VOICE = ('One exception: if the turn data has a follow_up, you may ask about it once, offhand and after '
+                  'answering what they actually said ("so did the interview happen"); if they don\'t pick it up, let it go.')
+
+
+@dataclass(frozen=True)
+class FollowUp:
+    """A closed event label supplied only after the caller has validated its claim."""
+
+    event: str
+
+    def __post_init__(self):
+        if self.event not in ('exam', 'interview'):
+            raise ValueError('Invalid follow-up event')
+
 
 class Step(enum.Enum):
     single = 'single'  # today's one call: words and action together
@@ -113,10 +127,16 @@ def assemble(step: Step, ctx: LegacyTurn, recalled=None, offered=(), bundles=Non
         raise ValueError('parity mode takes no recalled rows or bundles')
     context = ctx.context
     core = core_for(offered) if SEND_OFFERED_SECTIONS_ONLY else CORE
+    followup = context.get('follow_up')
+    data = ctx.data
+    if isinstance(followup, FollowUp) and step is not Step.tool:
+        marker = "need the answer."
+        core = Fixed(core.text.replace(marker, marker + ' ' + FOLLOWUP_VOICE, 1))
+        data = {**ctx.data, 'follow_up': followup.event}
     system = (Part(Role.system, core, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider, core)
     images = () if step is Step.tool else tuple(context.get('images') or ())
     growth = (Part(Role.system, '\n' + ctx.revision),) if ctx.revision and step is not Step.tool else ()
-    return (*system, *growth, *history_parts(context, ctx.encode), Part(Role.user, render(ctx.data, ctx.encode), images=images))
+    return (*system, *growth, *history_parts(context, ctx.encode), Part(Role.user, render(data, ctx.encode), images=images))
 
 
 def side(surface: str, data: dict) -> Parts:
