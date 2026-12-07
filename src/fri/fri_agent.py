@@ -29,6 +29,7 @@ from .fri_agent_model import (
     SETTINGS_GATE,
     SUMMARY,
     analyze,
+    metered_analysis,
     routing_enabled,
 )
 from .fri_agent_settings import DEFAULTS, RANGES
@@ -407,6 +408,7 @@ class Agent:
             LOG.warning('Agent usage queued for delivery: %s', type(exc).__name__)
 
     async def analysis_options(self, role, *, ready=None, purpose=None):
+        metered = metered_analysis(self, role)
         try:
             state = await self.fri.api('GET', '/agent/state')
         except (ControllerUnavailable, ControllerRejected):
@@ -419,7 +421,7 @@ class Agent:
             routing = {}
 
         async def cleared(backend):
-            if backend == 'claude':
+            if backend == 'claude' and not metered:
                 try:
                     current = await self.fri.api('GET', '/agent/state')
                 except (ControllerUnavailable, ControllerRejected):
@@ -436,7 +438,10 @@ class Agent:
                 self.queue_usage(role, model, effort, attempt.counters, status, purpose, provider=provider,
                                  cost_micros=attempt.cost_micros, failover=failover)
 
-        return {'provider_config': routing, 'ready': cleared, 'record': record}
+        options = {'provider_config': routing, 'ready': cleared, 'record': record}
+        if metered:
+            options['metered'] = True
+        return options
 
     async def run(self, role, instruction, data, schema, model=None, effort=None, *, images=(), erased=None,
                   deliver=True):
@@ -444,7 +449,7 @@ class Agent:
         effort = effort or self.config[role+'_effort']
         options = {'images': images} if images else {}
         async with self.slots:
-            routed = routing_enabled(self)
+            routed = metered_analysis(self, role) or routing_enabled(self)
             if routed:
                 async def current():
                     return not await erased()
@@ -846,7 +851,7 @@ class Agent:
         """A cheap yes/no on the attention model before the Sol settings call, since most owner lines
         that match the settings words are just chat. A failed or slow check falls back to the Sol call."""
         model, effort = self.config['attention_model'], self.config['attention_effort']
-        routed = routing_enabled(self)
+        routed = metered_analysis(self, 'owner_settings') or routing_enabled(self)
         options = {'routed_role': 'owner_settings'} if routed else {}
         # Outside self.slots: the owner's reply shouldn't queue behind a background investigation.
         check = self.fenced(erased,

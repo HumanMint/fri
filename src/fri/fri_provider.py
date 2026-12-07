@@ -183,7 +183,7 @@ def settlement_micros(terms, usage):
 
 def terminal_cost(terms, final, *, complete):
     """Price a complete native no-tools receipt, or retain the hold when any evidence is missing."""
-    if (request_ceiling(terms) is None or terms['role'] not in ('reply', 'flat_retry')
+    if (request_ceiling(terms) is None or terms['role'] not in ('reply', 'flat_retry', 'analysis')
             or complete is not True or not isinstance(final, dict)):
         return None
     try:

@@ -7,7 +7,14 @@ fixed lists, fenced by privacy revisions. Nothing here posts to Discord or store
 import logging
 
 from . import feedback as commands
-from .fri_agent_model import MODEL_CLAIM_READY, STRING, analyze, obj, routing_enabled
+from .fri_agent_model import (
+    MODEL_CLAIM_READY,
+    STRING,
+    analyze,
+    metered_analysis,
+    obj,
+    routing_enabled,
+)
 from .fri_errors import ControllerRejected
 from .subscription import SubscriptionError
 
@@ -44,7 +51,11 @@ async def check(agent):
     # Claim only once the model is free and Fri is signed in, so nothing waits between fetching the
     # chat and sending it: anything erased before the claim is never sent.
     async with agent.slots:
-        routed = MODEL_CLAIM_READY in getattr(agent.fri, 'capabilities', ()) and routing_enabled(agent)
+        capabilities = getattr(agent.fri, 'capabilities', ())
+        metered = metered_analysis(agent, 'attention')
+        if metered and MODEL_CLAIM_READY not in capabilities:
+            return None
+        routed = MODEL_CLAIM_READY in capabilities and (metered or routing_enabled(agent))
         headers = None
         if not routed:
             try:
