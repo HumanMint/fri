@@ -407,6 +407,7 @@ def test_claude_tool_free_terminal_without_server_tool_usage(role, present):
     assert terminal_cost(terms, final, complete=True) == 754
     assert terminal_cost(terms, {**final, 'stop_reason': 'refusal'}, complete=True) == 754
     assert terminal_cost(terms, final, complete=False) is None
+    assert terminal_cost(terms, {**final, 'usage': []}, complete=True) is None
     for change in ({'stop_reason': 'pause_turn'}, {'stop_reason': 'tool_use'}, {'stop_reason': 'unknown'},
                    {'stop_reason': None}, {'model': 'claude-sonnet-5-5'}, {'container': {}},
                    {'context_management': {}}, {'input_transformations': []}, {'diagnostics': {}},
@@ -423,6 +424,8 @@ def test_claude_tool_free_terminal_without_server_tool_usage(role, present):
         assert terminal_cost({**terms, **change}, final, complete=True) is None
     for web_role in ('initial', 'refine'):
         assert terminal_cost(priced_terms('claude', terms['model'], web_role), final, complete=True) is None
+
+
 @pytest.mark.parametrize('terminal', [True, False, 'part'])
 def test_responses_refusal_wins_over_prior_text(terminal):
     from test_claude_fallback import REPLY, chat, context, sse

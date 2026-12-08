@@ -219,20 +219,23 @@ def terminal_cost(terms, final, *, complete):
                                                     for block in blocks)
 
         if provider == 'claude':
+            if not isinstance(data, dict):
+                return None
             web = terms['role'] in CLAUDE_WEB
             tools = data.get('server_tool_use')
+            # These validated non-web terms describe a direct request with no tools or fallback.
             inferred = not web and tools is None
             if inferred:
                 fields = {'id', 'type', 'role', 'model', 'content', 'usage', 'stop_reason', 'stop_sequence',
                           'stop_details', 'container', 'context_management', 'input_transformations', 'diagnostics'}
+                block_fields = {'text': {'type', 'text', 'citations'}, 'thinking': {'type', 'thinking', 'signature'},
+                                'redacted_thinking': {'type', 'data'}}
                 if (set(final) - fields or final.get('stop_reason') not in ('end_turn', 'refusal') or
                         final.get('type', 'message') != 'message' or final.get('role', 'assistant') != 'assistant' or
                         any(final.get(k) is not None for k in ('stop_sequence', 'stop_details', 'diagnostics')) or
-                        not blocks_ok(final.get('content'), ('text', 'thinking', 'redacted_thinking')) or
-                        any(set(block) - {'type', 'text', 'citations'} or block.get('citations') is not None
-                            if block['type'] == 'text' else
-                            set(block) - ({'type', 'thinking', 'signature'} if block['type'] == 'thinking' else
-                                          {'type', 'data'}) for block in final['content'])):
+                        not blocks_ok(final.get('content'), block_fields) or
+                        any(set(block) - block_fields[block['type']] or block.get('citations') is not None
+                            for block in final['content'])):
                     return None
                 tools = {}
             if (data['speed'] != 'standard' or data['inference_geo'] != 'global' or not isinstance(tools, dict)
