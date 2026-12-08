@@ -219,8 +219,22 @@ def terminal_cost(terms, final, *, complete):
                                                     for block in blocks)
 
         if provider == 'claude':
-            tools = data['server_tool_use']
             web = terms['role'] in CLAUDE_WEB
+            tools = data.get('server_tool_use')
+            inferred = not web and tools is None
+            if inferred:
+                fields = {'id', 'type', 'role', 'model', 'content', 'usage', 'stop_reason', 'stop_sequence',
+                          'stop_details', 'container', 'context_management', 'input_transformations', 'diagnostics'}
+                if (set(final) - fields or final.get('stop_reason') not in ('end_turn', 'refusal') or
+                        final.get('type', 'message') != 'message' or final.get('role', 'assistant') != 'assistant' or
+                        any(final.get(k) is not None for k in ('stop_sequence', 'stop_details', 'diagnostics')) or
+                        not blocks_ok(final.get('content'), ('text', 'thinking', 'redacted_thinking')) or
+                        any(set(block) - {'type', 'text', 'citations'} or block.get('citations') is not None
+                            if block['type'] == 'text' else
+                            set(block) - ({'type', 'thinking', 'signature'} if block['type'] == 'thinking' else
+                                          {'type', 'data'}) for block in final['content'])):
+                    return None
+                tools = {}
             if (data['speed'] != 'standard' or data['inference_geo'] != 'global' or not isinstance(tools, dict)
                     or not (web_blocks_ok(final.get('content')) if web else
                             blocks_ok(final.get('content', []), ('text', 'thinking', 'redacted_thinking')))
@@ -228,7 +242,7 @@ def terminal_cost(terms, final, *, complete):
                     or any(type(v) is not int or v < 0 or (not web and v != 0) for v in tools.values())
                     or (web and 'web_search_requests' not in tools)):
                 return None
-            if web:
+            if web or inferred:
                 allowed = {'input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens',
                            'cache_creation', 'inference_geo', 'iterations', 'output_tokens_details', 'server_tool_use',
                            'service_tier', 'speed', 'fallback_credit'}
@@ -240,6 +254,8 @@ def terminal_cost(terms, final, *, complete):
                         type(details['thinking_tokens']) is not int or not 0 <= details['thinking_tokens'] <= data['output_tokens']):
                     return None
                 iterations = data.get('iterations')
+                if inferred and iterations is not None:
+                    return None
                 if iterations is not None:
                     if not isinstance(iterations, list) or not iterations or len(iterations) > 10:
                         return None

@@ -386,6 +386,43 @@ def test_raw_terminal_refuses_unpriced_tools():
     assert terminal_cost(terms, {'model': terms['model'], 'usage': data, 'content': [{'type': 'text'}, {'type': 'thinking'}, {'type': 'redacted_thinking'}]}, complete=True) == 754
     for change in ({'usage': {**data, 'server_tool_use': None}}, {'usage': {**data, 'server_tool_use': {'web_fetch_requests': 1}}}, {'usage': {**data, 'server_tool_use': {'web_search_requests': True}}}, {'usage': {**data, 'server_tool_use': {'unknown': 0}}}, {'content': [{'type': 'server_tool_use'}]}, {'content': None}, {'content': [{}]}):
         assert terminal_cost(terms, {'model': terms['model'], 'usage': data, **change}, complete=True) is None
+
+
+@pytest.mark.parametrize('role', ['reply', 'flat_retry', 'analysis'])
+@pytest.mark.parametrize('present', [True, False])
+def test_claude_tool_free_terminal_without_server_tool_usage(role, present):
+    from fri.fri_provider import terminal_cost
+
+    terms = priced_terms('claude', 'claude-opus-5-5', role)
+    data = dict(input_tokens=100, output_tokens=10, cache_read_input_tokens=20, cache_creation_input_tokens=30,
+                cache_creation={'ephemeral_5m_input_tokens': 30, 'ephemeral_1h_input_tokens': 0},
+                inference_geo='global', service_tier='standard', speed='standard', fallback_credit=None,
+                iterations=None, output_tokens_details=None)
+    if present:
+        data['server_tool_use'] = None
+    final = dict(id='msg_synthetic', type='message', role='assistant', model=terms['model'], usage=data,
+                 content=[{'type': 'text', 'text': 'ok', 'citations': None}], stop_reason='end_turn',
+                 stop_sequence=None, stop_details=None, container=None, context_management=None,
+                 input_transformations=None, diagnostics=None)
+    assert terminal_cost(terms, final, complete=True) == 754
+    assert terminal_cost(terms, {**final, 'stop_reason': 'refusal'}, complete=True) == 754
+    assert terminal_cost(terms, final, complete=False) is None
+    for change in ({'stop_reason': 'pause_turn'}, {'stop_reason': 'tool_use'}, {'stop_reason': 'unknown'},
+                   {'stop_reason': None}, {'model': 'claude-sonnet-5-5'}, {'container': {}},
+                   {'context_management': {}}, {'input_transformations': []}, {'diagnostics': {}},
+                   {'unknown': 0}, {'content': [{'type': 'server_tool_use'}]},
+                   {'content': [{'type': 'text', 'text': 'ok', 'unknown': 0}]},
+                   {'content': [{'type': 'text', 'citations': []}]}):
+        assert terminal_cost(terms, {**final, **change}, complete=True) is None
+    for change in ({'server_tool_use': {'web_search_requests': 1}}, {'server_tool_use': {'web_search_requests': True}},
+                   {'server_tool_use': {'unknown': 0}}, {'fallback_credit': {}}, {'unknown': 0},
+                   {'iterations': []}, {'output_tokens_details': {'thinking_tokens': 11}},
+                   {'output_tokens_details': {'thinking_tokens': 1, 'unknown': 0}}, {'input_tokens': True}):
+        assert terminal_cost(terms, {**final, 'usage': {**data, **change}}, complete=True) is None
+    for change in ({'tools': [{'type': 'web_search'}]}, {'managed_fallback': True}, {'sampling_iterations': 2}):
+        assert terminal_cost({**terms, **change}, final, complete=True) is None
+    for web_role in ('initial', 'refine'):
+        assert terminal_cost(priced_terms('claude', terms['model'], web_role), final, complete=True) is None
 @pytest.mark.parametrize('terminal', [True, False, 'part'])
 def test_responses_refusal_wins_over_prior_text(terminal):
     from test_claude_fallback import REPLY, chat, context, sse
