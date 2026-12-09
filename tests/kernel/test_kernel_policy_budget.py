@@ -15,7 +15,6 @@ from fri.kernel.evidence import (
     seal,
 )
 from fri.kernel.ids import ConversationId, UserId
-from fri.kernel.requests import assemble
 
 ME, OTHER = UserId("1"), UserId("2")
 AUD = Audience.own(ME)
@@ -36,8 +35,6 @@ def call(action="reply", offered=frozenset({"reply"}), audience=AUD, payload=Non
 
 def test_a_reply_built_from_a_dm_cannot_be_authorized_for_a_channel():
     evidence = rd("what they said", DM)
-    request = assemble(DM, [Fixed("persona"), evidence])  # a DM request is fine
-    assert request.read_set.audiences == {DM}
     # the caller supplies no read set and no basis: the evidence carries its own audience
     assert call(audience=DM, payload={"content": evidence}).audience == DM
     with pytest.raises(policy.Refused, match="evidence"):

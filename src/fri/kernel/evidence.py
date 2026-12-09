@@ -11,12 +11,7 @@ Stated limits, accepted by the council (C-2): a closure over other evidence give
 without that parent; bools, `None` and enums are provenance-free (they say which one, never free
 text); an ID is any run of digits, so it says which one by convention, not by type; and a
 provider library's own rate-limit wait (discord.py's) happens inside its call, where the
-transport cannot `recheck`.
-
-Hooks and error callbacks are trusted code, registered at start-up by the kernel, the state layer
-or a test. The kernel contains what one raises (`Exception`, `CancelledError`): the write still
-counts and `commit` returns its receipt. It does not defend against a hook built to defeat it,
-such as one that cancels its own task or whose attributes raise on lookup."""
+transport cannot `recheck`."""
 
 from __future__ import annotations
 
@@ -420,17 +415,3 @@ class Authorized:
         object.__setattr__(self, "payload", freeze(self.payload))
         object.__setattr__(self, "readable_paths", frozenset(self.readable_paths))
         object.__setattr__(self, "handles", tuple(self.handles))
-
-
-@dataclass(frozen=True)
-class Mutation:
-    """A write bound for `audience`. The read set is still the caller's: payload leaf typing (as
-    for `authorize`) lands with the writer bodies in M2."""
-
-    kind: str
-    audience: Audience
-    payload: Mapping[str, Any] = field(default_factory=dict)
-    read_set: ReadSet = ReadSet()
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "payload", freeze(self.payload))
