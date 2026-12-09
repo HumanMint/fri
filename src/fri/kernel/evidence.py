@@ -160,11 +160,10 @@ def from_message(
     fence: Fence,
 ) -> Readable:
     """The one constructor for evidence read from Discord rather than the store. Call it on the
-    loop thread, with a fence taken before the fetch started (`fenced_fetch`, `fenced_scan` and
-    `from_cache` in `fenced.py` do this; no one else calls it). It carries three sources, each at
+    loop thread, with a fence taken before the fetch started. It carries three sources, each at
     its epoch: the message, its author (`member`) and its channel (`channel`), so a forget-me or a
     change of the channel's scope while the turn is in flight makes it stale. It raises
-    `FenceMoved` if any of the three was bumped after the fence was taken. The fenced helpers retry
+    `FenceMoved` if any of the three was bumped after the fence was taken. A caller can retry
     the fetch (not the turn, at most twice) only when every moved ref is a `message` ref (an edit);
     a moved `member` or `channel` gives no evidence at once. The fence is never
     carried in a read set. Known limit: a fetch that starts after the edit event and still gets old

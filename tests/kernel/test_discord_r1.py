@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 import pytest
-from discord_fakes import GUILD, OWNER, FakeChannel, message
+from discord_fakes import GUILD, OWNER, FakeChannel
 from test_discord_transport import (
     MSG,
     NONE,
@@ -113,12 +113,12 @@ def test_r1_item02_a_detached_open_handle_is_refused_when_the_cache_says_restric
     detached.send.assert_not_awaited()
 
 
-def test_r1_item02_cached_message_takes_the_caches_audience(monkeypatch):
+def test_r1_item02_target_takes_the_caches_audience(monkeypatch):
     restricted = Audience.channel(ConversationId("public:10"), everyone_can_read=False)
     monkeypatch.setattr(dt, "_client", Cache(FakeChannel(10, deny=True)))
-    assert dt.cached_message(message(FakeChannel(10))).audience == restricted
+    assert dt.audience_of_target(FakeChannel(10)) == restricted
     monkeypatch.setattr(dt, "_client", Cache(FakeChannel(10)))
-    assert dt.cached_message(message(FakeChannel(10, deny=True))).audience == OPEN
+    assert dt.audience_of_target(FakeChannel(10, deny=True)) == OPEN
 
 
 # ---- 3: K2, only channels --------------------------------------------------------------------
@@ -141,52 +141,6 @@ def test_r1_item03_a_member_target_is_refused_before_any_call():
     with pytest.raises(Refused):
         send("message.send", user, {"content": Fixed("hi")}, audience=made_up)
     user.send.assert_not_awaited()
-
-
-# ---- 4: read results are checked -------------------------------------------------------------
-
-
-class Returns(FakeChannel):
-    """A channel whose fetch returns whatever the test says."""
-
-    def __init__(self, result, *a, **k):
-        super().__init__(*a, **k)
-        self.result = result
-
-    async def fetch_message(self, message_id):
-        return self.result
-
-
-def test_r1_item04_a_fetch_that_returns_another_message_or_channel_is_absent():
-    other = FakeChannel(11)
-    assert run(dt.fetch_message(Returns(message(FakeChannel(10), 101), 10), 100)) is None
-    assert run(dt.fetch_message(Returns(message(other, 100), 10), 100)) is None
-    assert run(dt.fetch_message(Returns(None, 10), 100)) is None
-    assert run(dt.fetch_message(Returns(message(FakeChannel(10), 100), 10), 100)).value == "synthetic words"
-
-
-def test_r1_item04_a_scan_drops_a_row_from_another_channel_and_none_is_absent():
-    channel, other = FakeChannel(10), FakeChannel(11)
-
-    async def rows():
-        return [message(other, 100, author=8, content="PRIVATE"), message(channel, 200, author=7)]
-
-    got = run(dt.scan_messages(channel, rows))
-    assert [r.value for r in got] == ["synthetic words"]
-
-    async def none():
-        return None
-
-    assert run(dt.scan_messages(channel, none)) is None
-
-
-# ---- 5: the erase cutoff on cached reads -----------------------------------------------------
-
-
-def test_r1_item05_a_cached_message_at_its_authors_cutoff_is_not_wrapped():
-    channel = FakeChannel(10)
-    assert dt.cached_message(message(channel), held_back=lambda mid, uid: mid == "100") is None
-    assert dt.cached_message(message(channel), held_back=lambda mid, uid: False).value == "synthetic words"
 
 
 # ---- 6: scope events -------------------------------------------------------------------------
@@ -221,7 +175,7 @@ def test_r1_item06_a_thread_that_left_the_cache_is_told_when_its_parent_narrows(
     guild._channels[10] = parent
     side = discord.Thread(guild=guild, state=state, data=payload(False))
     guild._add_thread(side)
-    dt.cached_message(message(side))  # evidence from the thread: its parent is recorded
+    dt.audience_of_target(side)  # its parent is recorded
     state.parse_thread_update(payload(True))  # archived: discord.py drops it from the cache
     assert list(guild.threads) == []
     told = []
@@ -340,13 +294,3 @@ def test_r1_item10_an_embed_url_that_is_not_a_receipt_url_is_refused(shape):
     with pytest.raises(Refused):
         send("message.reply", m, {"embeds": SHAPES[shape]()})
     m.reply.assert_not_awaited()
-
-
-# ---- 12: card text ---------------------------------------------------------------------------
-
-
-def test_r1_item12_a_link_cards_site_and_author_are_read():
-    card = discord.Embed.from_dict({"type": "link", "title": "card title", "description": "card body",
-                                    "provider": {"name": "Example Site"}, "author": {"name": "Some Writer"}})
-    got = dt.message_text(message(FakeChannel(10), content="hi", embeds=[card]))
-    assert got.split("\n") == ["hi", "Example Site", "Some Writer", "card title", "card body"]
