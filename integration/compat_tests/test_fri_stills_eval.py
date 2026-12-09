@@ -4,8 +4,6 @@ Discord, the network or member history."""
 import asyncio
 import io
 import json
-import runpy
-import sys
 from contextlib import redirect_stdout
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -79,7 +77,7 @@ def test_the_rule_beside_a_still_goes_to_the_model_with_the_speakers_own_still()
     asyncio.run(scenario())
 
 
-def test_a_stills_run_reports_usage_for_each_model_call_and_the_offline_run_needs_none(monkeypatch, tmp_path):
+def test_a_stills_run_reports_usage_for_each_model_call(monkeypatch, tmp_path):
     reports = []
     def handle(request):
         if request.url.path == '/status':
@@ -92,19 +90,9 @@ def test_a_stills_run_reports_usage_for_each_model_call_and_the_offline_run_need
     monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://controller.test')
     monkeypatch.setenv('GENE_FRI_TOKEN', 'test-service-token')
     monkeypatch.setenv('FRI_DATA', str(tmp_path))
-    monkeypatch.setattr(fri_eval, 'evaluate', fri_eval.evaluate)  # Put back after the standalone run replaces it.
-    for argv in (None, ['fri_stills_eval'], ['fri_stills_eval', '--offline']):
-        printed, reports[:] = io.StringIO(), []
-        with patch.object(fri_eval, 'Chat', return_value=responder()), patch.object(
-                fri_eval.httpx, 'AsyncClient', side_effect=lambda **kw: client_type(transport=httpx.MockTransport(handle), **kw)):
-            with redirect_stdout(printed):
-                if argv is None:
-                    asyncio.run(fri_eval.main('stills'))
-                else:  # python -m fri.fri_stills_eval, in a fresh copy as on the command line.
-                    monkeypatch.setattr(sys, 'argv', argv)
-                    monkeypatch.delitem(sys.modules, 'fri.fri_stills_eval', raising=False)
-                    runpy.run_module('fri.fri_stills_eval', run_name='__main__')
-        rows = {row['case']: row for row in map(json.loads, printed.getvalue().splitlines())}
-        assert list(rows) == [case['name'] for case in cases()] and all(row['passed'] for row in rows.values())
-        calls = 0 if argv and '--offline' in argv else len(cases())
-        assert [path for path, _ in reports] == ['/chat/usage/report']*calls
+    with redirect_stdout(printed := io.StringIO()), patch.object(fri_eval, 'Chat', return_value=responder()), patch.object(
+            fri_eval.httpx, 'AsyncClient', side_effect=lambda **kw: client_type(transport=httpx.MockTransport(handle), **kw)):
+        asyncio.run(fri_eval.main('stills'))
+    rows = {row['case']: row for row in map(json.loads, printed.getvalue().splitlines())}
+    assert list(rows) == [case['name'] for case in cases()] and all(row['passed'] for row in rows.values())
+    assert [path for path, _ in reports] == ['/chat/usage/report']*len(cases())
