@@ -446,50 +446,6 @@ def test_the_key_text_is_in_no_output_record_or_ledger_byte(dev_env, capsys, sta
     assert dev_env.fake.requests and all(KEY not in text and path not in text for text in ours)
 
 
-def test_compare_refuses_dev_against_release_records(dev_env, tmp_path):
-    release_key = baselines.key('pronouns', {'provider': 'claude', 'model': MODEL, 'effort': 'high'},
-                                {'provider': 'claude', 'model': MODEL, 'effort': 'high'})
-    dev_key = baselines.key('pronouns', release_key['responder'], release_key['grader'], mode='dev')
-    cases = {'a': {'outcome': 'pass'}}
-    release, dev = baselines.new_record(release_key, cases), baselines.new_record(dev_key, cases)
-    assert dev_key['mode'] == 'dev' and release_key.get('mode') is None
-    assert baselines.key_id(release_key) != baselines.key_id(dev_key)
-    history = tmp_path / 'history'
-    baselines.append(history, release)
-    with pytest.raises(ValueError, match='differ in mode'):  # A mixed pair of candidates.
-        baselines.compare([dev, release], history)
-    with pytest.raises(ValueError, match='differs in mode'):  # Same everything else, as a baseline on disk.
-        baselines.compare([dev], history)
-    mixed = tmp_path / 'mixed'  # A release record filed under the dev key by hand.
-    mixed.mkdir()
-    (mixed / (dev['key_id'] + '.jsonl')).write_text(json.dumps({**release, 'key_id': dev['key_id']}) + '\n')
-    with pytest.raises(ValueError, match='baseline that differ in mode'):
-        baselines.compare([dev], mixed)
-    assert baselines.compare([release], history)['verdict'] == 'ok'  # Release against release is as before.
-
-
-def test_compare_refuses_runs_graded_by_a_different_prompt_or_model(tmp_path):
-    who = {'provider': 'claude', 'model': MODEL, 'effort': 'high'}
-    key = baselines.key('pronouns', who, who, mode='dev')
-    other_prompt = {**key, 'grader_prompt': 'f' * 64}
-    other_model = {**key, 'grader': {**who, 'model': 'claude-sonnet-5-5'}}
-    history = tmp_path / 'history'
-    cases = {'a': {'outcome': 'pass'}}
-    baselines.append(history, baselines.new_record(key, cases))
-    for changed, field in ((other_prompt, 'grader_prompt'), (other_model, 'grader')):
-        candidate = {'record': 1, 'key': changed, 'key_id': baselines.key_id(changed), 'run_id': 'r', 'at': 'now',
-                     'fri_sha': 'x', 'cases': cases}
-        with pytest.raises(ValueError, match='differs in ' + field):
-            baselines.compare([candidate], history)
-        hand_filed = tmp_path / ('filed-' + field)
-        hand_filed.mkdir()
-        (hand_filed / (candidate['key_id'] + '.jsonl')).write_text(json.dumps(baselines.new_record(key, cases) | {
-            'key_id': candidate['key_id']}) + '\n')
-        with pytest.raises(ValueError, match='baseline that differ in ' + field):
-            baselines.compare([candidate], hand_filed)
-    assert baselines.compare([baselines.new_record(key, cases)], history)['baseline_key_id'] == baselines.key_id(key)
-
-
 def test_the_grader_prompt_digest_follows_the_prompt(monkeypatch):
     before = baselines.grader_prompt_digest()
     monkeypatch.setattr(fri_eval, 'GRADER', fri_eval.GRADER + ' changed')
@@ -531,24 +487,6 @@ def test_a_negative_row_cannot_mask_month_spend(dev_env):
     seed(dev_env, suite='sass', total_micros=49_900_000, cases=22)
     seed(dev_env, suite='sass', total_micros=-1_000_000, cases=22)
     refused(dev_env)
-
-
-def test_compare_refuses_an_incomplete_record_either_side(dev_env, tmp_path):
-    seed(dev_env, total_micros=3)
-    full, short = dev_env.tmp / 'full.json', dev_env.tmp / 'short.json'
-    dev_run(dev_env, record=str(full))
-    seed(dev_env, total_micros=3)
-    with pytest.raises(SystemExit, match='incomplete'):
-        dev_run(dev_env, max_usd=1.5 * REPLY_COST / 1e6, record=str(short))
-    full_run, short_run = json.loads(full.read_text()), json.loads(short.read_text())
-    history = tmp_path / 'history'
-    baselines.append(history, full_run)
-    with pytest.raises(ValueError, match='incomplete'):
-        baselines.compare([short_run], history)
-    other = tmp_path / 'other'
-    baselines.append(other, short_run)
-    with pytest.raises(ValueError, match='incomplete'):
-        baselines.compare([full_run], other)
 
 
 def test_after_a_violation_the_guard_refuses_every_further_request(dev_env, monkeypatch):

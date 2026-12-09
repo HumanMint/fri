@@ -1,1 +1,1 @@
-"""Eval baselines: keys, run records, per-key history and comparison (INTERFACES I-12)."""
+"""Eval fixtures, keys, records and grading helpers."""
