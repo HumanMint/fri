@@ -36,25 +36,25 @@ Gene / Red (HumanMint/gene): music and server commands
 </details>
 
 **Try it in your own server:** [docs/quickstart.md](docs/quickstart.md) walks through running Fri and a
-local Gene controller against a test server you own.
+embedded controller against a test server you own.
 
 ## Quickstart
 
 You need `git`, [`uv`](https://docs.astral.sh/uv/getting-started/installation/), a Discord bot
-application for Fri, a test server, and a ChatGPT plan that can sign Fri in (Fri has no API-key
-mode; [details](docs/quickstart.md#what-you-need)). With a local Gene controller running (step 2 of the
-quickstart):
+application for Fri, a test server, and a ChatGPT plan that can sign Fri in. This walkthrough uses
+ChatGPT sign-in ([details](docs/quickstart.md#what-you-need)). For a fresh clone, use
+`git clone --branch claude/agent-core https://github.com/HumanMint/fri.git`; the embedded controller
+guide applies to that development branch. Follow the quickstart to create a private
+`.env.local` with your test server settings, then:
 
 ```sh
-scripts/local.sh setup                               # venv, a private .env.local, then a config check
-$EDITOR .env.local                                   # fill in what the check lists as missing
-uv run --no-sync python scripts/connect_chatgpt.py   # sign Fri in to your ChatGPT plan
-scripts/local.sh check --controller                  # validate, read the controller's contract, print an invite link
-scripts/local.sh run                                 # start Fri
+uv sync --frozen
+uv run --no-sync python scripts/connect_chatgpt.py
+uv run --no-sync --env-file .env.local fri
 ```
 
-The check never prints a token, and `.env.local`, `.state/` and `.secrets/` are git-ignored. A fresh
-controller starts with Fri switched off; [step 7](docs/quickstart.md#7-say-hi) shows how to turn them on.
+`.env.local`, `.state/` and `.secrets/` are git-ignored. A fresh controller starts with Fri switched
+off; [step 6](docs/quickstart.md#6-say-hi) shows how to turn them on.
 
 ## How it fits together
 
@@ -91,7 +91,7 @@ boundaries.
 | `src/fri/fri_eval.py`, `fri_*_eval.py` | Isolated live model checks (`python -m fri.fri_eval`) |
 | `tests/` | Unit tests; no Gene needed |
 | `integration/` | Suites against the real controller at the pinned commit, and the replay harness |
-| `scripts/` | `local.sh` (local trial), `offline-checks.sh`, `connect_chatgpt.py` |
+| `scripts/` | `offline-checks.sh`, `connect_chatgpt.py` |
 | `ops/` | The runtime image's Dockerfile and a reference Compose file |
 
 ## Contributing
