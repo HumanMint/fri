@@ -7,9 +7,9 @@ import discord
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.fri_reply_retention_helpers import TARGET_TEXT as TARGET_TEXT
-from compat_tests.fri_reply_retention_helpers import reply_workflow as reply_workflow
 from compat_tests.red import red
+from compat_tests.reply_helpers import TARGET_TEXT as TARGET_TEXT
+from compat_tests.reply_helpers import reply_workflow as reply_workflow
 from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult

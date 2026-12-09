@@ -1,9 +1,11 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import discord
+
 from compat_tests.fence_helpers import direct
-from compat_tests.fri_edit_reanswer_helpers import model as respond_with
 from compat_tests.mention_helpers import environment
+from compat_tests.panel_helpers import model as respond_with
 from compat_tests.test_fri_member_summaries import ASH
 
 
@@ -49,3 +51,39 @@ def owner_dm(monkeypatch, tmp_path, result, moved, during='lookup', source=None,
 
 def said(dm):
     return str(dm.reply.await_args_list)
+
+
+def recorder(fri):
+    recorded, record = [], fri.record_turn
+
+    async def recording(result, sent=None, **kwargs):
+        recorded.append(result)
+        return await record(result, sent, **kwargs)
+    fri.record_turn = recording
+    return recorded
+
+
+def image(erasing, retry=False):
+    """An image whose own check reads (Gene's context, say), while `erasing` runs: on its first check, or on its
+    second, after Discord refused the upload."""
+    calls = []
+
+    async def current():
+        calls.append(True)
+        if len(calls) == (2 if retry else 1):
+            erasing()
+        return True
+    return SimpleNamespace(guard=SimpleNamespace(current=current), attribution=lambda: 'via a test', body=b'png',
+                           filename='a.png')
+
+
+def rejecting(target):
+    """Discord refuses the first upload (400); what's sent after is kept."""
+    first = []
+
+    async def reply(*args, **kwargs):
+        if not first:
+            first.append(True)
+            raise discord.HTTPException(SimpleNamespace(status=400, reason='Bad Request'), 'too big')
+        return SimpleNamespace(id=1, content=args[0] if args else '', edit=AsyncMock())
+    target.reply = AsyncMock(side_effect=reply)

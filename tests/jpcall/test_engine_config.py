@@ -1,7 +1,7 @@
 import importlib
 
 import pytest
-from engine_config_helpers import environment as environment
+from jpcall_fakes import environment as environment
 
 from fri.jpcall.config import JpcallConfig
 from fri.jpcall.contract import CallRejected

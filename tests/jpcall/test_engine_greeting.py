@@ -4,7 +4,7 @@ import asyncio
 import socket
 
 import pytest
-from engine_flow_helpers import SID, PhoneMedia, dial, make_engine, settled
+from jpcall_fakes import SID, PhoneMedia, dial, make_engine, settled
 
 from fri.jpcall.contract import CallFinished, CallState, StatusChanged
 from fri.jpcall.realtime import EVENTS

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.fri_research_helpers import RECEIPT as RECEIPT
+from compat_tests.shared_helpers import RECEIPT as RECEIPT
 from compat_tests.shared_helpers import control_body
 from fri.fri_actions import Actions
 from fri.fri_web import cite_reply

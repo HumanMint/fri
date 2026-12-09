@@ -5,7 +5,7 @@ from xml.etree.ElementTree import fromstring
 
 import httpx
 import pytest
-from engine_config_helpers import environment
+from jpcall_fakes import environment
 
 from fri.jpcall.config import JpcallConfig
 from fri.jpcall.twilio import TwilioClient, TwilioError, validate_signature

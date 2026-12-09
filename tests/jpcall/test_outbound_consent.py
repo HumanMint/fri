@@ -4,7 +4,7 @@ import asyncio
 import json
 
 import pytest
-from engine_flow_helpers import answer_phone, dial, make_engine
+from jpcall_fakes import answer_phone, dial, make_engine
 
 from fri.jpcall.realtime import EVENTS
 
@@ -71,7 +71,7 @@ def test_summary_rechecks_permission_after_settling(tmp_path, monkeypatch):
 def test_revoked_completion_has_no_discord_memory_learning_or_timeline_trace(tmp_path, monkeypatch):
     async def run():
         import httpx
-        from engine_flow_helpers import settled
+        from jpcall_fakes import settled
         from test_call_text_and_report import discord_call
         from test_engine_closing import callee_line
 

@@ -11,8 +11,8 @@ import httpx
 import pytest
 
 from compat_tests.fence_helpers import ERASURES, direct, erasing
-from compat_tests.fri_edit_reanswer_helpers import MARKER, edit, model
 from compat_tests.mention_helpers import environment
+from compat_tests.panel_helpers import MARKER, edit, model
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_continuations import saved, until
 from compat_tests.test_fri_timing import no_debounce

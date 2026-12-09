@@ -9,15 +9,15 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.fri_edit_reanswer_helpers import model
-from compat_tests.fri_panel_and_learning_fences_helpers import (
+from compat_tests.mention_helpers import environment
+from compat_tests.panel_helpers import (
     LEARNING_WITHDRAWALS as LEARNING_WITHDRAWALS,
 )
-from compat_tests.fri_panel_and_learning_fences_helpers import batch as batch
-from compat_tests.fri_panel_and_learning_fences_helpers import panel as panel
-from compat_tests.fri_panel_and_learning_fences_helpers import shown as shown
-from compat_tests.fri_panel_and_learning_fences_helpers import skipped as skipped
-from compat_tests.mention_helpers import environment
+from compat_tests.panel_helpers import batch as batch
+from compat_tests.panel_helpers import model
+from compat_tests.panel_helpers import panel as panel
+from compat_tests.panel_helpers import shown as shown
+from compat_tests.panel_helpers import skipped as skipped
 from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import HistoryChannel, dm_owner, learning  # noqa: F401 (the fixture)
 from fri.fri_agent import Agent

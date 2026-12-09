@@ -33,3 +33,7 @@ def control_body(**changes):
             'request_text': 'fri play Sad Machine', 'target_channel_id': '1',
             'action': 'play', 'argument': 'Porter Robinson Sad Machine', 'revision': 0}
     return {**body, **changes}
+
+
+RECEIPT = {'query': 'Python release', 'answer': 'Public facts only.',
+           'sources': ['https://www.python.org/downloads/'], 'checked_at': '2026-10-19T20:00:00+00:00'}

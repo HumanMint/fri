@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from compat_tests.fri_edit_reanswer_helpers import MARKER as MARKER
-from compat_tests.fri_edit_reanswer_helpers import edit as edit
-from compat_tests.fri_edit_reanswer_helpers import model as model
 from compat_tests.mention_helpers import environment
+from compat_tests.panel_helpers import MARKER as MARKER
+from compat_tests.panel_helpers import edit as edit
+from compat_tests.panel_helpers import model as model
 from compat_tests.test_fri_unsend import no_debounce
 from fri.fri import WITHDRAWN
 from fri.fri_chat import ChatResult

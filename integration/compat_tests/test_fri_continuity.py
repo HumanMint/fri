@@ -9,9 +9,9 @@ import discord
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.fri_research_helpers import RECEIPT
 from compat_tests.red import red, runtime
 from compat_tests.shared_helpers import (
+    RECEIPT,
     control_body,  # noqa: F401
     event,
     headers,

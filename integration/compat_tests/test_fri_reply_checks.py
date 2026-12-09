@@ -10,9 +10,9 @@ import discord
 import pytest
 
 import fri.fri_reply_checks as module
-from compat_tests.fri_reply_checks_helpers import controller as controller
-from compat_tests.fri_reply_checks_helpers import save as save
 from compat_tests.mention_helpers import TextChannel
+from compat_tests.reply_helpers import controller as controller
+from compat_tests.reply_helpers import save as save
 from compat_tests.shared_helpers import headers
 from compat_tests.test_split_contract import Session
 from fri import feedback as commands

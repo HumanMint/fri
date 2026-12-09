@@ -5,8 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.fri_research_helpers import RECEIPT
-from compat_tests.shared_helpers import CONTEXT, event
+from compat_tests.shared_helpers import CONTEXT, RECEIPT, event
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_web import transport
 from fri.fri_actions import Actions

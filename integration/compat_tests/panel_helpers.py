@@ -1,3 +1,4 @@
+import copy
 import datetime as dt
 from dataclasses import replace
 from types import SimpleNamespace
@@ -15,6 +16,31 @@ from fri.fri_notices import notice_text
 from fri.panels import PrivatePanels
 from fri.state.api import create_app
 from fri.state.fri_agent_store import AgentStore
+
+MARKER = 'synthetic-private-marker'  # Synthetic words the edit took back.
+
+
+def model(fri, tmp_path, respond):
+    """Fri's own model call, with only the model replaced: `respond(text, context, ready)` runs its last checks."""
+    from fri.fri import Fri
+    fri.data = tmp_path
+    fri.flush_usage = AsyncMock()
+    async def signed_in(text, context, ready=None):
+        return await respond(text, context, ready)
+    async def call(text, context):
+        return await Fri.chat_once(fri, text, context)
+    fri.chat = SimpleNamespace(respond=signed_in)
+    fri.chat_once = AsyncMock(side_effect=call)
+
+
+async def edit(fri, rows, item, text):
+    current = copy.copy(item)
+    current.content = text
+    current.edited_at = discord.utils.utcnow()
+    current.reply = AsyncMock(return_value=SimpleNamespace(id=item.id+100, content='okay', edit=AsyncMock()))
+    rows[item.id] = current
+    await fri.on_raw_message_edit(SimpleNamespace(channel_id=item.channel.id, message=current))
+    return current
 
 
 def panel(fri):
@@ -94,3 +120,6 @@ def batch(learning, monkeypatch, older=False):  # noqa: F811 (the fixture's valu
 
 
 LEARNING_WITHDRAWALS = 'learning-withdrawals'  # Gene says which messages a pass holds it knows were withdrawn.
+
+DEPENDENCY_MARKER = 'synthetic-quoted-marker'
+ERASURE_MARKER = 'thirty-oud-marker'

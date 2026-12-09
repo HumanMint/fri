@@ -242,7 +242,7 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
 
 
 def test_accepted_web_clarification_uses_only_public_research_during_cooldown(monkeypatch, tmp_path, controls_api):  # noqa: F811
-    from compat_tests.fri_research_helpers import RECEIPT
+    from compat_tests.shared_helpers import RECEIPT
     async def scenario():
         client, controls = controls_api
         pending = arm(controls.store, origin(goal='web', text='Python release'), topic='Python release')

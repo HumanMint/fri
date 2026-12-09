@@ -133,9 +133,15 @@ def test_import_and_language_replacement_have_no_io_or_default_mutation(monkeypa
 
 
 def test_run_local_recording_notice_reaches_confirmed_brief_and_real_engine(tmp_path, monkeypatch):
-    from engine_config_helpers import environment
-    from engine_flow_helpers import CallAudio, CallEvents, make_engine, request, settled
-    from engine_transport_helpers import EVENTS
+    from jpcall_fakes import (
+        EVENTS,
+        CallAudio,
+        CallEvents,
+        environment,
+        make_engine,
+        request,
+        settled,
+    )
     from test_engine_permission import notice
 
     async def run():

@@ -9,7 +9,7 @@ import discord
 import httpx
 import pytest
 
-from compat_tests.fri_reply_capabilities_helpers import workflow as workflow
+from compat_tests.reply_helpers import workflow as workflow
 from compat_tests.shared_helpers import CONTEXT
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_conversation_context import dated

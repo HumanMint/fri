@@ -13,8 +13,7 @@ import httpx
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.fri_research_helpers import RECEIPT
-from compat_tests.shared_helpers import event, headers
+from compat_tests.shared_helpers import RECEIPT, event, headers
 from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_actions import OWN_TURNS, Actions
 from fri.fri_chat import Chat

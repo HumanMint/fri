@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.fri_panel_and_learning_fences_helpers import batch
+from compat_tests.panel_helpers import batch
 from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import (
     GONE,
@@ -176,7 +176,7 @@ def explorer(learning, moved):  # noqa: F811
     Returns the planner requests, the summary requests' records and the first message's ID."""
     import discord
 
-    from compat_tests.fri_panel_and_learning_fences_helpers import LEARNING_WITHDRAWALS
+    from compat_tests.panel_helpers import LEARNING_WITHDRAWALS
     from compat_tests.test_fri_exploration import archive, row
     clock, store, settings, scheduler = archive(learning)
     client = TestClient(create_app(settings))

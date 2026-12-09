@@ -1,3 +1,0 @@
-
-
-MARKER = 'synthetic-quoted-marker'

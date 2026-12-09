@@ -16,7 +16,7 @@ from types import SimpleNamespace
 import discord
 import pytest
 
-from compat_tests.fri_panel_and_learning_fences_helpers import batch
+from compat_tests.panel_helpers import batch
 from compat_tests.test_fri_history_search import query, setup
 from compat_tests.test_fri_learning import (
     GONE,

@@ -13,9 +13,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from compat_tests.fri_panel_erasure_sources_helpers import MARKER
-from compat_tests.fri_preview_first_page_helpers import owner_dm as owner_dm
-from compat_tests.fri_preview_first_page_helpers import said as said
+from compat_tests.panel_helpers import ERASURE_MARKER as MARKER
+from compat_tests.preview_helpers import owner_dm as owner_dm
+from compat_tests.preview_helpers import said as said
 from fri.fri import PANEL_SKIPPED
 from fri.fri_chat import ChatResult
 

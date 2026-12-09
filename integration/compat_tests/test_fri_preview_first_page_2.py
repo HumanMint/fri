@@ -14,13 +14,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from compat_tests.fri_edit_reanswer_helpers import model as respond_with
-from compat_tests.fri_panel_erasure_sources_helpers import MARKER
-from compat_tests.fri_preview_first_page_2_helpers import image as image
-from compat_tests.fri_preview_first_page_2_helpers import recorder as recorder
-from compat_tests.fri_preview_first_page_2_helpers import rejecting as rejecting
-from compat_tests.fri_preview_first_page_helpers import owner_dm, said
 from compat_tests.mention_helpers import environment
+from compat_tests.panel_helpers import ERASURE_MARKER as MARKER
+from compat_tests.panel_helpers import model as respond_with
+from compat_tests.preview_helpers import image as image
+from compat_tests.preview_helpers import owner_dm, said
+from compat_tests.preview_helpers import recorder as recorder
+from compat_tests.preview_helpers import rejecting as rejecting
 from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_endings import source
 from compat_tests.test_fri_member_profiles import DM, GENERAL, model, run, world

@@ -6,11 +6,11 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 from discord import app_commands
-from discord_command_helpers import Interaction as Interaction
-from discord_command_helpers import Message as Message
-from discord_command_helpers import Response as Response
-from discord_command_helpers import Setup as Setup
-from discord_command_helpers import deliver as deliver
+from jpcall_fakes import Interaction as Interaction
+from jpcall_fakes import Message as Message
+from jpcall_fakes import Response as Response
+from jpcall_fakes import Setup as Setup
+from jpcall_fakes import deliver as deliver
 
 from fri.jpcall.contract import (
     CallBrief,

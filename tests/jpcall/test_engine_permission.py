@@ -5,8 +5,7 @@ import json
 from dataclasses import replace
 
 import pytest
-from engine_flow_helpers import SID, PhoneMedia, dial, make_engine, settled
-from engine_transport_helpers import EVENTS, Media, bridge
+from jpcall_fakes import EVENTS, SID, Media, PhoneMedia, bridge, dial, make_engine, settled
 from test_engine_speech_regressions import callee, output, turns
 
 

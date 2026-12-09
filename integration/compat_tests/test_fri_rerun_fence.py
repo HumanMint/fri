@@ -11,8 +11,8 @@ import discord
 import pytest
 
 from compat_tests.fence_helpers import ERASURES, direct, erasing
-from compat_tests.fri_edit_reanswer_helpers import MARKER, edit, model
 from compat_tests.mention_helpers import attachment, environment
+from compat_tests.panel_helpers import MARKER, edit, model
 from compat_tests.test_fri_continuation_recovery import (
     EDITED,
     edited_while_recovering,

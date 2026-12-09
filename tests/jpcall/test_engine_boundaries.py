@@ -6,7 +6,7 @@ from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
-from engine_flow_helpers import SID, answer_phone, dial, make_engine, request, settled
+from jpcall_fakes import SID, answer_phone, dial, make_engine, request, settled
 from test_engine_permission import notice
 
 from fri.jpcall.contract import CallFinished, CallRejected, CallState, StatusChanged, Utterance

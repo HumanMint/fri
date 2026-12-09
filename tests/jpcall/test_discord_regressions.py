@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import discord
 import pytest
-from discord_command_helpers import Message, Setup, deliver
+from jpcall_fakes import Message, Setup, deliver
 from test_discord_transcript import Messages
 
 from fri.jpcall.contract import (
