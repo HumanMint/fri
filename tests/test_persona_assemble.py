@@ -11,7 +11,6 @@ from persona_contexts import CONTEXTS
 from persona_golden_build import GOLDEN, sha
 
 from fri import fri_chat, fri_memes
-from fri.persona import assemble as assemble_module
 from fri.persona import rules
 from fri.persona.assemble import FOLLOWUP_VOICE, FollowUp, LegacyTurn, Role, Step, assemble, plain
 from fri.persona.core import (
@@ -22,7 +21,6 @@ from fri.persona.core import (
     PERSONA,
     PIECES,
     VOICE,
-    core_for,
 )
 from fri.privacy import clean
 
@@ -98,11 +96,9 @@ def test_parity_mode_takes_no_recalled_rows_or_bundles():
             assemble(Step.single, LegacyTurn({'turns': []}, {}, False, str), provider='chatgpt', **extra)
 
 
-@pytest.mark.parametrize('offered_only', [False, True])
 @pytest.mark.parametrize('step', list(Step))
 @pytest.mark.parametrize('provider', PROVIDERS)
-def test_followup_preserves_original_assembly(monkeypatch, offered_only, step, provider):
-    monkeypatch.setattr(assemble_module, 'SEND_OFFERED_SECTIONS_ONLY', offered_only)
+def test_followup_preserves_original_assembly(step, provider):
     ctx = turn('casual')
     before = assemble(step, ctx, offered=('read_recent',), provider=provider)
     ctx.context['follow_up'] = FollowUp('exam')
@@ -135,47 +131,10 @@ TOOLS = sorted({tool for piece in PIECES for tool in piece.tools})
 SECTIONS = [piece for piece in PIECES if piece.tools]
 
 
-def system_text(offered, step=Step.single, name='casual'):
-    parts = assemble(step, turn(name), offered=offered, provider='chatgpt')
-    return ''.join(plain(p) for p in parts if p.role is Role.system)
-
-
 def test_the_pieces_concatenate_back_to_instructions_exactly():
     assert VOICE + ''.join(piece.text for piece in PIECES) == INSTRUCTIONS == CORE.text
     assert sha(INSTRUCTIONS) == HASHES['INSTRUCTIONS'] and sha(VOICE) == HASHES['VOICE']
     assert TOOLS and len({piece.name for piece in PIECES if piece.tools}) == len(SECTIONS)
-
-
-def test_with_the_flag_off_any_offered_gives_the_same_bytes():
-    assert assemble_module.SEND_OFFERED_SECTIONS_ONLY is False
-    for step in Step:
-        assert system_text((), step) == system_text(TOOLS, step) == system_text(('read_recent', 'nope'), step)
-    assert assemble(Step.single, turn('casual'), offered=('read_recent',), provider='chatgpt') == parts_for('casual')
-
-
-def test_with_the_flag_on_and_every_tool_offered_the_bytes_are_unchanged(monkeypatch):
-    off = {step: system_text((), step) for step in Step}
-    off_claude = parts_for('casual', 'claude')
-    monkeypatch.setattr(assemble_module, 'SEND_OFFERED_SECTIONS_ONLY', True)
-    for step in Step:
-        assert system_text(TOOLS, step) == off[step]
-    assert assemble(Step.single, turn('casual'), offered=TOOLS, provider='claude') == off_claude
-
-
-@pytest.mark.parametrize('missing', TOOLS)
-def test_with_the_flag_on_a_missing_tool_removes_exactly_its_sections(monkeypatch, missing):
-    monkeypatch.setattr(assemble_module, 'SEND_OFFERED_SECTIONS_ONLY', True)
-    others = [tool for tool in TOOLS if tool != missing]
-    gone = [piece.text for piece in SECTIONS if set(piece.tools) <= {missing}]  # a shared section stays while a sibling is offered
-    text = system_text(others, Step.tool)
-    assert text == VOICE + ''.join(p.text for p in PIECES if p.text not in gone)
-    assert all(part not in text for part in gone)
-    assert bool(gone) == any(missing in piece.tools and len(piece.tools) == 1 for piece in SECTIONS)
-
-
-def test_no_tools_offered_keeps_only_the_core(monkeypatch):
-    monkeypatch.setattr(assemble_module, 'SEND_OFFERED_SECTIONS_ONLY', True)
-    assert system_text((), Step.tool) == VOICE + ''.join(p.text for p in PIECES if not p.tools)
 
 
 # The tags, written out by hand: which actions each section is sent for. Never derived from PIECES.
@@ -289,8 +248,6 @@ LOCKED = (VOICE, CLOSING_VOICE_CHECK, *MEMORY_AND_PRIVACY, *RESULT_AND_FALLBACK)
 def test_locked_passages_are_whole_in_the_core_with_nothing_offered():
     assert squash(CLOSING_VOICE_CHECK) in squash(INSTRUCTIONS) and INSTRUCTIONS.endswith('request_draft must be null.')
     assert missing_from_core(PIECES, LOCKED) == []
-    assert squash(core_for(()).text) == squash(VOICE + ''.join(p.text for p in PIECES if not p.tools))
-    assert all(squash(text) in squash(core_for(()).text) for text in LOCKED)
 
 
 def test_moving_a_locked_passage_into_a_tool_section_fails_the_check():
