@@ -9,7 +9,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import actor, headers
+from compat_tests.shared_helpers import actor, headers
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_learning import dm_owner
 from fri.fri_agent import ERASED, Agent, BehaviorPreview
@@ -376,7 +376,7 @@ def test_a_gene_error_is_offered_again_after_a_failed_attention_call(failure):
 
 def test_history_search_cannot_quote_a_different_channel_publicly():
     async def scenario():
-        from compat_tests.test_fri_runtime import event
+        from compat_tests.shared_helpers import event
         from fri.fri_actions import Actions
 
         permissions = SimpleNamespace(view_channel=True, read_message_history=True)

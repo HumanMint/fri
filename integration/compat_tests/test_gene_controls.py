@@ -1,27 +1,15 @@
 import copy
-import datetime as dt
 import time
 
-import discord
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import control_body, headers
 from fri.gene_controls import COMMANDS, arguments, requested
 from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.control_store import Controls
 from fri.state.store import Store
-
-
-def control_body(**changes):
-    event_id = str(discord.utils.time_snowflake(dt.datetime.now(dt.timezone.utc)))
-    body = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1',
-            'source': {'kind': 'discord_message', 'id': event_id, 'user_id': '20', 'display_name': 'Nova',
-                       'channel_id': '1', 'guild_id': '123'},
-            'request_text': 'fri play Sad Machine', 'target_channel_id': '1',
-            'action': 'play', 'argument': 'Porter Robinson Sad Machine', 'revision': 0}
-    return {**body, **changes}
 
 
 @pytest.fixture

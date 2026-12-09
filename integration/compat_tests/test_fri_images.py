@@ -9,8 +9,9 @@ import discord
 import httpx
 import pytest
 
+from compat_tests.shared_helpers import CONTEXT
 from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_chat import CONTEXT, response_event
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_social import DM, api, confirmed, source  # noqa: F401
 from fri import feedback as commands
 from fri.fri_actions import Actions

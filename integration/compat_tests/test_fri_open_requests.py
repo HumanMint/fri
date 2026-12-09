@@ -12,7 +12,8 @@ import pytest
 
 from compat_tests.conftest import proposed
 from compat_tests.mention_helpers import environment
-from compat_tests.test_fri_chat import CONTEXT, response_event
+from compat_tests.shared_helpers import CONTEXT
+from compat_tests.test_fri_chat import response_event
 from fri.fri_chat import Chat, ChatResult, request_view
 from fri.fri_panel import InputModal
 from fri.fri_request_eval import evaluate as evaluate_requests

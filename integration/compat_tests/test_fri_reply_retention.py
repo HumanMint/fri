@@ -7,7 +7,7 @@ import discord
 import pytest
 
 from compat_tests.red import red, runtime
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_actions import harness
 from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_actions import Actions

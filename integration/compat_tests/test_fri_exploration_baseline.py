@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_exploration import archive, by_id, offered, row
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
 from fri.fri_agent import Agent

@@ -3,9 +3,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from compat_tests.shared_helpers import CONTEXT, event
 from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_chat import CONTEXT
-from compat_tests.test_fri_runtime import event
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 

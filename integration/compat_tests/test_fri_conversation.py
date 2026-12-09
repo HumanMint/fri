@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import actor, headers
-from compat_tests.test_fri_runtime import configured, event
+from compat_tests.shared_helpers import actor, event, headers
+from compat_tests.test_fri_runtime import configured
 from fri.fri_addressing import addressed_text
 from fri.fri_agent_model import SUMMARY
 from fri.fri_chat import INSTRUCTIONS, SCHEMA

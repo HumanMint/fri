@@ -8,7 +8,8 @@ import httpx
 import pytest
 
 from compat_tests.mention_helpers import environment
-from compat_tests.test_fri_chat import CONTEXT, response_event
+from compat_tests.shared_helpers import CONTEXT
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_timing import record_typing
 from fri.fri import Fri
 from fri.fri_chat import Chat

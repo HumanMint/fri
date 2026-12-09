@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from compat_tests.fence_helpers import direct
 from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_preview_first_page import said
-from compat_tests.test_fri_rerun_fence import direct
 from compat_tests.test_fri_send_fence_followups import asking_after_saved
 from fri.fri_errors import UNREACHABLE, ControllerUnavailable
 

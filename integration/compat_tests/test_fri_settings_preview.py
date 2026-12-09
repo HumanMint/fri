@@ -9,11 +9,9 @@ import discord
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import CONTEXT, event, headers
 from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_agent import setup_agent as setup_agent
-from compat_tests.test_fri_chat import CONTEXT
-from compat_tests.test_fri_runtime import event
 from fri import feedback as commands
 from fri.fri_actions import Actions
 from fri.fri_agent import ERASED, BehaviorPreview

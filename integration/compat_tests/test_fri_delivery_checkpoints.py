@@ -173,7 +173,7 @@ def test_settlement_finishes_before_claim_or_next_model_and_retry_has_no_open_le
 
 def test_reply_check_claim_reads_after_channel_settlement(controller, tmp_path, monkeypatch):  # noqa: F811
     """#405 R3: the actual reply-check model receives none of the withdrawn pair."""
-    from compat_tests.test_api import headers
+    from compat_tests.shared_helpers import headers
     from compat_tests.test_fri_reply_checks import save
     from fri.fri_reply_checks import check
 

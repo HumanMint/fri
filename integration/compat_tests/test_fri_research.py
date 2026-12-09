@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from compat_tests.shared_helpers import control_body
 from compat_tests.test_fri_actions import harness
-from compat_tests.test_gene_controls import control_body
 from fri.fri_actions import Actions
 from fri.fri_web import cite_reply
 from fri.state.fri_research import ResearchReceipt

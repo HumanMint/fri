@@ -14,8 +14,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from compat_tests.mention_helpers import TextChannel, environment
-from compat_tests.test_api import headers
-from compat_tests.test_fri_chat import CONTEXT, response_event
+from compat_tests.shared_helpers import CONTEXT, headers
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_runtime import configured
 from fri import feedback as commands
 from fri.fri import FIRST_HERE, FIRST_MEMORY, FIRST_PROFILE, NO_MENTIONS, Fri

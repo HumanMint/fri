@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
 from compat_tests.test_fri_reports import complete, event
 from fri.fri_agent import Agent

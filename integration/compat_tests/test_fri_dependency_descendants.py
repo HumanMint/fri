@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import discord
 import pytest
 
+from compat_tests.fence_helpers import direct
 from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_edit_reanswer import model
 from compat_tests.test_fri_endings import source
@@ -28,7 +29,6 @@ from compat_tests.test_fri_panel_dependency_holds import (
     quoting,
     summary_from,
 )
-from compat_tests.test_fri_rerun_fence import direct
 from fri.fri_chat import ChatResult
 
 

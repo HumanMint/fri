@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from compat_tests.test_fri_chat import CONTEXT, response_event
+from compat_tests.shared_helpers import CONTEXT
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_history_search import setup
 from fri import fri_social
 from fri.fri_chat import Chat

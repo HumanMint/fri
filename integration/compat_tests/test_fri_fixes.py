@@ -13,7 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from fri import fri_fixes
 from fri.fri_agent import Agent
 from fri.fri_agent_settings import DEFAULTS

@@ -13,7 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from compat_tests.mention_helpers import environment
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_edit_reanswer import model
 from compat_tests.test_fri_learning import HistoryChannel, dm_owner, learning  # noqa: F401 (the fixture)
 from fri import fri as runtime

@@ -9,7 +9,7 @@ from gene.runtime_controls import ControlRunner
 from redbot.core import commands
 from redbot.core.bot import Red
 
-from compat_tests.test_gene_controls import control_body
+from compat_tests.shared_helpers import control_body
 
 pytestmark = pytest.mark.red
 

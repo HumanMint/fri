@@ -8,7 +8,7 @@ import discord
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_exploration import archive, assigned, finish, note, row
 from compat_tests.test_fri_learning import dm_owner
 from compat_tests.test_fri_learning import learning as learning

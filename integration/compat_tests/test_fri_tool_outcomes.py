@@ -5,12 +5,15 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import (
+    control_body,  # noqa: F401
+    event,
+    headers,
+)
 from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_runtime import event
 from compat_tests.test_fri_social import DM, confirmed, source
 from compat_tests.test_fri_social import api as social_api  # noqa: F401
-from compat_tests.test_gene_controls import control_body, controls_api  # noqa: F401
+from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri import feedback as commands
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
@@ -139,7 +142,7 @@ def test_reminder_cancellation_fallback_never_claims_an_inflight_send_was_cancel
 
 
 def test_rejected_chat_record_does_not_publish_retrieved_private_read_results(monkeypatch, tmp_path):
-    from compat_tests.test_fri_chat import CONTEXT
+    from compat_tests.shared_helpers import CONTEXT
     async def scenario():
         fri, _, _, _ = harness(monkeypatch, tmp_path)
         private_detail = 'unrelated private member evidence'

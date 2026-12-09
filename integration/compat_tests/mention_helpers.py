@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_runtime import configured
 from fri.fri_agent import Agent
 from fri.fri_chat import ChatResult

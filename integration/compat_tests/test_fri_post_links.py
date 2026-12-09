@@ -509,9 +509,8 @@ def test_a_request_draft_left_too_short_by_a_dropped_link_fails_safely(draft):
 
 def diagnosed(monkeypatch, tmp_path, proposal, receipts=()):
     """A Gene check whose diagnosis, having read `receipts`, proposes `proposal`: the turn it ends in."""
+    from compat_tests.shared_helpers import CONTEXT, event
     from compat_tests.test_fri_actions import harness
-    from compat_tests.test_fri_chat import CONTEXT
-    from compat_tests.test_fri_runtime import event
     from fri.fri_actions import Actions
     from fri.fri_chat import ChatResult
 

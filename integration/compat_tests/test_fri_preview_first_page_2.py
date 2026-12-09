@@ -16,7 +16,7 @@ import discord
 import pytest
 
 from compat_tests.mention_helpers import environment
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_edit_reanswer import model as respond_with
 from compat_tests.test_fri_endings import source
 from compat_tests.test_fri_member_profiles import DM, GENERAL, model, run, world

@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from compat_tests.test_fri_chat import CONTEXT, response_event
+from compat_tests.shared_helpers import CONTEXT
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_images import message
 from compat_tests.test_fri_link_cards import THUMB, outside, read, reader, youtube
 from compat_tests.test_fri_looking import loads, picture, read_harness

@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import pytest
 from fastapi.testclient import TestClient
 
+from compat_tests.sass_helpers import grader  # noqa: F401
 from fri.reviews import request_reference
 from fri.state.api import create_app
 from fri.state.config import Settings

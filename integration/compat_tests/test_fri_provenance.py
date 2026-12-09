@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
-from compat_tests.test_api import actor, headers
+from compat_tests.shared_helpers import CONTEXT, actor, event, headers
 from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_chat import CONTEXT, response_event
-from compat_tests.test_fri_runtime import configured, event
+from compat_tests.test_fri_chat import response_event
+from compat_tests.test_fri_runtime import configured
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_context import ChatSource, discord_source
 from fri.fri_eval import evaluate

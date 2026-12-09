@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from compat_tests.shared_helpers import event
 from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_runtime import event
 from fri.fri_chat import ChatResult
 from fri.fri_usage import describe_usage, usage_query, usage_requested, usage_window, window_applied
 from fri.state.fri_agent_store import AgentStore
@@ -301,7 +301,7 @@ def test_the_owners_windowed_ask_reaches_the_real_controller(monkeypatch, tmp_pa
 
     from fastapi.testclient import TestClient
 
-    from compat_tests.test_api import headers
+    from compat_tests.shared_helpers import headers
     from fri.state.api import create_app
     from fri.state.config import Settings
     settings = Settings(Path(tmp_path/'api.sqlite3'), '123', '10', 'runtime-'+'x'*32, 'worker-'+'x'*32,

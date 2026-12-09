@@ -10,11 +10,11 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import actor, headers
+from compat_tests.shared_helpers import CONTEXT, actor, event, headers
 from compat_tests.test_fri_agent import finish, record
 from compat_tests.test_fri_agent import setup_agent as setup_agent
-from compat_tests.test_fri_chat import CONTEXT, response_event
-from compat_tests.test_fri_runtime import configured, event
+from compat_tests.test_fri_chat import response_event
+from compat_tests.test_fri_runtime import configured
 from fri.fri_actions import CATCH_UP_CHARS, Actions
 from fri.fri_agent import Agent
 from fri.fri_chat import SCHEMA, Chat, ChatResult

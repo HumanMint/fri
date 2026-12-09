@@ -13,11 +13,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from compat_tests.fence_helpers import direct
 from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_edit_reanswer import model as respond_with
 from compat_tests.test_fri_member_summaries import ASH
 from compat_tests.test_fri_panel_erasure_sources import MARKER
-from compat_tests.test_fri_rerun_fence import direct
 from fri.fri import PANEL_SKIPPED
 from fri.fri_chat import ChatResult
 
