@@ -116,7 +116,7 @@ def test_live_mode_uses_the_given_transport_and_enforces_budget(tmp_path):
 
 
 def test_provider_error_notice_never_counts_as_an_answer(tmp_path):
-    """Review finding: a live HTTP 500 must fail answer checks and the CLI result."""
+    """A live HTTP 500 fails answer checks."""
     report = run(CLOSING, tmp_path, live=httpx.MockTransport(lambda request: httpx.Response(500, json={})),
                  max_calls=5)
     ask = next(c for c in report['checks'] if c['name'] == 'question gets a model text reply')
@@ -273,7 +273,7 @@ def test_placeholder_lookalikes_are_classified_as_derived_text(text, tmp_path):
 
 
 def test_erroring_known_gap_check_fails_the_run(tmp_path):
-    """Round-4 finding: a crashing gap check is a failure for the CLI too, not a documented gap."""
+    """A crashing gap check fails the replay run."""
     from dataclasses import replace
 
     def broken(replay):
@@ -282,16 +282,6 @@ def test_erroring_known_gap_check_fails_the_run(tmp_path):
     checks = ERASURE.checks+[Check('synthetic gap', broken, known_gap='synthetic')]
     report = run(replace(ERASURE, checks=checks), tmp_path)
     assert any(c['detail'] for c in report['checks']) and failures([report])
-
-
-def test_budget_skips_and_nonpositive_budgets_never_report_success(tmp_path):
-    """Round-5 nit: skipped scenarios fail the CLI result; non-positive budgets are rejected."""
-    from replay.__main__ import main
-    assert main(['--max-calls', '1', '--report', str(tmp_path/'one.json')]) == 1
-    skipped = json.loads((tmp_path/'one.json').read_text())['reports']
-    assert any('skipped' in r for r in skipped) and failures(skipped)
-    with pytest.raises(SystemExit):
-        main(['--max-calls', '0'])
 
 
 def test_early_return_tools_are_traced(tmp_path):

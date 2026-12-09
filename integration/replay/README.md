@@ -3,7 +3,7 @@
 Drives real Fri turns with no network: the real `Fri.on_message` handlers and the real controller app
 (through `TestClient`), a fake Discord (`World`), a scripted provider (`ModelTransport`) and a virtual
 clock (`Clock`, pinned to a fixed start so runs are byte-identical). Add new fake capabilities to these
-classes in `harness.py`, not beside them. Live mode (`--live-model`) is opt-in and not for development.
+classes in `harness.py`, not beside them.
 
 ## Write a scenario
 A `Scenario(name, description, steps, script, checks)` in `scenarios.py`, appended to `SCENARIOS`.
@@ -53,8 +53,7 @@ has its own channel with history, `parent_id`, an entry in the parent's `.thread
 - `NAVIGATION` in `scenarios.py` uses every capability; `test_world_nav.py` covers each method.
 
 ## Run it
-From `integration/`: `python -m replay [--scenario NAME] [--report FILE]`. Add `--transcripts DIR` (and
-optionally `--fri-sha SHA`) for one transcript per scenario. Tests: `pytest integration/replay`.
+Run `pytest integration/replay` from the repository root.
 
 ## Read a transcript (v1, JSONL)
 Line 1 is the header: `transcript`, `scenario`, `fri_sha`, `provider` (`scripted`), `names`, `channels`.

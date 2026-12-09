@@ -1119,8 +1119,7 @@ scenario members and messages are invented.
 
 Answer checks require completed inference, taken from Fri's own usage receipts. A provider
 error notice is never counted as an answer. A turn counts as stored only if it's read back from
-the synthetic store by its source event. A run is unsuccessful, and the CLI exits non-zero, if
-it has:
+the synthetic store by its source event. A run is unsuccessful if it has:
 
 - a controller 5xx;
 - a controller 4xx the scenario didn't declare in `expected_rejections`;
@@ -1130,7 +1129,7 @@ it has:
 - a scenario skipped because the call budget ran out;
 - a failed ordinary check.
 
-pytest and the CLI share this single rule (`failures()`). Checks run before real time is restored.
+pytest uses this rule (`failures()`). Checks run before real time is restored.
 Live transports are created and closed per scenario from a factory, and subscription expiry
 bookkeeping stays on real time.
 
@@ -1139,13 +1138,6 @@ bookkeeping stays on real time.
 source event, not by model wording. Only the exact neutral placeholders written by Fri and the
 controller count as non-derived storage. A gap check that errors fails the run. When a fix makes one pass, the suite
 fails until the marker is removed, so a documented gap can't silently disappear or come back.
-
-Print reports offline with `python -m replay` (run from `integration/` with the same
-`PYTHONPATH`). `--live-model --auth SESSION --max-calls N` runs the same scenarios against the
-real provider with a hard call budget, and is never part of offline checks. It needs network access
-and a subscription session dedicated to evaluation, because refreshes rewrite the session. Never
-use the production session or a copy of its rotating refresh token. Nothing is posted to Discord,
-and live controller state is never touched.
 
 The maintainer runs this inside an OS network-denied environment or disposable
 container without credential mounts. Ordinary runtime tests need only Fri's own
