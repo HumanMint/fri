@@ -21,14 +21,11 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from .audience import Audience
-from .ids import ChannelId, MessageId, UserId, ZoneKey, _Id
+from .ids import ChannelId, UserId, ZoneKey, _Id
 from .keys import KEY_NAMES
-
-if TYPE_CHECKING:
-    from .epochs import Fence
 
 SOURCE_KINDS = frozenset(
     {
@@ -149,44 +146,6 @@ class Readable:
         """A new value from this one alone (parse a field, filter, truncate): same sources, read
         set and audience, so a parent cannot be forgotten."""
         return Readable(fn(self.value), self.sources, self.audience, self.read_set)
-
-
-def from_message(
-    value: Any,
-    message_id: MessageId,
-    author_id: UserId,
-    channel_id: ChannelId,
-    audience: Audience,
-    fence: Fence,
-) -> Readable:
-    """The one constructor for evidence read from Discord rather than the store. Call it on the
-    loop thread, with a fence taken before the fetch started. It carries three sources, each at
-    its epoch: the message, its author (`member`) and its channel (`channel`), so a forget-me or a
-    change of the channel's scope while the turn is in flight makes it stale. It raises
-    `FenceMoved` if any of the three was bumped after the fence was taken. A caller can retry
-    the fetch (not the turn, at most twice) only when every moved ref is a `message` ref (an edit);
-    a moved `member` or `channel` gives no evidence at once. The fence is never
-    carried in a read set. Known limit: a fetch that starts after the edit event and still gets old
-    content can't be detected locally."""
-    from . import epochs  # epochs imports this module
-
-    if not isinstance(audience, Audience):
-        raise TypeError("audience must be an Audience")
-    if not (
-        type(message_id) is MessageId
-        and type(author_id) is UserId
-        and type(channel_id) is ChannelId
-    ):
-        raise TypeError("message, author and channel IDs are typed")
-    if audience.conversation is not None and audience.conversation.channel_id != channel_id:
-        raise ValueError("the audience is for another channel")
-    refs = (
-        SourceRef("message", message_id),
-        SourceRef("member", author_id),
-        SourceRef("channel", channel_id),
-    )
-    epochs.check_fence(fence, refs)
-    return Readable(value, set(refs), audience, ReadSet({(r, epochs.current(r)) for r in refs}))
 
 
 def synthetic(value: Any, audience: Audience) -> Readable:

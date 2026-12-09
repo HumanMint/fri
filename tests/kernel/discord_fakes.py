@@ -43,15 +43,3 @@ def thread(parent, kind=discord.ChannelType.public_thread, thread_id=30):
 def dm(channel_id=50, member=7):
     d = Mock(spec=discord.DMChannel, id=channel_id, recipient=SimpleNamespace(id=member), guild=None)
     return d
-
-
-def message(channel, message_id=100, author=7, content="synthetic words", embeds=(), attachments=()):
-    return SimpleNamespace(
-        id=message_id,
-        content=content,
-        embeds=list(embeds),
-        attachments=list(attachments),
-        author=SimpleNamespace(id=author),
-        channel=channel,
-    )
-

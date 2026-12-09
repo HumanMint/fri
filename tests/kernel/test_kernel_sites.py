@@ -138,21 +138,6 @@ RULES = {
         lambda r: r.startswith(("src/fri/evals/", KERNEL)),
     ),
 }
-# the fence primitives: kernel files only, and not the Discord module, which uses the helpers
-for _name in ("fence", "check_fence", "from_message"):
-    RULES[f"{_name}( only in the kernel, not the Discord module"] = (
-        calls(_name),
-        lambda r: r.startswith(KERNEL) and r != DISCORD_TRANSPORT,
-    )
-RULES["_store_changed( only in the kernel, not the Discord module"] = (
-    calls("_store_changed"),
-    lambda r: r.startswith(KERNEL) and r != DISCORD_TRANSPORT,
-)
-# the counter's reader has one site, as its docstring says
-RULES["store_changes( only in kernel/fenced.py"] = (
-    calls("store_changes"),
-    lambda r: r == KERNEL + "fenced.py",
-)
 
 
 def find(rule: str, source: str, rel: str) -> list[ast.AST]:
