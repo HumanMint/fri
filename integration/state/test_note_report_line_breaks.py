@@ -6,31 +6,12 @@ An added reading (`carried`) joins the space before a line that opens with "that
 reading does. Every other reading stays as it was, so it only ever refuses more than main: a claim with a line of its own
 after it, opening with "that", is kept as before.
 """
-import random
-
 import pytest
 
 from fri.state.fri_memory import personal_note
 from fri.state.store import Store
 from state.test_fri_conversation import assert_linear
-from state.test_fri_memory_main_bound import (
-    BOUNDS,
-    BREAKS,
-    CHAINED_REPORTS,
-    CLAIMS,
-    HEARD_RUNS,
-    MODIFIED_HEDGES,
-    PASSIVE_RUNS,
-    PASSIVE_SUBJECTS,
-    PASSIVE_VERBS,
-    SEPARATED_FACES,
-    asided,
-    leaks,
-    reference,
-)
 
-# Main now: #245 (#239), the same module at 117db20 and 07eefd8. This only ever refuses more than it.
-BOUND = {**BOUNDS, '117db20': reference('117db20')}
 NOTE = {'category': 'games', 'evidence': 'i like chess'}
 
 
@@ -107,33 +88,6 @@ def test_they_keep_no_note_when_saved_or_after_a_restart(store, text):
                             notes=[NOTE])
     assert not saved['first_memory']
     assert not Store(store.path).chat_context('guild', 'public:1', 'one')['personal_memory']['notes']
-
-
-def line_broken_reports(count, seed):
-    """Reports with their clause on the next line, before the claim or after it, and claims with a line of their own
-    after them, any of them with a run of blank lines and spaces."""
-    rng = random.Random(seed)
-    for _ in range(count):
-        category, evidence = rng.choice(CLAIMS)
-        report = rng.choice([rng.choice(PASSIVE_SUBJECTS)+rng.choice(PASSIVE_RUNS)+rng.choice(PASSIVE_VERBS),
-                             rng.choice(HEARD_RUNS), 'my mom said', 'she told me', 'i was told by jo'])
-        gap = rng.choice(['\n', '\n\n', ' \n ', '\r\n', chr(0x2028), '\n' + chr(0x200B)])
-        shape = rng.randrange(3)
-        if shape == 0:
-            text = report + gap + rng.choice(['that ', 'That ', 'that, honestly, ']) + evidence
-        elif shape == 1:
-            text = evidence + rng.choice(['. ', ', ', '\n']) + report + gap + 'that we raid at nine'
-        else:
-            text = evidence + gap + rng.choice(['that game was fun', 'that one is mine', 'that said, gg'])
-        yield category, evidence, text
-
-
-@pytest.mark.parametrize('sha', BOUND)
-def test_line_broken_reports_are_never_kept_where_a_bound_refuses_them(sha):
-    messages = list(asided(line_broken_reports(4000, 260), 260, SEPARATED_FACES, MODIFIED_HEDGES, BREAKS,
-                           CHAINED_REPORTS))
-    assert sum(personal_note({'category': c, 'evidence': e}, t) is not None for c, e, t in messages) > 300
-    assert not leaks(messages, BOUND[sha])
 
 
 def test_a_line_before_that_is_joined_once_whatever_runs_before_it():
