@@ -21,15 +21,11 @@ from .core import (
     PATCH_NOTES_TASK,
     PATCH_NOTES_VOICE,
     PRESENCE,
-    core_for,
 )
 from .core import (
     FOLLOWUP_VOICE as FOLLOWUP_VOICE,
 )
 
-# Off: every turn gets the whole core, today's bytes. On: a tool section only when one of its tools is offered. Stays off
-# until B's per-turn offers (I-4) feed `offered` and an eval with and without the change has run.
-SEND_OFFERED_SECTIONS_ONLY = False
 
 @dataclass(frozen=True)
 class FollowUp:
@@ -120,14 +116,13 @@ def history_parts(context: dict, encode) -> Parts:
 
 
 def assemble(step: Step, ctx: LegacyTurn, recalled=None, offered=(), bundles=None, *, provider: str) -> Parts:
-    """Parity mode: today's request parts. `recalled` and `bundles` are for C-5b and refused until then; `offered` only
-    matters while SEND_OFFERED_SECTIONS_ONLY is on."""
+    """Parity mode: today's request parts. `recalled` and `bundles` are for C-5b and refused until then."""
     if recalled or bundles:
         raise ValueError('parity mode takes no recalled rows or bundles')
     context = ctx.context
     followup = context.get('follow_up')
     use_followup = isinstance(followup, FollowUp) and step is not Step.tool
-    core = core_for(offered, follow_up=use_followup) if SEND_OFFERED_SECTIONS_ONLY else FOLLOWUP_CORE if use_followup else CORE
+    core = FOLLOWUP_CORE if use_followup else CORE
     data = ctx.data
     if use_followup:
         data = {**ctx.data, 'follow_up': followup.event}

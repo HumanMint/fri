@@ -2,7 +2,7 @@
 
 HASHES pins each text; tests/test_persona_assemble.py compares them with the texts and with the baseline file."""
 
-from typing import Iterable, NamedTuple
+from typing import NamedTuple
 
 from fri.kernel.evidence import Fixed
 
@@ -54,7 +54,7 @@ menus unprompted.
 
 class Piece(NamedTuple):
     """A contiguous run of INSTRUCTIONS. `tools` empty: core text, always sent. Otherwise a tool section: the action
-    kinds it explains, sent only when one is offered (and only where assemble.SEND_OFFERED_SECTIONS_ONLY is on).
+    kinds it explains.
     A section holds only how to call a tool. Everything that must hold without it stays in the core: how to read or use
     a tool's result (a receipt outlives the offer), what to do when a tool isn't offered, and privacy, safety and
     memory rules. Text that is general behaviour, or interleaves two tools, stays in the core too."""
@@ -477,10 +477,3 @@ FOLLOWUP_CORE = Fixed(VOICE_WITH_FOLLOWUP + ''.join(piece.text for piece in PIEC
 # The side surfaces' texts (see assemble.side): each a listed site, like CORE.
 MEME, MEME_CHAT_LINE, PRESENCE, PATCH_NOTES_VOICE, PATCH_NOTES_TASK = (
     Fixed(text) for text in (INSTRUCTION, CHAT_LINE, PRESENCE_INSTRUCTION, VOICE, PATCH_NOTES))
-
-
-def core_for(offered: Iterable[str], *, follow_up: bool = False) -> Fixed:
-    """The core with only the tool sections whose tools are offered; core pieces keep their order."""
-    offered = frozenset(offered)
-    return Fixed((VOICE_WITH_FOLLOWUP if follow_up else VOICE) +
-                 ''.join(p.text for p in PIECES if not p.tools or offered.intersection(p.tools)))
