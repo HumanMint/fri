@@ -894,7 +894,7 @@ def test_a_panel_reply_written_while_its_channel_went_never_shows_or_is_saved(mo
     """Sol round 3 of #372, on the /fri panel: #general's note named no message, and #general is withdrawn while the
     model answers. Nothing of the reply shows, and nothing is saved."""
     async def scenario():
-        from compat_tests.test_fri_panel_and_learning_fences import panel, shown, skipped
+        from compat_tests.panel_helpers import panel, shown, skipped
         w = world(monkeypatch, tmp_path)
         needs_channels(w)
         try:
@@ -998,7 +998,7 @@ def test_a_panel_reply_whose_channel_went_while_it_showed_is_not_saved(monkeypat
     """Sol round 3 of #372, on the /fri panel: #general is withdrawn while the panel's edit showing the reply is on its
     way. It's out, but it isn't saved."""
     async def scenario():
-        from compat_tests.test_fri_panel_and_learning_fences import panel, shown
+        from compat_tests.panel_helpers import panel, shown
         w = world(monkeypatch, tmp_path)
         needs_channels(w)
         try:

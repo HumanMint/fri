@@ -3,8 +3,7 @@ import json
 import socket
 
 import pytest
-from test_engine_config import environment
-from test_engine_transport import Audio, Events, RealtimeHTTP, RealtimePeer
+from jpcall_fakes import Audio, Events, RealtimeHTTP, RealtimePeer, environment
 
 from fri.jpcall.config import CALL_LANGUAGES, JpcallConfig
 from fri.jpcall.contract import CallBrief, CallRejected

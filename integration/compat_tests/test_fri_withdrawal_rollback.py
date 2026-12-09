@@ -28,7 +28,7 @@ def statuses(monkeypatch):
     """A refusal carries its HTTP status, as Fri.api's does (the shared harness leaves it out)."""
     from starlette.testclient import TestClient
 
-    import compat_tests.test_fri_mentions as harness
+    import compat_tests.mention_helpers as harness
     last, request = {}, TestClient.request
     def answered(self, *args, **kwargs):
         response = request(self, *args, **kwargs)

@@ -10,7 +10,7 @@ import discord
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_unsend import model, no_debounce
 from fri.fri_actions import Actions
 from fri.fri_agent import Agent

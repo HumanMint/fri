@@ -18,11 +18,12 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.fri_reports_helpers import complete
+from compat_tests.panel_helpers import batch
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_generation_consumers import read_by, sources_kept
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
-from compat_tests.test_fri_panel_and_learning_fences import batch
-from compat_tests.test_fri_reports import complete, event
+from compat_tests.test_fri_reports import event
 from fri.fri_agent import Agent
 from fri.fri_reports import ReportButton, report_message, summary
 from fri.state.api import create_app

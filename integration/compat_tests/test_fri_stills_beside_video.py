@@ -12,7 +12,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from compat_tests.test_fri_chat import CONTEXT, response_event
+from compat_tests.shared_helpers import CONTEXT
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_images import message
 from compat_tests.test_fri_link_cards import THUMB, outside, read, reader, youtube
 from compat_tests.test_fri_looking import loads, picture, read_harness
@@ -153,7 +154,7 @@ def test_the_meme_reactions_still_skip_a_post_with_a_video_card():
 
 def test_a_pings_own_still_beside_a_video_card_reaches_the_model_with_the_video_unwatched(monkeypatch, tmp_path):
     async def scenario():
-        from compat_tests.test_fri_mentions import attachment
+        from compat_tests.mention_helpers import attachment
         fri, agent, channel, event, sent, loader = outside(
             monkeypatch, tmp_path, '<@99> thoughts? https://youtu.be/xyz', unfurled=[youtube()])
         event.attachments = [attachment(channel.id)]

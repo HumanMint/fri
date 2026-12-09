@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
-from compat_tests.test_fri_mentions import attachment, environment
+from compat_tests.mention_helpers import attachment, environment
 
 TEXT = 'a hot take nobody should quote'
 

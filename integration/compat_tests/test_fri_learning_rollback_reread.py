@@ -8,8 +8,8 @@ contract again before it claims, through the withdrawal queue's throttled reader
 """
 import asyncio
 
+from compat_tests.panel_helpers import batch
 from compat_tests.test_fri_learning import learning  # noqa: F401 (the fixture)
-from compat_tests.test_fri_panel_and_learning_fences import batch
 from fri.fri_errors import ControllerRejected
 
 

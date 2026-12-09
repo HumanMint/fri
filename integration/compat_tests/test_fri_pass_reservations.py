@@ -12,8 +12,8 @@ import asyncio
 
 import pytest
 
+from compat_tests.panel_helpers import batch
 from compat_tests.test_fri_learning import learning, value  # noqa: F401 (the fixture)
-from compat_tests.test_fri_panel_and_learning_fences import batch
 
 
 def gives_back():

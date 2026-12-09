@@ -1,12 +1,6 @@
 import pytest
 
-
-def headers(role):
-    return {'Authorization': 'Bearer ' + role + '-' + 'x' * 32}
-
-
-def actor(user='owner'):
-    return {'guild_id': 'guild', 'user_id': user}
+from compat_tests.shared_helpers import actor, headers
 
 
 def test_health_does_not_require_or_expose_credentials(client):

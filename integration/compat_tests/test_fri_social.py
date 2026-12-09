@@ -12,7 +12,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_fri_actions import harness
+from compat_tests.fri_actions_helpers import harness
 from fri.fri_chat import ChatResult
 from fri.fri_context import ChatSource
 from fri.fri_errors import ControllerRejected

@@ -5,9 +5,8 @@ import json
 from dataclasses import replace
 
 import pytest
-from test_engine_flow import SID, PhoneMedia, dial, make_engine, settled
+from jpcall_fakes import EVENTS, SID, Media, PhoneMedia, bridge, dial, make_engine, settled
 from test_engine_speech_regressions import callee, output, turns
-from test_engine_transport import EVENTS, Media, bridge
 
 
 class DelayedPhone(PhoneMedia):

@@ -15,8 +15,8 @@ import discord
 import httpx
 import pytest
 
+from compat_tests.mention_helpers import attachment, burst, environment
 from compat_tests.test_fri_continuity import arm, origin
-from compat_tests.test_fri_mentions import attachment, burst, environment
 from fri.fri_chat import Chat, ChatResult
 
 

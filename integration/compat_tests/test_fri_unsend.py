@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from fri.fri_agent import Agent
 from fri.fri_chat import ChatResult
 from fri.privacy import clean

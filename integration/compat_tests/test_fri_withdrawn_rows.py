@@ -13,8 +13,8 @@ import discord
 import httpx
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_chat import response_event
-from compat_tests.test_fri_mentions import environment
 from fri.feedback import UserFeedbackCheckFailure
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat, ChatResult

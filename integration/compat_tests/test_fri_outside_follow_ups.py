@@ -12,8 +12,8 @@ from unittest.mock import AsyncMock, patch
 import discord
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_looking import loads, picture
-from compat_tests.test_fri_mentions import environment
 from fri.fri import UNAVAILABLE, Fri
 from fri.fri_agent import Agent
 from fri.fri_chat import ChatResult

@@ -8,13 +8,16 @@ from unittest.mock import AsyncMock, patch
 import discord
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.red import red
-from compat_tests.test_api import headers
-from compat_tests.test_fri_actions import harness
+from compat_tests.shared_helpers import (
+    control_body,  # noqa: F401
+    event,
+    headers,
+)
 from compat_tests.test_fri_continuity import arm, origin
 from compat_tests.test_fri_endings import context as closing_context
-from compat_tests.test_fri_runtime import event
-from compat_tests.test_gene_controls import control_body, controls_api  # noqa: F401
+from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
 from fri.state.fri_operation_store import LIMIT, admit, command
@@ -239,7 +242,7 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
 
 
 def test_accepted_web_clarification_uses_only_public_research_during_cooldown(monkeypatch, tmp_path, controls_api):  # noqa: F811
-    from compat_tests.test_fri_research import RECEIPT
+    from compat_tests.shared_helpers import RECEIPT
     async def scenario():
         client, controls = controls_api
         pending = arm(controls.store, origin(goal='web', text='Python release'), topic='Python release')
@@ -355,7 +358,7 @@ def test_controller_requires_real_scoped_recent_music_receipt_for_shorthand(cont
 
 
 def test_bare_stop_in_nonmusic_dm_never_forces_or_authorizes_a_music_command(monkeypatch, tmp_path):
-    from compat_tests.test_fri_chat import CONTEXT
+    from compat_tests.shared_helpers import CONTEXT
     from fri.fri_actions import Actions
     async def scenario():
         fri, _, _, _ = harness(monkeypatch, tmp_path)

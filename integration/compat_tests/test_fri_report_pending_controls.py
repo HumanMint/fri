@@ -14,9 +14,10 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.fri_reports_helpers import complete
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
-from compat_tests.test_fri_reports import complete, event
+from compat_tests.test_fri_reports import event
 from fri.fri_agent import Agent
 from fri.fri_errors import ControllerRejected
 from fri.fri_reports import ReportButton
@@ -178,7 +179,7 @@ def test_a_memory_control_on_its_way_holds_reports(monkeypatch, tmp_path):
 def test_a_note_or_summary_edit_on_its_way_holds_reports(monkeypatch, tmp_path, edit):
     """My memory's edits: the controller deletes pending reports with each, so none is sent while one is on its way."""
     async def scenario():
-        from compat_tests.test_fri_actions import harness
+        from compat_tests.fri_actions_helpers import harness
         from fri.fri_memory_panel import MemoryView, summarized
         fri, agent, channels, _ = harness(monkeypatch, tmp_path)
         fri.owner_id = 10

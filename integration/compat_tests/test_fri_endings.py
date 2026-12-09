@@ -10,10 +10,10 @@ import discord
 import httpx
 import pytest
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import event, headers
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_continuity import arm, origin
-from compat_tests.test_fri_runtime import configured, event
+from compat_tests.test_fri_runtime import configured
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_responses import quick_closure

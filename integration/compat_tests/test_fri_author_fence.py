@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_withdrawn_rows import model
 from compat_tests.test_split_contract import Session
 from fri.fri import Fri

@@ -372,8 +372,8 @@ def test_a_note_on_a_meme_whose_image_is_gone_stays_out(monkeypatch, tmp_path):
 
     import discord
 
+    from compat_tests.fri_read_fences_helpers import read_world
     from compat_tests.test_fri_member_profiles import DM
-    from compat_tests.test_fri_read_fences import read_world
     seen = 'a handwritten phone number in the old image'
 
     async def scenario():

@@ -12,17 +12,20 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import discord
 import pytest
 
-from compat_tests.test_api import headers
-from compat_tests.test_fri_edit_reanswer import model as respond_with
+from compat_tests.mention_helpers import environment
+from compat_tests.panel_helpers import ERASURE_MARKER as MARKER
+from compat_tests.panel_helpers import model as respond_with
+from compat_tests.preview_helpers import image as image
+from compat_tests.preview_helpers import owner_dm, said
+from compat_tests.preview_helpers import recorder as recorder
+from compat_tests.preview_helpers import rejecting as rejecting
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_endings import source
 from compat_tests.test_fri_member_profiles import DM, GENERAL, model, run, world
 from compat_tests.test_fri_member_summaries import ASH, CONTINUATION
-from compat_tests.test_fri_mentions import environment
-from compat_tests.test_fri_panel_erasure_sources import MARKER
-from compat_tests.test_fri_preview_first_page import FIRST, owner_dm, said
+from compat_tests.test_fri_preview_first_page import FIRST
 from compat_tests.test_fri_summary_generations import summarized_from, withdrawal
 from fri.fri import PANEL_SKIPPED
 from fri.fri_chat import ChatResult
@@ -37,16 +40,6 @@ def results(kind):
                                post_preview={'id': 'p1', 'body': 'member thirty says ' + MARKER}),
             'settings preview': ChatResult(status='completed',
                                            action={'kind': 'preview_voice', 'voice_notes': FIRST})}[kind]
-
-
-def recorder(fri):
-    recorded, record = [], fri.record_turn
-
-    async def recording(result, sent=None, **kwargs):
-        recorded.append(result)
-        return await record(result, sent, **kwargs)
-    fri.record_turn = recording
-    return recorded
 
 
 @pytest.mark.parametrize('when', ['before the send', 'before the save'])
@@ -175,32 +168,6 @@ def test_a_public_first_memory_notice_is_held_to_the_whole_turn_too(monkeypatch,
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-
-def image(erasing, retry=False):
-    """An image whose own check reads (Gene's context, say), while `erasing` runs: on its first check, or on its
-    second, after Discord refused the upload."""
-    calls = []
-
-    async def current():
-        calls.append(True)
-        if len(calls) == (2 if retry else 1):
-            erasing()
-        return True
-    return SimpleNamespace(guard=SimpleNamespace(current=current), attribution=lambda: 'via a test', body=b'png',
-                           filename='a.png')
-
-
-def rejecting(target):
-    """Discord refuses the first upload (400); what's sent after is kept."""
-    first = []
-
-    async def reply(*args, **kwargs):
-        if not first:
-            first.append(True)
-            raise discord.HTTPException(SimpleNamespace(status=400, reason='Bad Request'), 'too big')
-        return SimpleNamespace(id=1, content=args[0] if args else '', edit=AsyncMock())
-    target.reply = AsyncMock(side_effect=reply)
 
 
 @pytest.mark.parametrize('retry', [False, True], ids=['first', 'retry'])

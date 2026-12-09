@@ -13,7 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_learning import learning as learning
 from fri.fri import Fri

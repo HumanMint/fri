@@ -8,12 +8,15 @@ from unittest.mock import AsyncMock, patch
 import discord
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.red import red, runtime
-from compat_tests.test_api import headers
-from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_research import RECEIPT
-from compat_tests.test_fri_runtime import event
-from compat_tests.test_gene_controls import control_body, controls_api  # noqa: F401
+from compat_tests.shared_helpers import (
+    RECEIPT,
+    control_body,  # noqa: F401
+    event,
+    headers,
+)
+from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 from fri.fri_pending import research_query

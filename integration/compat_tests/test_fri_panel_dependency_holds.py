@@ -16,14 +16,13 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from compat_tests.test_fri_edit_reanswer import model
+from compat_tests.mention_helpers import environment
+from compat_tests.panel_helpers import DEPENDENCY_MARKER as MARKER
+from compat_tests.panel_helpers import model, panel, shown, skipped
 from compat_tests.test_fri_endings import source
-from compat_tests.test_fri_mentions import environment
-from compat_tests.test_fri_panel_and_learning_fences import panel, shown, skipped
 from compat_tests.test_fri_panel_delivery import edits
 from fri.fri_chat import ChatResult
 
-MARKER = 'synthetic-quoted-marker'
 REPLY = 'ash said '+MARKER
 
 

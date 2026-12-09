@@ -10,7 +10,7 @@ import aiohttp
 import discord
 import pytest
 
-from compat_tests.test_api import actor, headers
+from compat_tests.shared_helpers import actor, headers
 from compat_tests.test_fri_learning import dm_owner
 from compat_tests.test_fri_runtime import configured
 from compat_tests.test_split_contract import Session

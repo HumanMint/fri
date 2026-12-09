@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import discord
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_continuations import (
     ANSWER,
     DETAIL,
@@ -19,7 +20,6 @@ from compat_tests.test_fri_continuations import (
     saved,
     until,
 )
-from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_timing import no_debounce
 from fri import fri_agent
 from fri.fri_agent import REFETCH_BACKOFF, Agent

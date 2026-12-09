@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_runtime import event
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.shared_helpers import event
 from fri.fri_actions import Actions
 from fri.gene_controls import correction
 

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_times import delivered, model, saved_replies, shown
 
 FOUND = 'https://discord.com/channels/123/2/1300000000000000005'
@@ -509,9 +509,8 @@ def test_a_request_draft_left_too_short_by_a_dropped_link_fails_safely(draft):
 
 def diagnosed(monkeypatch, tmp_path, proposal, receipts=()):
     """A Gene check whose diagnosis, having read `receipts`, proposes `proposal`: the turn it ends in."""
-    from compat_tests.test_fri_actions import harness
-    from compat_tests.test_fri_chat import CONTEXT
-    from compat_tests.test_fri_runtime import event
+    from compat_tests.fri_actions_helpers import harness
+    from compat_tests.shared_helpers import CONTEXT, event
     from fri.fri_actions import Actions
     from fri.fri_chat import ChatResult
 

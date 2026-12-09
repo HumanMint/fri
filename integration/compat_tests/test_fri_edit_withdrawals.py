@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_unsend import heard, model, no_debounce
 from compat_tests.test_fri_withdrawn_rows import model as real_model
 from fri.fri_chat import ChatResult

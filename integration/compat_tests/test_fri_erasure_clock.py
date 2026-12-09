@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, patch
 import discord
 import pytest
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from fri.fri_chat import ChatResult
 
 MARKER = 'the larch marker'
@@ -139,7 +139,7 @@ def test_a_delayed_panel_erasure_never_moves_the_cutoff_earlier(monkeypatch, tmp
 
     import discord
 
-    from compat_tests.test_fri_panel_and_learning_fences import panel
+    from compat_tests.panel_helpers import panel
 
     async def scenario():
         fri, agent, said, _ = world(monkeypatch, tmp_path, offset)

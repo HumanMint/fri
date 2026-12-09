@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 import pytest
 
-from compat_tests.test_fri_actions import harness
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_looking import loads, picture, read_harness
-from compat_tests.test_fri_mentions import environment
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 from fri.fri_conversation import evidence, links, unchanged
@@ -287,7 +287,8 @@ def test_direct_reply_model_reads_only_bounded_reaction_counts(monkeypatch, tmp_
 
     import httpx
 
-    from compat_tests.test_fri_chat import CONTEXT, response_event
+    from compat_tests.shared_helpers import CONTEXT
+    from compat_tests.test_fri_chat import response_event
     from fri.fri_chat import Chat
 
     async def scenario():

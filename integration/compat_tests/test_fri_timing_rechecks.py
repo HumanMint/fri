@@ -16,8 +16,8 @@ import discord
 import httpx
 import pytest
 
+from compat_tests.mention_helpers import attachment, environment
 from compat_tests.test_fri_member_profiles import world
-from compat_tests.test_fri_mentions import attachment, environment
 from fri.fri import Fri
 from fri.fri_chat import Chat, ChatResult
 

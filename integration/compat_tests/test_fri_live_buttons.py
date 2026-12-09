@@ -9,7 +9,7 @@ import pytest
 from discord.state import ConnectionState
 from discord.ui.view import ViewStore
 
-from compat_tests.test_fri_actions import harness
+from compat_tests.fri_actions_helpers import harness
 from fri.fri_memory_panel import MemoryLauncher, memory_component
 from fri.fri_requests import DraftView
 
@@ -289,7 +289,7 @@ def test_a_draft_previewed_in_place_leaves_its_message_to_the_preview():
 
 
 def test_a_reply_hands_its_view_the_message_it_went_out_on(monkeypatch, tmp_path):
-    from compat_tests.test_fri_mentions import environment
+    from compat_tests.mention_helpers import environment
     from fri.fri_chat import ChatResult
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
@@ -306,7 +306,6 @@ def test_a_reply_hands_its_view_the_message_it_went_out_on(monkeypatch, tmp_path
         finally:
             await fri.close()
     asyncio.run(scenario())
-
 
 
 class Once(Response):

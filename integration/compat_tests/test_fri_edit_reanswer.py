@@ -1,42 +1,18 @@
 """An edit while Fri answers gets the edited message answered once; Red's commands are Gene's, not Fri's."""
 import asyncio
-import copy
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import discord
 import pytest
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
+from compat_tests.panel_helpers import MARKER as MARKER
+from compat_tests.panel_helpers import edit as edit
+from compat_tests.panel_helpers import model as model
 from compat_tests.test_fri_unsend import no_debounce
 from fri.fri import WITHDRAWN
 from fri.fri_chat import ChatResult
-
-MARKER = 'synthetic-private-marker'  # Synthetic words the edit took back.
-
-
-def model(fri, tmp_path, respond):
-    """Fri's own model call, with only the model replaced: `respond(text, context, ready)` runs its last checks."""
-    from fri.fri import Fri
-    fri.data = tmp_path
-    fri.flush_usage = AsyncMock()
-    async def signed_in(text, context, ready=None):
-        return await respond(text, context, ready)
-    async def call(text, context):
-        return await Fri.chat_once(fri, text, context)
-    fri.chat = SimpleNamespace(respond=signed_in)
-    fri.chat_once = AsyncMock(side_effect=call)
-
-
-async def edit(fri, rows, item, text):
-    current = copy.copy(item)
-    current.content = text
-    current.edited_at = discord.utils.utcnow()
-    current.reply = AsyncMock(return_value=SimpleNamespace(id=item.id+100, content='okay', edit=AsyncMock()))
-    rows[item.id] = current
-    await fri.on_raw_message_edit(SimpleNamespace(channel_id=item.channel.id, message=current))
-    return current
 
 
 @pytest.mark.parametrize('when', ['before the request', 'while the model answers'])

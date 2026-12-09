@@ -12,10 +12,12 @@ import discord
 import httpx
 import pytest
 
-from compat_tests.test_fri_actions import GONE, harness
-from compat_tests.test_fri_chat import CONTEXT, response_event
-from compat_tests.test_fri_mentions import environment
-from compat_tests.test_fri_sass_eval import Scripted, grader  # noqa: F401
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.mention_helpers import environment
+from compat_tests.sass_helpers import Scripted
+from compat_tests.shared_helpers import CONTEXT
+from compat_tests.test_fri_actions import GONE
+from compat_tests.test_fri_chat import response_event
 from fri import feedback as commands
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
@@ -345,7 +347,7 @@ def test_inspected_images_reach_the_model_after_the_text(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_the_memes_above_sass_case_shows_fri_the_images_and_grades_a_pick(grader):  # noqa: F811
+def test_the_memes_above_sass_case_shows_fri_the_images_and_grades_a_pick(grader):
     seen, _ = grader
     shown = []
 

@@ -13,7 +13,7 @@ import httpx
 import pytest
 from PIL import Image, PngImagePlugin
 
-from compat_tests.test_fri_actions import harness
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.test_fri_social import api, source  # noqa: F401
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult

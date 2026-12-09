@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_unsend import no_debounce
 from compat_tests.test_fri_withdrawn_rows import model as attention_model
 from fri.fri_agent import Agent
@@ -325,7 +325,7 @@ def test_replacement_during_unwithdrawn_profile_reads_is_rejected():
 @pytest.mark.parametrize('bare_media', [False, True])
 def test_read_baseline_refuses_edit_before_receive_starts(monkeypatch, tmp_path, bare_media):
     async def scenario():
-        from compat_tests.test_fri_mentions import attachment
+        from compat_tests.mention_helpers import attachment
         from fri.fri import Fri
         fri, agent, _, _, channel, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
         fri.data = tmp_path

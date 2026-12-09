@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_member_profiles import DM, GENERAL, model, run, world
 from compat_tests.test_fri_member_summaries import CONTINUATION, SUMMARY
 from compat_tests.test_fri_summary_dependencies import (
