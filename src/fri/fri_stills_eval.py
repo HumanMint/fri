@@ -8,13 +8,8 @@ network, controller writes or member context; the caller records only anonymous 
 made no model call.
 
     python -m fri.fri_eval --suite stills
-    python -m fri.fri_stills_eval            # The same cases on a build without this suite (the without side).
-    python -m fri.fri_stills_eval --offline  # Routes only, no model or controller: which cases a build routes so.
 """
 
-import asyncio
-import json
-import sys
 from types import SimpleNamespace
 
 import discord
@@ -186,22 +181,3 @@ async def evaluate(chat, model, effort, voice_notes, *, offline=False):
                         'source': source()})
         result = await chat.respond(case['text'], context)
         yield {**row, 'passed': ok and scored(case, result), 'evidence': evidence}, result
-
-
-async def offline():
-    """Routes only, printed one case a line: no model, controller or network."""
-    async for case, result in evaluate(None, '', '', '', offline=True):
-        print(json.dumps({'case': case['name'], 'expect': case['expect'], 'passed': case['passed'],
-                          'evidence': case['evidence'], 'reply': result.reply}), flush=True)
-
-
-if __name__ == '__main__':
-    if '--offline' in sys.argv:
-        asyncio.run(offline())
-    else:
-        from . import fri_eval
-
-        # Only this suite, through fri_eval's runner, so a build whose fri_eval doesn't list it can still run it.
-        fri_eval.evaluate = lambda chat, model, effort, voice_notes='', suite='', **_: evaluate(chat, model, effort,
-                                                                                                 voice_notes)
-        asyncio.run(fri_eval.main('stills'))
