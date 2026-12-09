@@ -126,46 +126,6 @@ def claude(monkeypatch, tmp_path):
     return key
 
 
-@pytest.mark.parametrize('case', ['claude', 'fallback', 'withdrawn', 'ready_failover', 'cheap', 'exhausted', 'refusal', 'flat'])
-def test_metered_reply_real_route(claude, case):
-    from unittest.mock import AsyncMock, Mock
-
-    from fri.kernel.budget import OverBudget, PermitInvalid
-    calls, ctx = [], context()
-    permit = SimpleNamespace(used_before_micros=90_000_000 if case == 'cheap' else 0,
-                             authorize_send=Mock(), release_proven_unsent=AsyncMock())
-    reserve = AsyncMock(return_value=permit, side_effect=OverBudget() if case == 'exhausted' else None)
-    budget = SimpleNamespace(reserve=reserve, settle_verified=AsyncMock())
-    instance = chat((200, completed()), calls=calls, token=lambda: pytest.fail('plan sign-in'))
-    instance.reply_budget, instance.reply_keys = budget, {'claude': 'synthetic', 'openai': 'synthetic'}
-    if case in ('fallback', 'withdrawn'):
-        FakeClaude.outcome = status_error(anthropic.RateLimitError, 429)
-    elif case == 'refusal':
-        FakeClaude.outcome = message(stop_reason='refusal')
-    elif case == 'flat':
-        FakeClaude.outcome = [bad_request('grammar is too large'), message()]
-    ready = AsyncMock(side_effect=[None, RuntimeError('withdrawn')] if case == 'withdrawn' else
-                      Failover('billing') if case == 'ready_failover' else None)
-    if case in ('withdrawn', 'ready_failover'):
-        with pytest.raises(RuntimeError if case == 'withdrawn' else PermitInvalid):
-            asyncio.run(instance.respond('hi', ctx, ready=ready))
-        assert not calls and permit.release_proven_unsent.await_count == 1
-        return
-    result = asyncio.run(instance.respond('hi', ctx, ready=ready))
-    if case == 'exhausted':
-        assert result.error == RATE_LIMITED and not FakeClaude.requests and not calls
-    elif case == 'refusal':
-        assert result.error == REFUSED and not calls
-    else:
-        assert result.status == 'completed'
-    if case == 'fallback':
-        assert ready.await_count == 2 and len(calls) == 1
-    if case == 'flat':
-        assert len({call.args[1] for call in reserve.await_args_list}) == 2 and ready.await_count == 2
-    if case == 'cheap':
-        assert FakeClaude.requests[0]['model'] == 'claude-haiku-5-5' and permit.release_proven_unsent.await_count == 1
-
-
 def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
     calls = []
     result = asyncio.run(chat(calls=calls).respond('look at this', context(images=[IMAGE])))

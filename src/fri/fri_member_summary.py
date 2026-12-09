@@ -18,7 +18,6 @@ from .fri_agent_model import (
     MODEL_CLAIM_READY,
     STRING,
     analyze,
-    metered_analysis,
     obj,
     routing_enabled,
 )
@@ -106,10 +105,7 @@ async def build(agent):
     # Claimed once the model is free and Fri is signed in, so nothing waits between reading the words
     # and sending them: anything erased before the claim is never sent.
     async with agent.slots:
-        metered = metered_analysis(agent, 'summary')
-        if metered and MODEL_CLAIM_READY not in capabilities:
-            return None
-        routed = MODEL_CLAIM_READY in capabilities and (metered or routing_enabled(agent))
+        routed = MODEL_CLAIM_READY in capabilities and routing_enabled(agent)
         headers = None
         if not routed:
             try:

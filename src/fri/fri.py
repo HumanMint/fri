@@ -498,7 +498,7 @@ class Fri(discord.Client):
         attempt_messages = set()
         prepared = False
 
-        async def ready(depth=0, *, followup_metered=False):  # No-argument callers never offer a follow-up.
+        async def ready(depth=0):
             nonlocal prepared
             prepared = False
             attempt_messages.clear()
@@ -617,15 +617,6 @@ class Fri(discord.Client):
             if actions and actions.sources:
                 if not actions.sources <= set(await actions.channels(fresh=True, around=True)):
                     raise GateClosed('source access changed')
-            if (followup_metered and fence and fence.get('followup_eligible') and not fence.get('restricted')
-                    and not context.get('pending') and fence.get('followup_grant') and not fence.get('followup_attempted')):
-                fence['followup_attempted'] = True
-                if re.fullmatch(r'(?i)(?:fri[, ]+)?(?:hi|hey|hello)[.! ]*', text.strip()):
-                    row = await fence['followup_grant']()
-                    if row:
-                        from .persona.assemble import FollowUp
-                        context['follow_up'] = FollowUp(row['event'])
-                        fence['followup'] = row
             # A message its author edited or deleted since the live view was copied: its old words stay out.
             # A row read again after that, as an edited message answered again is, holds what it says now.
             # So does one the live view no longer holds as copied: pushed out by newer lines while the turn
@@ -1061,11 +1052,6 @@ class Fri(discord.Client):
                 context['fence']['followup_eligible'] = bool(getattr(self, 'followups_enabled', False) and addressed and
                     visibility == 'public' and not burst and not invitation and source.kind == 'discord_message' and
                     self.agent and self.agent.allowed(event.channel) and not self.agent.calling(event.channel.id))
-                if context['fence']['followup_eligible']:
-                    async def followup_grant():
-                        row = await self.api('POST', '/chat/memory/followups/claim', scope)
-                        return row if row and await self.agent.followup_current(event, row, lambda: True) else None
-                    context['fence']['followup_grant'] = followup_grant
                 if self.agent and source.kind == 'discord_message':
                     context['fence']['commit'] = lambda: self.agent.commit(event)
                 if self.agent and forgotten is not None:
@@ -1860,11 +1846,6 @@ class Fri(discord.Client):
     @tasks.loop(seconds=10)
     async def health(self):
         guild = self.get_guild(self.guild_id)
-        test = self.agent.state.get('test_scope', {}) if self.agent else {}
-        test_guild = self.get_guild(int(test['guild_id'])) if test.get('guild_id', '').isdigit() else None
-        test_channel = self.get_channel(int(test['channel_id'])) if test.get('channel_id', '').isdigit() else None
-        test_permissions = test_channel.permissions_for(test_guild.me) if (
-            test_channel and test_guild and test_guild.me and test_channel.guild.id == test_guild.id) else None
         budget = {'admission': 'disabled'}
         if self.jpcall_engine is not None:
             try:
@@ -1888,9 +1869,6 @@ class Fri(discord.Client):
             'guild_connected': bool(self.is_ready() and guild and not guild.unavailable),
             'jpcall_budget': budget,
             'sha': os.getenv('FRI_RELEASE_SHA', 'development'), 'guild_id': self.guild_id,
-            'test_scope': {**test, 'connected': bool(self.is_ready() and test_guild and not test_guild.unavailable),
-                           'read_send_history': bool(test_permissions and test_permissions.view_channel and
-                                test_permissions.send_messages and test_permissions.read_message_history)},
             'presence': str(self._connection._status)})
 
     @health.before_loop

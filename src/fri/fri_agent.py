@@ -29,7 +29,6 @@ from .fri_agent_model import (
     SETTINGS_GATE,
     SUMMARY,
     analyze,
-    metered_analysis,
     routing_enabled,
 )
 from .fri_agent_settings import DEFAULTS, RANGES
@@ -233,7 +232,6 @@ class Rechecks:
 
 
 class Agent:
-    lab_message = None  # The isolated Lab may admit one checked Discord event by object identity.
 
     def __init__(self, fri, *, env=None):
         env = os.environ if env is None else env
@@ -332,17 +330,10 @@ class Agent:
     def identity(self, user, guild=None):
         return {'guild_id': str(guild or self.fri.guild_id), 'user_id': str(user)}
 
-    def channel_guild(self, channel):
-        scope = self.state.get('test_scope', {})
-        if str(channel) == scope.get('channel_id') and scope.get('guild_id'):
-            return int(scope['guild_id'])
-        return self.fri.guild_id
-
     def allowed(self, channel):
         guild = getattr(getattr(channel, 'guild', None), 'id', self.fri.guild_id)
         if guild != self.fri.guild_id:
-            scope = self.state.get('test_scope', {})
-            return str(guild) == scope.get('guild_id') and str(channel.id) == scope.get('channel_id')
+            return False
         return str(getattr(channel, 'parent_id', None) or channel.id) in {
             str(self.fri.workshop_id), *self.state['channels']}
 
@@ -408,7 +399,6 @@ class Agent:
             LOG.warning('Agent usage queued for delivery: %s', type(exc).__name__)
 
     async def analysis_options(self, role, *, ready=None, purpose=None):
-        metered = metered_analysis(self, role)
         try:
             state = await self.fri.api('GET', '/agent/state')
         except (ControllerUnavailable, ControllerRejected):
@@ -421,7 +411,7 @@ class Agent:
             routing = {}
 
         async def cleared(backend):
-            if backend == 'claude' and not metered:
+            if backend == 'claude':
                 try:
                     current = await self.fri.api('GET', '/agent/state')
                 except (ControllerUnavailable, ControllerRejected):
@@ -439,8 +429,6 @@ class Agent:
                                  cost_micros=attempt.cost_micros, failover=failover)
 
         options = {'provider_config': routing, 'ready': cleared, 'record': record}
-        if metered:
-            options['metered'] = True
         return options
 
     async def run(self, role, instruction, data, schema, model=None, effort=None, *, images=(), erased=None,
@@ -449,7 +437,7 @@ class Agent:
         effort = effort or self.config[role+'_effort']
         options = {'images': images} if images else {}
         async with self.slots:
-            routed = metered_analysis(self, role) or routing_enabled(self)
+            routed = routing_enabled(self)
             if routed:
                 async def current():
                     return not await erased()
@@ -490,7 +478,7 @@ class Agent:
         # controller offers it (#368); older Fris check that answer field for field, so it's only on request.
         asks = {'discord_cutoffs': True} if HISTORY_CUTOFFS in getattr(self.fri, 'capabilities', ()) else {}
         return await self.fri.api('POST', '/agent/context', {
-            **self.identity(user, self.channel_guild(channel)), 'channel_id': str(channel), **asks})
+            **self.identity(user, self.fri.guild_id), 'channel_id': str(channel), **asks})
 
     async def member(self, user, fresh=False, guild_id=None):
         guild_id = guild_id or self.fri.guild_id
@@ -609,7 +597,7 @@ class Agent:
         wait = min(RECHECK_TIMEOUT, RECHECK_BUDGET-turn.spent)
         if not asked or turn.failed or wait <= 0:
             return known | set(asked)
-        guild = guild or self.channel_guild(channel)
+        guild = guild or self.fri.guild_id
         found, began = {}, time.monotonic()
         try:
             async with asyncio.timeout(wait):
@@ -641,6 +629,10 @@ class Agent:
             return None
         if event.guild_id is None:
             return self.fri.guild_id
+        scope = self.state.get('test_scope', {})
+        if (event.guild_id != self.fri.guild_id and str(event.guild_id) == scope.get('guild_id')
+                and str(event.channel_id) == scope.get('channel_id') and scope.get('channel_id')):
+            return event.guild_id
         channel = self.fri.get_channel(event.channel_id)
         if channel is None:  # A thread not in the cache, say.
             return event.guild_id if event.guild_id == self.fri.guild_id else None
@@ -851,7 +843,7 @@ class Agent:
         """A cheap yes/no on the attention model before the Sol settings call, since most owner lines
         that match the settings words are just chat. A failed or slow check falls back to the Sol call."""
         model, effort = self.config['attention_model'], self.config['attention_effort']
-        routed = metered_analysis(self, 'owner_settings') or routing_enabled(self)
+        routed = routing_enabled(self)
         options = {'routed_role': 'owner_settings'} if routed else {}
         # Outside self.slots: the owner's reply shouldn't queue behind a background investigation.
         check = self.fenced(erased,
@@ -882,7 +874,7 @@ class Agent:
         if message.author.id != self.fri.owner_id:
             return False
         if message.guild and message.guild.id != self.fri.guild_id:
-            return False  # Lab is for conversation; administrative output stays in FF/owner DMs.
+            return False  # Administrative output stays in the main server or owner DMs.
         from .fri_watch import health_requested
         if health_requested(text):  # Before any controller read: it has to work while the controller doesn't.
             report = await self.fri.watcher.report() if not message.guild else 'dm me for that one.'
@@ -1855,7 +1847,7 @@ class Agent:
         erasures = self.erased.get(message.author.id, 0)  # The owner settings fence ignores cache resets.
         if getattr(message, 'webhook_id', None) or message.author.id == self.fri.user.id:
             return
-        bot = message.author.bot and message is not self.lab_message
+        bot = message.author.bot
         if message.id in self.rerunning and self.erased_since(message):  # Answered again as edited (see rerun).
             return self.miss(message, 'author privacy changed')
         dm = message.guild is None
@@ -1994,7 +1986,7 @@ class Agent:
                 return self.miss(message, 'author privacy changed')
             if not privacy and before_erasure(message.id, getattr(observed, 'erased_at', 0)):
                 return self.miss(message, PREDATES)
-        if (not dm and message is not self.lab_message and gene_command(message.content) and
+        if (not dm and gene_command(message.content) and
                 not explicit_mention(message, self.fri.user.id)):
             # "!play …", "!stop": Red runs them and answers itself. Not Fri's turn, even in a follow-up window or
             # Fri's own channel, and not attention's pick either. Its row above still shows what was asked.
@@ -2885,7 +2877,7 @@ class Agent:
             authors = sorted({(str(author), record['revision']) for record, (author, _) in zip(records, held)})
             try:
                 answer = await self.fri.api('POST', '/agent/authors/check', {
-                    'guild_id': str(self.channel_guild(channel)), 'channel_id': str(channel),
+                    'guild_id': str(self.fri.guild_id), 'channel_id': str(channel),
                     'authors': [{'user_id': user, 'revision': revision} for user, revision in authors]})
             except ControllerRejected:
                 return False
@@ -2985,7 +2977,7 @@ class Agent:
                 there at all is taken back if Discord says by its ID that it's deleted (fri #358)."""
                 now = {str(m.id): m async for m in channel.history(**reading)}
                 gone = {record['id'] for record in kept if not unchanged(now.get(record['id']), record)}
-                await self.deleted(channel, sorted(gone-now.keys(), key=int), self.channel_guild(channel.id))
+                await self.deleted(channel, sorted(gone-now.keys(), key=int), self.fri.guild_id)
                 return gone | await self.gene_withdrawn(claim['id'], [(record['id'], record['user_id'])
                                                                       for record in kept if record['id'] not in gone])
             if records:
@@ -3055,7 +3047,7 @@ class Agent:
             if authors:
                 try:
                     checked = await self.fri.api('POST', '/agent/authors/check', {
-                        'guild_id': str(self.channel_guild(parent)), 'channel_id': str(parent),
+                        'guild_id': str(self.fri.guild_id), 'channel_id': str(parent),
                         'authors': [{'user_id': str(user), 'revision': revision} for user, revision in sorted(authors)]})
                 except ControllerRejected:
                     return False

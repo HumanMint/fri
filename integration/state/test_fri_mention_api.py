@@ -325,14 +325,14 @@ def test_mention_research_cannot_reuse_pending_topic_from_former_configured_scop
         assert db.execute('SELECT count(*) FROM web_research').fetchone()[0] == 0
 
 
-def test_existing_lab_scope_stays_exact_and_no_mention_invitation_expands_it(h):
+def test_former_lab_scope_and_mention_invitation_are_refused(h):
     settings = replace(h.settings, agent_channels='456')
     client = TestClient(create_app(settings))
     for channel in ('111', '112'):
         body = admission(source=source(channel=channel, guild='999'))
         assert client.post('/chat/mentions/admit', headers=headers('fri'), json=body).status_code == 403
     scope = {'guild_id': '999', 'user_id': '20', 'channel_id': '111', 'conversation_id': 'public:111'}
-    assert client.post('/chat/context', headers=headers('fri'), json=scope).status_code == 200
+    assert client.post('/chat/context', headers=headers('fri'), json=scope).status_code == 403
     assert client.post('/chat/context', headers=headers('fri'), json={**scope, 'channel_id': '112'}).status_code == 403
 
 

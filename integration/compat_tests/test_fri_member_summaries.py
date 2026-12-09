@@ -575,21 +575,3 @@ def test_a_clarification_drawing_on_a_summary_from_elsewhere_is_kept_neutral(mon
         finally:
             await w.fri.close()
     asyncio.run(scenario())
-
-
-def test_metered_summary_waits_for_claim_readiness_without_sign_in(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await w.say(GENERAL, 'fri raid tonight?')
-            await w.say(GENERAL, 'fri which build for it')
-            settled(w)
-            w.fri.capabilities = w.fri.capabilities - {'model-claim-ready'}
-            w.fri.chat = SimpleNamespace(metered_reply=True, headers=AsyncMock(side_effect=AssertionError('sign-in')))
-            w.calls.clear()
-            assert await build(w.fri.agent) is None
-            assert not any(path == '/agent/member-summary/claim' for path, _ in w.calls)
-            w.fri.chat.headers.assert_not_awaited()
-        finally:
-            await w.fri.close()
-    run(scenario)
