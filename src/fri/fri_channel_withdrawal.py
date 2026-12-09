@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import os
+import sqlite3
 import time
 
 import aiohttp
@@ -35,7 +36,6 @@ CAPABILITY = 'channel-withdrawals'
 RECORD = 'channel-withdrawals.json'
 SAVED = 'channel-withdrawals.saved'  # See ChannelWithdrawals.marker.
 KEPT_SECONDS = 90*86400  # As long as a note, the longest anything withdrawn here could otherwise be kept.
-SWEEP_SECONDS = 3600  # How often the controller's channels are read again for deletions Fri missed.
 SWEEP_MOST = 25  # Reads of channels missing from the cache in one sweep; the rest wait for the next.
 MOST = 100  # Channels and threads the controller takes at once.
 NAMED = 1000  # Accepted withdrawals whose channels are remembered (see touches); past that, every one counts.
@@ -168,6 +168,22 @@ class ChannelWithdrawals:
         sent (see send). Only Fri's own server's."""
         if guild_id is None or int(guild_id) != int(self.agent.fri.guild_id):
             return
+        controller = getattr(self.agent.fri, 'controller', None)
+        if controller is not None:
+            from .state.api import ChannelWithdrawal
+            from .state.fri_channel_withdrawal import withdraw
+            ids = [str(channel_id), *(str(thread) for thread in threads)]
+            body = ChannelWithdrawal(guild_id=str(guild_id), channel_ids=ids)
+            settings = controller.settings
+            if body.guild_id not in (settings.guild_id, settings.test_guild_id):
+                return
+            try:
+                answer = withdraw(controller.app.state.store, body.guild_id, body.channel_ids)
+            except (sqlite3.Error, OSError) as exc:
+                LOG.warning('Channel withdrawal failed: %s; it stays queued', type(exc).__name__)
+            else:
+                self.taken(answer.get('messages') or (), channels=body.channel_ids)
+                return
         entry = self.pending.setdefault(str(channel_id), {'guild_id': str(guild_id), 'threads': [],
                                                           'queued_at': time.time()})
         entry['threads'] = sorted({*entry['threads'], *(str(thread) for thread in threads)}, key=int)
@@ -294,10 +310,10 @@ class ChannelWithdrawals:
             if not (self.pending or self.recovering) or not await self.agent.saved_turns.reread() or not self.offered():
                 return
         await self.send()
-        if self.recovering or time.time()-self.swept >= SWEEP_SECONDS:
+        if self.recovering or not self.swept:
             through = await self.sweep()
             await self.send()
-            self.swept = time.time()
+            self.swept = time.time() if through else 0
             if through and self.recovering and not self.pending:
                 self.recovering = False
                 if not self.persist():

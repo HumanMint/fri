@@ -73,7 +73,8 @@ def test_a_message_edited_while_the_model_answers_it_is_neither_delivered_nor_sa
             await agent.handle(trigger)
             turns = store.chat_context('123', 'public:1', '20')['turns']
             assert MARKER not in str(turns)
-            assert not trigger.reply.await_count
+            assert trigger.reply.await_count == 1
+            assert 'edited or deleted while i was on it' in str(trigger.reply.await_args)
         finally:
             await fri.close()
     asyncio.run(scenario())

@@ -27,7 +27,6 @@ from .fri_context import discord_source
 from .fri_errors import (
     UNREACHABLE,
     AuthorErased,
-    Continued,
     ControllerRejected,
     ControllerUnavailable,
     GateClosed,
@@ -701,10 +700,6 @@ class Fri(discord.Client):
                 raise AuthorErased()
             if actions and actions.sources and self.agent and any(mid in self.agent.unsent for mid in read):
                 raise GateClosed('read changed')
-            # Last, with nothing to wait on before the request: a short line from the member that joined the turn
-            # by now is answered with it instead, and one after this is answered on its own (see Continuation).
-            if fence and fence.get('commit') and not fence['commit']():
-                raise Continued()
             prepared = True
         # Successful model calls in a turn share these sets across tool steps.
         seen = context['fence'].setdefault('messages', set()) if context.get('fence') else set()
@@ -918,8 +913,6 @@ class Fri(discord.Client):
                                              model='local-usage-report', derived=False)
                     await self.api('POST', '/chat/turn/check', result.turn)  # An erasure mid-turn stops it.
                     return result
-                if self.agent and self.agent.gave_way(event):
-                    raise Continued()  # A short line joined it first: nothing here is reserved, run or answered.
                 from .fri_operational import admit as admit_operation
                 operation = await admit_operation(self, event, source, scope, text, context)
                 if operation.result:
@@ -940,13 +933,10 @@ class Fri(discord.Client):
                 if self.agent and self.agent.config['enabled'] and not operation.continuation:
                     # Existing local/operational work keeps its own admission and
                     # allowance. A mention charges social budget only for new chat.
-                    # A burst a short line reopened was already admitted, as the turn it joined: one exchange.
-                    admission = (await invitation.admit() if invitation else self.agent.readmitted(event) or
+                    admission = (await invitation.admit() if invitation else
                         await self.api('POST', '/agent/admit', {**self.agent.identity(user_id, guild_id),
                             'channel_id': str(source_channel),
                             'space': 'dm' if visibility == 'private' else 'public'}))
-                    if admission['allowed']:
-                        self.agent.admitted(event)
                     if not admission['allowed']:
                         minutes = max(1, int((admission['until']-time.time()+59)//60))
                         notice = (f'bro im cooked rn, gotta recharge my social battery and save daniel’s ai wallet lol. '
@@ -974,7 +964,6 @@ class Fri(discord.Client):
                         except discord.HTTPException:
                             raise GateClosed('message deleted') from None  # Quiet, as for any taken-back message.
                         if current.edited_at != self.agent.edits.get(event.id) or current.content != event.content:
-                            self.agent.saw_edit(event.id, current.edited_at)  # A re-run waits for Discord to show it.
                             self.agent.withdraw(event)  # Marked, so its edit is what gets answered (see Agent.reply_once).
                             raise commands.UserFeedbackCheckFailure('the conversation changed while i was typing. ask again and i’ll catch up.')
                     await sources_unchanged()
@@ -1002,7 +991,6 @@ class Fri(discord.Client):
                     actions.pending = context.get('pending')
                     actions.continuation_only = actions.pending['goal'] if operation.continuation else None
                     actions.conversation = conversation
-                    actions.reopened = getattr(burst, 'origin', None) is not None  # See Continuation.
                     actions.private_evidence = bool(conversation.get('reply_target') or context.get('invited_context'))
                     actions.media_allowed = inspect_images
                 context['actions'] = await actions.available() if actions else {}
@@ -1052,8 +1040,6 @@ class Fri(discord.Client):
                 context['fence']['followup_eligible'] = bool(getattr(self, 'followups_enabled', False) and addressed and
                     visibility == 'public' and not burst and not invitation and source.kind == 'discord_message' and
                     self.agent and self.agent.allowed(event.channel) and not self.agent.calling(event.channel.id))
-                if self.agent and source.kind == 'discord_message':
-                    context['fence']['commit'] = lambda: self.agent.commit(event)
                 if self.agent and forgotten is not None:
                     # Why it can't go on, from their own erasures here: a "forget me" Fri took in counts at once,
                     # before Gene has it, so Gene's turn check can't see it. Asked after every wait (see chat_once).
@@ -1724,6 +1710,8 @@ class Fri(discord.Client):
         await self.waiting_notices.clear(interaction.user.id)
 
     async def on_ready(self):
+        if self.agent:
+            self.agent.channel_withdrawals.swept = 0
         if self.agent and self.profiles:
             channels = [self.get_channel(int(c)) for c in self.agent.state.get('channels', []) if str(c).isdigit()]
             LOG.info('Member profiles: %d of %d configured channels are readable by everyone',
@@ -1742,14 +1730,14 @@ class Fri(discord.Client):
     # goes by the channel. discord.py sends a thread event for each thread under it that the cache holds; the
     # controller knows the others from the turns saved in them. A permission change withdraws nothing.
     async def on_guild_channel_delete(self, channel):
-        await scope.channel_removed(channel)  # The kernel's epochs move before any await (see fri_scope).
         if self.agent and channel.guild:
             self.agent.channel_withdrawals.withdraw(channel.guild.id, channel.id)
+        await scope.channel_removed(channel)
 
     async def on_raw_thread_delete(self, payload):
-        await scope.thread_removed(payload.thread_id)
         if self.agent:
             self.agent.channel_withdrawals.withdraw(payload.guild_id, payload.thread_id)
+        await scope.thread_removed(payload.thread_id)
 
     # A channel that narrows (its overwrites, age restriction or category, a category's overwrites, the default
     # role's permissions) or leaves moves its epoch, so evidence read from it goes stale at the sink.
