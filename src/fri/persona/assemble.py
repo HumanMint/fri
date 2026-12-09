@@ -79,7 +79,6 @@ class LegacyTurn:
     data: dict
     cards: bool
     encode: Callable[[object], str]  # the context JSON encoder (privacy.model_json; fri_eval's baseline swaps it)
-    revision: str | None = None
 
 
 def render(value, encode) -> str:
@@ -134,8 +133,7 @@ def assemble(step: Step, ctx: LegacyTurn, recalled=None, offered=(), bundles=Non
         data = {**ctx.data, 'follow_up': followup.event}
     system = (Part(Role.system, core, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider, core)
     images = () if step is Step.tool else tuple(context.get('images') or ())
-    growth = (Part(Role.system, '\n' + ctx.revision),) if ctx.revision and step is not Step.tool else ()
-    return (*system, *growth, *history_parts(context, ctx.encode), Part(Role.user, render(data, ctx.encode), images=images))
+    return (*system, *history_parts(context, ctx.encode), Part(Role.user, render(data, ctx.encode), images=images))
 
 
 def side(surface: str, data: dict) -> Parts:
