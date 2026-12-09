@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 import pytest
-from discord_fakes import GUILD, OWNER, FakeChannel, message
+from discord_fakes import GUILD, OWNER, FakeChannel
 from test_discord_r1 import FRI_ID, Cache, gateway_dm_message
 from test_discord_transport import OPEN, run, transport
 
@@ -81,18 +81,6 @@ def test_r2_item01_the_first_memory_notice_reaches_a_fresh_gateway_dm(out_ready,
     reply.assert_awaited_once()
 
 
-def test_r2_item01_a_cold_dm_fetch_reaches_the_fetch_once_the_incoming_message_is_noted(out_ready):
-    incoming = gateway_dm_message(7)
-    target = gateway_dm_message(7, message_id=99)
-    with patch.object(discord.DMChannel, "fetch_message", AsyncMock(return_value=target)) as fetch:
-        with pytest.raises(Refused):
-            run(dt.fetch_message(incoming.channel, 99))
-        fetch.assert_not_awaited()
-        dt.note_incoming(incoming)
-        got = run(dt.fetch_message(incoming.channel, 99))
-    assert got is not None and got.audience == Audience.dm(UserId("7"), ConversationId("private:50"))
-
-
 # ---- 2: a gateway PartialMessageable ---------------------------------------------------------
 
 
@@ -149,7 +137,7 @@ class Parent(FakeChannel):
 
 
 def an_archived_thread_under_a_parent():
-    """Evidence was read from the thread, then discord.py's parser dropped it from the cache by archiving it."""
+    """The thread was resolved, then discord.py dropped it from the cache by archiving it."""
     state = state_with(GUILD_DATA)
     guild = state._get_guild(1)
 
@@ -163,7 +151,7 @@ def an_archived_thread_under_a_parent():
     guild._channels[10] = parent
     side = discord.Thread(guild=guild, state=state, data=payload(False))
     guild._add_thread(side)
-    dt.cached_message(message(side))
+    dt.audience_of_target(side)
     state.parse_thread_update(payload(True))
     assert list(guild.threads) == []
     return guild, parent
@@ -236,7 +224,7 @@ def test_r3_a_guild_removal_tells_an_archived_thread_whose_parent_is_uncached(mo
     side = discord.Thread(guild=guild, state=state, data=payload(False))
     guild._add_thread(side)
     assert side.parent is None
-    dt.cached_message(message(side))
+    dt.audience_of_target(side)
     state.parse_thread_update(payload(True))
     told = told_by(monkeypatch)
     run(fri_scope.guild_removed(guild))

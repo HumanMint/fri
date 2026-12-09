@@ -144,12 +144,6 @@ for _name in ("fence", "check_fence", "from_message"):
         calls(_name),
         lambda r: r.startswith(KERNEL) and r != DISCORD_TRANSPORT,
     )
-# the helpers: the Discord module only (the file does not exist yet; the rule lists it)
-for _name in ("fenced_fetch", "fenced_scan", "from_cache"):
-    RULES[f"{_name}( only in kernel/discord_transport.py"] = (
-        calls(_name),
-        lambda r: r == DISCORD_TRANSPORT,
-    )
 RULES["_store_changed( only in the kernel, not the Discord module"] = (
     calls("_store_changed"),
     lambda r: r.startswith(KERNEL) and r != DISCORD_TRANSPORT,

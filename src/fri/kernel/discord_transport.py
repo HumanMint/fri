@@ -1,11 +1,4 @@
-"""The Discord module of the kernel (I-1, D-004): the audience function both directions use and
-Discord reads wrapped as evidence. The only kernel file that imports `discord`, and the only place
-anything computes an audience from a Discord object or turns a Discord read into a `Readable`.
-
-Reads go through the kernel's fenced helpers (`fenced.py`): this module supplies the message ID,
-its author and channel, a live audience callable and the text Fri reads, and never handles a fence.
-`None` from a fetch or scan means that evidence is absent (the turn goes on), whether it was never
-there, was held back by an erase cutoff, or kept moving during the read."""
+"""Discord audience calculation and write transport for the kernel (I-1, D-004)."""
 
 from __future__ import annotations
 
@@ -15,11 +8,8 @@ from typing import Any, Mapping
 
 import discord
 
-from . import epochs
 from .audience import Audience
-from .evidence import Readable, ReadSet, SourceRef
-from .fenced import fenced_fetch, fenced_scan, from_cache
-from .ids import ChannelId, ConversationId, MessageId, UserId
+from .ids import ChannelId, ConversationId, UserId
 from .policy import Refused
 
 PUBLIC_THREADS = (discord.ChannelType.public_thread, discord.ChannelType.news_thread)
@@ -183,133 +173,6 @@ def audience_of(channel_id: ChannelId) -> Audience:
         return audience_of_target(channel)
     except Refused:
         return narrowest
-
-
-# ---- what Fri reads from a message ----------------------------------------------------------
-
-
-def message_text(message) -> str:
-    """Content, the embeds' (card) text, attachment names and forwarded snapshot text."""
-
-    def embed_text(embed) -> list[str]:
-        d = embed.to_dict()
-        parts = [(d.get("provider") or {}).get("name"), (d.get("author") or {}).get("name"), d.get("title"),
-                 d.get("description"), (d.get("footer") or {}).get("text")]
-        parts += [p for f in d.get("fields", ()) for p in (f.get("name"), f.get("value"))]
-        return [p for p in parts if p]
-
-    parts = [message.content or ""]
-    for embed in message.embeds:
-        parts += embed_text(embed)
-    parts += [a.filename for a in message.attachments]
-    for snapshot in getattr(message, "message_snapshots", None) or ():
-        parts.append(snapshot.content or "")
-        for embed in snapshot.embeds:
-            parts += embed_text(embed)
-    return "\n".join(p for p in parts if p)
-
-
-def _message_ids(message) -> tuple[MessageId, UserId, ChannelId]:
-    return (
-        MessageId(str(message.id)),
-        UserId(str(message.author.id)),
-        ChannelId(str(message.channel.id)),
-    )
-
-
-class _Absent(Exception):
-    """The read gave nothing usable: that evidence is absent."""
-
-
-def cached_message(message, *, value=message_text, held_back=None) -> Readable | None:
-    """A message from the gateway cache, as evidence (no await, so no retry). A message `held_back`
-    (the erase-cutoff test of `fetch_message`) is absent."""
-    message_id, author_id, channel_id = _message_ids(message)
-    if held_back is not None and held_back(message_id, author_id):
-        return None
-    return from_cache(
-        value(message),
-        message_id,
-        author_id,
-        channel_id,
-        lambda: audience_of_target(message.channel, message=message),
-    )
-
-
-async def fetch_message(channel, message_id, *, value=message_text, held_back=None) -> Readable | None:
-    """Fetch one message by ID. `held_back(message_id, author_id) -> bool` is the caller's erase
-    cutoff test (`fri_memory.before_erasure` on the author's cutoff): a held-back message is
-    absent, as is one with another ID or channel than asked for, or none. discord.py's errors
-    (`NotFound`, `Forbidden`) propagate, as at call sites today."""
-
-    async def fetch():
-        message = await channel.fetch_message(message_id)
-        if message is None:
-            raise _Absent
-        mid, author_id, channel_id = _message_ids(message)
-        if mid != MessageId(str(message_id)) or channel_id != ChannelId(str(channel.id)):
-            raise _Absent
-        held = held_back is not None and held_back(mid, author_id)
-        return (None if held else value(message)), author_id  # `message_text` is never None
-
-    try:
-        got = await fenced_fetch(
-            MessageId(str(message_id)),
-            ChannelId(str(channel.id)),
-            lambda: audience_of_target(channel),
-            fetch,
-        )
-    except _Absent:
-        return None
-    return None if got is None or got.value is None else got
-
-
-async def scan_messages(channel, messages, *, value=message_text, held_back=None) -> tuple[Readable, ...] | None:
-    """Scan history, pins or search pages: `messages()` is an async callable returning the
-    discord.py messages (none: absent). Each is wrapped except one `held_back` holds (older than
-    its author's erase cutoff, so a message from before a forget-me is not wrapped fresh), and one
-    from another channel than the scanned one, which is dropped."""
-
-    async def scan():
-        rows = await messages()
-        if rows is None:
-            raise _Absent
-        out = []
-        for message in rows:
-            mid, author_id, channel_id = _message_ids(message)
-            if channel_id == ChannelId(str(channel.id)) and not (held_back and held_back(mid, author_id)):
-                out.append((mid, author_id, value(message)))
-        return out
-
-    try:
-        return await fenced_scan(ChannelId(str(channel.id)), lambda: audience_of_target(channel), scan)
-    except _Absent:
-        return None
-
-
-# ---- names, from the gateway cache (sync, no fence) --------------------------------------------
-
-
-def _named(text: str, refs: set[SourceRef], audience: Audience) -> Readable:
-    return Readable(text, refs, audience, ReadSet({(r, epochs.current(r)) for r in refs}))
-
-
-def member_name(member) -> Readable:
-    """A display name or nickname: source `member`, readable by the whole server."""
-    ref = SourceRef("member", str(member.id))
-    return _named(member.display_name, {ref}, Audience.server())
-
-
-def channel_name(channel) -> Readable:
-    """A channel or thread name: source `channel`, with the audience of that channel, so a
-    restricted channel's name is refused in an open channel's payload."""
-    ref = SourceRef("channel", str(channel.id))
-    return _named(channel.name, {ref}, audience_of_target(channel))
-
-
-def role_name(role) -> Readable:
-    """A role or custom emoji name: no source, readable by the whole server."""
-    return Readable(role.name, set(), Audience.server(), ReadSet())
 
 
 # ---- the transport (D-004): what is written to Discord, and where -------------------------------
