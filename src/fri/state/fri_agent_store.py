@@ -7,7 +7,6 @@ import re
 import time
 import uuid
 
-from .fri_explore_store import Exploration
 from .fri_explore_store import initialize as initialize_exploration
 from .fri_explore_store import notes as historical_notes
 from .fri_memory import personal_note
@@ -37,7 +36,6 @@ DEFAULTS = {
     'summary_model': 'gpt-6-luna', 'summary_effort': 'medium',
     'heartbeat_seconds': 180, 'learning_first_minutes': 30, 'learning_later_minutes': 360,
     'history_days': 7, 'history_batch': 30, 'history_daily_messages': 360,
-    'exploration_enabled': False, 'exploration_days': 365,
     'meme_enabled': False, 'meme_model': 'gpt-6-luna', 'meme_effort': 'medium',
     'meme_interval_minutes': 30, 'meme_daily_checks': 24, 'meme_daily_reactions': 4,
     'status_enabled': False, 'status_model': 'gpt-6-luna', 'status_effort': 'low',
@@ -50,7 +48,6 @@ DEFAULTS = {
 RANGES = {'heartbeat_seconds': (60, 1800), 'learning_first_minutes': (15, 360),
           'learning_later_minutes': (60, 1440), 'history_days': (1, 14),
           'history_batch': (5, 40), 'history_daily_messages': (30, 720),
-          'exploration_days': (30, 5000),
           'meme_interval_minutes': (15, 360), 'meme_daily_checks': (2, 48),
           'meme_daily_reactions': (0, 8),
           'status_rotation_minutes': (60, 720),
@@ -94,7 +91,6 @@ def initialize(db):
 class AgentStore:
     def __init__(self, store, settings):
         self.store, self.settings = store, settings
-        self.exploration = Exploration(self)
 
     @staticmethod
     def get(db, key, default=None):
@@ -144,7 +140,8 @@ class AgentStore:
             from .fri_learning_sources import expire
             expire(db, time.time())  # A report's week, delivered or not (gene #250).
             # Provider settings sit beside config, not in it: Fri's owner-settings model reads config whole.
-            return {'config': self.config(db), 'version': self.get(db, 'version', 0), **self.store._providers(db),
+            return {'config': {key: value for key, value in self.config(db).items()
+                               if key not in ('exploration_enabled', 'exploration_days')}, 'version': self.get(db, 'version', 0), **self.store._providers(db),
                     'auto_repairs_enabled': self.store._setting(db, 'repair_policy') == 'existing-features-v1',
                     'learning_schedule': self.learning_schedule(db, time.time()),
                     'started': self.get(db, 'started', 0), 'next_learning': self.get(db, 'next_learning', 0),
@@ -268,6 +265,8 @@ class AgentStore:
                     if type(deadline) in (int, float) and deadline >= at:
                         self.put(db, key, deadline-(at-now))
                 return interrupted()
+            if pending and pending.get('mode') == 'explore':
+                return interrupted()
             if manual and now < self.get(db, 'manual_learning_after', 0):
                 return blocked('An owner-requested pass can run at most once every five minutes.')
             if not manual and now < self.get(db, 'next_learning', 0):
@@ -316,11 +315,6 @@ class AgentStore:
                      'until_id': until_id, 'limit': limit,
                      'after': floor, 'role_id': self.settings.agent_role_id,
                      'model': c['summary_model'], 'effort': c['summary_effort']}
-            if c['exploration_enabled']:
-                limit = min(limit, 25)  # Discord search returns at most 25 matches.
-                claim.update(mode='explore', before=None, after=now-c['exploration_days']*86400,
-                             depth=c['exploration_days'], limit=limit,
-                             exploration=self.exploration.context(db, channel))
             budget['used'] += limit
             self.put(db, 'budget', budget)
             self.put(db, 'learning_claim', claim)
@@ -345,6 +339,8 @@ class AgentStore:
             if (not claim or claim['id'] != batch_id or (at := claimed_at(claim)) is None
                     or not 0 <= now-at < FINISH_SECONDS):
                 raise ValueError('Learning claim expired or already completed')
+            if claim.get('mode') == 'explore':
+                raise ValueError('Archive exploration is no longer supported')
             from .fri_channel_withdrawal import withdrawn as channel_withdrawn
             gone = channel_withdrawn(db, guild, [claim.get('channel_id')])  # Deleted since (HumanMint/fri#358).
             return sorted({message['id'] for message in messages
@@ -369,12 +365,14 @@ class AgentStore:
                    if isinstance(row, dict) and row.get('id') == candidate['source_id'] and isinstance(row.get('text'), str)}
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            from .store import WITHDRAWN_SECONDS
-            # Fences past their week go first, so one the claim depends on invalidates it as it goes (gene #163).
-            db.execute('DELETE FROM chat_message_fences WHERE at<?', (now-WITHDRAWN_SECONDS,))
             claim = self.get(db, 'learning_claim')
             if not claim or claim['id'] != batch_id:
                 raise ValueError('Learning claim expired or already completed')
+            if claim.get('mode') == 'explore':
+                raise ValueError('Archive exploration is no longer supported')
+            from .store import WITHDRAWN_SECONDS
+            # Fences past their week go first, so one the claim depends on invalidates it as it goes (gene #163).
+            db.execute('DELETE FROM chat_message_fences WHERE at<?', (now-WITHDRAWN_SECONDS,))
             # Too late, the fences it depends on may be past their week and count for nothing (withdrawn_during):
             # nothing it read is kept, and its cursor stays, so the slice is read again (gene #179). So is one claimed
             # after now (a clock set back), or whose time isn't a number, which fences can't be ordered against.
@@ -386,13 +384,11 @@ class AgentStore:
             done = scanned < claim['limit']
             mode = claim.get('mode', 'history')
             if claim.get('privacy_invalidated'):
-                records, result, error = [], {}, 'Privacy changed during exploration; findings discarded.'
+                records, result, error = [], {}, 'Privacy changed during learning; findings discarded.'
             from .fri_channel_withdrawal import withdrawn as channel_withdrawn
             if channel_withdrawn(db, self.settings.guild_id, [claim.get('channel_id')]):
                 # Deleted while this pass read it (HumanMint/fri#358): nothing it read is kept.
                 records, result, error = [], {}, 'The channel was deleted during this pass; findings discarded.'
-            if mode == 'explore' and not error:
-                self.exploration.validate(claim, scanned, scanned_ids)
             if mode == 'recent' and not error and scanned:
                 if (not newest_id or not before or not newest_id.isdigit() or not before.isdigit() or
                         not int(claim['after_id']) < int(before) <= int(newest_id) < int(claim['until_id'])):
@@ -403,8 +399,6 @@ class AgentStore:
             from .fri_memory_store import learned_cutoff
             for r in records:
                 if (r.get('role_id') != claim['role_id'] or not claim['after'] <= r['at'] <= now or
-                        (mode == 'explore' and (r['id'] not in scanned_ids or
-                         (claim['plan']['member_id'] and r['user_id'] != claim['plan']['member_id']))) or
                         (mode == 'recent' and not int(claim['after_id']) < int(r['id']) < int(claim['until_id']))):
                     continue
                 revision = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (r['user_id'],)).fetchone()
@@ -419,7 +413,7 @@ class AgentStore:
                         and not self.store.withdrawn_during(db, self.settings.guild_id, [r['id']], claim['at'])):
                     accepted[r['id']] = r
             kept = []
-            for index, candidate in enumerate(result.get('notes', [])[:5] if mode != 'explore' else []):
+            for index, candidate in enumerate(result.get('notes', [])[:5]):
                 if not isinstance(candidate, dict) or not isinstance(candidate.get('source_id'), str):
                     continue
                 r = accepted.get(candidate.get('source_id'))
@@ -438,7 +432,7 @@ class AgentStore:
             if not accepted or len(accepted) != len(records):
                 summary = ''
             # Any opt-out/revision change invalidates the entire derived summary.
-            if summary and accepted and len(accepted) == len(records) and mode != 'explore':
+            if summary and accepted and len(accepted) == len(records):
                 db.execute('INSERT INTO agent_summaries(channel_id,body,authors,at,revisions) VALUES (?,?,?,?,?) '
                            'ON CONFLICT(channel_id) DO UPDATE SET body=excluded.body,authors=excluded.authors,'
                            'at=excluded.at,revisions=excluded.revisions',
@@ -447,22 +441,15 @@ class AgentStore:
                 from .fri_learning_sources import record
                 record(db, 'summary', claim['channel_id'], accepted)  # So a message of them taken back takes it.
             cursors = self.get(db, 'cursors', {})
-            discoveries = []
-            already_checked = 0
             if not error:
                 cursor = dict(claim.get('cursor', cursors.get(claim['channel_id'], {})))
-                if mode == 'explore':
-                    already_checked = sum(bool(db.execute('SELECT 1 FROM fri_explore_seen WHERE message_id=?', (mid,)).fetchone())
-                                          for mid in scanned_ids)
-                    discoveries = self.exploration.finish(db, claim, accepted, result, scanned_ids)
-                elif mode == 'recent':
+                if mode == 'recent':
                     after_id = str(int(claim['until_id'])-1) if done else (newest_id or claim['after_id'])
                     cursor['after_id'] = max(cursor['after_id'], after_id, key=int)
                 else:
                     cursor.update(before=before, done_at=now if done else 0)
-                if mode != 'explore':
-                    cursors[claim['channel_id']] = cursor
-                    self.put(db, 'cursors', cursors)
+                cursors[claim['channel_id']] = cursor
+                self.put(db, 'cursors', cursors)
             # What the pass's reservation didn't use goes back: what it didn't scan; or, after an error Fri says came
             # before its model was asked (before_model: it stopped the pass), all of it, since its cursor stays and the
             # next pass reads that slice again (gene #262). Any other error keeps it all, as before: the model may have
@@ -484,26 +471,8 @@ class AgentStore:
             if oldest is not None and newest is not None and claim['after'] <= oldest <= newest <= now:
                 dates = [oldest, newest]
             window = ('<t:'+str(int(min(dates)))+':f> to <t:'+str(int(max(dates)))+':f>') if dates else 'no eligible messages'
-            plan = claim.get('plan', {})
-            name = ''
-            exploration_report = ''
-            if mode == 'explore':
-                name = next((m['name'] or m['user_id'] for m in claim.get('exploration', {}).get('members', [])
-                             if m['user_id'] == plan.get('member_id')), plan.get('member_id') or 'member discovery')
-                name = plan.get('member_name') or name
-                exploration_report = (f"Focus: {name}; term: {plan.get('term') or '(open conversation)'}\n"
-                    f"Purpose: {plan.get('reason') or 'No completed search plan'}\n"
-                    f"Previously checked matches: {already_checked}; new historical notes: {len(discoveries)}\n"
-                    + ('\n'.join(discoveries)+'\n' if discoveries else ''))
-                target = claim.get('target')
-                if target:
-                    exploration_report += (f"Member rotation: round {target['round']}, turn {target['position']}/{target['total']}\n"
-                        + ('No unread history remains in the approved channels.\n' if target['exhausted'] else '')
-                        + ('No eligible messages found in this slice; this is a checked turn, not a learned preference.\n'
-                           if not accepted and not error else ''))
             report = (f"Learning pass {batch_id[:8]}\nChannel: <#{claim['channel_id']}>; FF ADMEN only\n"
-                      f"Mode: {'member/topic archive search' if mode == 'explore' else 'new messages' if mode == 'recent' else 'initial history scan'}\n"
-                      + exploration_report +
+                      f"Mode: {'new messages' if mode == 'recent' else 'initial history scan'}\n"
                       f"Scanned {scanned}; eligible {len(accepted)}; saved exact preferences {len(kept)}\n"
                       f"Examined range: {window}\nLookback floor: <t:{int(claim['after'])}:f>\n"
                       f"Model: {claim['model']} / {claim['effort']}\n"
@@ -522,19 +491,18 @@ class AgentStore:
             from .fri_learning_sources import record
             # Its summary, disclosures and findings all come from these: one taken back takes them (gene #244).
             record(db, 'report', batch_id, accepted)
-            card = {'channel_id': claim['channel_id'], 'mode': mode, 'member': name,
-                    'term': plan.get('term', ''), 'scanned': scanned, 'eligible': len(accepted),
-                    'already_checked': already_checked, 'historical_notes': len(discoveries),
+            card = {'channel_id': claim['channel_id'], 'mode': mode, 'member': '',
+                    'term': '', 'scanned': scanned, 'eligible': len(accepted),
+                    'already_checked': 0, 'historical_notes': 0,
                     'saved_preferences': len(kept), 'summary': summary, 'error': bool(error),
-                    'findings': discoveries[:3],
-                    'rotation': {key: value for key, value in claim.get('target', {}).items()
-                                 if key in {'round', 'position', 'total', 'exhausted'}},
+                    'findings': [],
+                    'rotation': {},
                     'oldest': min(dates) if dates else None, 'newest': max(dates) if dates else None,
                     'next_check': self.get(db, 'next_learning', now)}
             # Presentation metadata shares the report's retention and privacy deletion boundary.
             db.execute('INSERT INTO agent_report_cards VALUES (?,?)', (batch_id, json.dumps(card)))
             return {'saved': len(kept), 'report_id': batch_id, 'scanned': scanned,
-                    'eligible': len(accepted), 'historical_notes': len(discoveries), 'error': bool(error)}
+                    'eligible': len(accepted), 'historical_notes': 0, 'error': bool(error)}
 
     def overview(self):
         """Owner-only evidence, not settings or authority. Bound both age and size."""

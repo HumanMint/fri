@@ -2,18 +2,13 @@
 why; a pass, however it stops, leaves no watch behind (fri #335)."""
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi.testclient import TestClient
 
 from compat_tests.panel_helpers import batch
-from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
-from fri.fri_agent import Agent
 from fri.fri_turn_withdrawal import CLOSED_RECORD, SavedTurns
-from fri.state.api import create_app
 
 
 def closed(agent, tmp_path):
@@ -246,32 +241,6 @@ def test_a_learning_pass_cancelled_while_reading_leaves_no_watch(learning, monke
     asyncio.run(scenario())
 
 
-def test_an_archive_search_cancelled_while_reading_the_roster_leaves_no_watch(learning):  # noqa: F811
-    """The same for an exploration pass, stopped while it reads the role's members."""
-    from compat_tests.test_fri_exploration import archive, offered
-    clock, store, settings, scheduler = archive(learning)
-    client = TestClient(create_app(settings))
-    offered(client)  # A pass asks for no batch from a controller without learning-withdrawals (fri #346).
-
-    async def api(method, path, payload=None):
-        return client.request(method, path, json=payload, headers=headers('fri')).json()
-
-    async def http(route, params):
-        raise asyncio.CancelledError
-
-    async def scenario():
-        channel = SimpleNamespace(id=1, name='memba-chat', guild=SimpleNamespace(id=123, me=object()))
-        runtime = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=api, get_channel=lambda _: channel,
-                                  get_user=lambda _: dm_owner(),
-                                  http=SimpleNamespace(request=http), chat=SimpleNamespace(headers=AsyncMock()))
-        agent = Agent(runtime)
-        agent.state = scheduler.state()
-        agent.record = AsyncMock()
-        with pytest.raises(asyncio.CancelledError) as stopped:
-            await agent.learn()
-        assert stopped.value.__traceback__ is not None and not agent.passes
-
-    asyncio.run(scenario())
 
 
 def test_the_owners_learning_run_is_refused_with_why_while_the_queue_is_closed(monkeypatch, tmp_path):

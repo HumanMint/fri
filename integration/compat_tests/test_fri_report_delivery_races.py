@@ -201,21 +201,6 @@ def test_a_pass_aborts_only_for_a_withdrawal_that_may_touch_its_channel(learning
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('withdrawn', ['another channel', 'its own channel'])
-@pytest.mark.parametrize('visit', ['first', 'later'])
-def test_an_exploration_stops_only_for_a_withdrawal_that_may_touch_what_it_sends(learning, monkeypatch, visit,  # noqa: F811
-                                                                                withdrawn):
-    """A first visit sends its channel's messages alone, so only its channel's withdrawal stops it. A later one asks
-    the planner with the member's historical topics, which can come from any channel, so every one does."""
-    from compat_tests.test_fri_exploration_baseline import explore
-
-    def taking(agent):
-        agent.channel_withdrawals.taken((), channels=['999' if withdrawn == 'another channel' else '1'])
-    asked = explore(learning, monkeypatch, (1 if visit == 'first' else 2, 'target'), taking)
-    if visit == 'first':
-        assert [kind for kind, _ in asked[1]] == (['summary'] if withdrawn == 'another channel' else [])
-    else:
-        assert asked[1] and asked[2] == []
 
 
 def test_withdrawals_name_the_channels_they_took(monkeypatch, tmp_path):

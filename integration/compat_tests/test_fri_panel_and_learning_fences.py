@@ -3,11 +3,9 @@ every record author's (fri #289)."""
 
 import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
 from compat_tests.mention_helpers import environment
 from compat_tests.panel_helpers import (
@@ -18,13 +16,10 @@ from compat_tests.panel_helpers import model
 from compat_tests.panel_helpers import panel as panel
 from compat_tests.panel_helpers import shown as shown
 from compat_tests.panel_helpers import skipped as skipped
-from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import HistoryChannel, dm_owner, learning  # noqa: F401 (the fixture)
-from fri.fri_agent import Agent
 from fri.fri_chat import ChatResult
 from fri.fri_errors import UNREACHABLE, ControllerUnavailable
 from fri.fri_notices import notice_text
-from fri.state.api import create_app
 
 QUESTION = 'what is the current Python release?'
 
@@ -329,66 +324,3 @@ def test_a_learning_pass_holds_every_record_to_one_baseline_taken_before_it_read
         assert [record['id'] for record in finishes[-1]['records']] == [second]
 
     asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('moved', ['local', 'gene', 'local, during the search', 'nothing'])
-def test_an_exploration_passs_summary_request_carries_no_record_whose_author_erased(learning, monkeypatch, moved):  # noqa: F811
-    """fri #289, the learning pass's other mode: an exploration of a member's archived messages sends them to the summary
-    model the same way, and was checked the same way, not at all. It's held to the same fence (see Agent.unmoved): the
-    member erasing during its sign-in, here or through Gene, or during the archive search (one baseline, taken before
-    it, fri #290's round 1), leaves nothing to send, so nothing is: an empty batch, not a failed one."""
-    from compat_tests.test_fri_exploration import archive, by_id, offered, row
-    clock, store, settings, scheduler = archive(learning)
-    client = TestClient(create_app(settings))
-    capabilities = offered(client)
-    old = row(clock[0]-120*86400)
-    channel = SimpleNamespace(id=1, name='memba-chat', guild=SimpleNamespace(id=123, me=object()),
-                              permissions_for=lambda _: SimpleNamespace(view_channel=True, read_message_history=True))
-    finishes, asked, pages, agents = [], [], iter([[old]]), []
-
-    async def api(method, path, payload=None):
-        response = client.request(method, path, json=payload, headers=headers('fri'))
-        assert response.status_code == 200, response.text
-        if path.endswith('/finish'):
-            finishes.append(payload)
-        return response.json()
-
-    async def http(route, params):
-        if route.url.endswith('/members'):
-            return [{'user': {'id': '11', 'username': 'friend', 'bot': False}, 'roles': ['90']}]
-        if moved == 'local, during the search' and not agents[0].forgotten.get(11):
-            agents[0].forget(11, erased=True)
-        return {'messages': [[found] for found in next(pages, [])], 'doing_deep_historical_index': False}
-
-    async def sign_in():
-        if moved == 'local':
-            agents[0].forget(11, erased=True)
-        elif moved == 'gene':
-            store.personal_control('11', 'disable')
-        return {}
-
-    async def analyze(chat, instruction, data, model, effort, schema, **kwargs):
-        asked.append(data)
-        return {'summary': 'Minecraft discussion', 'notes': [], 'observations': []}, {}, 'completed'
-
-    monkeypatch.setattr('fri.fri_agent.analyze', analyze)
-
-    async def scenario():
-        fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=api, get_channel=lambda _: channel,
-                              get_user=lambda _: dm_owner(), capabilities=capabilities,
-                              http=SimpleNamespace(request=by_id(http, [old])), chat=SimpleNamespace(headers=sign_in))
-        agent = Agent(fri)
-        agents.append(agent)
-        agent.state = scheduler.state()
-        agent.member = AsyncMock(side_effect=lambda user, **_: SimpleNamespace(
-            id=user, bot=False, display_name='friend', roles=[SimpleNamespace(id=90)]))
-        agent.record = AsyncMock()
-        await agent.learn()
-
-    asyncio.run(scenario())
-    assert finishes and 'scanned_ids' in finishes[-1]  # An exploration's finish.
-    if moved == 'nothing':
-        assert [[record['id'] for record in data['messages']] for data in asked] == [[old['id']]]
-    else:
-        assert asked == [] and finishes[-1]['records'] == [] and not finishes[-1]['error']
-        assert finishes[-1]['scanned_ids'] == [old['id']] and not any(finishes[-1]['counters'].values())

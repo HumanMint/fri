@@ -2,17 +2,11 @@
 request is fenced against its target (fri #292)."""
 
 import asyncio
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
-from fastapi.testclient import TestClient
 
 from compat_tests.panel_helpers import batch
-from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
-from fri.fri_agent import Agent
-from fri.state.api import create_app
 
 
 def fenced_batch(learning, monkeypatch):  # noqa: F811
@@ -115,80 +109,3 @@ def test_a_refused_atomic_check_drops_who_moved_and_checks_again(learning, monke
             assert asked == [] and finishes[-1]['error']
 
     asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('moved', ['local', 'gene', 'nothing'])
-def test_an_explorations_planner_is_fenced_against_its_target(learning, monkeypatch, moved):  # noqa: F811
-    """fri #292: a later exploration asks a planner model with the channel's historical topics, whose notes carry
-    evidence excerpts, and that request wasn't fenced: the target erasing during its sign-in, here or through Gene,
-    still sent their name and exact evidence. Signed in, the target's Gene revision and erasures here are read again;
-    moved, the planner isn't asked and the pass stops for that member, as when their eligibility changes."""
-    from compat_tests.test_fri_exploration import archive, by_id, offered, row
-    clock, store, settings, scheduler = archive(learning)
-    client = TestClient(create_app(settings))
-    capabilities = offered(client)
-    old, later = row(clock[0]-120*86400), row(clock[0]-160*86400, text='minecraft redstone was fun')
-    channel = SimpleNamespace(id=1, name='memba-chat', guild=SimpleNamespace(id=123, me=object()),
-                              permissions_for=lambda _: SimpleNamespace(view_channel=True, read_message_history=True))
-    finishes, roles, pages, agents, passes = [], [], iter([[old], [old, later], []]), [], []
-    targets = []
-
-    async def api(method, path, payload=None):
-        response = client.request(method, path, json=payload, headers=headers('fri'))
-        assert response.status_code == 200, response.text
-        if path.endswith('/target'):
-            targets.append(response.json()['target'])
-        if path.endswith('/finish'):
-            finishes.append(payload)
-        return response.json()
-
-    async def http(route, params):
-        if route.url.endswith('/members'):
-            return [{'user': {'id': '11', 'username': 'friend', 'bot': False}, 'roles': ['90']}]
-        return {'messages': [[found] for found in next(pages, [])], 'doing_deep_historical_index': False}
-
-    async def sign_in():
-        if passes and passes[-1] == 2 and not roles:  # The second pass's first sign-in: the planner's.
-            if moved == 'local':
-                agents[0].forget(11, erased=True)
-            elif moved == 'gene':
-                store.personal_control('11', 'disable')
-        return {}
-
-    async def analyze(chat, instruction, data, model, effort, schema, **kwargs):
-        if 'messages' in data:
-            item = data['messages'][0]
-            return {'summary': 'Minecraft discussion', 'notes': [], 'observations': [
-                {'source_id': item['id'], 'category': 'games', 'topic': 'Minecraft', 'evidence': item['text']}]}, {}, \
-                'completed'
-        roles.append(data)
-        return {'term': 'minecraft', 'reason': 'follow their Minecraft discussions'}, {}, 'completed'
-
-    monkeypatch.setattr('fri.fri_agent.analyze', analyze)
-
-    async def scenario():
-        fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=api, get_channel=lambda _: channel,
-                              get_user=lambda _: dm_owner(), capabilities=capabilities,
-                              http=SimpleNamespace(request=by_id(http, [old, later])),
-                              chat=SimpleNamespace(headers=sign_in))
-        agent = Agent(fri)
-        agents.append(agent)
-        agent.state = scheduler.state()
-        agent.member = AsyncMock(side_effect=lambda user, **_: SimpleNamespace(
-            id=user, bot=False, display_name='friend', roles=[SimpleNamespace(id=90)]))
-        agent.record = AsyncMock()
-        passes.append(1)
-        first = await agent.learn()
-        assert first['historical_notes'] == 1  # The topics a later planner request carries.
-        clock[0] += 1800
-        agent.state = scheduler.state()
-        passes.append(2)
-        await agent.learn()
-
-    asyncio.run(scenario())
-    if 'revision' not in targets[-1]:  # Before HumanMint/gene#197: never a planner request (fri #304).
-        assert roles == []
-    elif moved == 'nothing':
-        assert len(roles) == 1 and 'historical_topics' in roles[0]
-    else:
-        assert roles == [] and finishes[-1]['error']
