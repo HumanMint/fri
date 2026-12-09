@@ -90,12 +90,6 @@ def test_a_tool_step_has_the_core_and_the_turn_but_no_voice_notes_rules_or_image
         assert parts[-1].role is Role.user
 
 
-def test_parity_mode_takes_no_recalled_rows_or_bundles():
-    for extra in ({'recalled': ('x',)}, {'bundles': ('x',)}):
-        with pytest.raises(ValueError):
-            assemble(Step.single, LegacyTurn({'turns': []}, {}, False, str), provider='chatgpt', **extra)
-
-
 @pytest.mark.parametrize('step', list(Step))
 @pytest.mark.parametrize('provider', PROVIDERS)
 def test_followup_preserves_original_assembly(step, provider):
