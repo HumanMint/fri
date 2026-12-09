@@ -498,7 +498,7 @@ class Fri(discord.Client):
         attempt_messages = set()
         prepared = False
 
-        async def ready(depth=0, *, followup_metered=False):  # No-argument callers never offer a follow-up.
+        async def ready(depth=0):
             nonlocal prepared
             prepared = False
             attempt_messages.clear()
@@ -617,15 +617,6 @@ class Fri(discord.Client):
             if actions and actions.sources:
                 if not actions.sources <= set(await actions.channels(fresh=True, around=True)):
                     raise GateClosed('source access changed')
-            if (followup_metered and fence and fence.get('followup_eligible') and not fence.get('restricted')
-                    and not context.get('pending') and fence.get('followup_grant') and not fence.get('followup_attempted')):
-                fence['followup_attempted'] = True
-                if re.fullmatch(r'(?i)(?:fri[, ]+)?(?:hi|hey|hello)[.! ]*', text.strip()):
-                    row = await fence['followup_grant']()
-                    if row:
-                        from .persona.assemble import FollowUp
-                        context['follow_up'] = FollowUp(row['event'])
-                        fence['followup'] = row
             # A message its author edited or deleted since the live view was copied: its old words stay out.
             # A row read again after that, as an edited message answered again is, holds what it says now.
             # So does one the live view no longer holds as copied: pushed out by newer lines while the turn
@@ -1061,11 +1052,6 @@ class Fri(discord.Client):
                 context['fence']['followup_eligible'] = bool(getattr(self, 'followups_enabled', False) and addressed and
                     visibility == 'public' and not burst and not invitation and source.kind == 'discord_message' and
                     self.agent and self.agent.allowed(event.channel) and not self.agent.calling(event.channel.id))
-                if context['fence']['followup_eligible']:
-                    async def followup_grant():
-                        row = await self.api('POST', '/chat/memory/followups/claim', scope)
-                        return row if row and await self.agent.followup_current(event, row, lambda: True) else None
-                    context['fence']['followup_grant'] = followup_grant
                 if self.agent and source.kind == 'discord_message':
                     context['fence']['commit'] = lambda: self.agent.commit(event)
                 if self.agent and forgotten is not None:

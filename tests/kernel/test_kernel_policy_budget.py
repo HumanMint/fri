@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from fri.kernel import budget, policy
+from fri.kernel import policy
 from fri.kernel.audience import Audience
 from fri.kernel.evidence import (
     Authorized,
@@ -103,5 +103,5 @@ def test_required_permissions():
 
 
 def test_kernel_paths_manifest():
-    lines = (Path(budget.__file__).parent / "KERNEL_PATHS").read_text().splitlines()
+    lines = (Path(policy.__file__).parent / "KERNEL_PATHS").read_text().splitlines()
     assert "src/fri/kernel/**" in lines and "tests/kernel/**" in lines
