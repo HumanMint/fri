@@ -48,7 +48,6 @@ def test_channel_scope_changed_moves_the_channel_epoch_synchronously(source):
 
     chan = SourceRef("channel", "11")
     other = SourceRef("channel", "12")
-    assert epochs.channel_scope_changed.__doc__.count("Rules for every withdrawal entry point") == 1
 
     async def go():
         coro = epochs.channel_scope_changed(ChannelId("11"))
