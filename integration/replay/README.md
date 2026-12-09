@@ -50,7 +50,6 @@ has its own channel with history, `parent_id`, an entry in the parent's `.thread
   never did before and the older scenarios' bytes depend on it; a member's edit always applies.
 - Not modelled: rate limits, pin/thread notices in the channel, archiving, and edits or deletes arriving as
   gateway events.
-- `NAVIGATION` in `scenarios.py` uses every capability; `test_world_nav.py` covers each method.
 
 ## Run it
 Run `pytest integration/replay` from the repository root.
