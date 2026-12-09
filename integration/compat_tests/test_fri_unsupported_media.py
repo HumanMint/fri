@@ -13,10 +13,10 @@ import discord
 import httpx
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_chat import CONTEXT, response_event
 from compat_tests.test_fri_images import message
-from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_social import api, source  # noqa: F401
 from fri import feedback as commands
 from fri.fri import Fri
@@ -171,7 +171,7 @@ def test_a_failed_load_stays_declined_for_the_rest_of_the_turn(monkeypatch):
 
 def test_a_read_tool_after_a_failed_load_never_shows_the_image_beside_the_unseen_status(monkeypatch, tmp_path):
     async def scenario():
-        from compat_tests.test_fri_mentions import attachment
+        from compat_tests.mention_helpers import attachment
         from fri.fri_chat import ChatResult
         fri, agent, _, _, channel, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
         event = message('<@99> '+QUESTION, attachments=[attachment(channel.id)])

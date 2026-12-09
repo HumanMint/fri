@@ -5,8 +5,8 @@ import asyncio
 
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_edit_reanswer import model
-from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_panel_and_learning_fences import panel, shown, skipped
 from fri.fri_chat import ChatResult
 

@@ -10,10 +10,10 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 
+from compat_tests.mention_helpers import attachment, environment
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_link_cards import youtube
 from compat_tests.test_fri_looking import loads, picture
-from compat_tests.test_fri_mentions import attachment, environment
 from compat_tests.test_fri_stills_beside_video import BESIDE_RULE, UNWATCHED, own
 from fri.fri_chat import UNSEEN_RULE, Chat
 from fri.fri_images import look, looked_unchanged

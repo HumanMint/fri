@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_times import delivered, model, saved_replies, shown
 
 FOUND = 'https://discord.com/channels/123/2/1300000000000000005'

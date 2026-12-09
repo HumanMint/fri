@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from compat_tests.test_fri_mentions import attachment, environment
+from compat_tests.mention_helpers import attachment, environment
 from fri.fri_chat import ChatResult
 
 REAL_SLEEP = asyncio.sleep

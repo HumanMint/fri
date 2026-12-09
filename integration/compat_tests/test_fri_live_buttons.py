@@ -289,7 +289,7 @@ def test_a_draft_previewed_in_place_leaves_its_message_to_the_preview():
 
 
 def test_a_reply_hands_its_view_the_message_it_went_out_on(monkeypatch, tmp_path):
-    from compat_tests.test_fri_mentions import environment
+    from compat_tests.mention_helpers import environment
     from fri.fri_chat import ChatResult
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)

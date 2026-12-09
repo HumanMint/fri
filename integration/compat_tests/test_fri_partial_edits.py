@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_evicted_copies import flood
-from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_unsend import heard, model, no_debounce, row
 from fri.fri_chat import ChatResult
 

@@ -13,96 +13,23 @@ from unittest.mock import AsyncMock, Mock, call, patch
 import discord
 import httpx
 import pytest
-from fastapi.testclient import TestClient
 
-from compat_tests.test_api import headers
+from compat_tests.mention_helpers import (
+    attachment,
+    burst,
+    environment,
+    gated_debounce,
+    mention_lines,
+)
 from compat_tests.test_fri_chat import CONTEXT, response_event
 from compat_tests.test_fri_continuity import arm, origin
-from compat_tests.test_fri_runtime import configured
 from fri.fri_actions import Actions
 from fri.fri_addressing import explicit_mention
-from fri.fri_agent import QUEUE_SECONDS, Agent
+from fri.fri_agent import QUEUE_SECONDS
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_errors import UNREACHABLE, ControllerRejected, ControllerUnavailable
 from fri.fri_mentions import CONTEXT_CHANGED, NOTICES, Invitation
 from fri.fri_notices import ReplyInProgress
-from fri.state.api import create_app
-from fri.state.config import Settings
-from fri.state.fri_agent_store import AgentStore
-
-
-class TextChannel(SimpleNamespace):
-    """A guild text channel to the kernel's audience check, which accepts only real channel types."""
-
-    @property
-    def __class__(self):  # isinstance(channel, discord.TextChannel), as a Mock(spec=...) is
-        return discord.TextChannel
-
-
-def environment(monkeypatch, tmp_path, *, channel_id=8, provider='chatgpt'):
-    settings = Settings(tmp_path/'mentions.db', '123', '10', 'runtime-'+'x'*32,
-        'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,
-        workshop_channel_id='456', agent_channels='1', web_search_enabled=True,
-        test_guild_id='777', test_channel_id='7')
-    client = TestClient(create_app(settings))
-    store = client.app.state.store
-    controller = AgentStore(store, settings)
-    changes = {'enabled': True}
-    if provider is not None and 'model_provider' in controller.state():
-        changes['model_provider'] = provider
-    controller.update(changes, 0, '10')
-    fri = configured(monkeypatch)
-    fri._connection.user = SimpleNamespace(id=99)
-    agent = fri.agent = Agent(fri)
-    agent.state = controller.state()
-    agent.record = AsyncMock()
-    calls, rows = [], {}
-    permissions = discord.Permissions.all()
-    guild = SimpleNamespace(id=123, me=fri.user)
-    @asynccontextmanager
-    async def typing():
-        yield
-    async def history(**kwargs):
-        candidates = [m for m in rows.values() if m.id < kwargs['before'].id and
-                      ('after' not in kwargs or discord.utils.snowflake_time(m.id) > kwargs['after'])]
-        for item in sorted(candidates, key=lambda m: m.id, reverse=True)[:kwargs['limit']]:
-            yield item
-    channel = TextChannel(id=channel_id, guild=guild, parent_id=None, nsfw=False,
-        name='channel', permissions_for=lambda _: permissions, history=history, typing=typing)
-    channel.fetch_message = AsyncMock(side_effect=lambda mid: rows[mid])
-    guild.fetch_channel = AsyncMock(return_value=channel)
-    guild.fetch_member = AsyncMock(side_effect=lambda user: SimpleNamespace(id=user, bot=user == 99))
-    guild.fetch_roles = AsyncMock(return_value=[])
-    fri.get_channel = lambda cid: channel if cid == channel_id else None
-    fri.get_guild = lambda gid: guild if gid == 123 else None
-    async def api(method, path, payload=None):
-        calls.append((path, payload))
-        response = client.request(method, path, headers=headers('fri'), json=payload)
-        if not response.is_success:
-            raise ControllerRejected(response.text)
-        return response.json()
-    fri.api = api
-    fri.chat_once = AsyncMock(return_value=ChatResult(status='completed', reply='that meme is doing a lot of work'))
-    def message(text='<@99> what do you think?', *, user=20, age=0, attachments=()):
-        mid = discord.utils.time_snowflake(dt.datetime.now(dt.timezone.utc)-dt.timedelta(seconds=age))
-        while mid in rows:
-            mid += 1
-        item = Mock(spec=discord.Message, id=mid, content=text, channel=channel, guild=guild,
-            author=SimpleNamespace(id=user, display_name=f'member {user}', bot=False), webhook_id=None,
-            mentions=[fri.user] if '<@99>' in text or '<@!99>' in text else [],
-            reference=None, attachments=list(attachments), embeds=[], edited_at=None, reply=AsyncMock())
-        rows[mid] = item
-        return item
-    return fri, agent, store, controller, channel, message, calls, rows
-
-
-def mention_lines(caplog):
-    return [line for line in caplog.messages if line.startswith('Mention ')]
-
-
-def attachment(channel):
-    return SimpleNamespace(url=f'https://cdn.discordapp.com/attachments/{channel}/1/meme.png',
-        content_type='image/png', size=100, width=100, height=100, is_spoiler=lambda: False)
 
 
 @pytest.mark.parametrize('text', ['fri what do you think?', 'hey fri', '@everyone', '<@123>',
@@ -1383,15 +1310,6 @@ def test_showing_their_memory_keeps_what_they_sent_before_waiting(monkeypatch, t
     asyncio.run(scenario())
 
 
-def gated_debounce():
-    """Hold every burst's debounce until released, and wait for a message to join one."""
-    released, real_sleep = asyncio.Event(), asyncio.sleep
-    async def debounce(_):
-        await released.wait()
-    async def grouped(agent, event):
-        while agent.bursts.group(event) is None:
-            await real_sleep(0.01)
-    return released, debounce, grouped
 
 
 def test_two_privacy_controls_sent_together_are_both_carried_out_in_order(monkeypatch, tmp_path):
@@ -2526,19 +2444,6 @@ def test_a_redelivery_while_the_first_copy_is_handled_is_ignored(monkeypatch, tm
     asyncio.run(scenario())
 
 
-async def burst(agent, first, second):
-    """`second` sent while `first` is still in its debounce, so one reply answers both."""
-    released, debounce, grouped = gated_debounce()
-    try:
-        with patch('fri.fri_agent.asyncio.sleep', new=debounce):
-            task = asyncio.create_task(agent.handle(first))
-            await asyncio.wait_for(grouped(agent, first), 5)
-            later = asyncio.create_task(agent.handle(second))
-            await asyncio.wait_for(grouped(agent, second), 5)
-            released.set()
-            await asyncio.wait_for(asyncio.gather(task, later), 5)
-    finally:
-        released.set()
 
 
 def test_a_burst_message_redelivered_after_its_answer_is_ignored(monkeypatch, tmp_path, caplog):

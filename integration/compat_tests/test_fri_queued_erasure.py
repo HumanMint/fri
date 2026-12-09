@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_turn_withdrawal import MARKER, saved, world
 from fri.fri_chat import ChatResult
 

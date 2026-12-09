@@ -11,9 +11,9 @@ import discord
 import httpx
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_member_profiles import DM, GENERAL, world
-from compat_tests.test_fri_mentions import environment
 from fri import feedback as commands
 from fri.fri import Fri
 from fri.fri_chat import Chat
@@ -369,7 +369,7 @@ def test_a_meme_changed_during_the_access_recheck_never_reaches_the_next_request
 
 
 def test_an_image_only_post_deleted_while_its_author_is_checked_stays_out_of_the_live_view(monkeypatch, tmp_path):
-    from compat_tests.test_fri_mentions import attachment
+    from compat_tests.mention_helpers import attachment
 
     async def scenario():
         fri, agent, _, _, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)

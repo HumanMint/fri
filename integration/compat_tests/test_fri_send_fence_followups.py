@@ -18,9 +18,9 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_edit_reanswer import model as respond_with
 from compat_tests.test_fri_endings import source
-from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_panel_erasure_sources import MARKER, VOICE, click
 from compat_tests.test_fri_preview_first_page import owner_dm, said
 from compat_tests.test_fri_preview_first_page_2 import image, recorder, rejecting

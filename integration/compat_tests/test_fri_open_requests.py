@@ -11,8 +11,8 @@ import httpx
 import pytest
 
 from compat_tests.conftest import proposed
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_chat import CONTEXT, response_event
-from compat_tests.test_fri_mentions import environment
 from fri.fri_chat import Chat, ChatResult, request_view
 from fri.fri_panel import InputModal
 from fri.fri_request_eval import evaluate as evaluate_requests

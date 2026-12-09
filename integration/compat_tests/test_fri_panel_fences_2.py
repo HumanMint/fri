@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_edit_reanswer import model as respond_with
 from compat_tests.test_fri_member_profiles import GENERAL, world
 from compat_tests.test_fri_member_summaries import ASH, SUMMARY, settled, summarized, summarizer
-from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_panel_and_learning_fences import panel, shown, skipped
 from compat_tests.test_fri_panel_erasure_sources import MARKER, VOICE, click, drew_on_thirty
 from compat_tests.test_fri_rerun_fence import direct

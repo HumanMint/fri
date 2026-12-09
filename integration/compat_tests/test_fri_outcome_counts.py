@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_edit_reanswer import edit
-from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_unsend import delete, heard, model, no_debounce
 from fri import feedback as commands
 from fri.fri import CONVERSATION_CHANGED

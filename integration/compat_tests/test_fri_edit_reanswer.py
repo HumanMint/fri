@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_unsend import no_debounce
 from fri.fri import WITHDRAWN
 from fri.fri_chat import ChatResult

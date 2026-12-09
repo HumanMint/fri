@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 import pytest
 
+from compat_tests.mention_helpers import TextChannel, environment
+from compat_tests.mention_helpers import burst as burst_of
 from compat_tests.test_api import headers
 from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_mentions import TextChannel, environment
-from compat_tests.test_fri_mentions import burst as burst_of
 from compat_tests.test_fri_runtime import configured, event
 from compat_tests.test_gene_controls import control_body, controls_api  # noqa: F401
 from fri.fri import patiently

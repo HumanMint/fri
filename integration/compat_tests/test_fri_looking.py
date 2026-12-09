@@ -12,9 +12,9 @@ import discord
 import httpx
 import pytest
 
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_actions import GONE, harness
 from compat_tests.test_fri_chat import CONTEXT, response_event
-from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_sass_eval import Scripted, grader  # noqa: F401
 from fri import feedback as commands
 from fri.fri_actions import Actions

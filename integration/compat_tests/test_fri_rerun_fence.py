@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
+from compat_tests.mention_helpers import attachment, environment
 from compat_tests.test_fri_continuation_recovery import (
     EDITED,
     edited_while_recovering,
@@ -30,7 +31,6 @@ from compat_tests.test_fri_continuations import (
     until,
 )
 from compat_tests.test_fri_edit_reanswer import MARKER, edit, model
-from compat_tests.test_fri_mentions import attachment, environment
 from compat_tests.test_fri_timing import no_debounce
 from fri import fri_agent
 from fri.fri_agent import Agent
