@@ -1474,7 +1474,7 @@ class Replay:
 
 
 def failures(reports):
-    """The single validity rule shared by pytest and the CLI; any entry makes a run unsuccessful."""
+    """Any reported failure makes a replay run unsuccessful."""
     skipped = [f"{report['scenario']} skipped: {report['skipped']}" for report in reports if 'skipped' in report]
     return skipped + [item for report in reports if 'checks' in report for item in
             [c['name'] for c in report['checks'] if c['detail'] or (not c['passed'] and not c['known_gap'])] +
