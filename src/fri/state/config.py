@@ -36,10 +36,7 @@ class Settings:
     def chat_channel_allowed(self, guild, channel):
         if not guild or not channel:
             return False
-        if guild == self.guild_id:
-            return channel in {self.workshop_channel_id, *self.agent_channels.split(',')}
-        return bool(self.test_guild_id and self.test_channel_id and
-                    guild == self.test_guild_id and channel == self.test_channel_id)
+        return guild == self.guild_id and channel in {self.workshop_channel_id, *self.agent_channels.split(',')}
 
     @classmethod
     def from_env(cls) -> Settings:

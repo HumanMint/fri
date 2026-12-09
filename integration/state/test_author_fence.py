@@ -90,8 +90,7 @@ def test_scope_matches_the_profile_read_it_replaces(fence):
     client, _ = fence
     for channel in ('50', '52', '53', '54'):  # Workshop, chat, history and meme channels, as /agent/context.
         assert check(client, at((ALICE, 0)), channel=channel).status_code == 200
-    assert check(client, at((ALICE, 0)), channel='78', guild='777').status_code == 200  # The lab room.
-    for guild, channel in (('123', '99'), ('123', ''), ('777', '51'), ('456', '51')):
+    for guild, channel in (('123', '99'), ('123', ''), ('777', '51'), ('777', '78'), ('456', '51')):
         assert check(client, at((ALICE, 0)), channel=channel, guild=guild).status_code == 403
     for role in ('runtime', 'worker', 'deploy'):
         assert check(client, at((ALICE, 0)), role=role).status_code == 401

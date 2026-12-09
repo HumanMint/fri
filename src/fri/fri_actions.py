@@ -60,7 +60,7 @@ class Actions:
     def __init__(self, agent, user, channel, public):
         self.agent, self.fri = agent, agent.fri
         self.user, self.channel, self.public = user, channel, public
-        self.guild = agent.channel_guild(channel) if public else self.fri.guild_id
+        self.guild = self.fri.guild_id
         self.owner = user == self.fri.owner_id and not public
         self.sources, self.revisions, self.overview = set(), {}, None
         self.message, self.model, self.effort = '', '', ''

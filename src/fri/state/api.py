@@ -334,8 +334,6 @@ def check_scope(settings, body):
         raise HTTPException(403, 'Mention invitations do not authorize this action')
     if not settings.chat_channel_allowed(body.guild_id, body.channel_id):
         raise HTTPException(403, 'Use Fri in a configured channel')
-    if body.guild_id != settings.guild_id and body.conversation_id != 'public:'+settings.test_channel_id:
-        raise HTTPException(403, 'Lab chat is limited to the configured public testing channel')
 
 
 def read_chat_context(settings: Settings, store: Store, body: ContextRequest):
@@ -642,7 +640,11 @@ def create_app(settings: Settings | None = None):
 
     @app.post('/chat/turn/withdraw', dependencies=[auth('fri')])
     def chat_turn_withdraw(body: TurnWithdrawal):
-        chat_scope(body)
+        legacy = (settings.test_guild_id and settings.test_channel_id and
+                  body.guild_id == settings.test_guild_id and body.channel_id == settings.test_channel_id and
+                  body.conversation_id == 'public:'+settings.test_channel_id)
+        if not legacy:
+            chat_scope(body)
         return store.withdraw_turn(body.guild_id, body.conversation_id, body.user_id, body.message_id,
                                    deleted=body.deleted, revision=body.revision)
 

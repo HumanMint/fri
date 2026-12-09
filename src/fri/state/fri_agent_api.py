@@ -109,10 +109,7 @@ def register(app, store, settings, auth, actor):
 
     @app.post('/agent/admit', dependencies=[auth('fri')])
     def admit(body: Admission):
-        if body.guild_id == settings.guild_id:
-            actor(body)
-        elif body.space != 'public' or not settings.chat_channel_allowed(body.guild_id, body.channel_id):
-            raise HTTPException(403, 'Lab chat is limited to the configured public testing channel')
+        actor(body)
         return agent.admit(body.user_id, body.space, body.guild_id)
 
     @app.post('/agent/context', dependencies=[auth('fri')])

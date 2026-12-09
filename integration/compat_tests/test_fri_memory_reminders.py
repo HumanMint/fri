@@ -77,7 +77,7 @@ def test_item_edit_keeps_pending_preview_and_inflight_chat_invalid(store):
 
 
 @pytest.mark.parametrize('action', ['remove', 'replace'])
-def test_lab_guild_item_edit_preserves_main_guild_reminder_without_advancing_other_member(tmp_path, action):
+def test_former_lab_guild_item_edit_is_refused_without_advancing_reminders(tmp_path, action):
     settings = Settings(tmp_path/'lab.db', '123', '10', 'runtime', 'worker', 'deploy',
         workshop_channel_id='456', fri_token='fri', test_guild_id='321', test_channel_id='654')
     client = TestClient(create_app(settings))
@@ -96,9 +96,9 @@ def test_lab_guild_item_edit_preserves_main_guild_reminder_without_advancing_oth
         json={'guild_id': '321', 'channel_id': '654', 'conversation_id': 'public:654', 'user_id': '10',
               'revision': 0, 'source': event.model_dump(), 'action': action,
               'evidence': 'I prefer Terraria' if action == 'replace' else ''})
-    assert result.status_code == 200 and result.json()['revision'] == 1
+    assert result.status_code == 403
     with store.connection() as db:
-        assert social.reminder_row(db, row['id'])['revision'] == 1
+        assert social.reminder_row(db, row['id'])['revision'] == 0
         assert social.reminder_row(db, other_row['id'])['revision'] == 0
     due(store, row['id'])
     claim = Social(Store(store.path)).reminder_claim()
