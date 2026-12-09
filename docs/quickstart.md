@@ -57,9 +57,9 @@ storage directories:
 mkdir -p -m 700 .state/controller .state/fri-data .secrets
 ```
 
-If `.env.local` already exists, keep it and edit it instead; ensure it has mode `0600`. In that
-file, fill in the Discord token and IDs from step 1, set the local paths below, and add the two
-service tokens and listener. Generate two distinct random tokens of at least 32 characters and
+If `.env.local` already exists, keep it and ensure it has mode `0600`. With the example below, fill in
+the Discord token and IDs from step 1, edit existing settings in place, and add each missing key once.
+Generate two distinct random service tokens of at least 32 characters and
 keep them private (for example, generate each with `uv run --no-sync python -c 'import secrets; print(secrets.token_urlsafe(32))'`).
 Do not reuse the Discord token. The values below are placeholders, not credentials:
 
