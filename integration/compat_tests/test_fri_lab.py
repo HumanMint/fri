@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import headers
-from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_agent import setup_agent as setup_agent
 from fri.fri_actions import Actions
 from fri.fri_agent import Agent

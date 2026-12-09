@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import event
-from compat_tests.test_fri_actions import harness
 from fri.fri_chat import ChatResult
 from fri.fri_usage import describe_usage, usage_query, usage_requested, usage_window, window_applied
 from fri.state.fri_agent_store import AgentStore

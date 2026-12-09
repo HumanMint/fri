@@ -5,7 +5,7 @@ import base64
 import json
 
 import pytest
-from test_engine_transport import EVENTS, ULAW, Media, attach_and_open, bridge
+from engine_transport_helpers import EVENTS, ULAW, Media, attach_and_open, bridge
 
 import fri.jpcall.realtime as realtime
 

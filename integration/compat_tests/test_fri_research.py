@@ -4,15 +4,13 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.fri_research_helpers import RECEIPT as RECEIPT
 from compat_tests.shared_helpers import control_body
-from compat_tests.test_fri_actions import harness
 from fri.fri_actions import Actions
 from fri.fri_web import cite_reply
 from fri.state.fri_research import ResearchReceipt
 from fri.state.store import Conflict, Store
-
-RECEIPT = {'query': 'Python release', 'answer': 'Public facts only.',
-           'sources': ['https://www.python.org/downloads/'], 'checked_at': '2026-10-19T20:00:00+00:00'}
 
 
 def save(store, receipt=RECEIPT, revision=0):

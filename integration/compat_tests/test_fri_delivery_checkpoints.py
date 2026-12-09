@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from compat_tests.test_fri_reply_checks import controller  # noqa: F401
+from compat_tests.fri_reply_checks_helpers import controller  # noqa: F401
 from compat_tests.test_fri_social import due, runtime
 from compat_tests.test_fri_summary_hold_deliveries import api, depends, summary_of_20  # noqa: F401
 from fri.fri_agent import Agent
@@ -173,8 +173,8 @@ def test_settlement_finishes_before_claim_or_next_model_and_retry_has_no_open_le
 
 def test_reply_check_claim_reads_after_channel_settlement(controller, tmp_path, monkeypatch):  # noqa: F811
     """#405 R3: the actual reply-check model receives none of the withdrawn pair."""
+    from compat_tests.fri_reply_checks_helpers import save
     from compat_tests.shared_helpers import headers
-    from compat_tests.test_fri_reply_checks import save
     from fri.fri_reply_checks import check
 
     async def scenario():

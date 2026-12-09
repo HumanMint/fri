@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from compat_tests.test_fri_reply_capabilities import workflow
+from compat_tests.fri_reply_capabilities_helpers import workflow
 from compat_tests.test_fri_social import DM, api, confirmed  # noqa: F401
 from fri import feedback as commands
 from fri.fri_chat import ChatResult

@@ -5,8 +5,8 @@ import base64
 from dataclasses import replace
 
 import pytest
+from engine_transport_helpers import EVENTS, ULAW, Media, attach_and_open, bridge
 from test_engine_speech_regressions import callee, output, turns
-from test_engine_transport import EVENTS, ULAW, Media, attach_and_open, bridge
 
 import fri.jpcall.realtime as realtime
 from fri.jpcall.contract import Limits

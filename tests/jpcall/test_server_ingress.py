@@ -10,7 +10,7 @@ import zlib
 from urllib.parse import urlencode
 
 import pytest
-from test_engine_config import environment
+from engine_config_helpers import environment
 
 import fri.jpcall.server as server_module
 from fri.jpcall.config import JpcallConfig

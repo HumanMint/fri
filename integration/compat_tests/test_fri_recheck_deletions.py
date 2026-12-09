@@ -16,13 +16,13 @@ from types import SimpleNamespace
 import discord
 import pytest
 
+from compat_tests.fri_panel_and_learning_fences_helpers import batch
 from compat_tests.test_fri_history_search import query, setup
 from compat_tests.test_fri_learning import (
     GONE,
     learning,  # noqa: F401 (the fixture)
 )
 from compat_tests.test_fri_looking import read_harness
-from compat_tests.test_fri_panel_and_learning_fences import batch
 from compat_tests.test_fri_pass_withdrawals import explorer
 from compat_tests.test_fri_pins import pinned
 from compat_tests.test_fri_saved_withdrawal import SAVED, SAVED_CAPABILITY

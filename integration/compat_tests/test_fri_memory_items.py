@@ -8,11 +8,11 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import (
     control_body,  # noqa: F401
     headers,
 )
-from compat_tests.test_fri_actions import harness
 from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_memory_panel import EditMemory, MemoryView, allowed, memory_component
 from fri.state.fri_memory_store import edit, entries, save

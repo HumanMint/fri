@@ -11,6 +11,7 @@ import discord
 import pytest
 
 from compat_tests.fence_helpers import ERASURES, direct, erasing
+from compat_tests.fri_edit_reanswer_helpers import MARKER, edit, model
 from compat_tests.mention_helpers import attachment, environment
 from compat_tests.test_fri_continuation_recovery import (
     EDITED,
@@ -30,7 +31,6 @@ from compat_tests.test_fri_continuations import (
     saved,
     until,
 )
-from compat_tests.test_fri_edit_reanswer import MARKER, edit, model
 from compat_tests.test_fri_timing import no_debounce
 from fri import fri_agent
 from fri.fri_agent import Agent
@@ -254,8 +254,6 @@ def test_a_memory_listing_edited_into_a_question_is_held_to_its_baseline_too(mon
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-
 
 
 @pytest.mark.parametrize('first', ['a question', 'a memory listing'])

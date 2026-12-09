@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import CONTEXT, event
-from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_agent import setup_agent as setup_agent
 from compat_tests.test_fri_chat import response_event
 from fri.fri_actions import Actions

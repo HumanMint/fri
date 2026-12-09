@@ -9,9 +9,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from compat_tests.fri_edit_reanswer_helpers import model
+from compat_tests.fri_panel_and_learning_fences_helpers import panel, shown, skipped
 from compat_tests.mention_helpers import environment
-from compat_tests.test_fri_edit_reanswer import model
-from compat_tests.test_fri_panel_and_learning_fences import panel, shown, skipped
 from fri.fri_chat import ChatResult
 
 MARKER = 'the cedar marker'

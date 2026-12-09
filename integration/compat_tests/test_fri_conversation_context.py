@@ -10,13 +10,13 @@ import discord
 import httpx
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.red import red, runtime
 from compat_tests.shared_helpers import (
     CONTEXT,
     control_body,  # noqa: F401
     headers,
 )
-from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_endings import context as closing_context
 from compat_tests.test_gene_controls import controls_api  # noqa: F401

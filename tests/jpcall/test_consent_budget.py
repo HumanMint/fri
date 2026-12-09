@@ -2,7 +2,7 @@
 import asyncio
 
 import pytest
-from test_engine_flow import make_engine
+from engine_flow_helpers import make_engine
 
 from fri.jpcall.budget import RATES, Budget
 from fri.jpcall.contract import CallRejected
@@ -53,7 +53,7 @@ def test_budget_failure_prevents_dial_and_text_api(tmp_path, monkeypatch, state)
     async def run():
         engine, provider, peer, http, *_ = await make_engine(tmp_path, monkeypatch)
         try:
-            from test_engine_flow import request
+            from engine_flow_helpers import request
             req = request()
             brief = await engine.plan(req)
             if state == 'exhausted':
@@ -81,7 +81,7 @@ def test_midcall_voice_request_is_reserved_before_send(tmp_path, monkeypatch):
         from fri.jpcall.realtime import EVENTS, RealtimeError
         engine, provider, peer, http, *_ = await make_engine(tmp_path, monkeypatch)
         try:
-            from test_engine_flow import answer_phone, dial
+            from engine_flow_helpers import answer_phone, dial
             call, *_ = await dial(engine, provider)
             await answer_phone(call)
             update = next(e['session'] for e in peer.sent if e['type'] == EVENTS['session_update'])

@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock
 
 import discord
 import pytest
-from test_discord_command import Message, Setup, deliver
+from discord_command_helpers import Message, Setup, deliver
 from test_discord_transcript import Messages
 
 from fri.jpcall.contract import (
@@ -225,7 +225,6 @@ def test_full_result_attachment_preserves_conditions_without_content_in_persiste
         assert 'Reference AB12' not in interaction.response.send_message.call_args.args[0]
         view.stop()
     asyncio.run(run())
-
 
 
 def test_detached_usage_sink_releases_call_and_edits_only_cost_embed():

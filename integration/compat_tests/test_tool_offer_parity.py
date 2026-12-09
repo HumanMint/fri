@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
-from compat_tests.test_fri_actions import harness
+from compat_tests.fri_actions_helpers import harness
 from fri.fri_actions import Actions
 
 BASELINE = json.loads((Path(__file__).parents[2] / 'tests' / 'fixtures' / 'tool_registry_parity.json').read_text())

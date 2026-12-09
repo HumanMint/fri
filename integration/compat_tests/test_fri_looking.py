@@ -12,10 +12,11 @@ import discord
 import httpx
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.mention_helpers import environment
 from compat_tests.sass_helpers import Scripted
 from compat_tests.shared_helpers import CONTEXT
-from compat_tests.test_fri_actions import GONE, harness
+from compat_tests.test_fri_actions import GONE
 from compat_tests.test_fri_chat import response_event
 from fri import feedback as commands
 from fri.fri_actions import Actions

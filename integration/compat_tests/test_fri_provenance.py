@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, patch
 import httpx
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import CONTEXT, actor, event, headers
-from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_runtime import configured
 from fri.fri_chat import Chat, ChatResult

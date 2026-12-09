@@ -11,11 +11,11 @@ import discord
 import httpx
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.fri_edit_reanswer_helpers import model
 from compat_tests.mention_helpers import environment
 from compat_tests.shared_helpers import event as report_event
-from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_continuations import saved
-from compat_tests.test_fri_edit_reanswer import model
 from compat_tests.test_fri_fence_boundaries import place_of
 from compat_tests.test_fri_image_share import QUERY, setup
 from compat_tests.test_fri_timing import no_debounce

@@ -8,8 +8,8 @@ import discord
 import pytest
 from fastapi.testclient import TestClient
 
+from compat_tests.fri_reports_helpers import complete as complete
 from compat_tests.shared_helpers import headers
-from compat_tests.test_fri_exploration import archive, assigned, finish, note, row
 from compat_tests.test_fri_learning import dm_owner
 from compat_tests.test_fri_learning import learning as learning
 from compat_tests.test_fri_runtime import configured
@@ -19,21 +19,6 @@ from fri.fri_reports import REPORT_ID, ReportButton, report_component, report_me
 from fri.state.api import create_app
 from fri.state.fri_agent_store import AgentStore
 from fri.state.store import Store
-
-
-def complete(learning, outcome='note'):
-    clock, store, settings, scheduler = archive(learning)
-    claim = assigned(scheduler, scheduler.claim())
-    scheduler.exploration.prepare(claim['id'], '11', '', 'Read an unread slice')
-    item = row(clock[0]-86400)
-    if outcome == 'duplicate':
-        with store.connection() as db:
-            db.execute('INSERT INTO fri_explore_seen VALUES (?,?,?,?)', (item['id'], '1', '11', clock[0]))
-        scheduler.finish(claim['id'], [], {}, 1, item['id'], True, {}, scanned_ids=[item['id']])
-    else:
-        finish(scheduler, claim, [] if outcome == 'empty' else [item],
-               observations=[note(item)], error='Model unavailable' if outcome == 'error' else '')
-    return clock, store, settings, scheduler, scheduler.report(claim['id'])
 
 
 @pytest.mark.parametrize('outcome,expected', [

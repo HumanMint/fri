@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.mention_helpers import environment
-from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_looking import loads, picture, read_harness
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult

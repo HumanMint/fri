@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
+from compat_tests.fri_panel_and_learning_fences_helpers import batch
 from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
-from compat_tests.test_fri_panel_and_learning_fences import batch
 from fri.fri_agent import Agent
 from fri.fri_turn_withdrawal import CLOSED_RECORD, SavedTurns
 from fri.state.api import create_app
@@ -153,7 +153,7 @@ def test_fri_health_says_learning_waits_for_the_controller(learning, monkeypatch
 def test_the_owners_learning_run_is_refused_with_why_where_gene_cant_say(monkeypatch, tmp_path):
     """fri #346 item 2: their own run on such a controller claimed a batch and ended in "ValueError: learning pass could
     not complete". It's refused before it asks, saying why, after the contract is read again."""
-    from compat_tests.test_fri_actions import harness
+    from compat_tests.fri_actions_helpers import harness
     from fri.fri_actions import Actions
 
     async def scenario():
@@ -179,7 +179,7 @@ def test_a_contract_read_again_with_a_capability_that_isnt_a_name_keeps_the_owne
     compatible(), and building Fri's capabilities from it raised TypeError, out of the owner's run. A capability that
     isn't a name makes it a contract Fri doesn't run with: what Fri read before is kept, and the run is refused saying
     why."""
-    from compat_tests.test_fri_actions import harness
+    from compat_tests.fri_actions_helpers import harness
     from fri.fri_actions import Actions
     from fri.fri_protocol import contract
 
@@ -276,7 +276,7 @@ def test_an_archive_search_cancelled_while_reading_the_roster_leaves_no_watch(le
 
 def test_the_owners_learning_run_is_refused_with_why_while_the_queue_is_closed(monkeypatch, tmp_path):
     """Their own run asked Gene for a batch that the pass then couldn't send. It's refused before it asks, saying why."""
-    from compat_tests.test_fri_actions import harness
+    from compat_tests.fri_actions_helpers import harness
     from fri.fri_actions import Actions
 
     async def scenario():
@@ -303,7 +303,7 @@ def test_the_owners_learning_run_says_why_saved_context_is_held_back(monkeypatch
     import json
     import time
 
-    from compat_tests.test_fri_actions import harness
+    from compat_tests.fri_actions_helpers import harness
     from fri.fri_actions import Actions
 
     async def scenario():

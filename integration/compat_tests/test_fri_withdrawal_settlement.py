@@ -4,11 +4,11 @@ import asyncio
 import pytest
 
 from compat_tests.fence_helpers import direct
+from compat_tests.fri_panel_and_learning_fences_helpers import panel
+from compat_tests.fri_panel_dependency_holds_helpers import MARKER
 from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_ancestry_gaps import asking
 from compat_tests.test_fri_endings import source
-from compat_tests.test_fri_panel_and_learning_fences import panel
-from compat_tests.test_fri_panel_dependency_holds import MARKER
 
 
 @pytest.mark.parametrize('where', ['panel', 'dm', 'channel'])

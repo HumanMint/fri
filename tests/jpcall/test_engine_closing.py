@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from test_engine_config import environment
-from test_engine_flow import (
+from engine_config_helpers import environment
+from engine_flow_helpers import (
     SID,
     CallAudio,
     CallEvents,
@@ -21,8 +21,8 @@ from test_engine_flow import (
     request,
     settled,
 )
+from engine_transport_helpers import ULAW
 from test_engine_permission import DelayedPhone
-from test_engine_transport import ULAW
 
 import fri.jpcall.engine as engine_module
 import fri.jpcall.realtime as realtime
@@ -282,7 +282,7 @@ def line(item, text, at, generation=1):
 
 @pytest.mark.parametrize('ending', ['ordinary', 'stop', 'withdrawn'])
 def test_discord_final_page_keeps_throttled_rows_unless_consent_was_withdrawn(ending):
-    from test_discord_command import Setup
+    from discord_command_helpers import Setup
 
     async def run():
         setup = Setup()
@@ -543,7 +543,7 @@ def test_consent_is_frozen_before_the_final_report_leaves_the_engine(tmp_path, m
 
 @pytest.mark.parametrize('ending', ['finish', 'hang_up'])
 def test_fake_engine_keeps_the_final_translation_on_ordinary_close(ending):
-    from test_discord_command import Setup
+    from discord_command_helpers import Setup
 
     from fri.jpcall.devbot import FakeSession
 
@@ -753,8 +753,8 @@ def test_noise_during_a_group_hold_does_not_end_the_call(tmp_path, monkeypatch):
 
 def test_prepermission_asr_recovery_repeats_the_notice_once_without_waiting_on_playback(
         monkeypatch):
+    from engine_transport_helpers import Media, bridge
     from test_engine_speech_regressions import turns
-    from test_engine_transport import Media, bridge
     monkeypatch.setattr(realtime, 'ASR_TIMEOUT_S', .05)
 
     async def run():
@@ -900,7 +900,7 @@ def test_one_capped_attempt_deadline_for_config_preview_and_phone():
 
 
 def test_brief_preview_shows_the_effective_attempt_deadline():
-    from test_discord_command import Setup
+    from discord_command_helpers import Setup
 
     async def run():
         setup = Setup()

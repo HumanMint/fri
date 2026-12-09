@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 import aiohttp
 import pytest
-from test_discord_command import Setup
+from discord_command_helpers import Setup
+from engine_flow_helpers import SID, answer_phone, dial, make_engine, settled
 from test_engine_closing import callee_line, farewells, kinds
-from test_engine_flow import SID, answer_phone, dial, make_engine, settled
 from test_engine_permission import notice
 
 from fri.jpcall.contract import CallFinished, QuestionAsked

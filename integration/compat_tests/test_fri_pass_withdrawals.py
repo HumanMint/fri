@@ -10,13 +10,13 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 
+from compat_tests.fri_panel_and_learning_fences_helpers import batch
 from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import (
     GONE,
     dm_owner,
     learning,  # noqa: F401 (the fixture)
 )
-from compat_tests.test_fri_panel_and_learning_fences import batch
 from fri.fri_agent import Agent
 from fri.fri_errors import ControllerRejected
 from fri.fri_turn_withdrawal import SavedTurns
@@ -176,8 +176,8 @@ def explorer(learning, moved):  # noqa: F811
     Returns the planner requests, the summary requests' records and the first message's ID."""
     import discord
 
+    from compat_tests.fri_panel_and_learning_fences_helpers import LEARNING_WITHDRAWALS
     from compat_tests.test_fri_exploration import archive, row
-    from compat_tests.test_fri_panel_and_learning_fences import LEARNING_WITHDRAWALS
     clock, store, settings, scheduler = archive(learning)
     client = TestClient(create_app(settings))
     offered = set(client.get('/fri/contract', headers=headers('fri')).json()['capabilities']) & {LEARNING_WITHDRAWALS}

@@ -133,10 +133,10 @@ def test_import_and_language_replacement_have_no_io_or_default_mutation(monkeypa
 
 
 def test_run_local_recording_notice_reaches_confirmed_brief_and_real_engine(tmp_path, monkeypatch):
-    from test_engine_config import environment
-    from test_engine_flow import CallAudio, CallEvents, make_engine, request, settled
+    from engine_config_helpers import environment
+    from engine_flow_helpers import CallAudio, CallEvents, make_engine, request, settled
+    from engine_transport_helpers import EVENTS
     from test_engine_permission import notice
-    from test_engine_transport import EVENTS
 
     async def run():
         original = CALL_LANGUAGES['ko']

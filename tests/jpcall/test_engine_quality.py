@@ -8,9 +8,9 @@ import socket
 from dataclasses import replace
 
 import pytest
-from test_engine_config import environment
-from test_engine_flow import answer_phone, dial, make_engine, settled
-from test_engine_transport import EVENTS, ULAW, Media, attach_and_open, bridge
+from engine_config_helpers import environment
+from engine_flow_helpers import answer_phone, dial, make_engine, settled
+from engine_transport_helpers import EVENTS, ULAW, Media, attach_and_open, bridge
 
 from fri.jpcall.config import CALL_LANGUAGES, JpcallConfig
 from fri.jpcall.contract import Limits, QuestionAsked, Utterance

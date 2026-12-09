@@ -5,12 +5,12 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import (
     control_body,  # noqa: F401
     event,
     headers,
 )
-from compat_tests.test_fri_actions import harness
 from compat_tests.test_fri_social import DM, confirmed, source
 from compat_tests.test_fri_social import api as social_api  # noqa: F401
 from compat_tests.test_gene_controls import controls_api  # noqa: F401

@@ -9,8 +9,8 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.mention_helpers import TextChannel
-from compat_tests.test_fri_actions import harness
 from fri import feedback as commands
 from fri.fri_chat import ChatResult
 from fri.fri_notices import ReplyInProgress, WaitingNotices, notice_text

@@ -139,7 +139,7 @@ def test_a_delayed_panel_erasure_never_moves_the_cutoff_earlier(monkeypatch, tmp
 
     import discord
 
-    from compat_tests.test_fri_panel_and_learning_fences import panel
+    from compat_tests.fri_panel_and_learning_fences_helpers import panel
 
     async def scenario():
         fri, agent, said, _ = world(monkeypatch, tmp_path, offset)

@@ -2,8 +2,8 @@
 
 import asyncio
 
+from compat_tests.fri_reply_retention_helpers import reply_workflow
 from compat_tests.red import red
-from compat_tests.test_fri_reply_retention import reply_workflow
 from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_chat import CLAUDE_MODEL, ChatResult
 from fri.fri_provider import SPOOL
