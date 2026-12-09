@@ -1275,11 +1275,6 @@ def fresh(edited_at, now):
     return edited_at is not None and edited_at >= now-FRESH
 
 
-def saved_lately(message_id):
-    """Sent recently enough that the controller may keep an exchange holding it, from the time in its Discord ID."""
-    return sent_at(message_id) > time.time()-KEPT_SECONDS
-
-
 def unreadable(turn):
     """Whether a saved reply's `summaries` aren't as the controller writes them, a list of {'user_id', 'generation'}, the
     generation a whole number: whose summary it quoted, or when, can't be told then (Sol round 1 of #386, S4; fri #387
