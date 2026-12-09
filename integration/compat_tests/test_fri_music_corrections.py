@@ -1,8 +1,6 @@
 """Right after Gene played the wrong song for them, "not that one, X" queues X, and Fri says the other's still on."""
-import ast
 import asyncio
 import gc
-import inspect
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -464,30 +462,9 @@ def test_fri_and_gene_hold_the_same_correction_rule(text, argument, expected):
     assert genes(text, argument) is expected
 
 
-def correction_source(module):
-    """correction() and every module-level name it reads, as written."""
-    source = inspect.getsource(module)
-    defined = {}
-    for node in ast.parse(source).body:
-        names = [node.name] if isinstance(node, ast.FunctionDef) else [
-            target.id for target in getattr(node, 'targets', []) if isinstance(target, ast.Name)]
-        defined.update(dict.fromkeys(names, node))
-    found, reads = {}, ['correction']
-    while reads:
-        name = reads.pop()
-        if name in defined and name not in found:
-            found[name] = ast.get_source_segment(source, defined[name])
-            reads += [node.id for node in ast.walk(defined[name]) if isinstance(node, ast.Name)]
-    return found
-
-
-def test_fri_and_gene_share_the_correction_code_word_for_word():
-    """Fri's copy of correction() and its helpers is Gene's, character for character, so the rule can't drift."""
-    from fri import gene_controls as fris
-    from fri.state import gene_controls as genes  # The controller this Fri is pinned to.
-    ours = correction_source(fris)
-    assert {'correction', 'replacement', 'grounded_song', 'quoted_title', 'REFUSED', 'WITHDRAWN', 'TRAILING'} <= set(ours)
-    assert ours == correction_source(genes)
+def test_fri_and_gene_share_the_correction_function():
+    from fri.state.gene_controls import correction as genes
+    assert correction is genes
 
 
 # Worst cases for each check: a head, a unit repeated to the length wanted, and a tail.
