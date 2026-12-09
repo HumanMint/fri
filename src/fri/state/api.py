@@ -640,7 +640,7 @@ def create_app(settings: Settings | None = None):
 
     @app.post('/chat/turn/withdraw', dependencies=[auth('fri')])
     def chat_turn_withdraw(body: TurnWithdrawal):
-        legacy = (settings.test_guild_id and settings.test_channel_id and
+        legacy = (settings.test_guild_id and settings.test_channel_id and settings.test_guild_id != settings.guild_id and
                   body.guild_id == settings.test_guild_id and body.channel_id == settings.test_channel_id and
                   body.conversation_id == 'public:'+settings.test_channel_id)
         if not legacy:

@@ -630,8 +630,8 @@ class Agent:
         if event.guild_id is None:
             return self.fri.guild_id
         scope = self.state.get('test_scope', {})
-        if (str(event.guild_id) == scope.get('guild_id') and str(event.channel_id) == scope.get('channel_id')
-                and scope.get('guild_id') and scope.get('channel_id')):
+        if (event.guild_id != self.fri.guild_id and str(event.guild_id) == scope.get('guild_id')
+                and str(event.channel_id) == scope.get('channel_id') and scope.get('channel_id')):
             return event.guild_id
         channel = self.fri.get_channel(event.channel_id)
         if channel is None:  # A thread not in the cache, say.
