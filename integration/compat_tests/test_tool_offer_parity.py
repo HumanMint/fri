@@ -2,6 +2,7 @@
 (fixture from d7309fc): the turns the replay scenarios don't reach."""
 
 import asyncio
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -68,5 +69,5 @@ async def offers(case, monkeypatch, tmp_path):
     offered = await actions.available()
     if name in ('public, pending web', 'invitation inside'):
         assert offered.pop('history_search') == actions.history.descriptor(await actions.channels())
-    assert NOW.sub(r'\1"T"', json.dumps(offered)) == BASELINE['cases'][name]
+    assert hashlib.sha256(NOW.sub(r'\1"T"', json.dumps(offered)).encode('utf-8')).hexdigest() == BASELINE['cases'][name]
     await fri.close()

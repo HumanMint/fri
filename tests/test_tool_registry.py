@@ -1,6 +1,7 @@
 """The tool registry generates today's action schema and key sets byte for byte (fixture computed from Fri d7309fc)."""
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -21,14 +22,14 @@ BASELINE = json.loads((Path(__file__).parent / 'fixtures' / 'tool_registry_parit
 
 
 def test_generated_schema_is_todays_bytes():
-    assert json.dumps(SCHEMA) == BASELINE['schema']
+    assert hashlib.sha256(json.dumps(SCHEMA).encode('utf-8')).hexdigest() == BASELINE['schema']
 
 
-@pytest.mark.parametrize('kinds', BASELINE['claude'])
-def test_claude_schemas_are_todays_bytes_for_every_offer_set(kinds):
-    expected, offered = BASELINE['claude'][kinds], set(json.loads(kinds))
-    assert json.dumps(claude_schema(SCHEMA, offered)) == expected['claude']
-    assert json.dumps(claude_schema(SCHEMA, offered, flat=True)) == expected['flat']
+def test_claude_schemas_are_todays_bytes_for_every_offer_set():
+    rows = [[kinds, json.dumps(claude_schema(SCHEMA, set(json.loads(kinds)))),
+             json.dumps(claude_schema(SCHEMA, set(json.loads(kinds)), flat=True))]
+            for kinds in BASELINE['claude']]
+    assert hashlib.sha256(json.dumps(rows).encode('utf-8')).hexdigest() == BASELINE['claude_digest']
 
 
 def test_flat_fields_and_work_kinds_are_todays():
