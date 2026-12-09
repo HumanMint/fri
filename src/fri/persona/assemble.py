@@ -115,10 +115,7 @@ def history_parts(context: dict, encode) -> Parts:
     return tuple(parts)
 
 
-def assemble(step: Step, ctx: LegacyTurn, recalled=None, offered=(), bundles=None, *, provider: str) -> Parts:
-    """Parity mode: today's request parts. `recalled` and `bundles` are for C-5b and refused until then."""
-    if recalled or bundles:
-        raise ValueError('parity mode takes no recalled rows or bundles')
+def assemble(step: Step, ctx: LegacyTurn, offered=(), *, provider: str) -> Parts:
     context = ctx.context
     followup = context.get('follow_up')
     use_followup = isinstance(followup, FollowUp) and step is not Step.tool
