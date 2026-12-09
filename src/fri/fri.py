@@ -1493,6 +1493,14 @@ class Fri(discord.Client):
         erasure = self.agent.saved_turns.erasure(payload.get('user_id')) if self.agent else None
         # Its saved context drew on what can't be told: so can't what it drew on, wherever it's read (fri #383 item 1).
         unknown = bool((getattr(result, 'dependencies', None) or {}).get('unknown'))
+        tracker = self.agent.saved_turns if self.agent and not payload.get('mention_grant') else None
+        token = object()
+        if tracker:
+            sources = [payload.get('source') or {}, *(row.get('source') or {} for row in payload.get('burst') or ())]
+            ids = {int(row['id']) for row in sources if row.get('kind') == 'discord_message'
+                   and str(row.get('id', '')).isdigit()}
+            scope = {key: str(payload.get(key) or '') for key in ('guild_id', 'channel_id', 'conversation_id', 'user_id')}
+            tracker.inflight[token] = (ids, scope, payload.get('revision'))
         try:
             saved = await self.api('POST', '/chat/turn', payload)
         except (commands.UserFeedbackCheckFailure, ControllerRejected, TimeoutError) as exc:
@@ -1500,6 +1508,9 @@ class Fri(discord.Client):
             if isinstance(exc, (TimeoutError, ControllerUnavailable)) and self.agent:  # A lost reply, not a refusal:
                 self.agent.saved_turns.kept(payload, None, began, erasure, unknown)  # it may have landed all the same.
             return None
+        finally:
+            if tracker:
+                tracker.inflight.pop(token, None)
         if self.agent:  # So its messages taken back later take it with them (fri #129).
             self.agent.saved_turns.kept(payload, saved, began, erasure, unknown)
         if saved.get('first_memory') and sent is not None and payload.get('response_kind', 'reply') == 'reply':

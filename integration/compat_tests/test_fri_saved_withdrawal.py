@@ -223,3 +223,86 @@ def test_a_failed_ask_is_logged_without_words(monkeypatch, tmp_path, caplog):
         finally:
             await w.fri.close()
     asyncio.run(scenario())
+
+
+def test_embedded_partial_edit_fences_a_save_in_flight(monkeypatch, tmp_path):
+    from compat_tests.test_fri_member_profiles import GENERAL
+    from compat_tests.test_fri_member_profiles import world as profile_world
+
+    async def scenario():
+        w = profile_world(monkeypatch, tmp_path)
+        w.fri.controller = SimpleNamespace(app=w.client.app)
+        entered, release = asyncio.Event(), asyncio.Event()
+        original = w.fri.api
+        async def paused(method, path, payload=None):
+            if path == '/chat/turn':
+                entered.set()
+                await release.wait()
+            return await original(method, path, payload)
+        w.fri.api = paused
+        source = w.message(GENERAL, 'fri explain '+MARKER)
+        task = asyncio.create_task(w.say(GENERAL, source.content, 'answer', event=source))
+        try:
+            await asyncio.wait_for(entered.wait(), 5)
+            partial = SimpleNamespace(id=source.id, author=None, edited_at=discord.utils.utcnow())
+            await w.fri.on_raw_message_edit(SimpleNamespace(channel_id=GENERAL, guild_id=123, message=partial))
+            with w.store.connection() as db:
+                assert db.execute('SELECT count(*) FROM chat_turn_withdrawals WHERE message_id=?',
+                                  (str(source.id),)).fetchone()[0] == 1
+            assert str(source.id) not in w.fri.agent.saved_turns.pending
+            release.set()
+            await task
+            assert MARKER not in str(w.store.chat_context('123', 'public:'+str(GENERAL), '20')['turns'])
+            assert not w.fri.agent.saved_turns.inflight
+        finally:
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+            w.fri.controller = None
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+def test_embedded_unplaced_delete_commits_and_failed_edit_stays_pending(monkeypatch, tmp_path):
+    from compat_tests.test_fri_member_profiles import GENERAL
+    from compat_tests.test_fri_member_profiles import world as profile_world
+
+    async def scenario():
+        w = profile_world(monkeypatch, tmp_path)
+        w.fri.controller = SimpleNamespace(app=w.client.app)
+        turns = w.fri.agent.saved_turns
+        turns.kick = lambda: None
+        try:
+            first = w.message(GENERAL, 'fri explain '+MARKER)
+            await w.say(GENERAL, first.content, 'answer', event=first)
+            turns.saved.clear()
+            await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=GENERAL, guild_id=123, message_id=first.id))
+            assert MARKER not in str(w.store.chat_context('123', 'public:'+str(GENERAL), '20')['turns'])
+            assert str(first.id) not in turns.pending
+            second = w.message(GENERAL, 'fri explain other')
+            await w.say(GENERAL, second.content, 'answer', event=second)
+            turns.saved.clear()
+            def fail(_):
+                raise OSError('synthetic write failure')
+            monkeypatch.setattr(w.client.app.state, 'withdraw_saved', fail)
+            current = edited(second)
+            await w.fri.on_raw_message_edit(SimpleNamespace(channel_id=GENERAL, guild_id=123, message=current))
+            assert str(second.id) in turns.pending
+            assert (tmp_path/'withdrawals.json').exists()
+            await turns.drain()
+            assert str(second.id) not in turns.pending
+            assert 'fri explain other' not in str(w.store.chat_context('123', 'public:'+str(GENERAL), '20')['turns'])
+            source = w.message(GENERAL, 'fri explain '+MARKER)
+            hold = turns.entry(hold=True, restored=True)
+            turns.pending[str(source.id)] = hold
+            scope = {'guild_id': '123', 'channel_id': str(GENERAL), 'conversation_id': 'public:'+str(GENERAL), 'user_id': '20'}
+            turns.inflight[object()] = ({source.id}, scope, 0)
+            partial = SimpleNamespace(id=source.id, author=None, edited_at=discord.utils.utcnow())
+            await w.fri.on_raw_message_edit(SimpleNamespace(channel_id=GENERAL, guild_id=123, message=partial))
+            assert turns.pending[str(source.id)] is hold
+            with w.store.connection() as db:
+                assert db.execute('SELECT count(*) FROM chat_turn_withdrawals WHERE message_id=?',
+                                  (str(source.id),)).fetchone()[0] == 1
+        finally:
+            w.fri.controller = None
+            await w.fri.close()
+    asyncio.run(scenario())
