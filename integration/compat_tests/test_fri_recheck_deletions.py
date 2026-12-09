@@ -23,7 +23,6 @@ from compat_tests.test_fri_learning import (
     learning,  # noqa: F401 (the fixture)
 )
 from compat_tests.test_fri_looking import read_harness
-from compat_tests.test_fri_pass_withdrawals import explorer
 from compat_tests.test_fri_pins import pinned
 from compat_tests.test_fri_saved_withdrawal import SAVED, SAVED_CAPABILITY
 from compat_tests.test_fri_turn_withdrawal import world
@@ -183,27 +182,8 @@ def test_a_learning_pass_with_nothing_missing_reads_nothing_by_id(learning, monk
     asyncio.run(scenario())
 
 
-# R1 on an archive pass (fri_explore).
-
-def test_an_archive_pass_that_finds_a_row_deleted_takes_it_back(learning, monkeypatch):  # noqa: F811
-    """The issue's repro on the exploration path: member 11's 120-day-old message is deleted in Discord while the
-    archive summary signs in, with no event. Its by-ID read is a 404: left out as before, and now taken back under the
-    server too."""
-    found = taken(monkeypatch)
-    _, summarized, old = explorer(learning, 'its row, in Discord alone, while the summary signs in')
-    assert summarized == [] and found == [(1, [int(old)], 123)]
 
 
-@pytest.mark.parametrize('moved', ['its row, refused by its ID, while the summary signs in',
-                                   'its row, an unknown channel by its ID, while the summary signs in',
-                                   'its row, through Gene alone, while the summary signs in'])
-def test_an_archive_pass_takes_back_nothing_discord_doesnt_say_was_deleted(learning, monkeypatch, moved):  # noqa: F811
-    """Refused by its ID (the pass stops, as any failed read stops it), a 404 for its channel rather than the message
-    (left out, Sol round 1 of #362), or withdrawn through Gene alone with Discord still showing it: nothing is sent, and
-    nothing is taken back here."""
-    found = taken(monkeypatch)
-    _, summarized, _ = explorer(learning, moved)
-    assert summarized == [] and found == []
 
 
 # R1 on a read's recheck (Actions.reads_unchanged).

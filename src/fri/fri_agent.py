@@ -2931,8 +2931,7 @@ class Agent:
         if not claim:
             return
         if claim.get('mode') == 'explore':
-            from .fri_explore import explore
-            return await explore(self, claim)
+            raise ValueError('Archive exploration is no longer supported')
         records, scanned, before, done, output, counters, error = [], 0, claim['before'], False, {}, {}, ''
         # Whether the summary request's last check passed, so its model may have been asked: an error before then
         # says so in the finish, and the controller gives the batch's reservation back (gene #262, Sol round 1 of
