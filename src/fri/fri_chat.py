@@ -544,11 +544,10 @@ class Chat:
         self.force_provider = None  # Evals only (fri_eval --provider): that provider alone answers, no failover.
         self.claude_chat_model = ''  # Evals only: the controller's Claude reply model, which contexts there lack.
         self.claude_spend_guard = False  # Evals get this from status instead of /chat/context.
-        self.lab_reply_budget = None  # Bound only to the isolated one-shot Lab Chat.
 
     @property
     def metered_reply(self):
-        return self.reply_budget is not None and self.lab_reply_budget is None
+        return self.reply_budget is not None
 
     async def prepare_reply(self, provider, model, cleared, build, role='reply'):
         original_model = model
@@ -594,8 +593,6 @@ class Chat:
         return None
 
     async def headers(self):
-        if self.lab_reply_budget is not None:
-            raise Failover('auth')
         token = await asyncio.to_thread(self.subscription.access_token)
         return {'Authorization': 'Bearer ' + token}
 
@@ -635,7 +632,7 @@ class Chat:
 
         config = {'claude_chat_model': self.claude_chat_model, **context, 'claude_spend_guard': spend_guarded()}
         order = route(config, context['model'], context['effort'], metered=self.metered_reply)
-        provider = None if self.metered_reply else 'claude' if self.lab_reply_budget is not None else self.force_provider
+        provider = None if self.metered_reply else self.force_provider
         if provider:
             order = [choice for choice in order if choice[0] == provider]
         fence = context.get('fence') or {}
@@ -780,14 +777,11 @@ class Chat:
             raise Failover('spend_guard')
         if not metered and (latch := self.latched()):
             raise Failover(latch['reason'])
-        budget = self.lab_reply_budget
-        key = self.reply_keys.get('claude') if metered else budget.claim() if budget is not None else claude_key()
+        key = self.reply_keys.get('claude') if metered else claude_key()
         if metered and 'ANTHROPIC_CUSTOM_HEADERS' in os.environ:
             raise PermitInvalid('unpriced Claude headers')
         if metered and (not isinstance(key, str) or not key.strip()):
             raise Failover('auth')
-        if budget is not None and key is None:
-            raise Failover('spend_guard')
         if key is None:  # Like a refused key: skipped a while, and the owner hears why (see Fri.owner_reviews).
             self.claude_off = (time.monotonic() + CLAUDE_LATCH, 'auth', time.time())
             raise Failover('auth')
@@ -805,16 +799,11 @@ class Chat:
                 except ValueError:
                     result.error = IMAGE_LINK
                     return result
-            if budget is not None:
-                request.pop('betas', None)
-                request.pop('fallbacks', None)
-                if not budget.covers(request):
-                    raise Failover('spend_guard')
             opened, finished, handed_off = False, False, False
             try:
                 sdk_args = ({'base_url': 'https://api.anthropic.com',
                              'http_client': anthropic.DefaultAsyncHttpxClient(trust_env=False, follow_redirects=False)}
-                            if metered else budget.sdk_args() if budget is not None else
+                            if metered else
                             {'http_client': anthropic.DefaultAsyncHttpxClient(trust_env=False)})
                 async with asyncio.timeout(MODEL_DEADLINE), anthropic.AsyncAnthropic(
                         api_key=key, max_retries=0, **sdk_args) as client:
@@ -844,7 +833,7 @@ class Chat:
             except Exception as exc:  # Any failure (API, a dropped or malformed stream) is a failed reply, never a dead turn.
                 if metered and not handed_off:
                     raise
-                if (budget is None and not opened and not flat and isinstance(exc, anthropic.BadRequestError) and
+                if (not opened and not flat and isinstance(exc, anthropic.BadRequestError) and
                         ('grammar is too large' in str(exc) or 'too complex' in str(exc))):
                     # The offered actions' grammar is too large: flat, once, after the turn's full checks again.
                     flat, payload = True, None if metered else await cleared()
@@ -879,6 +868,4 @@ class Chat:
         result.status, result.error = 'completed', ''
         output = ''.join(block.text for block in message.content if block.type == 'text')
         result = parse_reply(result, flat_action(output) if flat else output, context)
-        if budget is not None and result.status == 'completed' and result.reply:
-            budget.completed(result.model)
         return result

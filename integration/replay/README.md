@@ -205,23 +205,3 @@ Cancellation and generator cleanup run in asyncio's own order, which is not fixe
   the old text.
 - **Busy controller listener.** A listener with a full accept queue can time out during the pre-launch probe and
   answer a later readiness probe while the new child is still starting.
-
-## One visible Lab exchange
-
-The Lab coordinators run this from the approved trunk revision after the Lab prerequisites have landed and
-the owner approves the run. Use the dedicated development files and the shared development spend ledger.
-
-| Environment variable | File |
-|---|---|
-| `FRI_LAB_DEV_TOKEN_FILE` | Dev Fri bot token |
-| `FRI_LAB_PUPPET2_TOKEN_FILE` | Puppet 2 bot token |
-| `FRI_LAB_GUILD_ID_FILE` | Lab guild ID |
-| `FRI_LAB_SELF_TEST_CHANNEL_ID_FILE` | Prepared Lab text channel ID |
-| `FRI_ANTHROPIC_KEY_FILE` | Development Claude API key |
-| `FRI_DEV_LEDGER` | Development spend ledger |
-
-Run `PYTHONPATH=integration .venv/bin/python -m replay.lab_one_shot --max-usd CAP` with the approved
-positive dollar cap, up to $5. Dev Fri needs the Message Content intent and both bots need access to the
-prepared channel. The launcher sends one synthetic prompt and uses a temporary embedded controller on
-loopback. Success reports the model, settled cost in microdollars and confirmation of the referenced reply.
-Record the tested commit alongside the result. A refusal after a post can leave a visible message in Discord.
