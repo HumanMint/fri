@@ -11,9 +11,7 @@ def source(monkeypatch):
     source = epochs.MemoryEpochs()
     monkeypatch.setattr(epochs, "_source", source)
     monkeypatch.setattr(epochs, "_thread", threading.get_ident())
-    monkeypatch.setattr(sinks, "_transport", dict.fromkeys(("dispatch", "send", "commit")))
-    monkeypatch.setattr(sinks, "on_commit", [])
-    monkeypatch.setattr(sinks, "on_commit_errors", [])
+    monkeypatch.setattr(sinks, "_transport", {"send": None})
     return source
 
 

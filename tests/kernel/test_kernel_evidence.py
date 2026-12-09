@@ -11,7 +11,6 @@ from fri.kernel.evidence import (
     Authorized,
     Fixed,
     Formatted,
-    Mutation,
     Readable,
     ReadSet,
     SourceRef,
@@ -55,7 +54,6 @@ def test_nested_containers_are_immutable():
     payload = {"list": [1, {"deep": [2]}], "set": {1}, "raw": bytearray(b"ab")}
     for obj in (
         Authorized("a", "reply", AUD, payload, ReadSet(), "e").payload,
-        Mutation("k", AUD, payload).payload,
         rd(payload).value,
     ):
         assert isinstance(obj, MappingProxyType)
@@ -67,9 +65,7 @@ def test_nested_containers_are_immutable():
         assert isinstance(obj["list"][1]["deep"], tuple)
         assert type(obj["raw"]) is bytes  # a bytearray can't be mutated through the frozen copy
     payload["list"].append(3)  # the caller's own dict is untouched and not shared
-    m = Mutation("k", AUD, payload)
-    payload["list"].append(4)
-    assert m.payload["list"][-1] == 3
+
 
 
 def test_unknown_mutable_leaves_and_non_str_keys_are_refused():
@@ -79,8 +75,6 @@ def test_unknown_mutable_leaves_and_non_str_keys_are_refused():
     for bad in (Box(), {"a": Box()}, [Box()], object(), {1: "x"}):
         with pytest.raises(TypeError):
             freeze(bad)
-    with pytest.raises(TypeError):
-        Mutation("k", AUD, {"a": Box()})
 
 
 class Color(enum.Enum):

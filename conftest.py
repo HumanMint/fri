@@ -31,7 +31,7 @@ def no_embedded_controller(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def discord_transport(monkeypatch):
-    monkeypatch.setattr(sinks, "_transport", dict.fromkeys(("dispatch", "send", "commit")))
+    monkeypatch.setattr(sinks, "_transport", {"send": None})
     monkeypatch.setattr(discord_out, "_client", None)
     monkeypatch.setattr(kernel_discord, "_client", None)
     real = discord_out.install_transport
