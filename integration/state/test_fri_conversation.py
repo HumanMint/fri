@@ -941,6 +941,18 @@ def test_casual_typing_keeps_every_other_rule(category, evidence, text):
     # And one with no word after it in its run points back, as "it" does.
     ('games', 'i like chess', 'i like chess, i heard about this'),
     ('games', 'i like chess', 'i was reminded of this, i like chess'),
+    ('games', 'i like chess', 'i like chess, i told jo about it'),
+    ('games', 'i like chess', 'i like chess and i wrote a song'),
+    ('games', 'i like chess', "i like chess if y'all ask me"),
+    ('games', 'i like chess', 'i like chess, makes yall think'),
+    ('games', 'i like chess', "i like chess, makes y'all think"),
+    ('games', 'i like chess', 'my writing is messy, i like chess'),
+    ('games', 'i like chess', "i've recently been writing songs, i like chess"),
+    ('games', 'i like chess', 'writing is fun, i like chess'),
+    ('games', 'i like chess', 'the swearing was wild, i like chess'),
+    ('games', 'i like chess', 'my mom writing that, i like chess'),
+    ('games', 'i like chess', 'her writing says i like chess'),
+    ('games', 'i like chess', 'i was recently told by jo, i like chess'),
 ])
 def test_the_evidence_boundary_hides_no_report(category, evidence, text):
     assert personal_note({'category': category, 'evidence': evidence}, text) is None
