@@ -324,30 +324,6 @@ class Agent:
         return str(getattr(channel, 'parent_id', None) or channel.id) in {
             str(self.fri.workshop_id), *self.state['channels']}
 
-    async def followup_current(self, message, row, standing):
-        from .fri_memory import server_wide
-        channel, user, mid = message.channel, message.author.id, int(row['source_id'])
-        epoch = getattr(self, 'followup_epochs', {}).get(str(user), 0)
-        forgotten, channels = self.forgotten.get(user, 0), self.channel_withdrawals.generation
-        marks = (self.withdrawn.get(str(mid)), self.revised.get(mid), mid in self.unsent)
-        scope = {'guild_id': str(message.guild.id), 'channel_id': str(getattr(channel, 'parent_id', None) or channel.id),
-                 'conversation_id': f'public:{channel.id}', 'user_id': str(user), 'claim': row['claim']}
-        try:
-            source = await channel.fetch_message(mid)
-            member = await self.member(user, fresh=True, guild_id=message.guild.id)
-            fetched = await self.can_read(source, member) if member else None
-            valid = (source.author.id == user and source.channel.id == channel.id and source.guild.id == message.guild.id
-                     and str(source.edited_at or source.created_at) == row['source_version'] and fetched
-                     and server_wide(channel, fetched))
-            current = await self.fri.api('POST', '/chat/memory/followups/claim', scope)
-        except (discord.HTTPException, commands.UserFeedbackCheckFailure, ControllerUnavailable, ValueError, KeyError):
-            return False
-        return bool(valid and current and current['claim'] == row['claim'] and not any(marks) and
-                    marks == (self.withdrawn.get(str(mid)), self.revised.get(mid), mid in self.unsent) and
-                    forgotten == self.forgotten.get(user, 0) and channels == self.channel_withdrawals.generation and
-                    epoch == getattr(self, 'followup_epochs', {}).get(str(user), 0) and self.allowed(channel) and
-                    not self.calling(channel.id) and standing())
-
     def call_posts(self, message):
         """A running phone call's own posts (brief, transcript, questions, report), which `message` replying to one
         doesn't say to chat Fri: the call's requester answers with its buttons (see fri_addressing.addressed_text).
@@ -1982,7 +1958,6 @@ class Agent:
                     text, 'private' if dm else 'public', message.author.display_name, event=message,
                     burst=burst, inspect_images=not ambient, typing=typing, **({'invitation': invitation} if invitation else {}),
                     **({'revision': since[1], 'forgotten': since[0]} if since else {}),
-                    **({'addressed': True} if getattr(self.fri, 'followups_enabled', False) and addressed and not ambient else {}),
                     **({'last_look': room} if ambient else {}))
         except AuthorErased:
             return missed('author privacy changed')
@@ -2112,54 +2087,35 @@ class Agent:
             # Neither outcome renews active attention or the ambient reply timer.
             await self.fri.waiting_notices.clear(message.author.id)
             return
-        # A DM's reply drawing on someone else's words, or on a summary, after its membership lookup, a read awaited
-        # past talk's fence: held to the turn's whole fence too, as a preview's later pages and Apply are (fri #324
-        # item 1). That's a settings preview's first page, a post's or a reminder's card, or any reply. Their erasures
-        # here since the turn began, then Gene's check of the whole turn (a summary's generation included: fri #375's
-        # round 1, S1), then those erasures again, here, after the last awaited read. Then what was taken back here
-        # while Gene answered: from there to the send, nothing is awaited (round 1, B1). What was delivered is held to
-        # the local part again before it's recorded, and the save's own validation to the rest (see below). A public
-        # reply awaits nothing past talk's fence.
-        #
-        # A DM drawing on saved messages, even only its requester's, or a ping in a chat channel drawing on a summary
-        # or on saved messages, is held to it too (fri #379 items 2 and 3): Gene withdrawing one of those (deleted, or
-        # a summary's source) moves no revision, and the DM's lookup or the ping's own reads came after talk's fence.
-        # A ping's own reads fence only the posts it read. An outside ping's turn names neither (see invited_talk): its
-        # grant, which Gene's check doesn't take, and its reads fence it. A DM drawing on nothing saved, nor anyone
-        # else's words, nor a summary, keeps its hot path: their erasure, or a note of theirs removed, moves their
-        # revision, which the read above (erasure) takes after the lookup.
         from .fri import PANEL_SKIPPED_FIXED, draws_on_summary
         author, turn = str(message.author.id), result.turn or {}
         drew = {str(row.get('user_id')) for row in turn.get('provenance') or []}
         saved = draws_on_summary(turn) or bool(turn.get('drew_on'))
-        fenced = turn_fence(self, result.turn, message.author.id, counts)  # Kept apart: saving clears result.turn.
+        fenced = turn_fence(self, None if invitation and invitation.outside else result.turn, message.author.id, counts)  # Kept apart: saving clears result.turn.
         held = (dm and (drew - {author} or saved)) or (invitation and saved)
         whole = fenced if held else None
-        if whole:
-            still = await whole()
-            if dms_off():  # Turned off while Gene answered: nothing goes out, quietly.
+        async def failed_fence():
+            if dms_off():
                 return missed('dms off')
-            if not still and fenced.unavailable:
-                # The controller didn't answer: an outage, as at talk's fence, not a change. Nothing of the reply
-                # goes out, since nothing checked it (fri #379's round 1, S2).
+            if fenced.unavailable:
                 return await outage()
-            if not still:
-                # Their own erasure, here or through Gene (round 1, S2): nothing goes out, quietly. A failed read
-                # of it counts as one.
-                if (self.forgotten.get(message.author.id, 0) != counts.get(author, 0) or
-                        (fence and fence[1] is not None and await self.erasure(message.author.id, *fence))):
-                    return missed('author privacy changed')
-                if invitation:  # A ping hears it as for a nearby post that changed, while it still stands.
-                    return await self.withheld(message, events, 'nearby privacy changed', invitation,
-                                               fenced=since is not None, control=since is None)
-                if dms_off():  # Turned off during that read (fri #379's round 1, S1).
-                    return missed('dms off')
-                await out('message.reply', message, event=message.id, content=PANEL_SKIPPED_FIXED,
-                          allowed_mentions=MENTIONS_OFF, mention_author=False)
-                self.explained(events, 'source privacy changed')  # Nothing of what changed, or whose, is said.
-                await self.fri.waiting_notices.clear(message.author.id)
-                return
-            if await gone():  # Taken back here while Gene answered.
+            if (self.forgotten.get(message.author.id, 0) != counts.get(author, 0) or
+                    (fence and fence[1] is not None and await self.erasure(message.author.id, *fence))):
+                return missed('author privacy changed')
+            if invitation:
+                return await self.withheld(message, events, 'nearby privacy changed', invitation,
+                                           fenced=since is not None, control=since is None)
+            if dms_off():
+                return missed('dms off')
+            await out('message.reply', message, event=message.id, content=PANEL_SKIPPED_FIXED,
+                      allowed_mentions=MENTIONS_OFF, mention_author=False)
+            self.explained(events, 'source privacy changed')
+            await self.fri.waiting_notices.clear(message.author.id)
+
+        if whole and (result.post_preview or result.social_preview):
+            if not await whole():
+                return await failed_fence()
+            if await gone():
                 return
 
         async def standing():
@@ -2167,7 +2123,7 @@ class Agent:
             out, after its own check reads (round 1, B3), or goes again after a refused upload, and before the
             first-memory notice sends the reply's words again in an edit (B2). A DM's, while DMs are still on (fri
             #379 item 1). A settings preview's later pages and Apply are held to it too (item 4)."""
-            return await fenced() and taken_back() is None and not dms_off()
+            return (since is None or await fenced()) and taken_back() is None and not dms_off()
 
         async def delivered():  # A preview is answered once posted, even if binding it fails next.
             self.answered(events)
@@ -2215,9 +2171,6 @@ class Agent:
             if actions and actions.sources and not actions.sources <= set(await actions.channels(fresh=True, around=True)):
                 missed('source access changed')
                 return False
-            if getattr(result, 'followup', None) and not await self.followup_current(
-                    message, result.followup, lambda: not taken_back() and not dms_off()):
-                return False
             if actions and not await actions.history.dm_valid():
                 missed('read changed')
                 return False
@@ -2228,19 +2181,31 @@ class Agent:
                 missed(taken_back() or 'dms off')
                 return False
             return True
+        fence_failed = False
+        async def handoff():
+            nonlocal fence_failed
+            if not await read_guard():
+                return False
+            fence_failed = not await standing()
+            return not fence_failed
+
         # Discord can show the reply before its send call returns, so the member may answer from
         # then on. Their next message waits through delivery and recording.
         recorded = self.recording[key] = asyncio.Event()
         sent = None
         try:
             sent = await send_reply(message, result, view=view, mention_author=False, allowed_mentions=NO_MENTIONS,
-                                    suppress_embeds=True, still=standing,
-                                    read_guard=read_guard if (getattr(result, 'read_actions', None) or
-                                                              getattr(result, 'followup', None)) else None)
+                                    suppress_embeds=True, still=handoff)
             if invitation:
                 invitation.delivered()  # An outside answer's receipt lasts from here (see Invitation.answered).
             if sent is None:  # Nothing was delivered, so nothing is recorded as said.
-                missed(taken_back() or 'image share withdrawn')
+                if fence_failed:
+                    if dms_off() or fenced.unavailable:
+                        return await failed_fence()
+                    if await gone():
+                        return
+                    return await failed_fence()
+                missed(taken_back() or ('dms off' if dms_off() else 'image share withdrawn'))
                 await self.fri.waiting_notices.clear(message.author.id)
                 return
             if view is not None:

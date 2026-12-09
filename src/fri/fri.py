@@ -758,10 +758,6 @@ class Fri(discord.Client):
                 from .fri_turn_withdrawal import UNDATED
                 depends['summary'] = UNDATED
         result.shown, result.dependencies = seen, depends
-        if prepared and context.get('follow_up'):
-            if result.action or result.response_kind != 'reply' or result.clarification or result.media:
-                raise GateClosed('follow-up reply changed')
-            result.followup = context['fence']['followup']
         result.channels = (context.get('fence') or {}).get('channels')  # As its last read was (see ready).
         if agent := getattr(self, 'agent', None):  # What stops it from here was withheld after composing.
             agent.ledger.composed(context)
@@ -1037,9 +1033,6 @@ class Fri(discord.Client):
                                     'actions': actions, 'shown': set(), 'began': began, 'channels': channels,
                                     'settlements': settlements,
                                     'reread': reread if self.agent else None}
-                context['fence']['followup_eligible'] = bool(getattr(self, 'followups_enabled', False) and addressed and
-                    visibility == 'public' and not burst and not invitation and source.kind == 'discord_message' and
-                    self.agent and self.agent.allowed(event.channel) and not self.agent.calling(event.channel.id))
                 if self.agent and forgotten is not None:
                     # Why it can't go on, from their own erasures here: a "forget me" Fri took in counts at once,
                     # before Gene has it, so Gene's turn check can't see it. Asked after every wait (see chat_once).
@@ -1190,8 +1183,6 @@ class Fri(discord.Client):
                 if context.get('gene_receipts') and not await actions.valid(outage=True, sending=True):
                     raise commands.UserFeedbackCheckFailure('my access changed mid-check. ask again.')
                 result = self.stage_turn(scope, source, text, context, result, actions=actions)
-                if context['fence']['followup_eligible'] and not context['fence'].get('restricted') and result.response_kind == 'reply':
-                    result.turn['followup_source_version'] = str(event.edited_at or event.created_at)
                 await looked(result)
                 # The save's privacy fence runs before delivery; the save itself waits for delivery.
                 await self.echoes_standing(context)
@@ -1236,12 +1227,6 @@ class Fri(discord.Client):
             **(self.summary_generation(context) if derived else {}),
             **self.drawn_on(context, derived),
             **({'audience': audience(context)} if context.get('audience') else {})}
-        if getattr(result, 'followup', None):
-            result.turn.update(reply='[follow-up reply omitted]', notes=[], verbatim=False)
-            for key in ('summary_generation', 'summary_dependencies', 'drew_on', 'carried_answers'):
-                result.turn.pop(key, None)
-            result.notes, result.echo = [], None
-            return result
         if derived and result.response_kind == 'reply' and not unattributed and not crossed and not recalled:
             result.echo = self.echo(scope, context, provenance, reply, draws_on_summary(result.turn), carried(context))
         return result

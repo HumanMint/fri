@@ -1117,8 +1117,11 @@ def test_a_channel_withdrawn_during_the_turn_check_is_caught_at_the_last_check(m
     run(scenario)
 
 
-def test_embedded_delete_events_withdraw_before_scope_notification(monkeypatch, tmp_path):
+def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_path):
+    import sqlite3
+
     from fri import fri_scope
+    from fri.state import fri_channel_withdrawal
 
     async def scenario():
         w = world(monkeypatch, tmp_path)
@@ -1137,34 +1140,19 @@ def test_embedded_delete_events_withdraw_before_scope_notification(monkeypatch, 
             with w.store.connection() as db:
                 assert db.execute('SELECT count(*) FROM personal_notes').fetchone()[0] == 0
                 assert db.execute('SELECT count(*) FROM chat_channel_withdrawals').fetchone()[0] == 2
-            assert not w.fri.agent.channel_withdrawals.pending
+            channels = w.fri.agent.channel_withdrawals
+            assert not channels.pending
             assert not any(path == '/chat/channels/withdraw' for path, _ in w.calls)
-        finally:
-            w.fri.controller = None
-            await w.fri.close()
-    run(scenario)
-
-
-def test_embedded_failed_commit_is_replayed_and_ready_resets_sweep(monkeypatch, tmp_path):
-    import sqlite3
-
-    from fri.state import fri_channel_withdrawal
-
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        w.fri.controller = SimpleNamespace(app=w.client.app, settings=SimpleNamespace(guild_id='123', test_guild_id=None))
-        channels = w.fri.agent.channel_withdrawals
-        real = fri_channel_withdrawal.withdraw
-        try:
-            await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
+            await w.say(GAMING, 'fri I like Go', 'cool', note('I like Go'))
+            real = fri_channel_withdrawal.withdraw
             def failed(*args, **kwargs):
                 raise sqlite3.OperationalError('synthetic write failure')
             monkeypatch.setattr(fri_channel_withdrawal, 'withdraw', failed)
-            channels.withdraw(123, GENERAL, send=False)
-            assert str(GENERAL) in channels.pending and channels.holding()
+            channels.withdraw(123, GAMING, send=False)
+            assert str(GAMING) in channels.pending and channels.holding()
             monkeypatch.setattr(fri_channel_withdrawal, 'withdraw', real)
             restored = restarted(w).channel_withdrawals
-            assert str(GENERAL) in restored.pending and restored.holding()
+            assert str(GAMING) in restored.pending and restored.holding()
             await restored.send()
             assert not restored.pending
             with w.store.connection() as db:

@@ -499,8 +499,12 @@ class SavedTurns:
                           if i in sources), key=lambda row: row[2] if type(row[2]) is int else -1, default=None)
             entry = active or self.saved.pop(i, None)
             if entry is not None:
-                if known and active:
-                    self.immediate(i, {'scope': active[1], 'revision': active[2], 'deleted': deleted})
+                if known and active and not self.immediate(
+                        i, {'scope': active[1], 'revision': active[2], 'deleted': deleted}) and not known.get('hold'):
+                    self.pending[str(i)] = self.entry(scope=active[1], revision=active[2],
+                        restored=known.get('restored'), deleted=deleted or known.get('deleted') is True,
+                        since=known.get('queued_at'))
+                    queued = True
                 if self.offered() and not known:
                     self.pending[str(i)] = self.entry(scope=entry[1], revision=entry[2], restored=known.get('restored'),
                                                       deleted=deleted or known.get('deleted') is True,

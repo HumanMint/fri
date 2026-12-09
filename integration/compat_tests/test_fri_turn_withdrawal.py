@@ -4,10 +4,7 @@ Against the real controller. One that offers turn-withdrawal drops the exchange;
 """
 import asyncio
 import copy
-import datetime as dt
-import json
 import logging
-import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -18,7 +15,6 @@ from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_unsend import no_debounce
 from compat_tests.test_fri_withdrawn_rows import model as real_model
 from fri.fri_turn_withdrawal import CAPABILITY
-from fri.persona.assemble import FOLLOWUP_VOICE
 
 MARKER = 'synthetic-private-marker'
 WITHDRAW = '/chat/turn/withdraw'
@@ -77,33 +73,6 @@ async def later_unrelated_request(w):
     return str(w.requests)
 
 
-def test_followup_on_captured_reply_and_last_send_guard(monkeypatch, tmp_path):
-    from fri.state.fri_followup_store import control
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        w.fri.followups_enabled = True
-        monkeypatch.setattr('fri.fri_memory.server_wide', lambda *_: True)
-        monkeypatch.setattr('fri.fri.server_wide', lambda *_: True)
-        original = w.said('i have an exam')
-        original.created_at = discord.utils.snowflake_time(original.id)
-        event = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)
-        source = {'kind': 'discord_message', 'id': str(original.id), 'user_id': '20', 'channel_id': '1', 'guild_id': '123', 'display_name': 'member 20'}
-        with w.store.connection() as db:
-            control(db, '20', 'on')
-            db.execute('UPDATE followup_consent SET started=?', (time.time()-5,))
-        w.store.save_chat('123', 'public:1', '20', 0, f'i have an exam at {event:%Y-%m-%d %H:%M} UTC', 'okay', 'model', 'high', source=source, provenance=[], audience='server', followup_source_version=str(original.created_at))
-        with w.store.connection() as db:
-            event_at = time.time()-1
-            db.execute('UPDATE followup_pending SET event_at=?', (event_at,))
-            db.execute('UPDATE followup_spent SET event_at=?', (event_at,))
-        greeting = w.said('fri hi')
-        try:
-            await w.agent.handle(greeting)
-            assert FOLLOWUP_VOICE not in w.requests[-1]['instructions'] and 'follow_up' not in json.dumps(w.requests[-1])
-            assert not any(path.endswith('/followups/claim') for path, _ in w.calls)
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
 
 
 def test_a_withdrawn_messages_saved_turn_stays_out_of_a_later_unrelated_request(monkeypatch, tmp_path):
