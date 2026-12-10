@@ -149,6 +149,8 @@ def held(store, guild):
                       'SELECT DISTINCT origin FROM personal_notes WHERE guild_id=?',
                       'SELECT DISTINCT o.value FROM fri_member_summaries s, json_each(s.origins) o WHERE s.guild_id=?',
                       "SELECT DISTINCT conversation_id FROM fri_tasks WHERE guild_id=? AND body<>''",  # Past its turns' week, still held.
+                      "SELECT DISTINCT 'public:'||channel_id FROM fri_server_lore WHERE guild_id=?",
+                      "SELECT DISTINCT 'public:'||source_channel_id FROM fri_self_model WHERE guild_id=?",
                       *(f'SELECT DISTINCT {column} FROM {table} WHERE guild_id=?' for table, column in BY_CONVERSATION)):
             found |= {channel for row in rows(db, query, guild) if (channel := channel_of(row[0]))}
         for table in INVENTORY:
@@ -225,6 +227,8 @@ def take(db, guild, channels, now):
         AgentStore.put(db, CLAIM, None)
     for table, column in BY_CONVERSATION:
         db.execute(f'DELETE FROM {table} WHERE guild_id=? AND {column} IN ({where})', (guild, *conversations))
+    for table, column in (('fri_server_lore', 'channel_id'), ('fri_self_model', 'source_channel_id')):  # Lore from it.
+        db.execute(f'DELETE FROM {table} WHERE guild_id=? AND {column} IN ({marks(ids)})', (guild, *ids))
     # Learning reports and their cards keep a breadcrumb, channel summaries and archive observations go (gene #247,
     # round 1's G5).
     from .fri_learning_sources import withdraw as withdraw_learning
