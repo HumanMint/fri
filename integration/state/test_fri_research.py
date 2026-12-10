@@ -30,7 +30,7 @@ def test_research_is_scoped_limited_dated_and_survives_restart(store):
     assert saved[0]['checked_at'] == RECEIPT['checked_at']
     with store.connection() as db:
         db.execute('UPDATE web_research SET created=?', (time.time()-86401,))
-    store.status()  # Expiration also runs when nobody chats.
+    store.prune_expired()  # Expiration also runs when nobody chats.
     assert restarted.chat_context('123', 'public:1', '20')['web_research'] == []
 
 

@@ -167,20 +167,28 @@ def limit(scope):
     return PROFILE_NOTES if scope == SERVER else MAX_NOTES
 
 
+def unexpired():
+    """Where-clause and args for removal rows that Store.prune_expired hasn't deleted yet: a per-phrase removal lasts
+    TTL, a wordless one HORIZON, so a read never sees an expired fence before pruning runs."""
+    wide, now = fences(), time.time()
+    return f'(at>=? OR (at>=? AND digest IN ({",".join("?"*len(wide))})))', (now-TTL, now-HORIZON, *wide)
+
+
 def removed(db, guild, scope, user):
     """When the member last removed a note this scope could see; nothing they said before then is learned here.
 
     A learner could restate removed words shorter or under another category, so a removal covers the member's
     older words, not one phrasing. A profile removal covers every conversation. A fresh disclosure still counts.
     """
-    return db.execute('SELECT max(at) FROM personal_note_removals WHERE guild_id=? AND channel_id IN (?,?) '
-                      'AND user_id=?', (guild, scope, SERVER, user)).fetchone()[0]
+    where, args = unexpired()
+    return db.execute(f'SELECT max(at) FROM personal_note_removals WHERE guild_id=? AND channel_id IN (?,?) '
+                      f'AND user_id=? AND {where}', (guild, scope, SERVER, user, *args)).fetchone()[0]
 
 
 def erased(db, user):
     """When the member last turned memory off, or None (HumanMint/fri#321): what they said before it is learned
     nowhere (see last_removal and AgentStore.finish)."""
-    row = db.execute('SELECT at FROM personal_erasures WHERE user_id=?', (user,)).fetchone()
+    row = db.execute('SELECT at FROM personal_erasures WHERE user_id=? AND at>=?', (user, time.time()-HORIZON)).fetchone()
     return row[0] if row else None
 
 
@@ -218,7 +226,8 @@ def erased_on_discord(db, user):
     at = erased(db, user)
     if at is None:
         return None
-    row = db.execute('SELECT at,discord_at FROM personal_erasure_times WHERE user_id=?', (user,)).fetchone()
+    row = db.execute('SELECT at,discord_at FROM personal_erasure_times WHERE user_id=? AND at>=?',
+                     (user, time.time()-HORIZON)).fetchone()
     if not row:
         return at
     return row[1] if row[0] == at else max(at, row[1])
@@ -230,10 +239,11 @@ def removal_on_discord(db, guild, channel, user):
     as before, never earlier than one recorded with an earlier removal (a summary edit's, or an older controller's,
     writes Gene's clock alone). And a recorded one whose removals went (an older controller's erasure) still holds. None
     when none."""
-    fence = db.execute('SELECT max(at) FROM personal_note_removals WHERE guild_id=? AND channel_id=? AND user_id=?',
-                       (guild, channel, user)).fetchone()[0]
-    row = db.execute('SELECT at,discord_at FROM personal_removal_times WHERE guild_id=? AND channel_id=? AND user_id=?',
-                     (guild, channel, user)).fetchone()
+    where, args = unexpired()
+    fence = db.execute(f'SELECT max(at) FROM personal_note_removals WHERE guild_id=? AND channel_id=? AND user_id=? AND {where}',
+                       (guild, channel, user, *args)).fetchone()[0]
+    row = db.execute('SELECT at,discord_at FROM personal_removal_times WHERE guild_id=? AND channel_id=? AND user_id=? '
+                     'AND at>=?', (guild, channel, user, time.time()-HORIZON)).fetchone()
     if row and fence == row[0]:
         return row[1]
     return max((at for at in (fence, row[1] if row else None) if at is not None), default=None)
@@ -248,8 +258,10 @@ def removed_on_discord(db, guild, scope, user):
 def removals_on_discord(db, user, guild=None):
     """The member's latest note removal anywhere (in this guild, if given), on Discord's clock. None when none."""
     where, args = ('user_id=?', (user,)) if guild is None else ('guild_id=? AND user_id=?', (guild, user))
-    places = db.execute(f'SELECT guild_id,channel_id FROM personal_note_removals WHERE {where} UNION '
-                        f'SELECT guild_id,channel_id FROM personal_removal_times WHERE {where}', args + args).fetchall()
+    live, kept = unexpired()
+    places = db.execute(f'SELECT guild_id,channel_id FROM personal_note_removals WHERE {where} AND {live} UNION '
+                        f'SELECT guild_id,channel_id FROM personal_removal_times WHERE {where} AND at>=?',
+                        (*args, *kept, *args, time.time()-HORIZON)).fetchall()
     return max((at for place in places if (at := removal_on_discord(db, place[0], place[1], user)) is not None),
                default=None)
 
@@ -295,9 +307,10 @@ def last_removal(db, guild, user, on_discord=False):
     before it, and so does learning (HumanMint/fri#321). `on_discord`: with the erasure on Discord's clock (see
     erased_on_discord), as a newer Fri compares it (HumanMint/fri#337), and each removal too (see removal_on_discord,
     HumanMint/fri#368)."""
+    where, args = unexpired()
     removals = (removals_on_discord(db, user, guild) if on_discord else
-                db.execute('SELECT max(at) FROM personal_note_removals WHERE guild_id=? AND user_id=?',
-                           (guild, user)).fetchone()[0])
+                db.execute(f'SELECT max(at) FROM personal_note_removals WHERE guild_id=? AND user_id=? AND {where}',
+                           (guild, user, *args)).fetchone()[0])
     cutoffs = [removals, (erased_on_discord if on_discord else erased)(db, user)]
     return max((at for at in cutoffs if at is not None), default=0)
 
@@ -399,10 +412,12 @@ def entries(store, guild, conversation, user, profiles=True, summaries=False, so
         for scope in [r[0] for r in db.execute('SELECT DISTINCT channel_id FROM personal_notes WHERE guild_id=? '
                                                 'AND user_id=? ORDER BY channel_id', (guild, user))]:
             if manageable(conversation, scope, profiles):
+                # Read only: expired or stale-provenance notes are left out, as in _personal_context; edit() drops them.
                 notes += [{**{key: r[key] for key in ('id', 'category', 'evidence', 'at', 'origin')}, 'scope': scope,
-                           **({'sources': learned(r)} if sources else {})} for r in db.execute(
-                    'SELECT id,category,evidence,at,origin,sources,sources_at FROM personal_notes WHERE guild_id=? AND channel_id=? '
-                    'AND user_id=? ORDER BY at DESC,id DESC LIMIT ?', (guild, scope, user, limit(scope)))]
+                           **({'sources': learned(r)} if sources else {})} for r in [r for r in db.execute(
+                    'SELECT id,category,evidence,at,origin,sources,sources_at,provenance FROM personal_notes WHERE guild_id=? '
+                    'AND channel_id=? AND user_id=? AND at>=? ORDER BY at DESC,id DESC', (guild, scope, user, time.time()-TTL))
+                    if store._provenance_current(db, r['provenance'])][:limit(scope)]]
         # The profile first, then this conversation, then anywhere else; newest first within each.
         order = {SERVER: 0, conversation: 1}
         notes.sort(key=lambda r: (order.get(r['scope'], 2), r['scope'], -r['at'], -r['id']))
@@ -433,7 +448,7 @@ def edit(store, guild, conversation, user, identifier, revision, source, action,
         # Gene has never recorded, and their own message is recorded as theirs, so neither is refused.
         if store.someone_elses_in(db, source.id, user):
             raise ValueError('Discord source does not match the conversation author or channel')
-        store._personal_context(db, guild, conversation, user)
+        store._drop_stale_notes(db, guild, user)
         row = db.execute('SELECT * FROM personal_notes WHERE id=? AND guild_id=? AND user_id=?',
                          (identifier, guild, user)).fetchone()
         if not row or not manageable(conversation, row['channel_id'], profiles):

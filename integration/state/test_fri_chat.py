@@ -98,6 +98,6 @@ def test_retention_expires_without_another_chat_and_keeps_only_six_turns(store):
     assert len(store.chat_context('guild', 'private:1', 'person')['turns']) == 6
     with store.connection() as db:
         db.execute('UPDATE chat_turns SET at=0')
-    store.status()
+    store.prune_expired()
     with store.connection() as db:
         assert db.execute('SELECT count(*) FROM chat_turns').fetchone()[0] == 0

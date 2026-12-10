@@ -4,6 +4,8 @@ import os
 import secrets
 from pathlib import Path
 
+import httpx
+
 from . import serve
 from .api import create_app
 from .config import Settings
@@ -39,6 +41,16 @@ def settings_from_env(env=os.environ):
     return settings
 
 
+def local_client(headers, *, env=os.environ, timeout=30.0, default_url=None):
+    """An httpx client for Fri's own controller reads: in process when GENE_DB is set, else over GENE_CONTROLLER_URL."""
+    if env.get('GENE_DB'):
+        return httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(settings_from_env(env)), raise_app_exceptions=False),
+            base_url='http://local', headers=headers, timeout=timeout, trust_env=False)
+    url = (env['GENE_CONTROLLER_URL'] if default_url is None else env.get('GENE_CONTROLLER_URL', default_url)).rstrip('/')
+    return httpx.AsyncClient(base_url=url, headers=headers, timeout=timeout, trust_env=False)
+
+
 def outside_address(env=os.environ):
     # shortcut: IPv4 or a name only, no bracketed IPv6; upgrade if the outside listener ever binds v6.
     host, _, port = env.get(LISTEN, DEFAULT_LISTEN).rpartition(':')
@@ -48,10 +60,12 @@ def outside_address(env=os.environ):
 
 
 class Controller:
-    """The controller's app and its two listeners: local for Fri's own calls, outside for Red (routes allowlisted)."""
+    """The controller's app: called in process by Fri, and one outside listener for Red (routes allowlisted)."""
 
     def __init__(self, app, settings):
-        self.app, self.settings, self.running, self.url, self.outside_port = app, settings, [], '', 0
+        self.app, self.settings, self.running, self.url, self.outside_port = app, settings, [], 'http://local', 0
+        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+                                        base_url=self.url, timeout=20.0)
 
     @classmethod
     async def start(cls, env=os.environ):
@@ -59,10 +73,8 @@ class Controller:
         # The store's migrations block on SQLite, so they run off the loop.
         self = cls(await asyncio.to_thread(create_app, settings), settings)
         try:
-            self.running.append(await serve.start(self.app))
-            self.url = f'http://127.0.0.1:{self.running[0][2]}'
             self.running.append(await serve.start(serve.Allowlist(self.app), *outside))
-            self.outside_port = self.running[1][2]
+            self.outside_port = self.running[0][2]
         except BaseException:
             await self.stop()
             raise
@@ -75,3 +87,5 @@ class Controller:
                 await serve.stop(server, task)
             finally:
                 await self.stop()
+        else:
+            await self.client.aclose()

@@ -280,6 +280,7 @@ class Agent:
         self.stages = {}
         self.heartbeat_current = None  # The tick's step now, {'stage', 'since'} by the wall clock; None between ticks.
         self.heartbeat_ticking = None  # time.monotonic() as the running tick began; None between ticks.
+        self.last_prune = time.monotonic()  # The controller's expiry runs at its start, then every five minutes.
         # time.monotonic() at the tick's last step forward (a new stage, another channel's attention): the watch
         # calls a tick stuck only when this stops moving, not merely when the tick is long (see Watch.stalled).
         self.heartbeat_progress = None
@@ -2781,6 +2782,12 @@ class Agent:
             self.heartbeat_status = 'deferred'
             LOG.warning('Fri heartbeat deferred: %s; no authority or approval inferred', type(exc).__name__)
         else:
+            if time.monotonic()-self.last_prune >= 300:
+                try:
+                    await self.fri.api('POST', '/agent/prune')
+                    self.last_prune = time.monotonic()
+                except Exception as exc:  # Housekeeping never costs the tick; the next one retries.
+                    LOG.warning('Controller expiry deferred: %s', type(exc).__name__)
             from .fri_fixes import check as check_fixes
             from .fri_member_summary import build as build_summary
             from .fri_member_summary import recheck as recheck_summaries

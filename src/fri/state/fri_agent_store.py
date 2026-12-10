@@ -134,11 +134,6 @@ class AgentStore:
 
     def state(self):
         with self.store.connection() as db:
-            db.execute('DELETE FROM agent_summaries WHERE at<?', (time.time()-2*86400,))
-            db.execute('DELETE FROM agent_sessions WHERE started<? AND until<?',
-                       (time.time()-86400, time.time()))
-            from .fri_learning_sources import expire
-            expire(db, time.time())  # A report's week, delivered or not (gene #250).
             # Provider settings sit beside config, not in it: Fri's owner-settings model reads config whole.
             return {'config': {key: value for key, value in self.config(db).items()
                                if key not in ('exploration_enabled', 'exploration_days')}, 'version': self.get(db, 'version', 0), **self.store._providers(db),
@@ -545,8 +540,7 @@ class AgentStore:
             row = db.execute(f'SELECT body,authors,revisions FROM agent_summaries WHERE channel_id=? AND at>? '
                              f'AND {SHOWN_SUMMARY}', (channel, time.time()-2*86400)).fetchone()  # Not one held back.
             if row and not self._summary_current(db, row):
-                db.execute('DELETE FROM agent_summaries WHERE channel_id=?', (channel,))
-                row = None
+                row = None  # Left for prune_expired: a read writes nothing.
             profile = self.store._personal_context(db, guild, 'public:'+channel, user)
             rev = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
             summary = row[0] if row and profile['enabled'] and guild == self.settings.guild_id else ''
@@ -575,7 +569,7 @@ class AgentStore:
         return all(self.store._privacy_state(db, author) == (revision, True) for author, revision in revisions.items())
 
     # A report with its card, and whether it's held back (gene #244).
-    REPORT = ("SELECT r.id,r.body,c.body AS card,coalesce(s.held,0) AS held FROM agent_reports r LEFT JOIN "
+    REPORT = ("SELECT r.id,r.at,r.body,c.body AS card,coalesce(s.held,0) AS held FROM agent_reports r LEFT JOIN "
               "agent_report_cards c ON c.report_id=r.id LEFT JOIN fri_learning_sources s ON s.kind='report' AND "
               "s.item=r.id ")
 
@@ -583,12 +577,16 @@ class AgentStore:
         """The outbox Fri delivers after each pass: one report a read, as it is then, since Fri sends what a read handed
         it (Sol round 1 of #256, B1). The oldest still in its week first, so a newer report is never a read behind one
         past its week (gene #250): learning waits on it. Those past it go with the next pass's report (see finish)."""
-        from .fri_learning_sources import KEPT, expire
+        from . import fri_learning_sources as ls
         now = time.time()
         with self.store.connection() as db:
-            expire(db, now)
-            return [self.report_row(r) for r in db.execute(
-                self.REPORT+'WHERE r.delivered=0 ORDER BY r.at<?, r.at LIMIT 1', (now-KEPT,))]
+            rows = [dict(r) for r in db.execute(self.REPORT+'WHERE r.delivered=0 ORDER BY r.at<?, r.at LIMIT 1', (now-ls.KEPT,))]
+        for r in rows:  # Past its week: its wordless breadcrumb now, whether or not prune_expired has run (a read writes nothing).
+            if r['at'] < now-ls.KEPT and not r['body'].endswith((ls.TAKEN, ls.EXPIRED)) and not r['body'].startswith(ls.INTERRUPTED):
+                card = json.loads(r['card']) if r['card'] else {}
+                r['body'] = ls.breadcrumb(r['id'], ls.channel_of(r['body'], card), ls.EXPIRED)
+                r['card'] = json.dumps({**ls.wordless(card, expired=True), 'summary': ls.EXPIRED}) if card else None
+        return [self.report_row(r) for r in rows]
 
     @staticmethod
     def report_row(row):

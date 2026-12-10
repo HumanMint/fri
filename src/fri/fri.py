@@ -13,6 +13,7 @@ from pathlib import Path
 
 import aiohttp
 import discord
+import httpx
 from discord import app_commands
 from discord.ext import tasks
 
@@ -334,7 +335,6 @@ class Fri(discord.Client):
         return '\n\n'+self.first_alone(saved)
 
     async def _start_controller(self, env=None):
-        self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
         from .state.embed import Controller
         # Any failure here ends the cold start: Controller.start stops what it began, then close() runs.
         self.controller = await Controller.start() if env is None else await Controller.start(env)
@@ -388,30 +388,41 @@ class Fri(discord.Client):
         return user.id == self.owner_id
 
     async def api(self, method, path, payload=None):
+        headers = {'Authorization': 'Bearer ' + self.token, 'X-Fri-Contract': PROTOCOL}
         try:
-            async with self.session.request(method, self.url + path, json=payload,
-                    headers={'Authorization': 'Bearer ' + self.token, 'X-Fri-Contract': PROTOCOL}) as response:
-                foreign = False  # A reply that isn't JSON or was cut off may not be the controller's: a proxy's page, say.
-                try:
-                    async with asyncio.timeout(ERROR_BODY if response.status >= 400 else None):
-                        data = await response.json()
-                except Exception as exc:  # Not JSON, or cut off or stalled partway: a refusal is still a refusal.
-                    if response.status < 400:
-                        if isinstance(exc, aiohttp.ContentTypeError):  # Someone else's page, sent as a success.
-                            raise ControllerUnavailable(UNREACHABLE, answered=True) from None
-                        raise
-                    data, foreign = None, not isinstance(exc, (ValueError, RecursionError))  # A refusal keeps its status when its JSON can't be read.
-                detail = str(data.get('detail', 'Controller rejected this request')) if isinstance(data, dict) else (
-                    'Controller rejected this request')
-                if 400 <= response.status < 500:
-                    # Still a refusal, so startup stops; one that isn't the controller's has no status to act on.
-                    raise ControllerRejected(detail, None if foreign else response.status)
-                if response.status >= 400:  # Its detail is a controller fault, for the log, not for members.
-                    LOG.warning('Controller %s %s failed: HTTP %s', method, path.split('?')[0], response.status)
-                    raise ControllerUnavailable(UNREACHABLE)
-                return data
-        except (aiohttp.ClientError, TimeoutError):
+            if self.controller is None:  # An external controller URL.
+                async with self.session.request(method, self.url + path, json=payload, headers=headers) as response:
+                    return await self.answer(method, path, response.status, response.json)
+            response = await self.controller.client.request(method, path, json=payload, headers=headers)
+
+            async def read():
+                if response.headers.get('content-type', '').split(';')[0] != 'application/json':
+                    raise aiohttp.ContentTypeError(None, ())  # The same refusal aiohttp's json() makes.
+                return response.json()
+            return await self.answer(method, path, response.status_code, read)
+        except (aiohttp.ClientError, httpx.HTTPError, TimeoutError):
             raise ControllerUnavailable(UNREACHABLE) from None
+
+    async def answer(self, method, path, status, read):
+        foreign = False  # A reply that isn't JSON or was cut off may not be the controller's: a proxy's page, say.
+        try:
+            async with asyncio.timeout(ERROR_BODY if status >= 400 else None):
+                data = await read()
+        except Exception as exc:  # Not JSON, or cut off or stalled partway: a refusal is still a refusal.
+            if status < 400:
+                if isinstance(exc, aiohttp.ContentTypeError):  # Someone else's page, sent as a success.
+                    raise ControllerUnavailable(UNREACHABLE, answered=True) from None
+                raise
+            data, foreign = None, not isinstance(exc, (ValueError, RecursionError))  # A refusal keeps its status when its JSON can't be read.
+        detail = str(data.get('detail', 'Controller rejected this request')) if isinstance(data, dict) else (
+            'Controller rejected this request')
+        if 400 <= status < 500:
+            # Still a refusal, so startup stops; one that isn't the controller's has no status to act on.
+            raise ControllerRejected(detail, None if foreign else status)
+        if status >= 400:  # Its detail is a controller fault, for the log, not for members.
+            LOG.warning('Controller %s %s failed: HTTP %s', method, path.split('?')[0], status)
+            raise ControllerUnavailable(UNREACHABLE)
+        return data
 
     def deliver_usage(self):
         """Send the receipts on disk in the background, held until it finishes so it isn't collected."""

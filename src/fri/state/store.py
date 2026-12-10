@@ -247,6 +247,7 @@ class Store:
         db = sqlite3.connect(self.path, timeout=30)
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
+        db.execute('PRAGMA synchronous=NORMAL')
         try:
             with db:
                 yield db
@@ -293,20 +294,6 @@ class Store:
 
     def status(self):
         with self.connection() as db:
-            # The controller health check runs even when nobody chats with Fri.
-            from .fri_pending import TTL as pending_ttl
-            db.execute('DELETE FROM chat_pending WHERE created<?', (time.time()-pending_ttl,))
-            db.execute('DELETE FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,))
-            db.execute('DELETE FROM personal_notes WHERE at<?', (time.time() - TTL,))
-            db.execute('DELETE FROM web_research WHERE created<?', (time.time()-86400,))
-            db.execute('DELETE FROM web_requests WHERE created<?', (time.time()-600,))
-            db.execute('DELETE FROM web_request_sources WHERE created<?', (time.time()-600,))
-            db.execute('DELETE FROM mention_grants WHERE expires<?', (time.time()-600,))
-            db.execute('DELETE FROM chat_message_fences WHERE at<?', (time.time()-WITHDRAWN_SECONDS,))  # Gene #149.
-            from .fri_reply_checks import prune as prune_reply_checks
-            prune_reply_checks(db)
-            from .fri_member_summary import prune as prune_summaries
-            prune_summaries(db)
             from .runtime_state import current as runtime_unknown
             return {
                 'paused': self._setting(db, 'paused') == 'true',
@@ -323,6 +310,39 @@ class Store:
                 'jobs': {r['state']: r['n'] for r in db.execute(
                     'SELECT state, count(*) AS n FROM jobs GROUP BY state')},
             }
+
+    def prune_expired(self):
+        """What reads used to delete as they went: expired rows, once, at start and every few minutes (reads write nothing)."""
+        from .fri_learning_sources import expire
+        from .fri_member_summary import prune as prune_summaries
+        from .fri_memory_store import HORIZON, fences
+        from .fri_pending import TTL as PENDING
+        from .fri_reply_checks import prune as prune_reply_checks
+        from .fri_social_store import Social
+        from .fri_workspace_store import Workspace
+        now = time.time()
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            for table, column, age in (
+                    ('chat_pending', 'created', PENDING), ('chat_turns', 'at', 7 * 86400), ('personal_notes', 'at', TTL),
+                    ('personal_erasures', 'at', HORIZON), ('personal_erasure_times', 'at', HORIZON),
+                    ('personal_removal_times', 'at', HORIZON), ('web_research', 'created', 86400),
+                    ('web_requests', 'created', 600), ('web_request_sources', 'created', 600),
+                    ('mention_grants', 'expires', 600), ('chat_turn_withdrawals', 'at', WITHDRAWN_SECONDS),
+                    ('chat_turn_deletions', 'at', WITHDRAWN_SECONDS), ('chat_message_fences', 'at', WITHDRAWN_SECONDS),
+                    ('agent_summaries', 'at', 2 * 86400), ('gene_controls', 'created', 86400),
+                    ('gene_control_origins', 'created', 86400)):
+                db.execute(f'DELETE FROM {table} WHERE {column}<?', (now - age,))
+            # A removal that holds no words lasts as long as archive search reaches back; older per-phrase fences go.
+            wide = fences()
+            db.execute(f'DELETE FROM personal_note_removals WHERE at<? AND (at<? OR digest NOT IN ({",".join("?"*len(wide))}))',
+                       (now - TTL, now - HORIZON, *wide))
+            db.execute('DELETE FROM agent_sessions WHERE started<? AND until<?', (now - 86400, now))
+            expire(db, now)  # A report's week, delivered or not (gene #250).
+            prune_reply_checks(db)
+            prune_summaries(db)
+            Social.prune(db)
+            Workspace.prune(db)
 
     def set_paused(self, paused: bool, actor: str):
         with self.connection() as db:
@@ -798,13 +818,6 @@ class Store:
         summaries with their generations (`summaries`), as the sources lookup does. Fri's model reads none of it.
         """
         with self.connection() as db:
-            db.execute('DELETE FROM web_research WHERE created<?', (time.time()-86400,))
-            db.execute('DELETE FROM web_requests WHERE created<?', (time.time()-600,))
-            db.execute('DELETE FROM web_request_sources WHERE created<?', (time.time()-600,))
-            db.execute('DELETE FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,))
-            db.execute('DELETE FROM chat_turn_withdrawals WHERE at<?', (time.time() - WITHDRAWN_SECONDS,))
-            db.execute('DELETE FROM chat_turn_deletions WHERE at<?', (time.time() - WITHDRAWN_SECONDS,))
-            db.execute('DELETE FROM chat_message_fences WHERE at<?', (time.time() - WITHDRAWN_SECONDS,))
             profile = self._personal_context(db, guild_id, channel_id, user_id, profiles, origins=profiles,
                                              sources=sources)
             # Where each profile note was said, beside the notes rather than in them: an older Fri passes the
@@ -825,8 +838,8 @@ class Store:
             turns = [dict(row) for row in db.execute(
                 'SELECT id,input,reply,verbatim,answer_messages_unknown,source,at,response_kind,reaction,allow_closing,burst,provenance,attributed,'
                 "user_id,summary_generation,summary_dependencies,CASE WHEN answer_retired=0 THEN coalesce(reply_message_id,answer_key) END AS answer_id FROM chat_turns "
-                'WHERE guild_id=? AND channel_id=? AND user_id=? '
-                'ORDER BY id DESC LIMIT 6', (guild_id, channel_id, user_id))][::-1]
+                'WHERE guild_id=? AND channel_id=? AND user_id=? AND at>=? '
+                'ORDER BY id DESC LIMIT 6', (guild_id, channel_id, user_id, time.time() - 7 * 86400))][::-1]
             turns = self._current_turns(db, turns)
             from .fri_member_summary import HELD_REPLY, holding
             from .saved_answers import UNKNOWN, retirement_markers
@@ -862,8 +875,8 @@ class Store:
                     'loops': self._open_loops(db, guild_id, channel_id, user_id, revision[0] if revision else 0,
                                               profile['enabled']),
                     'web_research': [json.loads(row[0]) for row in db.execute(
-                        'SELECT receipt FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? ORDER BY id DESC LIMIT 3',
-                        (guild_id, channel_id, user_id))],
+                        'SELECT receipt FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? AND created>=? '
+                        'ORDER BY id DESC LIMIT 3', (guild_id, channel_id, user_id, time.time() - 86400))],
                     'personal_memory': profile,
                     **({'profile_origins': origins} if profiles else {}),
                     **({'note_sources': learned} if sources else {}),
@@ -954,9 +967,6 @@ class Store:
             return {'reminders': reminders, 'saved_work': [], 'game_nights': game_nights}
         from .fri_member_summary import current_writes, held_writes
         from .fri_social_store import ACTIVE, Social
-        from .fri_workspace_store import Workspace
-        Social.prune(db)
-        Workspace.prune(db)
         # What shows here holds nothing of a summary since lapsed: a reminder's text, a draft's title (gene #158). Nor
         # of one held back until it's read again: those are left out meanwhile (HumanMint/fri#355).
         held = set()
@@ -970,12 +980,21 @@ class Store:
         now = time.time()
         if kind == 'private':
             # A settled one stays a day from when it settled: delivery stamps lease_until (two minutes on) when it
-            # claims and sends, so a late send after an outage doesn't vanish the moment it goes out.
+            # claims and sends, so a late send after an outage doesn't vanish the moment it goes out. Read only: what
+            # Social.prune would settle or delete (prune_expired) is shown as it would be, without writing it.
+            active = ','.join(repr(a) for a in ACTIVE)
+            settles = "state IN ('claimed','sending') AND lease_until<:now"
             for row in db.execute(
-                    f"SELECT id,body,due,local_time,timezone,state,revision FROM fri_reminders WHERE guild_id=? AND user_id=? "
-                    f"AND dm_id=? AND (state IN ({','.join('?'*len(ACTIVE))}) OR (state IN ('sent','failed','uncertain') "
-                    f"AND max(due,lease_until)>?)) ORDER BY state IN ({','.join('?'*len(ACTIVE))}) DESC, due LIMIT ?",
-                    (guild_id, user_id, place, *ACTIVE, now-LOOP_SETTLED_SECONDS, *ACTIVE, LOOP_ITEMS)):
+                    f"SELECT * FROM (SELECT id,body,due,local_time,timezone,revision,lease_until,"
+                    f"CASE WHEN {settles} THEN CASE state WHEN 'sending' THEN 'uncertain' ELSE 'failed' END ELSE state END AS state,"
+                    f"CASE WHEN {settles} THEN max(expires,lease_until+:settled_for) ELSE expires END AS expires "
+                    f"FROM fri_reminders WHERE guild_id=:guild AND user_id=:user AND dm_id=:place "
+                    f"AND NOT (state='pending' AND created<:stale)) WHERE (expires>=:now OR "
+                    f"(state IN ('claimed','sending') AND lease_until>=:now)) AND (state IN ({active}) OR "
+                    f"(state IN ('sent','failed','uncertain') AND max(due,lease_until)>:settled)) "
+                    f"ORDER BY state IN ({active}) DESC, due LIMIT :items",
+                    {'guild': guild_id, 'user': user_id, 'place': place, 'now': now, 'stale': now-900,
+                     'settled': now-LOOP_SETTLED_SECONDS, 'settled_for': LOOP_SETTLED_SECONDS, 'items': LOOP_ITEMS}):
                 if row['id'] in held:
                     continue
                 state = row['state']
@@ -986,10 +1005,12 @@ class Store:
                                   'timezone': row['timezone'], 'state': state})
         saved_work = [{'title': row['title'], 'updated': row['updated']} for row in db.execute(
             "SELECT id,title,updated FROM fri_work WHERE guild_id=? AND user_id=? AND scope=? AND state='open' "
-            'ORDER BY updated DESC LIMIT ?', (guild_id, user_id, conversation, LOOP_ITEMS)) if row['id'] not in held]
+            'AND expires>=? ORDER BY updated DESC LIMIT ?', (guild_id, user_id, conversation, now, LOOP_ITEMS))
+            if row['id'] not in held]
         if kind == 'public':
             for row in db.execute("SELECT id FROM fri_plans WHERE guild_id=? AND user_id=? AND channel_id=? AND state IN "
-                                  "('pending','open','finalized') ORDER BY created DESC", (guild_id, user_id, place)).fetchall():
+                                  "('pending','open','finalized') AND expires>=? AND NOT (state='pending' AND created<?) "
+                                  "ORDER BY created DESC", (guild_id, user_id, place, now, now-900)).fetchall():
                 plan = Social.plan_row(db, row['id'])
                 chosen = plan['slots'][plan['selected']] if plan['state'] == 'finalized' else None
                 if (chosen if chosen is not None else max(plan['slots'])) < now-LOOP_UNDERWAY_SECONDS:
@@ -1028,8 +1049,6 @@ class Store:
             turn['provenance'] = json.loads(turn['provenance'] or '[]')
             if all(self._privacy_state(db, s['user_id']) == (s['revision'], True) for s in turn['provenance']):
                 kept.append(turn)
-            else:
-                db.execute('DELETE FROM chat_turns WHERE id=?', (turn['id'],))
         for turn in kept:
             turn.pop('id')  # Provenance stays: replies built on this history inherit it.
         return kept
@@ -1151,8 +1170,9 @@ class Store:
         """Whether Fri withdrew any of these messages of the member's, edited or deleted, within the week (gene #90)."""
         messages = sorted({str(message) for message in messages if message})
         return bool(messages) and bool(db.execute(
-            f'SELECT 1 FROM chat_turn_withdrawals WHERE guild_id=? AND user_id=? '
-            f'AND message_id IN ({",".join("?"*len(messages))})', (guild_id, user_id, *messages)).fetchone())
+            f'SELECT 1 FROM chat_turn_withdrawals WHERE guild_id=? AND user_id=? AND at>=? '
+            f'AND message_id IN ({",".join("?"*len(messages))})',
+            (guild_id, user_id, time.time()-WITHDRAWN_SECONDS, *messages)).fetchone())
 
     @staticmethod
     def deleted_anywhere(db, guild_id, messages):
@@ -1163,8 +1183,8 @@ class Store:
         chunks = [messages[i:i+500] for i in range(0, len(messages), 500)]
         since = time.time()-WITHDRAWN_SECONDS
         return any(db.execute(
-            f'SELECT 1 FROM chat_turn_deletions WHERE guild_id=? AND message_id IN ({",".join("?"*len(chunk))})',
-            (guild_id, *chunk)).fetchone() for chunk in chunks) or any(db.execute(
+            f'SELECT 1 FROM chat_turn_deletions WHERE guild_id=? AND at>=? AND message_id IN ({",".join("?"*len(chunk))})',
+            (guild_id, since, *chunk)).fetchone() for chunk in chunks) or any(db.execute(
             f'SELECT 1 FROM chat_message_fences WHERE guild_id=? AND deleted=1 AND at>=? AND '
             f'message_id IN ({",".join("?"*len(chunk))})', (guild_id, since, *chunk)).fetchone() for chunk in chunks)
 
@@ -1374,6 +1394,20 @@ class Store:
                     'memory_scope': 'server' if shown == SERVER else 'conversation'}
 
     @staticmethod
+    def _provenance_current(db, provenance):
+        return all(Store._privacy_state(db, s['user_id']) == (s['revision'], True) for s in json.loads(provenance or '[]'))
+
+    @staticmethod
+    def _drop_stale_notes(db, guild_id, user_id):
+        """For the lists and edits a member acts on: notes past their time, or learned while words of someone whose
+        privacy changed since were in view, go first, so none is shown or edited."""
+        db.execute('DELETE FROM personal_notes WHERE at<?', (time.time() - TTL,))
+        for note_id, provenance in db.execute("SELECT id,provenance FROM personal_notes WHERE guild_id=? AND "
+                                              "user_id=? AND provenance<>'[]'", (guild_id, user_id)).fetchall():
+            if not Store._provenance_current(db, provenance):
+                db.execute('DELETE FROM personal_notes WHERE id=?', (note_id,))
+
+    @staticmethod
     def _personal_context(db, guild_id, channel_id, user_id, profiles=True, origins=False, sources=False):
         """The member's profile and this conversation's own notes: never another conversation's.
 
@@ -1381,22 +1415,16 @@ class Store:
         origins: each note also says where a profile note was said (see chat_context), for Fri to recheck.
         sources: and the messages it was learned from, None if unknown (see chat_context).
         """
-        from .fri_memory_store import HORIZON, SERVER, fences, learned, limit
-        db.execute('DELETE FROM personal_notes WHERE at<?', (time.time() - TTL,))
-        # A removal that holds no words lasts as long as archive search reaches back, so nothing said
-        # before it is learned again; older per-phrase fences go with the notes they fenced.
-        wide = fences()
-        db.execute(f'DELETE FROM personal_note_removals WHERE at<? AND (at<? OR digest NOT IN ({",".join("?"*len(wide))}))',
-                   (time.time() - TTL, time.time() - HORIZON, *wide))
-        db.execute('DELETE FROM personal_erasures WHERE at<?', (time.time() - HORIZON,))  # Wordless, so as long.
-        db.execute('DELETE FROM personal_erasure_times WHERE at<?', (time.time() - HORIZON,))  # And its Discord time.
-        db.execute('DELETE FROM personal_removal_times WHERE at<?', (time.time() - HORIZON,))  # A removal's too.
-        # A note learned while other members' words were in view goes when any of them changes their privacy.
-        for note_id, provenance in db.execute("SELECT id,provenance FROM personal_notes WHERE guild_id=? AND "
-                                              "user_id=? AND provenance<>'[]'", (guild_id, user_id)).fetchall():
-            if any(Store._privacy_state(db, s['user_id']) != (s['revision'], True) for s in json.loads(provenance)):
-                db.execute('DELETE FROM personal_notes WHERE id=?', (note_id,))
+        from .fri_memory_store import SERVER, learned, limit
         row = db.execute('SELECT enabled FROM personal_preferences WHERE user_id=?', (user_id,)).fetchone()
+
+        def current(scope):
+            # Read only: one learned while other members' words were in view, since changed, is left out (see _drop_stale_notes).
+            return [r for r in db.execute(
+                'SELECT category,evidence,provenance,origin,sources,sources_at,at FROM personal_notes WHERE guild_id=? AND '
+                "channel_id=? AND user_id=? AND at>=? AND (? OR provenance IS NULL OR provenance='[]') ORDER BY at DESC",
+                (guild_id, scope, user_id, time.time() - TTL, profiles))
+                if Store._provenance_current(db, r['provenance'])][:limit(scope)]
         # With profiles, each note says whose words were in view when it was learned: a reply built on it
         # inherits them, as a reply built on an exchange does. An older Fri can't carry that, so it gets
         # only the notes that drew on no one else, or that it can't tell, as it always has. A note of unknown
@@ -1408,11 +1436,7 @@ class Store:
                            **({'provenance': json.loads(r['provenance'] or '[]')} if profiles else {}),
                            **({'origin': r['origin'] if scope == SERVER else None} if origins else {}),
                            **({'sources': learned(r)} if sources else {})}
-                          for scope in ((SERVER, channel_id) if profiles else (channel_id,)) for r in db.execute(
-                              'SELECT category,evidence,provenance,origin,sources,sources_at,at FROM personal_notes '
-                              'WHERE guild_id=? AND '
-                              "channel_id=? AND user_id=? AND (? OR provenance IS NULL OR provenance='[]') "
-                              'ORDER BY at DESC LIMIT ?', (guild_id, scope, user_id, profiles, limit(scope)))]}
+                          for scope in ((SERVER, channel_id) if profiles else (channel_id,)) for r in current(scope)]}
 
     def personal_control(self, user_id, action, discord_at=None, margin=0):
         """`discord_at`: when the Discord message or interaction that asked was sent, on Discord's clock, if known: an

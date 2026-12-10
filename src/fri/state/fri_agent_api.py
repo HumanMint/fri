@@ -160,6 +160,11 @@ def register(app, store, settings, auth, actor):
         left out of its model request too (HumanMint/fri#335)."""
         return {'withdrawn': agent.withdrawn(batch_id, [message.model_dump() for message in body.messages])}
 
+    @app.post('/agent/prune', dependencies=[auth('fri')])
+    def prune():
+        store.prune_expired()
+        return {'ok': True}
+
     @app.get('/agent/reports', dependencies=[auth('fri')])
     def reports():
         return agent.reports()

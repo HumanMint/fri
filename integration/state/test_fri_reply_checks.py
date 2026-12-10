@@ -195,7 +195,7 @@ def test_pending_batches_forget_erased_members_and_expire_without_fri(setup):
     with store.connection() as db:
         claim = agent.get(db, 'reply_check_claim')
         agent.put(db, 'reply_check_claim', {**claim, 'at': claim['at']-fri_reply_checks.CLAIM_TIMEOUT})
-    store.status()
+    store.prune_expired()
     with store.connection() as db:
         assert agent.get(db, 'reply_check_claim') is None
         assert db.execute('SELECT status FROM fri_reply_check_runs').fetchone()[0] == 'interrupted'
