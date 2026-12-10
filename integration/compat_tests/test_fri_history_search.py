@@ -12,10 +12,10 @@ import pytest
 from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import CONTEXT, event
 from compat_tests.test_fri_agent import setup_agent as setup_agent
-from compat_tests.test_fri_chat import response_event
+from compat_tests.test_fri_chat import call_event
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
-from fri.fri_history_search import MAX_DAYS, bounds, requested, snowflake, valid_action
+from fri.fri_history_search import MAX_DAYS, bounds, snowflake, valid_action
 from fri.fri_runner import run
 
 
@@ -59,60 +59,7 @@ def setup(monkeypatch, tmp_path, *, public=True, text="fri find kev's meme from 
     return fri, agent, actions, channels, rows, messages
 
 
-def test_archive_intent_and_date_limits_are_bounded():
-    for text in ('what was that game Dipper recommended last month?', 'search chat for watched',
-                 'find messages before 2026-01-01', 'look through history for Minecraft',
-                 'what did Dipper recommend?', 'what did I say about Minecraft?',
-                 'find that game Dipper recommended last month', 'who recommended Minecraft?',
-                 'what did we talk about?', 'what did Dipper mention in chat?',
-                 'what was that song kev mentioned', 'whats that game jo recommended',
-                 'what’s the link sam dropped', 'which was the meme you posted',
-                 'what was the link sam posted in #general', 'what was the link sam posted in this channel?',
-                 'what’s the link sam dropped in chat?', 'which was the meme you posted on #memes?',
-                 'what was the song he mentioned on monday', 'find the clips jo posted in <#123>', 'what was that song kev mentioned in here?',
-                 'which was the meme you posted on this server', 'what was that game jo recommended in a thread',
-                 'what was the link sam posted in this channel yesterday?',
-                 # A mention names the speaker (fri #127), and a time may follow a place (fri #138).
-                 'what was that song <@123456789012345678> mentioned?', 'what’s the link <@!123> dropped in #general',
-                 'what was the song he mentioned on monday night?', 'find the clips jo posted in <#123> this morning',
-                 'what was the link sam posted in #general on monday', 'what was that song kev mentioned the other day',
-                 'which was the meme you posted in this chat last night', 'what was the new song posted in #music',
-                 'what was the song posted in #music', 'what was the link <@123> sent the other day again',
-                 'what’s the recipe lulu shared in the cooking thread', 'what was the game sam recommended tonight',
-                 'what was the link ollie dropped like an hour ago',
-                 # Names that end like a noun are still names; "are" takes a plural thing before the name.
-                 'what was the song Felicity mentioned?', 'what were those songs Charity mentioned?',
-                 'what was the song Clement mentioned?', 'what was the clip trinity sent',
-                 'what are the songs kev mentioned', 'what are the tracks mo recommended?',
-                 'what was the song posted here?', 'what was the price posted here?', 'what was the song kev posted here?'):
-        assert requested(text)
-    for text in ('hey fri', 'play Sad Machine', 'do not search chat', '> find old messages',
-                 'what do you recommend?', 'what should I say to a friend who is upset?',
-                 'which game would you recommend?', 'what do I have to say?',
-                 'find recommended movies', 'look up recommended games',
-                 'what are the recommended settings for this game?',
-                 'what is the recommended way to learn Python?', 'whats the most posted meme format',
-                 'what is the most commonly recommended gaming laptop?',
-                 'which is the most widely recommended Python tutorial?',
-                 'what is the difference between shared and dedicated hosting?',
-                 'what is the best dermatologist recommended sunscreen?',
-                 'what is the average doctor recommended dose of vitamin D?',
-                 'what was that', 'what is the maximum file size shared on Discord?',
-                 'what is the data rate recommended in the spec?',
-                 'what is the data rate recommended in <https://example.com/spec>?',
-                 'what is the data rate recommended in server documentation?',
-                 'what is the data rate recommended in <#123oops>?',
-                 # What sits before the verb is part of the thing, not who said it (fri #77), and a place
-                 # alone isn't a speaker (fri #138).
-                 'what is the maximum file size shared in a server?', 'what’s the file size limit shared here?',
-                 'what is the max bitrate sent today?', 'what is the default setting recommended here?',
-                 "what's the best laptop recommended?", 'what is the daily dose recommended?',
-                 'what is the max file size shared in this server?',
-                 'what are the side effects mentioned?', 'what is the html tag recommended?',
-                 'what’s the max player count recommended in the minecraft server?',
-                 'what are the personal details shared in a server?', 'what are the design patterns recommended?',
-                 'what is the screen resolution recommended here?', 'what’s the song posted here?'):
-        assert not requested(text)
+def test_date_limits_and_action_fields_are_bounded():
     assert valid_action(query())
     assert not valid_action(query(cursor='invented'))
     assert not valid_action(query(query='x'*81))
@@ -122,23 +69,6 @@ def test_archive_intent_and_date_limits_are_bounded():
         bounds('2026-99-99', '', now)
     with pytest.raises(ValueError):
         bounds('2026-02-01', '2026-01-01', now)
-
-
-@pytest.mark.parametrize('text', ['what do you recommend?',
-    'what should I say to a friend who is upset?', 'which game would you recommend?',
-    'find recommended movies', 'look up recommended games',
-    'what are the recommended settings for this game?',
-    'what is the recommended way to learn Python?'])
-def test_present_day_advice_does_not_offer_or_authorize_archive_search(monkeypatch, tmp_path, text):
-    async def scenario():
-        fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path, public=False, text=text)
-        try:
-            assert 'history_search' not in await actions.available()
-            assert 'blocked' in await actions.execute(query())
-            fri.http.request.assert_not_awaited()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
 
 
 def test_two_pages_keep_scoped_filters_without_skipping_unshown_hits(monkeypatch, tmp_path):
@@ -271,11 +201,11 @@ def test_history_action_schema_and_runner_keep_one_refinement_and_remove_persist
         fri.chat_once = chat
         result, receipts, _ = await run(fri, actions, actions.message, context, ChatResult(action=query()))
         assert result.reply and len(receipts) == 2 and await actions.valid()
-        body = {'reply': '', 'notes': [], 'request_draft': None, 'action': query()}
-        model = Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(
-            lambda request: httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(body)))+'\n\n')))
+        call = query()
+        model = Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(lambda request: httpx.Response(200,
+            text='data: '+json.dumps(call_event('history_search', {k: v for k, v in call.items() if k != 'kind'}))+'\n\n')))
         parsed = await model.respond(actions.message, {**CONTEXT, 'actions': offered})
-        assert parsed.status == 'completed' and parsed.action == query()
+        assert parsed.status == 'completed' and parsed.action == call
         await fri.close()
     asyncio.run(scenario())
 

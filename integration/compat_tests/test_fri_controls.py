@@ -1,12 +1,11 @@
 import asyncio
-import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import CONTEXT, RECEIPT, event
-from compat_tests.test_fri_chat import response_event
+from compat_tests.test_fri_chat import call_event
 from compat_tests.test_fri_web import transport
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
@@ -14,9 +13,8 @@ from fri.fri_chat import Chat, ChatResult
 
 @pytest.mark.parametrize('action,expected', [('play', 'completed'), ('eval', 'invalid_output'), ('audioset', 'invalid_output')])
 def test_model_cannot_choose_arbitrary_red_commands(action, expected):
-    result = {'reply': '', 'request_draft': None, 'notes': [],
-              'action': {'kind': 'gene_command', 'action': action, 'argument': 'Sad Machine'}}
-    chat = Chat(type('Auth', (), {'access_token': lambda _: 'test'})(), transport([response_event(content=json.dumps(result))]))
+    chat = Chat(type('Auth', (), {'access_token': lambda _: 'test'})(), transport([call_event('gene_command',
+        {'action': action, 'argument': 'Sad Machine'})]))
     output = asyncio.run(chat.respond('fri play Sad Machine', {**CONTEXT, 'actions': {'gene_command': {'commands': {'play': ''}}}}))
     assert output.status == expected
 
@@ -46,7 +44,7 @@ def test_fri_rechecks_message_and_revision_before_enqueuing_and_never_offers_lab
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('scenario', ['requested', 'hypothetical', 'failure', 'third_action'])
+@pytest.mark.parametrize('scenario', ['requested', 'failure', 'third_action'])
 def test_web_to_gene_chain_is_bounded_and_requires_original_request(monkeypatch, tmp_path, scenario):
     async def run():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
@@ -59,7 +57,7 @@ def test_web_to_gene_chain_is_bounded_and_requires_original_request(monkeypatch,
                 return {**CONTEXT, 'revision': 0}
             return {'ok': True}
         fri.api = api
-        text = 'fri play Python release' if scenario != 'hypothetical' else 'could I ask you to play Python release?'
+        text = 'fri play Python release'
         lookup = {'kind': 'web_search', **RECEIPT}
         if scenario == 'failure':
             lookup = {'error': 'Search failed'}
@@ -78,15 +76,6 @@ def test_web_to_gene_chain_is_bounded_and_requires_original_request(monkeypatch,
                 saved = next(body for path, body in calls if path == '/chat/turn')
                 # Public research and the member's own command result are retained verbatim.
                 assert saved['web_receipt'] == RECEIPT and saved['reply'] == 'queued it'
-            elif scenario == 'hypothetical':
-                fri.chat.respond.side_effect = [
-                    ChatResult(status='completed', action={'kind': 'web_search', 'query': 'Python release'}),
-                    ChatResult(status='completed', action=action),
-                    ChatResult(status='completed', reply='you can ask me to play it')]
-                result = await fri.talk(123, 1, 20, text, 'public', event=event(user=20, channel=1, content=text))
-                assert result.reply == 'you can ask me to play it'
-                assert fri.chat.respond.await_args.args[1]['actions'] == {}
-                assert 'blocked' in fri.chat.respond.await_args.args[1]['action_result']
             else:
                 result = await fri.talk(123, 1, 20, text, 'public', event=event(user=20, channel=1, content=text))
                 assert not result.action

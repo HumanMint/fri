@@ -17,6 +17,13 @@ def response_event(kind='completed', content=None):
                                                                        'request_draft': 'Add a game command'})}]}]}}
 
 
+def call_event(name, arguments, call_id='call_1'):
+    """The terminal event of one native tool call: the function_call item in the response's output."""
+    item = {'type': 'function_call', 'call_id': call_id, 'name': name, 'arguments': json.dumps(arguments)}
+    return {'type': 'response.completed', 'response': {'usage': {'input_tokens': 100, 'output_tokens': 25,
+        'input_tokens_details': {'cached_tokens': 20}, 'output_tokens_details': {'reasoning_tokens': 5}}, 'output': [item]}}
+
+
 @pytest.mark.parametrize('kind', ['completed', 'failed', 'incomplete', 'interrupted', 'invalid_output'])
 def test_stream_requires_completion_and_records_usage_even_for_bad_outputs(kind):
     def handler(request):

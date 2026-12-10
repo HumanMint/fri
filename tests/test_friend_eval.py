@@ -47,7 +47,7 @@ def scripted_chat(reply_status='completed', verdict='pass', judge_status='comple
             replies.append(payload)
             content = {'reply': REPLIES[len(replies) - 1], 'request_draft': None,
                        'response_kind': 'reply', 'allow_closing': False, 'reaction': None,
-                       'notes': [], 'action': None}
+                       'notes': []}
             status = reply_status
         event = {'type': 'response.' + status, 'response': {
             'output': [{'type': 'message', 'content': [

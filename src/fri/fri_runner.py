@@ -66,6 +66,10 @@ async def _run(fri, actions, text, context, result, progress):
         progress['active'] = kind
         images = len(context.get('images') or ())
         try:
+            if (kind == 'gene_command' and action.get('action') in ('pause', 'resume', 'skip', 'stop')
+                    and not getattr(actions, 'music_context', False)
+                    and control_text(getattr(actions, 'message', '')) in ('pause', 'resume', 'skip', 'stop', 'unpause')):
+                raise ControllerRejected('Ask whether they mean music playback when there is no recent music context.')
             receipt = await actions.execute(action)
         except TurnUnreachable:
             raise  # The turn's outage, not this step's (see Actions.fenced).
@@ -136,7 +140,8 @@ async def _run(fri, actions, text, context, result, progress):
                    and any(row.get('pinned') is True for row in read.get('messages', []))
                    and isinstance(argument, str) and bool(argument.strip()) and queued_ack([play])
                    and control_text(actions.message) == control_text(f'play {argument} from the pinned post'))
+    continued = bool(getattr(actions, 'pending', None) or len((getattr(actions, 'conversation', None) or {}).get('message_burst', [])) > 1)
     if (result.status == 'completed' and result.response_kind == 'reply' and result.reply
-            and (pin_ack or queued_ack(steps)) and not actions.pending):
+            and (pin_ack or queued_ack(steps)) and not continued):
         result.reply = fallback(steps)
     return result, steps, research

@@ -84,7 +84,7 @@ def test_structured_nontext_choices_survive_parse_and_history(kind, emoji):
         assert 'reaction' in body['text']['format']['schema']['required']
         assert 'tools' not in body
         content = {'reply': '', 'reaction': emoji, 'response_kind': kind, 'allow_closing': False,
-                   'action': None, 'notes': [], 'request_draft': None}
+                   'notes': [], 'request_draft': None}
         return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(content)))+'\n\n')
     chat = Chat(SimpleNamespace(access_token=lambda: 'test-only'), httpx.MockTransport(handle))
     result = asyncio.run(chat.respond('gotcha', ctx))
@@ -93,11 +93,11 @@ def test_structured_nontext_choices_survive_parse_and_history(kind, emoji):
 
 
 @pytest.mark.parametrize('change', ['tool', 'question_pending', 'interaction', 'no_optin', 'emoji',
-                                  'text', 'draft', 'notes', 'action', 'closing'])
-def test_nontext_cannot_hide_tool_outcomes_or_smuggle_actions(change):
+                                  'text', 'draft', 'notes', 'closing'])
+def test_nontext_cannot_hide_tool_outcomes(change):  # Tool calls are native now; the JSON action field is gone.
     ctx = context()
     value = {'reply': '', 'response_kind': 'react', 'reaction': '👍', 'request_draft': None,
-             'notes': [], 'action': None, 'allow_closing': False}
+             'notes': [], 'allow_closing': False}
     if change == 'tool':
         ctx['action_result'] = {'kind': 'gene_command', 'output': 'Unable to play'}
     elif change == 'question_pending':
@@ -116,9 +116,6 @@ def test_nontext_cannot_hide_tool_outcomes_or_smuggle_actions(change):
         value['notes'] = [{'category': 'games', 'evidence': 'I like chess'}]
     elif change == 'closing':
         value['allow_closing'] = True
-    else:
-        ctx['actions'] = {'gene_command': {}}
-        value['action'] = {'kind': 'gene_command', 'action': 'play', 'argument': 'song'}
     transport = httpx.MockTransport(lambda _: httpx.Response(200,
         text='data: '+json.dumps(response_event(content=json.dumps(value)))+'\n\n'))
     result = asyncio.run(Chat(SimpleNamespace(access_token=lambda: 'test'), transport).respond('gotcha', ctx))

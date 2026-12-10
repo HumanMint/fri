@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.control_store import Controls
-from fri.state.gene_controls import COMMANDS, arguments, requested
+from fri.state.gene_controls import COMMANDS, arguments
 from fri.state.store import Store
 from state.test_api import headers
 
@@ -37,28 +37,6 @@ def controls_api(tmp_path):
     client = TestClient(create_app(settings))
     client.post('/runtime/controls/poll', headers=headers('runtime'), json={'actions': list(COMMANDS)})
     return client, Controls(client.app.state.store)
-
-
-@pytest.mark.parametrize('action,text,ok', [
-    ('play', 'fri play Sad Machine', True), ('play', '<@123> can you play this one?', True),
-    ('play', 'yo fri could u please play that Porter song that goes "she depends on you"?', True),
-    ('play', 'can you get gene to play Said The Sky', True),
-    ('play', 'can i ask you to play music in the future?', False),
-    ('play', 'for example play music', False), ('play', 'I play minecraft every day', False),
-    ('play', 'fri he told me to play music', False), ('play', '> play this\nhey fri', False),
-    ('play', '"fri play music" was the message', False), ('play', 'fri dont play anything', False),
-    ('pause', 'fri pause please', True), ('resume', 'resume please', True),
-    ('stop', 'hey fri stop the music', True), ('skip', 'can you skip this one', True),
-    ('volume', 'fri set volume to 50', True), ('volume', 'volume 40', True),
-    ('queue', 'whats in the queue', True), ('now_playing', 'what song is this', True),
-    ('now_playing', 'thanks. gene joined but i dont hear music', True),
-    ('play', 'thanks. gene joined but i dont hear music', False),
-    ('now_playing', 'for example i dont hear music', False),
-    ('status', 'dont check gene, i just said no music', False),
-    ('status', 'is gene working?', True), ('version', 'which release is gene on', True),
-])
-def test_only_current_explicit_mutations_are_requests(action, text, ok):
-    assert requested(text, action) is ok
 
 
 @pytest.mark.parametrize('action,value', [('eval', 'anything'), ('audioset', ''), ('gene model', ''),

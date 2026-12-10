@@ -395,6 +395,8 @@ def test_history_saved_without_provenance_is_withheld(monkeypatch, tmp_path):
 def test_an_answer_sent_while_the_question_is_being_saved_is_not_lost(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, store, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
+        from fri.state.control_store import Controls
+        Controls(store).poll(['play'])  # The executor only accepts a clarify goal the catalog offers.
         first, answer = message('fri play'), message('blind melon no rain')
         saving, release = asyncio.Event(), asyncio.Event()
         controller, talked = fri.api, []
@@ -410,8 +412,9 @@ def test_an_answer_sent_while_the_question_is_being_saved_is_not_lost(monkeypatc
             talked.append(args[3])
             return await talk(*args, **kwargs)
         fri.talk = spy
-        fri.chat_once.return_value = ChatResult(status='completed', action={
-            'kind': 'clarify', 'goal': 'play', 'topic': '', 'question': 'what song?'})
+        fri.chat_once.side_effect = [ChatResult(status='completed', action={
+            'kind': 'clarify', 'goal': 'play', 'topic': '', 'question': 'what song?'}),  # Its receipt, then the text.
+            ChatResult(status='completed', reply='what song?')]
         first.reply.return_value = SimpleNamespace(id=first.id+1, content='what song?')
         task = asyncio.create_task(agent.handle(first))
         try:

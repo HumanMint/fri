@@ -26,7 +26,7 @@ def live_fetch(channel, rows):
 
 NEARBY = 'synthetic nearby detail kept private'
 REPLY = {'response_kind': 'reply', 'allow_closing': False, 'reaction': None, 'reply': 'no idea',
-         'request_draft': None, 'notes': [], 'action': None}
+         'request_draft': None, 'notes': []}
 
 
 def completed():

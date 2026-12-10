@@ -612,7 +612,7 @@ class Actions:
             self.revision, str(getattr(getattr(self.fri, 'user', None), 'id', ''))))
         continued = bool(burst or answered)
         continuation_only = getattr(self, 'continuation_only', None)
-        if continuation_only and (verb != continuation_only or not continued):
+        if continuation_only and (verb != continuation_only or not (continued or (argument and own_words(argument, self.message)))):
             return {'blocked': 'That music request expired or needs a fresh instruction. Ask me to play it with the song included.'}
         if continued and not burst and not await self.pending_unchanged():
             return {'blocked': 'The earlier music request changed. Ask again with the song included.'}
