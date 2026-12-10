@@ -2164,12 +2164,13 @@ class Agent:
                 missed(taken_back() or 'dms off')
                 return False
             return True
-        fence_failed = False
+        fence_failed = media_fence_failed = False
         async def handoff():
-            nonlocal fence_failed
+            nonlocal fence_failed, media_fence_failed
             if not await read_guard():
                 return False
             fence_failed = not await standing()
+            media_fence_failed = fence_failed and result.media is not None
             return not fence_failed
 
         # Discord can show the reply before its send call returns, so the member may answer from
@@ -2182,7 +2183,7 @@ class Agent:
             if invitation:
                 invitation.delivered()  # An outside answer's receipt lasts from here (see Invitation.answered).
             if sent is None:  # Nothing was delivered, so nothing is recorded as said.
-                if fence_failed:
+                if fence_failed and not media_fence_failed:
                     if dms_off() or fenced.unavailable:
                         return await failed_fence()
                     if await gone():

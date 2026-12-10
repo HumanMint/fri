@@ -8,9 +8,10 @@ deletion Fri missed is found by a later read of what the controller holds: one D
 longer see.
 """
 import json
+import sqlite3
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import discord
 import pytest
@@ -1063,10 +1064,7 @@ def test_a_channel_withdrawn_during_the_turn_check_is_caught_at_the_last_check(m
 
 
 def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_path):
-    import sqlite3
-
     from fri.state import fri_channel_withdrawal
-
     async def scenario():
         w = world(monkeypatch, tmp_path)
         w.fri.controller = SimpleNamespace(app=w.client.app, settings=SimpleNamespace(guild_id='123', test_guild_id=None))
@@ -1082,13 +1080,9 @@ def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_pa
             assert not channels.pending
             assert not any(path == '/chat/channels/withdraw' for path, _ in w.calls)
             await w.say(GAMING, 'fri I like Go', 'cool', note('I like Go'))
-            real = fri_channel_withdrawal.withdraw
-            def failed(*args, **kwargs):
-                raise sqlite3.OperationalError('synthetic write failure')
-            monkeypatch.setattr(fri_channel_withdrawal, 'withdraw', failed)
-            channels.withdraw(123, GAMING, send=False)
-            assert str(GAMING) in channels.pending and channels.holding()
-            monkeypatch.setattr(fri_channel_withdrawal, 'withdraw', real)
+            with patch.object(fri_channel_withdrawal, 'withdraw', side_effect=sqlite3.OperationalError('synthetic write failure')):
+                channels.withdraw(123, GAMING, send=False)
+                assert str(GAMING) in channels.pending and channels.holding()
             restored = restarted(w).channel_withdrawals
             assert str(GAMING) in restored.pending and restored.holding()
             await restored.send()

@@ -341,8 +341,7 @@ def held_answers(w, path):
 
 
 def test_a_late_answer_by_id_never_drops_a_withdrawal_queued_since(monkeypatch, tmp_path):
-    """Deleted while its save was on the way: asked about by ID (nothing held it yet), then the save lands and names
-    it. The by-ID answer, arriving late, must not take the withdrawal its save queued with it."""
+    """A late by-ID acknowledgment must not settle a newer scoped withdrawal for the same message."""
     async def scenario():
         w = await world(monkeypatch, tmp_path)
         gate = None
