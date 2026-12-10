@@ -259,15 +259,10 @@ class Invitation:
                     return self.refuse('image changed')
             if not await self.access(control=control):
                 return False
-            if not await self.ping_unchanged():
-                return self.refuse('message changed')
             # With or without a grant: a ping answering a pending clarification skips the mention admission.
             if check_evidence and not await self.pictures_unchanged():
                 return self.refuse('image changed')
             if check_evidence and self.grant:
-                profiles = await self.profile_sources(self.evidence())
-                if any(profiles.get(user) != before for user, before in self.profiles.items()):
-                    return self.refuse('nearby privacy changed')
                 changed, fetched = False, {}  # Every one is checked, so each edited or deleted leaves the live view.
                 for mid, event in self.events.items():
                     try:
@@ -279,9 +274,7 @@ class Invitation:
                     if current.webhook_id or current.author.bot or snapshot(current) != self.snapshots[mid]:
                         self.agent.withdraw(event)
                         changed = True
-                for mid, (event, kind, before) in self.carried.items():  # And what Fri's answer drew on, as its
-                    # receipt names it: card pictures too, which the nearby snapshots leave out (see version). A
-                    # nearby one by the read just above.
+                for mid, (event, kind, before) in self.carried.items():
                     if mid in self.events:
                         current = fetched.get(mid)
                     else:
@@ -294,13 +287,11 @@ class Invitation:
                         changed = True
                 if changed:
                     return self.refuse('nearby message changed')
-                # The ping again, as an edit during the privacy read would otherwise go unseen.
-                if not await self.ping_unchanged():
-                    return self.refuse('message changed')
-                # Their privacy once more, a controller read, so an opt-out during the refetches above counts too.
                 profiles = await self.profile_sources(self.evidence())
                 if any(profiles.get(user) != before for user, before in self.profiles.items()):
                     return self.refuse('nearby privacy changed')
+            if not await self.ping_unchanged():
+                return self.refuse('message changed')
             if not self.standing():  # After the last wait: a withdrawal during the reads above counts too.
                 return self.refuse('nearby message changed')
             self.checked += check_evidence

@@ -408,12 +408,6 @@ class Watch:
             if not state['offered']:
                 parts.append("the controller doesn't take channels yet, so it stays until one that does is back")
             lines.append('- saved context: held back for deleted channels: ' + '; '.join(parts))
-        if agent:
-            from .fri_ledger import describe, describe_forwards
-            outcomes = agent.ledger.snapshot()
-            lines.append(describe(outcomes))
-            if forwards := describe_forwards(outcomes):
-                lines.append(forwards)
         scope = {'guild_id': str(fri.guild_id), 'user_id': str(fri.owner_id),
                  'channel_id': str(fri.workshop_id), 'conversation_id': f'public:{fri.workshop_id}'}
         status, health = await asyncio.gather(self.probe('GET', '/status'),

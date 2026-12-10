@@ -22,9 +22,7 @@ from when it was queued, after anything saved from its message (fri #329, see la
 """
 
 import asyncio
-import io
 import json
-import json.decoder
 import logging
 import math
 import re
@@ -64,9 +62,6 @@ UNREADABLE_CAUSE, CAPACITY_CAUSE = 'unreadable', 'capacity'
 CLOSED_SECONDS = max(KEPT_SECONDS, NOTED_SECONDS)
 SET_ASIDE = 3  # At most this many unreadable records kept aside, the newest, none past CLOSED_SECONDS.
 UNREADABLE = re.compile(r'withdrawals\.unreadable-([0-9]{1,12})(?:-[0-9]{1,3})?\.json')
-CHUNK = 2**20  # Characters read at a time: a record of any size costs time to read, not memory (see read_record).
-LONGEST = 64  # Characters of a string kept, past any message ID, scope value or key a record uses.
-DEEPEST = 2**20  # Containers open at once in a value passed over; json.loads gives up near a thousand.
 
 LOG = logging.getLogger('fri.agent')
 
@@ -922,294 +917,51 @@ class Unreadable(ValueError):
     """The record isn't JSON Fri could have written; nothing in it can be trusted."""
 
 
-LONG = type('Long', (), {'__repr__': lambda self: 'LONG', '__slots__': ()})()  # A string past LONGEST: checked, not kept.
-OTHER = type('Other', (), {'__repr__': lambda self: 'OTHER', '__slots__': ()})()  # Any other value, checked, not kept.
-WHITESPACE = re.compile(r'[ \t\n\r]*')
-PLAIN = re.compile(r'[^"\\\x00-\x1f]*')  # What a JSON string holds as itself.
-DIGITS = re.compile(r'[0-9]*')
-HEX = re.compile(r'[0-9a-fA-F]{4}')
-LITERALS = (('true', True), ('false', False), ('null', None), ('NaN', OTHER), ('Infinity', OTHER))
 ID = re.compile(r'[0-9]{1,25}')
-# A run of plain values each followed by a comma: numbers, literals, strings without escapes, and arrays and objects of
-# only those. Passed over a window at a time, as the value-by-value reading would, so long arrays and objects cost C
-# time, not a Python step per value.
-SPACES = r'[ \t\n\r]*'
-TEXT = r'"[^"\\\x00-\x1f]*"'
-PLAIN_VALUE = rf'(?:-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|true|false|null|NaN|-?Infinity|{TEXT})'
-PAIR = rf'{TEXT}{SPACES}:{SPACES}{PLAIN_VALUE}'
-FLAT = (rf'(?:{PLAIN_VALUE}|\[{SPACES}(?:{PLAIN_VALUE}(?:{SPACES},{SPACES}{PLAIN_VALUE})*+)?{SPACES}\]|'
-        rf'\{{{SPACES}(?:{PAIR}(?:{SPACES},{SPACES}{PAIR})*+)?{SPACES}\}})')
-ITEMS = re.compile(rf'(?:{SPACES}{FLAT}{SPACES},)*+')
-MEMBERS = re.compile(rf'(?:{SPACES}{TEXT}{SPACES}:{SPACES}{FLAT}{SPACES},)*+')
-WINDOW = 2**16
 SCOPE = {'guild_id': r'[0-9]{1,25}', 'channel_id': r'[0-9]{1,25}', 'conversation_id': r'(private|public):[0-9]{1,25}',
          'user_id': r'[0-9]{1,25}'}
 
 
-class Reader:
-    """JSON from a stream, a piece at a time, accepted where json.loads accepts it (short of its own nesting and digit
-    limits, which it doesn't share). Only what's asked for is built, and at most LONGEST characters of a string; the
-    rest is checked and passed over. So a record of any size or nesting costs bounded memory, and no recursion."""
-
-    def __init__(self, stream):
-        self.stream, self.text, self.at, self.ended = stream, '', 0, False
-
-    def ahead(self, n=1):
-        """The next n characters (fewer only where the record ends), read in as needed."""
-        while len(self.text)-self.at < n and not self.ended:
-            more = self.stream.read(CHUNK)
-            self.ended = not more
-            self.text, self.at = self.text[self.at:]+more, 0
-        return self.text[self.at:self.at+n]
-
-    def run(self, pattern, keep=0):
-        """Past a run of what `pattern` matches, across pieces: how long it was, and its first `keep` characters."""
-        count, kept = 0, ''
-        while True:
-            self.ahead()
-            end = pattern.match(self.text, self.at).end()
-            if len(kept) < keep:
-                kept += self.text[self.at:min(end, self.at+keep-len(kept))]
-            count, self.at = count+end-self.at, end
-            if end < len(self.text) or self.ended:
-                return count, kept
-
-    def space(self):
-        self.run(WHITESPACE)
-
-    def expect(self, mark):
-        if self.ahead() != mark:
-            raise Unreadable(f'expected {mark!r}')
-        self.at += 1
-
-    def string(self):
-        """A string, past its closing quote: itself, or LONG past LONGEST characters."""
-        self.expect('"')
-        raw, room, long = '', 12*LONGEST, False  # A character takes at most twelve in JSON (a surrogate pair).
-        while True:
-            count, part = self.run(PLAIN, keep=0 if long else room+1-len(raw))
-            raw += part
-            long = long or count > len(part) or len(raw) > room
-            mark = self.ahead()
-            if mark == '"':
-                self.at += 1
-                return LONG if long else json.decoder.scanstring(raw+'"', 0)[0]
-            if mark != '\\':
-                raise Unreadable('a string never ends or holds something JSON doesn\'t')
-            escape = self.ahead(6)
-            size = (6 if escape[1:2] == 'u' and HEX.fullmatch(escape, 2) else
-                    2 if escape[1:2] and escape[1] in '"\\/bfnrt' else 0)
-            if not size:
-                raise Unreadable('an escape JSON doesn\'t have')
-            if not long:
-                raw += escape[:size]
-            self.at += size
-
-    def number(self):
-        """A number, past it: an integer of at most 25 digits as itself, any other as OTHER."""
-        sign = ''
-        if self.ahead() == '-':
-            sign, self.at = '-', self.at+1
-        first = self.ahead()
-        if first == '0':
-            count, digits, self.at = 1, '0', self.at+1
-        elif '1' <= first <= '9':
-            count, digits = self.run(DIGITS, keep=26)
-        else:
-            raise Unreadable('expected a value')
-        whole = True
-        if self.ahead() == '.':
-            self.at += 1
-            if not self.run(DIGITS)[0]:
-                raise Unreadable('expected a digit')
-            whole = False
-        if self.ahead() in ('e', 'E'):
-            self.at += 1
-            if self.ahead() in ('+', '-'):
-                self.at += 1
-            if not self.run(DIGITS)[0]:
-                raise Unreadable('expected a digit')
-            whole = False
-        return int(sign+digits) if whole and count <= 25 else OTHER
-
-    def value(self):
-        """A value, past it: a string, an integer, true, false or null as itself; anything else checked, as OTHER."""
-        mark = self.ahead()
-        if mark == '"':
-            return self.string()
-        if mark in ('{', '['):
-            self.skip()
-            return OTHER
-        if mark == '-' and self.ahead(9) == '-Infinity':
-            self.at += 9
-            return OTHER
-        if mark == '-' or '0' <= mark <= '9':
-            return self.number()
-        for word, value in LITERALS:
-            if self.ahead(len(word)) == word:
-                self.at += len(word)
-                return value
-        raise Unreadable('expected a value')
-
-    def plain(self, pattern):
-        """Past a run of plain values each followed by a comma (ITEMS or MEMBERS), a window at a time. One cut off where
-        the text read so far ends is left for the value-by-value reading."""
-        while (end := pattern.match(self.text, self.at, min(len(self.text), self.at+WINDOW)).end()) > self.at:
-            self.at = end
-
-    def key(self):
-        """An object's key and its colon."""
-        name = self.string()
-        self.space()
-        self.expect(':')
-        self.space()
-        return name
-
-    def skip(self):
-        """Past one value, checked as json.loads checks it, none of it built. Returns None."""
-        closes = bytearray()  # What each container open ends with.
-        while True:
-            self.space()
-            mark = self.ahead()
-            if mark in ('{', '['):
-                if len(closes) >= DEEPEST:
-                    raise Unreadable('nested deeper than any record')
-                end = '}' if mark == '{' else ']'
-                self.at += 1
-                self.space()
-                if self.ahead() != end:
-                    closes.append(ord(end))
-                    if mark == '{':
-                        self.key()
-                    continue
-                self.at += 1
-            else:
-                self.value()
-            while closes:  # The value is read: past each container that ends here.
-                self.space()
-                mark = self.ahead()
-                if mark == ',':
-                    self.at += 1
-                    if closes[-1] == ord('}'):
-                        self.plain(MEMBERS)
-                        self.space()
-                        self.key()
-                    else:
-                        self.plain(ITEMS)
-                    break
-                if mark != chr(closes[-1]):
-                    raise Unreadable('expected a comma or a close')
-                self.at += 1
-                closes.pop()
-            else:
-                return None
-
-    def members(self):
-        """Each key of the object here, with the reader at its value, which the caller reads before asking for more."""
-        self.expect('{')
-        self.space()
-        if self.ahead() == '}':
-            self.at += 1
-            return
-        while True:
-            yield self.key()
-            self.space()
-            mark = self.ahead()
-            if mark == '}':
-                self.at += 1
-                return
-            if mark != ',':
-                raise Unreadable('expected a comma or a close')
-            self.at += 1
-            self.space()
+def _parse_entry(raw):
+    if not isinstance(raw, dict):
+        return None
+    stamp = {'queued_at': raw['queued_at']} if queued(raw.get('queued_at')) else {}
+    scope_raw = raw.get('scope')
+    if (isinstance(scope_raw, dict)
+            and all(isinstance(scope_raw.get(k), str) and re.fullmatch(p, scope_raw[k]) for k, p in SCOPE.items())):
+        rev = raw.get('revision')
+        revision = rev if type(rev) is int and 0 <= rev < 2**63 else None
+        return {'scope': {k: scope_raw[k] for k in SCOPE}, 'revision': revision,
+                'deleted': raw.get('deleted') is True, **stamp}
+    return {'hold': True, **stamp} if raw.get('hold') is True else None
 
 
 def read_record(record, overflow=None):
-    """The pending withdrawals a record holds (a stream, or its text): message ID -> its 'scope', 'revision' and
-    'deleted', or None for one whose message ID is readable but whose rest isn't an entry Fri could send, each with
-    'queued_at' where it says one (see entry). Accepted where json.loads accepts it, and read as it reads (a key given
-    twice counts as given last). Only those fields are built; anything else is checked as JSON and passed over, so
-    neither size nor nesting can fail the read or exhaust memory. At most MOST*2 entries are held while it reads, the
-    newest messages', as the queue keeps MOST (see prune). overflow, a dict: gets how many it let go ('dropped'), the
-    latest time any of them was sent or queued ('latest', None if none), and whether any said no time it was queued
-    ('unknown'), for the queue to hold back what they named (fri #329, see SavedTurns.overflowed). Raises Unreadable if
-    it isn't JSON, or isn't a record of pending withdrawals."""
+    """Parse a pending-withdrawals JSON record (string or text stream), keeping at most MOST newest entries."""
     overflow = {} if overflow is None else overflow
     overflow.update(dropped=0, latest=None, unknown=False)
-    reader = Reader(io.StringIO(record) if isinstance(record, str) else record)
-    reader.space()
-    if reader.ahead() != '{':
-        raise Unreadable('not a record of pending withdrawals')
-    pending, nameless = None, 0
-    for name in reader.members():
-        if name == 'pending' and reader.ahead() == '{':
-            pending, nameless = entries(reader, overflow)
-        else:
-            reader.skip()
-            if name == 'pending':
-                pending = None
-    reader.space()
-    if reader.ahead():
-        raise Unreadable('more after the record')
-    if pending is None:
+    try:
+        data = json.loads(record if isinstance(record, str) else record.read())
+    except (ValueError, RecursionError) as exc:
+        raise Unreadable(str(exc)) from None
+    pending_raw = data.get('pending') if isinstance(data, dict) else None
+    if not isinstance(pending_raw, dict):
         raise Unreadable('no record of pending withdrawals in it')
-    if nameless:
-        LOG.warning('%s pending withdrawals on disk named no message, so they were left out', nameless)
-    return pending
-
-
-def entries(reader, overflow):
     found, nameless = {}, 0
-    for i in reader.members():
-        facts = entry(reader) if reader.ahead() == '{' else reader.skip()
-        if not (isinstance(i, str) and ID.fullmatch(i)):
+    for mid, raw in pending_raw.items():
+        if not (isinstance(mid, str) and ID.fullmatch(mid)):
             nameless += 1
             continue
-        found[i] = facts
-        if len(found) > 2*MOST:
-            for old in sorted(found, key=int)[:len(found)-MOST]:
-                queued = (found.pop(old) or {}).get('queued_at')
-                at = max(sent_at(int(old)), queued or 0)
-                overflow.update(dropped=overflow['dropped']+1, unknown=overflow['unknown'] or queued is None,
-                                latest=at if overflow['latest'] is None else max(overflow['latest'], at))
-    return found, nameless
-
-
-def entry(reader):
-    """An entry's scope, revision and whether it was a deletion; {'hold': True} for a hold (see SavedTurns.lasting);
-    None if neither, its scope not one /chat/turn/withdraw takes. Either with 'queued_at', where it says a whole second
-    (see SavedTurns.entry). Nothing else of it decides anything."""
-    scope, revision, deleted, hold, stamp = None, None, False, False, {}
-    for name in reader.members():
-        if name == 'scope':
-            scope = place(reader) if reader.ahead() == '{' else reader.skip()
-        elif name == 'revision':
-            value = reader.value()
-            revision = value if type(value) is int and 0 <= value < 2**63 else None
-        elif name == 'deleted':
-            deleted = reader.value() is True
-        elif name == 'hold':
-            hold = reader.value() is True
-        elif name == 'queued_at':
-            value = reader.value()
-            stamp = {'queued_at': value} if queued(value) else {}
-        else:
-            reader.skip()
-    if scope is None:
-        return {'hold': True, **stamp} if hold else None
-    return {'scope': scope, 'revision': revision, 'deleted': deleted, **stamp}
-
-
-def place(reader):
-    """Where an entry's exchange was saved, as /chat/turn/withdraw takes it, or None."""
-    found = {}
-    for name in reader.members():
-        value = reader.value()
-        if name in SCOPE:
-            found[name] = value
-    if all(isinstance(found.get(key), str) and re.fullmatch(pattern, found[key]) for key, pattern in SCOPE.items()):
-        return {key: found[key] for key in SCOPE}
-    return None
+        found[mid] = _parse_entry(raw)
+    if len(found) > 2*MOST:
+        for old in sorted(found, key=int)[:len(found)-MOST]:
+            at_queued = (found.pop(old) or {}).get('queued_at')
+            at = max(sent_at(int(old)), at_queued or 0)
+            overflow.update(dropped=overflow['dropped']+1, unknown=overflow['unknown'] or at_queued is None,
+                            latest=at if overflow['latest'] is None else max(overflow['latest'], at))
+    if nameless:
+        LOG.warning('%s pending withdrawals on disk named no message, so they were left out', nameless)
+    return found
 
 
 def deadline(text):

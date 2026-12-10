@@ -20,7 +20,7 @@ import discord
 from discord.ext import tasks
 
 from . import feedback as commands
-from .fri_addressing import addressed_text, explicit_mention, visible_content
+from .fri_addressing import addressed_text, explicit_mention, pinged, visible_content
 from .fri_agent_model import (
     ATTENTION,
     DIAGNOSIS,
@@ -42,7 +42,6 @@ from .fri_errors import (
     message_gone,
 )
 from .fri_images import forwarded, media, started_a_thread
-from .fri_ledger import COOLDOWN, Ledger, addressed, notice_reason
 from .fri_memory import before_erasure, before_removal, erased_cutoff, memory_intent, valid_time
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_panel import DraftView
@@ -284,7 +283,6 @@ class Agent:
         # time.monotonic() at the tick's last step forward (a new stage, another channel's attention): the watch
         # calls a tick stuck only when this stops moving, not merely when the tick is long (see Watch.stalled).
         self.heartbeat_progress = None
-        self.ledger = Ledger()  # What happened to messages addressed to Fri, for the health file (see fri_ledger).
         self.unreachable_notices = {}  # channel: when Discord took Fri's notice (monotonic), or None in flight.
         self.responded = {}  # Messages Fri visibly answered, oldest first: no outage notice after those.
         self.unsent = {}  # In-flight Discord message ID -> when it was deleted (monotonic), oldest first.
@@ -966,7 +964,6 @@ class Agent:
     def miss(self, event, reason):
         if event.id in self.misses and self.misses[event.id] is None:
             self.misses[event.id] = reason
-        self.ledger.miss(event.id, reason)
 
     def forward_dropped(self, message, reason):
         """A member's forward, which Fri can't read yet, logged as it's dropped so they can be counted: the
@@ -974,11 +971,9 @@ class Agent:
         if not message.author.bot and forwarded(message):
             LOG.info('Forward %s/%s not read: %s', 'dm' if message.guild is None else message.channel.id,
                      message.id, reason)
-            self.ledger.forward(reason)  # And by the gate alone, for fri health and its file.
 
     def answered(self, events, told=None):
-        """Something went out for these: their answer or, `told`, a notice saying why not (see fri_ledger)."""
-        self.ledger.answered([event.id for event in events], told)
+        """Something went out for these: their answer or, `told`, a notice saying why not."""
         for event in events:
             self.misses.pop(event.id, None)
             self.responded[event.id] = None
@@ -986,7 +981,6 @@ class Agent:
             del self.responded[next(iter(self.responded))]
 
     def settle(self, event, reason=None):
-        self.ledger.settle(event.id, reason)
         if event.id in self.misses:  # IDs and a gate or exception name only, never content or names.
             LOG.info('Mention %s/%s not answered: %s', event.channel.id, event.id,
                      self.misses.pop(event.id) or reason or 'no reply')
@@ -996,7 +990,6 @@ class Agent:
             self.settle(event, reason)
 
     def explained(self, events, reason):
-        self.ledger.explained([event.id for event in events], reason)
         for event in events:
             if event.id in self.misses:
                 del self.misses[event.id]
@@ -1489,22 +1482,20 @@ class Agent:
             raise  # on_message still logs it.
 
     async def watch(self, message):
-        # Discord shows a ping as addressed to Fri, so one left unanswered says why, once, in the log. Every
-        # message addressed to Fri, a ping, its name or a DM, is counted once its handling ends (see fri_ledger).
+        # Discord shows a ping as addressed to Fri, so one left unanswered says why, once, in the log.
         if message.id in self.watched:
             return  # A copy that outlived the delivered record: its first delivery answered or explained it.
-        kind = again = None
-        if message.id not in self.misses and message.id not in self.replying and message.id not in self.ledger.pending:
-            # One answered again as edited still counts as it first came in, even if the edit dropped Fri's name.
-            kind, again = addressed(self, message), self.ledger.parked(message.id)
-        if kind is None and again is None:
+        me = getattr(getattr(self.fri, 'user', None), 'id', None)
+        is_ping = (bool(me) and message.guild is not None and not message.author.bot
+                   and not getattr(message, 'webhook_id', None) and message.author.id != me
+                   and pinged(message, me)
+                   and message.id not in self.misses and message.id not in self.replying)
+        if not is_ping:
             await self.listen(message)
             return
-        if kind == 'ping':
-            self.watched[message.id] = self.misses[message.id] = None
-            if len(self.watched) > MAX_DELIVERED:
-                del self.watched[next(iter(self.watched))]
-        self.ledger.track(message, kind)
+        self.watched[message.id] = self.misses[message.id] = None
+        if len(self.watched) > MAX_DELIVERED:
+            del self.watched[next(iter(self.watched))]
         owned = False  # By a burst: its last message answers, or its drop explains, for this one.
         try:
             owned = await self.listen(message) is DEFERRED
@@ -1583,8 +1574,6 @@ class Agent:
             self.forward_dropped(message, 'no text')
             return self.miss(message, 'no text')
         directed = text if dm else await addressed_text(message, self.fri.user.id, self.call_posts(message))
-        if directed is not None:  # A reply that only this fetch of its reference showed is to Fri counts now.
-            self.ledger.confirm(message.id)
         owner_addressed = directed is not None or dedicated or self.active.get((channel, message.author.id), 0) > time.time()
         control = (owner_addressed and message.author.id == self.fri.owner_id and
                    await self.owner_control(message, directed or text, erasures))
@@ -1599,7 +1588,6 @@ class Agent:
         if privacy and not dm and directed is None:
             if (again := await addressed_text(message, self.fri.user.id, self.call_posts(message))) is not None:
                 directed = again  # A second look found its reply target is Fri: the first read can fail for a moment.
-                self.ledger.confirm(message.id)
             else:  # Said to someone else, it's no control, so it clears nothing (take_turn rechecks before one runs).
                 aimed = self.points_elsewhere(message)
         if aimed or privacy not in MEMORY_CONTROLS:  # Nothing for a later memory control to wait for.
@@ -1957,7 +1945,6 @@ class Agent:
         except ControllerUnavailable:
             return await outage()
         except commands.UserFeedbackCheckFailure as exc:
-            self.ledger.notice([event.id for event in events], notice_reason(exc))  # If its text goes out below.
             if ambient:  # Nobody asked: an unprompted reply that can't go out just stays quiet.
                 return missed('reply withheld: '+type(exc).__name__)
             if invitation and await refused():
@@ -2195,7 +2182,7 @@ class Agent:
             if view is not None:
                 view.message = sent  # A draft's or preview's controls come off it when it times out.
             self.saving.add(getattr(sent, 'id', None))  # So a delete while it saves is noticed (see unsend).
-            self.answered(events, told=COOLDOWN if result.status == 'cooldown' else None)  # Its one notice.
+            self.answered(events, told='social cooldown' if result.status == 'cooldown' else None)  # Its one notice.
             self.last_spoke[message.channel.id] = time.time()  # Ambient attention won't answer it again.
             # Deleted, or someone it drew on erased, while it was sent: the reply stays, but isn't saved or echoed.
             # Held to the fence's local part, what was taken back and erased here: the save's own validation is
@@ -2784,11 +2771,6 @@ class Agent:
     async def heartbeat(self):
         self.heartbeat_started, self.heartbeat_ticking = time.time(), time.monotonic()
         self.ensure_memes().expire()  # In memory, so before anything that waits on the controller.
-        try:  # Local too: a controller outage must not keep a stale requester notice note (fri #238).
-            from .fri_fixes import expire as expire_notices
-            expire_notices(self.fri)
-        except Exception as exc:  # Never at the cost of the tick.
-            LOG.warning('Requester notice notes not expired this tick: %s', type(exc).__name__)
         self.running('state')
         from .fri_agent_model import PROGRESS
         # Set in the tick's own context, so a member's message, say, handled meanwhile has no mark to make.
@@ -2800,7 +2782,6 @@ class Agent:
             LOG.warning('Fri heartbeat deferred: %s; no authority or approval inferred', type(exc).__name__)
         else:
             from .fri_fixes import check as check_fixes
-            from .fri_fixes import settle as settle_notices
             from .fri_member_summary import build as build_summary
             from .fri_member_summary import recheck as recheck_summaries
             from .fri_reply_checks import check as check_replies
@@ -2833,7 +2814,6 @@ class Agent:
                 ('learning', self.learn, ('enabled',), None),
                 ('attention', self.attend, ('enabled',), None),
                 ('fixes', lambda: check_fixes(self), ('enabled',), None),
-                ('notices', lambda: settle_notices(self), (), None),
                 ('memes', self.check_memes, ('enabled', 'meme_enabled'), None),
                 ('reply_checks', lambda: check_replies(self), ('enabled', 'reply_check_enabled'), None),
                 ('member_summaries', lambda: build_summary(self), ('enabled', 'learning_enabled'), None),

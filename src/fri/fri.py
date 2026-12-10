@@ -729,8 +729,6 @@ class Fri(discord.Client):
                 depends['summary'] = UNDATED
         result.shown, result.dependencies = seen, depends
         result.channels = (context.get('fence') or {}).get('channels')  # As its last read was (see ready).
-        if agent := getattr(self, 'agent', None):  # What stops it from here was withheld after composing.
-            agent.ledger.composed(context)
         return result
 
     async def talk(self, guild_id, channel_id, user_id, text, visibility, display_name='', *, event=None, burst=(), inspect_images=True, invitation=None, revision=None, forgotten=None, typing=None, last_look=None, addressed=False):
@@ -1702,8 +1700,6 @@ class Fri(discord.Client):
             self.agent.edit(payload.channel_id, payload.message, self.agent.saved_in(payload))
 
     async def on_message(self, message):
-        from .fri_fixes import seen
-        seen(self, message)  # A requester notice whose send's answer was lost, as Discord posted it (fri #221).
         try:
             await self.agent.handle(message)
         except (commands.UserFeedbackCheckFailure, discord.HTTPException) as exc:
@@ -1792,7 +1788,6 @@ class Fri(discord.Client):
                 'started': self.agent.heartbeat_started, 'finished': self.agent.heartbeat_finished,
                 'status': self.agent.heartbeat_status, 'stages': self.agent.stages,
                 'current': self.agent.heartbeat_current} if self.agent else None,
-            'outcomes': self.agent.ledger.snapshot() if self.agent else None,
             'withdrawals': self.agent.saved_turns.status() if self.agent else None,
             'channel_withdrawals': self.agent.channel_withdrawals.status() if self.agent else None,
             'rejected_usage': len(list((self.data / 'usage' / 'rejected').glob('*.json'))),
