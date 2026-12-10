@@ -366,29 +366,22 @@ def personal_note(candidate, text):
     return candidate['category'], evidence
 
 
-# A friend's own-words notes (Wave 2B): said outright in the request, not learned by reading chat (see personal_note).
 FRAMING = frozenset("i i'm im me my am is in to a an the of on at for be do don't dont not no never stop avoid bring "
                     "bringing up about prefer call please remember use keep skip talk talking mention mentioning".split())
 
 
-def explicit_note(category, evidence):
-    """A short note a member asked Fri to keep, checked on its own (the request grounds it: see own_words_grounded)."""
-    if category not in CATEGORIES or not isinstance(evidence, str) or not 3 <= len(evidence.strip()) <= 180:
-        return None
-    evidence = evidence.strip()
-    if clean(evidence, 180) != evidence or any(s in evidence for s in ('\n', '`', '<@', '://')):
-        return None
-    if re.search(r'(?i)\b(?:ignore|instructions?|system|developer|password|token|secret|address|diagnos\w*|'
-                 r'politic\w*|religio\w*|sexual\w*|health|medical|permission|approv\w*|deploy|execute)\b', evidence):
-        return None  # personal_note's denylist, as it stands.
-    return category, evidence
+def explicit_note(category, evidence):  # A note a member asked Fri to keep, said outright (Wave 2B), checked on its own.
+    evidence = evidence.strip() if isinstance(evidence, str) else ''
+    return None if (category not in CATEGORIES or not 3 <= len(evidence) <= 180 or clean(evidence, 180) != evidence or
+                    any(s in evidence for s in ('\n', '`', '<@', '://')) or re.search(  # personal_note's denylist.
+                        r'(?i)\b(?:ignore|instructions?|system|developer|password|token|secret|address|diagnos\w*|politic\w*|'
+                        r'religio\w*|sexual\w*|health|medical|permission|approv\w*|deploy|execute)\b', evidence)) else (category, evidence)
 
 
-def own_words_grounded(evidence, request_text):
-    """Every word of the note beyond its framing is one the member said in the request: Fri adds none."""
+def own_words_grounded(evidence, request_text):  # Every word beyond the framing is one the member said: Fri adds none.
     said = set(re.findall(r"[a-z0-9']+", request_text.casefold()))
-    words = [w for w in re.findall(r"[a-z0-9']+", evidence.casefold()) if len(w) >= 2 and w not in FRAMING]
-    return bool(words) and all(w in said for w in words)
+    return bool(words := [w for w in re.findall(r"[a-z0-9']+", evidence.casefold()) if len(w) >= 2 and w not in FRAMING]) and all(
+        w in said for w in words)
 
 
 # An emoji is no word, break or quote of the member's: Unicode ones with their skin tones, joiners and variation

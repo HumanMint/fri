@@ -1,6 +1,5 @@
-"""Scoped search over what Fri holds, and the server lore and self-model it keeps (Wave 2B, area 3). Additive: no existing
-table or trigger changes, so an older controller in a rollback window never meets it. One sweep (SWEEP) is every trigger's
-body, the start's settling and, as a predicate, what every read leaves out; search reads and writes nothing."""
+"""Scoped search, server lore and Fri's self-model (Wave 2B, area 3). Additive: no existing table or trigger changes, so an
+older controller in a rollback window never meets it. SWEEP is the triggers' body and the start's settling; GONE, every read's."""
 import json
 import re
 import sqlite3
@@ -24,25 +23,19 @@ TABLES = {'lore': 'fri_server_lore', 'self_model': 'fri_self_model'}
 SCHEMA = '''
 CREATE TABLE IF NOT EXISTS fri_server_lore (id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL, kind TEXT NOT NULL,
     topic TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(guild_id, topic));
-CREATE INDEX IF NOT EXISTS fri_server_lore_recent ON fri_server_lore(guild_id, updated DESC);
 CREATE TABLE IF NOT EXISTS fri_server_lore_sources (lore_id TEXT NOT NULL REFERENCES fri_server_lore(id) ON DELETE CASCADE,
     guild_id TEXT NOT NULL, message_id TEXT NOT NULL, PRIMARY KEY(lore_id, message_id));
-CREATE INDEX IF NOT EXISTS fri_server_lore_sources_by_message ON fri_server_lore_sources(guild_id, message_id);
 CREATE TABLE IF NOT EXISTS fri_server_lore_authors (lore_id TEXT NOT NULL REFERENCES fri_server_lore(id) ON DELETE CASCADE,
     guild_id TEXT NOT NULL, user_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(lore_id, user_id));
-CREATE INDEX IF NOT EXISTS fri_server_lore_authors_by_user ON fri_server_lore_authors(user_id);
 CREATE TABLE IF NOT EXISTS fri_self_model (id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, kind TEXT NOT NULL, topic TEXT NOT NULL,
     body TEXT NOT NULL, source_channel_id TEXT NOT NULL, source_message_id TEXT NOT NULL, author_id TEXT NOT NULL,
     author_revision INTEGER NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(guild_id, topic));
-CREATE INDEX IF NOT EXISTS fri_self_model_recent ON fri_self_model(guild_id, updated DESC);
-CREATE INDEX IF NOT EXISTS fri_self_model_by_message ON fri_self_model(guild_id, source_message_id);
-CREATE INDEX IF NOT EXISTS fri_self_model_by_author ON fri_self_model(author_id);
 '''
 # A channel ({c}, bare) deleted in Discord or a thread under one; a message withdrawn, deleted or fenced; an author who opted
 # out, erased themselves since the row ({t}) was written, or whose revision moved.
 WITHDRAWN = ('EXISTS (SELECT 1 FROM chat_channel_withdrawals w WHERE w.guild_id={g} AND (w.channel_id={c} OR w.channel_id IN '
              '(SELECT parent_id FROM chat_thread_parents p WHERE p.guild_id={g} AND p.thread_id={c})))')
-FENCED = '(' + ' OR '.join(f'EXISTS (SELECT 1 FROM {table} x WHERE x.guild_id={{g}} AND x.message_id={{m}})' for table in (
+FENCED = '(' + ' OR '.join(f'EXISTS (SELECT 1 FROM {t} x WHERE x.guild_id={{g}} AND x.message_id={{m}})' for t in (
     'chat_turn_withdrawals', 'chat_turn_deletions', 'chat_message_fences')) + ')'
 AUTHOR = ('EXISTS (SELECT 1 FROM personal_preferences f WHERE f.user_id={u} AND f.enabled=0) OR EXISTS (SELECT 1 FROM '
           'personal_erasures e WHERE e.user_id={u} AND e.at>={t}.updated) OR {r} IS NOT coalesce((SELECT revision FROM '
@@ -57,33 +50,34 @@ GONE = {'fri_server_lore': ' OR '.join((
             WITHDRAWN.format(g='fri_self_model.guild_id', c='fri_self_model.source_channel_id'),
             FENCED.format(g='fri_self_model.guild_id', m='fri_self_model.source_message_id'),
             '(' + AUTHOR.format(u='fri_self_model.author_id', r='fri_self_model.author_revision', t='fri_self_model') + ')'))}
-SWEEP = [f'DELETE FROM {table} WHERE {gone}' for table, gone in GONE.items()]
+SWEEP = '; '.join(f'DELETE FROM {table} WHERE {gone}' for table, gone in GONE.items())
+# An erasure goes straight to its member's rows, whatever its timestamp: a clock stepped back can't keep them.
+ERASE = ('DELETE FROM fri_server_lore WHERE id IN (SELECT lore_id FROM fri_server_lore_authors WHERE user_id={0})',
+         'DELETE FROM fri_self_model WHERE author_id={0}')
 EVENTS = (('personal_preferences', 'AFTER INSERT'), ('personal_preferences', 'AFTER UPDATE OF enabled'),
           ('personal_erasures', 'AFTER INSERT'), ('personal_erasures', 'AFTER UPDATE'), ('chat_revisions', 'AFTER INSERT'),
           ('chat_revisions', 'AFTER UPDATE OF revision'), ('chat_turn_withdrawals', 'AFTER INSERT'),
           ('chat_turn_deletions', 'AFTER INSERT'), ('chat_message_fences', 'AFTER INSERT'), ('chat_channel_withdrawals', 'AFTER INSERT'))
-NAMING = ('SELECT EXISTS (SELECT 1 FROM fri_server_lore_sources WHERE guild_id=?1 AND message_id IN (SELECT value FROM json_each(?2)))'
-          ' OR EXISTS (SELECT 1 FROM fri_self_model WHERE guild_id=?1 AND source_message_id IN (SELECT value FROM json_each(?2)))')
 
 
 def initialize(db):
-    """Once every table and trigger the sweeps name exists; replaced in one transaction, so a start cut off between them
-    leaves none missing. Then settled: what a rollback window let stand goes, an index that drifted is rebuilt."""
+    """Tables and triggers replaced in one transaction (a cut-off start leaves none missing), then settled: what a rollback
+    window let stand goes, an index that drifted is rebuilt."""
     sql = SCHEMA
     for name, table, key, cols in FTS:
         new, old = (', '.join(f'{row}.{col}' for col in cols.split(', ')) for row in ('NEW', 'OLD'))
-        add = f'INSERT INTO {name}(rowid, {cols}) VALUES (NEW.{key}, {new});'
-        drop = f"INSERT INTO {name}({name}, rowid, {cols}) VALUES ('delete', OLD.{key}, {old});"
+        add, drop = (f'INSERT INTO {name}(rowid, {cols}) VALUES (NEW.{key}, {new});',
+                     f"INSERT INTO {name}({name}, rowid, {cols}) VALUES ('delete', OLD.{key}, {old});")
         sql += (f"CREATE VIRTUAL TABLE IF NOT EXISTS {name} USING fts5({cols}, content='{table}', content_rowid='{key}', "
                 "tokenize='unicode61 remove_diacritics 2');")
         for suffix, event, body in (('ai', 'AFTER INSERT', add), ('ad', 'AFTER DELETE', drop), ('au', f'AFTER UPDATE OF {cols}', drop+add)):
             sql += f'DROP TRIGGER IF EXISTS {name}_{suffix}; CREATE TRIGGER {name}_{suffix} {event} ON {table} BEGIN {body} END;'
     for n, (table, event) in enumerate(EVENTS):
-        sql += (f'DROP TRIGGER IF EXISTS fri_lore_sweep_{n}; CREATE TRIGGER fri_lore_sweep_{n} {event} ON {table} '
-                f'BEGIN {"; ".join(SWEEP)}; END;')
+        body = '; '.join(q.format('NEW.user_id') for q in ERASE) if table == 'personal_erasures' else SWEEP
+        sql += f'DROP TRIGGER IF EXISTS fri_lore_sweep_{n}; CREATE TRIGGER fri_lore_sweep_{n} {event} ON {table} BEGIN {body}; END;'
     db.executescript('BEGIN IMMEDIATE;' + sql + 'COMMIT;')
     db.execute('BEGIN IMMEDIATE')
-    for sweep in SWEEP:
+    for sweep in SWEEP.split('; '):
         db.execute(sweep)
     for name, table, *_ in FTS:
         try:
@@ -98,26 +92,35 @@ def initialize(db):
 
 
 def erase(db, user):
-    db.execute('DELETE FROM fri_server_lore WHERE id IN (SELECT lore_id FROM fri_server_lore_authors WHERE user_id=?)', (user,))
-    db.execute('DELETE FROM fri_self_model WHERE author_id=?', (user,))
+    for query in ERASE:
+        db.execute(query.format('?'), (user,))
+
+
+BY_MESSAGE = (('fri_server_lore', 'id IN (SELECT lore_id FROM fri_server_lore_sources WHERE message_id IN (SELECT value FROM json_each(?2)))'),
+              ('fri_self_model', 'source_message_id IN (SELECT value FROM json_each(?2))'))
 
 
 def withdraw_messages(db, guild, ids):
-    ids = json.dumps(sorted(map(str, ids)))
-    db.execute('DELETE FROM fri_server_lore WHERE guild_id=?1 AND id IN (SELECT lore_id FROM fri_server_lore_sources WHERE '
-               'message_id IN (SELECT value FROM json_each(?2)))', (guild, ids))
-    db.execute('DELETE FROM fri_self_model WHERE guild_id=?1 AND source_message_id IN (SELECT value FROM json_each(?2))', (guild, ids))
+    for table, rests in BY_MESSAGE:
+        db.execute(f'DELETE FROM {table} WHERE guild_id=?1 AND {rests}', (guild, json.dumps(sorted(map(str, ids)))))
 
 
 def naming(db, guild, ids):
-    return bool(db.execute(NAMING, (guild, json.dumps(sorted(map(str, ids))))).fetchone()[0])
+    return any(db.execute(f'SELECT 1 FROM {table} WHERE guild_id=?1 AND {rests}', (guild, json.dumps(sorted(map(str, ids))))).fetchone()
+               for table, rests in BY_MESSAGE)
+
+
+READ = (('server_lore', 'fri_server_lore', 'channel_id', '(SELECT json_group_array(message_id) FROM fri_server_lore_sources '
+         'WHERE lore_id=id)', '(SELECT json_group_object(user_id, revision) FROM fri_server_lore_authors WHERE lore_id=id)'),
+        ('self_model', 'fri_self_model', 'source_channel_id', 'json_array(source_message_id)', 'json_object(author_id, author_revision)'))
 
 
 def context_memory(db, guild):
-    """The newest lore and self-model rows still standing, for the model's context (reads only)."""
-    found = {key: [dict(row) for row in db.execute(
-        f'SELECT kind,topic,body FROM {table} WHERE guild_id=? AND updated>=? AND NOT ({GONE[table]}) ORDER BY updated DESC LIMIT 8',
-        (guild, time.time()-TTL))] for key, table in (('server_lore', 'fri_server_lore'), ('self_model', 'fri_self_model'))}
+    """The newest standing lore and self-model, each with the channel, messages and authors it rests on (reads only)."""
+    found = {key: [{**row, 'source_ids': json.loads(row['source_ids']), 'author_revisions': json.loads(row['author_revisions'])}
+                   for row in db.execute(f'SELECT kind,topic,body,{c} AS channel_id,{m} AS source_ids,{a} AS author_revisions FROM '
+                                         f'{table} WHERE guild_id=? AND updated>=? AND NOT ({GONE[table]}) ORDER BY updated DESC '
+                                         'LIMIT 8', (guild, time.time()-TTL))] for key, table, c, m, a in READ}
     return {key: rows for key, rows in found.items() if rows}
 
 
@@ -135,9 +138,8 @@ TURNS = RANKED.format('fri_turns_fts', 'chat_turns', 'id', IN_CHANNEL + " AND x.
 
 
 def search(store, body):
-    """Never a direct message's words: a DM's history isn't read back, whoever asks and from where. A reply is read only where
-    the speaker said it in this conversation, saved verbatim; elsewhere only what members said where everyone can read. Each
-    exchange is judged against its own author's privacy, not the speaker's."""
+    """Never a DM's words. A reply is read only where the speaker said it, saved verbatim; elsewhere only what members said
+    where everyone can read. Each exchange is judged against its own author's privacy, not the speaker's."""
     found = {'turns': [], 'notes': [], 'summary': []}
     tokens = [t for t in re.findall(r"[\w']+", body.query) if t.strip("'")][:8]
     guild, user, conv, now = body.guild_id, body.user_id, body.conversation_id, time.time()
@@ -154,7 +156,7 @@ def search(store, body):
                 who, ids = row['user_id'], messages_of(row)
                 if (store._privacy_state(db, who) != (row['speaker_revision'], True) or fenced(db, guild, ids) or
                         not store._provenance_current(db, row['provenance']) or
-                        min((((int(i) >> 22) + 1420070400000) / 1000 for i in ids), default=row['at']) <= last_removal(db, guild, who, True)):
+                        min((((int(i) >> 22) + 1420070400000) / 1000 for i in ids if i.isdigit()), default=row['at']) <= last_removal(db, guild, who, True)):
                     continue
                 drew = summaries_of(row)
                 kept = own and row['verbatim'] and not (row['answer_retired'] or row['answer_messages_unknown'] or holding(db, guild, drew))
@@ -222,13 +224,13 @@ class Lore(BaseModel):
 
 class SelfNote(Lore):
     kind: Literal['taste', 'opinion', 'commitment', 'running_bit']
+    body: str = Field(min_length=1, max_length=200)
     source_message_id: Digits
     author_id: Digits
 
 
 class Reflect(Actor):
-    """What one reflection pass learned in a public channel: lore rests on every source and author named here, each
-    self-model entry on the one source message and author it names (both among those)."""
+    """One reflection pass in a public channel: lore rests on every source and author named, a self-model entry on its one."""
     channel_id: Digits
     source_ids: list[Digits] = Field(min_length=1, max_length=20)
     author_revisions: dict[Digits, int] = Field(min_length=1, max_length=20)
@@ -255,24 +257,18 @@ def reflect(store, body):
             raise Conflict('A message it rests on was edited or deleted')
         if any(store._privacy_state(db, user) != (revision, True) for user, revision in body.author_revisions.items()):
             raise Conflict('Someone in that context changed their privacy settings')
-        for entry in body.lore:
-            topic = entry.topic.strip().casefold()
-            db.execute('INSERT INTO fri_server_lore VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,topic) DO UPDATE SET '
-                       'channel_id=excluded.channel_id,kind=excluded.kind,body=excluded.body,updated=excluded.updated',
-                       (uuid.uuid4().hex, guild, body.channel_id, entry.kind, topic, entry.body, now, now))
-            lore = db.execute('SELECT id FROM fri_server_lore WHERE guild_id=? AND topic=?', (guild, topic)).fetchone()[0]
-            db.execute('DELETE FROM fri_server_lore_sources WHERE lore_id=?', (lore,))
-            db.execute('DELETE FROM fri_server_lore_authors WHERE lore_id=?', (lore,))
+        for e in body.lore:  # A topic's row is replaced, its sources and authors with it.
+            topic, lore = e.topic.strip().casefold(), uuid.uuid4().hex
+            db.execute('DELETE FROM fri_server_lore WHERE guild_id=? AND topic=?', (guild, topic))
+            db.execute('INSERT INTO fri_server_lore VALUES (?,?,?,?,?,?,?,?)', (lore, guild, body.channel_id, e.kind, topic, e.body, now, now))
             db.executemany('INSERT INTO fri_server_lore_sources VALUES (?,?,?)', [(lore, guild, m) for m in set(body.source_ids)])
-            db.executemany('INSERT INTO fri_server_lore_authors VALUES (?,?,?,?)',
-                           [(lore, guild, user, revision) for user, revision in body.author_revisions.items()])
-        for entry in body.self_model:
-            db.execute('INSERT INTO fri_self_model VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,topic) DO UPDATE SET '
-                       'kind=excluded.kind,body=excluded.body,source_channel_id=excluded.source_channel_id,'
-                       'source_message_id=excluded.source_message_id,author_id=excluded.author_id,'
-                       'author_revision=excluded.author_revision,updated=excluded.updated',
-                       (uuid.uuid4().hex, guild, entry.kind, entry.topic.strip().casefold(), entry.body, body.channel_id,
-                        entry.source_message_id, entry.author_id, body.author_revisions[entry.author_id], now, now))
+            db.executemany('INSERT INTO fri_server_lore_authors VALUES (?,?,?,?)', [(lore, guild, u, r) for u, r in body.author_revisions.items()])
+        for e in body.self_model:
+            topic = e.topic.strip().casefold()
+            db.execute('DELETE FROM fri_self_model WHERE guild_id=? AND topic=?', (guild, topic))
+            db.execute('INSERT INTO fri_self_model VALUES (?,?,?,?,?,?,?,?,?,?,?)', (
+                uuid.uuid4().hex, guild, e.kind, topic, e.body, body.channel_id, e.source_message_id, e.author_id,
+                body.author_revisions[e.author_id], now, now))
         for table, most in (('fri_server_lore', 40), ('fri_self_model', 25)):
             db.execute(f'DELETE FROM {table} WHERE guild_id=? AND id NOT IN (SELECT id FROM {table} WHERE guild_id=? '
                        'ORDER BY updated DESC, rowid DESC LIMIT ?)', (guild, guild, most))
@@ -280,6 +276,9 @@ def reflect(store, body):
 
 
 def register(app, store, settings, auth, actor, chat_scope):
+    def args(body):
+        return body.guild_id, body.conversation_id, body.user_id, body.revision, body.source.model_dump()
+
     @app.post('/chat/memory/search', dependencies=[auth('fri')])
     def memory_search(body: Search):
         chat_scope(body)
@@ -288,16 +287,14 @@ def register(app, store, settings, auth, actor, chat_scope):
     @app.post('/chat/memory/remember', dependencies=[auth('fri')])
     def memory_remember(body: Remember):
         chat_scope(body)
-        return remember_direct(store, body.guild_id, body.conversation_id, body.user_id, body.revision, body.source.model_dump(),
-                               body.category, body.note, body.request_text, audience=body.audience,
+        return remember_direct(store, *args(body), body.category, body.note, body.request_text, audience=body.audience,
                                summary_generation=body.summary_generation,
                                summary_dependencies=[row.model_dump() for row in body.summary_dependencies])
 
     @app.post('/chat/memory/forget', dependencies=[auth('fri')])
     def memory_forget(body: Forget):
         chat_scope(body)
-        return forget_direct(store, body.guild_id, body.conversation_id, body.user_id, body.revision, body.source.model_dump(),
-                             body.query, body.category)
+        return forget_direct(store, *args(body), body.query, body.category)
 
     @app.post('/agent/memory/reflect', dependencies=[auth('fri')])
     def memory_reflect(body: Reflect):
@@ -310,7 +307,8 @@ def register(app, store, settings, auth, actor, chat_scope):
         with store.connection() as db:
             return {'items': [dict(row) for row in db.execute(
                 f"SELECT id,kind,topic,body,{'channel_id' if kind == 'lore' else 'source_channel_id'} AS channel_id,updated "
-                f'FROM {TABLES[kind]} WHERE guild_id=? ORDER BY updated DESC', (body.guild_id,))]}
+                f'FROM {TABLES[kind]} WHERE guild_id=? AND updated>=? AND NOT ({GONE[TABLES[kind]]}) ORDER BY updated DESC',
+                (body.guild_id, time.time()-TTL))]}
 
     @app.post('/agent/memory/{kind}/clear', dependencies=[auth('fri')])
     def memory_clear(kind: Literal['lore', 'self_model'], body: Owned):

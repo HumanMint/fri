@@ -125,6 +125,9 @@ def test_search_and_the_other_reads_write_nothing(world, monkeypatch):
     assert [len(found.json()[key]) for key in ('turns', 'notes', 'summary')] == [1, 1, 1]
     context = client.post('/chat/context', headers=FRI, json=scope).json()
     assert context['server_lore'][0]['topic'] == 'quokka' and context['self_model'][0]['topic'] == 'marsupials'
+    for key in ('server_lore', 'self_model'):  # What each rests on, for the runtime to check again.
+        assert {f: context[key][0][f] for f in ('channel_id', 'source_ids', 'author_revisions')} == {
+            'channel_id': '51', 'source_ids': [mid], 'author_revisions': {'21': 0}}
     for kind in ('lore', 'self_model'):
         listed = client.post(f'/agent/memory/{kind}/list', headers=FRI, json={'guild_id': G, 'user_id': '9'})
         assert [row['topic'] for row in listed.json()['items']] in (['quokka'], ['marsupials'])
@@ -396,6 +399,9 @@ def test_reflection_upserts_caps_and_refuses_what_it_should_not_keep(world):
         assert reply.status_code == 400, text
     assert reflect(client, store, lore=('x', 'y', 'z'))[0].status_code == 422  # At most two a time.
     reply, mids = reflect(client, store, lore=('late',))
+    long = {'guild_id': G, 'user_id': '20', 'channel_id': '51', 'source_ids': mids, 'author_revisions': {'20': 0}, 'self_model': [
+        {'kind': 'taste', 'topic': 'long', 'body': 'x'*201, 'source_message_id': mids[0], 'author_id': '20'}]}
+    assert client.post('/agent/memory/reflect', headers=FRI, json=long).status_code == 422  # A self-model body is 200 at most.
     sql(store, "INSERT INTO chat_message_fences(guild_id,message_id,at) VALUES (?,?,?)", G, mids[0], time.time())
     assert reflect(client, store, lore=('late',), sources=mids)[0].status_code == 409
     assert reflect(client, store, authors=('21',), lore=('stale',), models=(('stale', '20'),))[0].status_code == 400  # Not named.
@@ -424,7 +430,7 @@ SEEDED = {  # Event: what's left of lore "duck" (members 20 and 21, messages a a
     'thread under a channel deleted': ("INSERT INTO chat_thread_parents VALUES ('123','51','900',{now});"
                                        "INSERT INTO chat_channel_withdrawals VALUES ('123','900',{now})", []),
     'someone else opts out': ("INSERT INTO personal_preferences VALUES ('99',0)", ['cats', 'duck', 'jazz']),
-    'erased before it was written': ("INSERT INTO personal_erasures VALUES ('20',1)", ['cats', 'duck', 'jazz']),
+    'erased with an earlier timestamp': ("INSERT INTO personal_erasures VALUES ('20',1)", ['cats']),  # A stepped-back clock keeps nothing.
 }
 
 

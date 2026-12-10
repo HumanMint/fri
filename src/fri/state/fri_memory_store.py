@@ -8,17 +8,9 @@ import hashlib
 import json
 import time
 
+from . import fri_memory
 from .fri_context import ChatSource
-from .fri_memory import (
-    CATEGORIES,
-    CONVERSATION_ONLY,
-    MAX_NOTES,
-    PER_CATEGORY,
-    TTL,
-    explicit_note,
-    own_words_grounded,
-    personal_note,
-)
+from .fri_memory import CATEGORIES, MAX_NOTES, PER_CATEGORY, TTL, personal_note
 
 SERVER = 'server'
 PROFILE_NOTES = 21  # Every category but projects full, at PER_CATEGORY each. Projects get there only by the member's Share.
@@ -474,19 +466,30 @@ def edit(store, guild, conversation, user, identifier, revision, source, action,
             if scope != SERVER:
                 raise ValueError('That preference already stays where you said it')
             moved(db, guild, conversation, user, row, 'Your list here')
-        if action != 'replace':
-            note = None
-        elif row['category'] in ('preferences', 'avoid'):  # The member's own words, not a first-person disclosure.
-            note = explicit_note(row['category'], evidence)
-            if not note:
-                raise ValueError('Use a short plain note, such as no spoilers.')
-        else:
-            note = personal_note({'category': row['category'], 'evidence': evidence}, evidence)
-            if not note:
-                raise ValueError('Say what you’re doing, such as I’m working on a mod.'
-                                 if row['category'] == 'projects' else
-                                 'Use a short first-person preference, such as I like chess.')
-        remove_row(db, guild, user, row, source)
+        explicit = row['category'] in ('preferences', 'avoid')  # The member's own words, not a first-person disclosure.
+        note = (fri_memory.explicit_note(row['category'], evidence) if explicit else
+                personal_note({'category': row['category'], 'evidence': evidence}, evidence)) if action == 'replace' else None
+        if action == 'replace' and not note:
+            raise ValueError('Use a short plain note, such as no spoilers.' if explicit else
+                             'Say what you’re doing, such as I’m working on a mod.' if row['category'] == 'projects' else
+                             'Use a short first-person preference, such as I like chess.')
+        before, stamp = removal_on_discord(db, guild, scope, user), time.time()
+        for fence in fences():  # See removed(). Never earlier than it was, even with Gene's clock stepped back.
+            db.execute('INSERT INTO personal_note_removals VALUES (?,?,?,?,?) ON CONFLICT(guild_id,channel_id,'
+                'user_id,digest) DO UPDATE SET at=max(at,excluded.at)', (guild, scope, user, fence, stamp))
+        # And when the press was sent, on Discord's clock (HumanMint/fri#368).
+        record_removal(db, guild, scope, user, stamp, source.timestamp().timestamp(), before)
+        db.execute('DELETE FROM personal_notes WHERE id=?', (identifier,))
+        # Other excerpts of the same words go with it, under any category: one containing the other, as two
+        # excerpts of one message do. For a profile note, in every conversation, which it reached.
+        words = row['evidence'].casefold()
+        others = db.execute('SELECT id,evidence,channel_id FROM personal_notes WHERE guild_id=? AND user_id=?',
+                            (guild, user)).fetchall()
+        for other in others:
+            if scope not in (SERVER, other['channel_id']):
+                continue
+            if words in other['evidence'].casefold() or other['evidence'].casefold() in words:
+                db.execute('DELETE FROM personal_notes WHERE id=?', (other['id'],))
         # An edit keeps the note where it shows, as the member's list labels it, wherever it is made. In their own
         # words now, so no removal fence refuses it; any other refusal undoes the edit, the note it replaces included,
         # never a success with neither kept (Sol round 3 of #213, B3).
@@ -499,27 +502,6 @@ def edit(store, guild, conversation, user, identifier, revision, source, action,
                 raise ValueError('That preference can’t be moved now. Open My memory again.')
         cleared(store, db, guild, user, scope, revision)
     return entries(store, guild, conversation, user, profiles)
-
-
-def remove_row(db, guild, user, row, source):
-    """A note removed by the member's own press or words: the fence that keeps it from being learned again, and every
-    other excerpt of the same words."""
-    scope = row['channel_id']
-    before, stamp = removal_on_discord(db, guild, scope, user), time.time()
-    for fence in fences():  # See removed(). Never earlier than it was, even with Gene's clock stepped back.
-        db.execute('INSERT INTO personal_note_removals VALUES (?,?,?,?,?) ON CONFLICT(guild_id,channel_id,'
-            'user_id,digest) DO UPDATE SET at=max(at,excluded.at)', (guild, scope, user, fence, stamp))
-    # And when the press was sent, on Discord's clock (HumanMint/fri#368).
-    record_removal(db, guild, scope, user, stamp, source.timestamp().timestamp(), before)
-    db.execute('DELETE FROM personal_notes WHERE id=?', (row['id'],))
-    # Other excerpts of the same words go with it, under any category: one containing the other, as two
-    # excerpts of one message do. For a profile note, in every conversation, which it reached.
-    words = row['evidence'].casefold()
-    for other in db.execute('SELECT id,evidence,channel_id FROM personal_notes WHERE guild_id=? AND user_id=?',
-                            (guild, user)).fetchall():
-        if scope in (SERVER, other['channel_id']) and (
-                words in other['evidence'].casefold() or other['evidence'].casefold() in words):
-            db.execute('DELETE FROM personal_notes WHERE id=?', (other['id'],))
 
 
 def cleared(store, db, guild, user, scope, revision):
@@ -588,12 +570,11 @@ def checked(store, db, guild, conversation, user, revision, source):
     """A memory tool call's start, as edit's: a fresh message of the member's own, memory on, nothing changed since."""
     source = fresh(source, guild, conversation, user)
     db.execute('BEGIN IMMEDIATE')
-    if revision != store._privacy_state(db, user)[0]:
-        raise ValueError('Memory changed. Start again.')
+    state = store._privacy_state(db, user)
+    if revision != state[0] or not state[1]:
+        raise ValueError('Memory changed or is off. Start again.')
     if store.someone_elses_in(db, source.id, user):
         raise ValueError('Discord source does not match the conversation author or channel')
-    if not store._privacy_state(db, user)[1]:
-        raise ValueError('Memory is off for this member')
     return source
 
 
@@ -603,8 +584,8 @@ def remember_direct(store, guild, conversation, user, revision, source, category
     to avoid. Kept where it was said, or in their profile when that was a public channel and they asked for it."""
     with store.connection() as db:
         source = checked(store, db, guild, conversation, user, revision, source)
-        valid = explicit_note(category, note)
-        if not valid or not own_words_grounded(valid[1], request_text):
+        valid = fri_memory.explicit_note(category, note)
+        if not valid or not fri_memory.own_words_grounded(valid[1], request_text):
             raise ValueError('Say the note in your own words, briefly, with no links or sensitive details')
         from .fri_channel_withdrawal import turn_withdrawn
         if (store.taken_back(db, guild, user, [source.id]) or store.deleted_anywhere(db, guild, [source.id]) or
@@ -612,10 +593,9 @@ def remember_direct(store, guild, conversation, user, revision, source, category
             raise ValueError('That message was edited or deleted, or came before memory was cleared')
         store._summary_unchanged(db, guild, user, summary_generation)
         store._dependencies_unchanged(db, guild, summary_dependencies)
-        shared = audience == 'server' and conversation.startswith('public:') and category not in CONVERSATION_ONLY
+        shared = audience == 'server' and conversation.startswith('public:') and category not in fri_memory.CONVERSATION_ONLY
         target = SERVER if shared else conversation
-        if not save(db, guild, target, user, valid, time.time(), conversation if shared else None, (), [source.id],
-                    fenced=False):
+        if not save(db, guild, target, user, valid, time.time(), conversation if shared else None, (), [source.id], fenced=False):
             raise ValueError('That note can’t be kept now')
         return {'id': db.execute('SELECT id FROM personal_notes WHERE guild_id=? AND channel_id=? AND user_id=? AND '
                                  'category=? AND evidence=?', (guild, target, user, *valid)).fetchone()[0],
@@ -633,13 +613,11 @@ def forget_direct(store, guild, conversation, user, revision, source, query, cat
         rows = [r for r in db.execute('SELECT * FROM personal_notes WHERE guild_id=? AND user_id=?', (guild, user))
                 if manageable(conversation, r['channel_id']) and category in ('', r['category'])]
         hits = [r for r in rows if r['evidence'].casefold() == want] or [r for r in rows if want and want in r['evidence'].casefold()]
-        if not hits:
-            return {'blocked': 'No matching saved note was found here.'}
-        if len(hits) > 1:
-            return {'blocked': 'More than one saved note matched. Name the exact one or remove it in My memory.',
-                    'matches': [r['evidence'] for r in hits[:5]]}
-        row = hits[0]
-        remove_row(db, guild, user, row, source)
-        cleared(store, db, guild, user, row['channel_id'], revision)
-        return {'removed': {'id': row['id'], 'category': row['category'], 'evidence': row['evidence'],
-                            'scope': 'server' if row['channel_id'] == SERVER else 'here'}, 'new_revision': revision+1}
+    if not hits:
+        return {'blocked': 'No matching saved note was found here.'}
+    if len(hits) > 1:
+        return {'blocked': 'More than one saved note matched. Name the exact one or remove it in My memory.',
+                'matches': [r['evidence'] for r in hits[:5]]}
+    edit(store, guild, conversation, user, hits[0]['id'], revision, source.model_dump(), 'remove')  # As the press does.
+    return {'removed': {'id': hits[0]['id'], 'category': hits[0]['category'], 'evidence': hits[0]['evidence'],
+                        'scope': 'server' if hits[0]['channel_id'] == SERVER else 'here'}, 'new_revision': revision+1}
