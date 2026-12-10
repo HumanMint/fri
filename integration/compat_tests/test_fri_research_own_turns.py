@@ -11,7 +11,6 @@ import pytest
 
 from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import RECEIPT, event, headers
-from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_actions import OWN_TURNS, Actions
 
 ASKED = 'can you explain the lantern heist quest in skyforge 3 and what not to do'

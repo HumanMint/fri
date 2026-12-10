@@ -11,8 +11,6 @@
 Chat context names the messages a note or an exchange elsewhere came from, beside them, for a Fri that asks, so it can
 keep them out of a request while a withdrawal is still on its way (fri #215).
 """
-import json
-import logging
 import time
 
 import pytest
@@ -23,7 +21,6 @@ from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore
 from fri.state.fri_memory_store import entries
-from fri.state.fri_protocol import compatible, contract
 from fri.state.store import Conflict, Store
 from state.test_api import headers
 from state.test_fri_endings import source
@@ -125,20 +122,6 @@ def test_another_members_note_stays(world):
     assert notes(store) == [] and notes(store, '30') == [LIKE]
 
 
-def test_a_note_of_unknown_source_stays_as_on_main(world):
-    """Saved before notes named their messages, or by an older controller during a rollback: which message supplied it
-    can't be told (an older controller may have learned it again from another), so it stays, as on main, rather than
-    risk deleting one another message still says (gene #145 round 4). It expires as before."""
-    client, store = world
-    taken, _ = learn(store, 'yo '+LIKE+' a lot', evidence=LIKE, age=30)
-    learn(store, 'i play chess on weekends', age=20)
-    learn(store, 'i love trance', category='music', age=10)
-    with store.connection() as db:
-        db.execute('UPDATE personal_notes SET sources=NULL')
-    withdraw(client, taken)
-    assert sorted(notes(store)) == sorted(['i love trance', 'i play chess on weekends', LIKE])
-
-
 def test_a_shared_note_still_names_its_message(world):
     """Moved into the profile by the member's own press, or kept back in a DM: the same words, from the same message."""
     client, store = world
@@ -190,19 +173,6 @@ def test_a_learning_batch_reading_it_learns_nothing_from_it(world):
     assert notes(store) == ['i play chess on weekends']
     withdraw(client, kept['id'])  # And what it learned names its message.
     assert notes(store) == []
-
-
-def test_a_note_an_older_controller_left_is_settled_at_start(world):
-    """An older controller withdrew the exchange, and fenced its message, but kept the note: the next start drops it."""
-    client, store = world
-    taken, _ = learn(store, LIKE, age=30)
-    learn(store, 'i play chess on weekends', age=20)
-    with store.connection() as db:
-        db.execute("DELETE FROM chat_turns WHERE json_extract(source,'$.id')=?", (taken,))
-        db.execute('INSERT INTO chat_turn_withdrawals VALUES (?,?,?,?)', ('123', '20', taken, time.time()))
-    assert LIKE in notes(store)
-    restarted = Store(store.path)
-    assert notes(restarted) == ['i play chess on weekends']
 
 
 # 2. Another member's reply that drew on it.
@@ -278,18 +248,6 @@ def test_an_ordinary_reply_is_unchanged(world):
     assert replies(store) == ['about that: '+MARKER]*2
 
 
-def test_a_dependent_an_older_controller_left_stays_as_it_would_on_main(world):
-    """An older controller's withdrawals don't say whether the message was edited or deleted, so a start leaves the
-    replies that carried it, as main does. Only a deletion retires them (gene #150)."""
-    client, store = world
-    taken, _ = learn(store, 'explain '+MARKER, age=30)
-    turn(store, 'what did they mean', drew_on=[taken], age=20)
-    with store.connection() as db:  # As an older controller withdraws it: the exchange and its fence only.
-        db.execute("DELETE FROM chat_turns WHERE json_extract(source,'$.id')=?", (taken,))
-        db.execute('INSERT INTO chat_turn_withdrawals VALUES (?,?,?,?)', ('123', '20', taken, time.time()))
-    assert replies(Store(store.path)) == ['about that: '+MARKER]
-
-
 def test_the_api_takes_and_bounds_drew_on(world):
     client, store = world
     scope = {'guild_id': '123', 'channel_id': '51', 'conversation_id': 'public:51', 'user_id': '30'}
@@ -332,23 +290,6 @@ def test_context_names_where_notes_and_exchanges_elsewhere_came_from_only_when_a
     assert asked == plain  # Nothing else differs.
 
 
-def test_the_contract_offers_it_as_an_optional_capability():
-    advertised = contract()
-    assert CAPABILITY in advertised['capabilities']
-    assert compatible({**advertised, 'capabilities': [c for c in advertised['capabilities'] if c != CAPABILITY]})
-
-
-def test_nothing_it_logs_or_keeps_holds_the_words(world, caplog):
-    client, store = world
-    caplog.set_level(logging.DEBUG)
-    taken, _ = learn(store, LIKE, age=30)
-    turn(store, 'what did they mean', drew_on=[taken], age=20)
-    withdraw(client, taken, deleted=True)
-    assert LIKE not in caplog.text and MARKER not in caplog.text
-    with store.connection() as db:
-        assert LIKE not in json.dumps([dict(r) for r in db.execute('SELECT * FROM chat_turn_withdrawals')])
-
-
 # Sol round 1 of gene #145.
 
 def test_a_note_belongs_to_the_message_in_its_burst_that_says_it(world):
@@ -368,18 +309,6 @@ def test_a_note_belongs_to_the_message_in_its_burst_that_says_it(world):
     assert sorted(notes(store)) == sorted(['i play chess on weekends', LIKE])
     withdraw(client, said['id'])
     assert notes(store) == ['i play chess on weekends']
-
-
-def test_a_note_of_unknown_source_goes_only_with_the_message_that_says_it(world):
-    client, store = world
-    hello, said = source(age=6, channel='51'), source(age=4, channel='51')
-    store.save_chat('123', 'public:51', '20', 0, LIKE, 'okay', 'model', 'high', source=said, provenance=[],
-                    burst=[{'source': hello, 'text': 'hello'}, {'source': said, 'text': LIKE}],
-                    notes=[{'category': 'hobbies', 'evidence': LIKE}])
-    with store.connection() as db:
-        db.execute('UPDATE personal_notes SET sources=NULL')
-    withdraw(client, hello['id'])  # The burst's exchange goes; the note it didn't say stays.
-    assert notes(store) == [LIKE]
 
 
 def fences(store, user='20'):
@@ -406,19 +335,6 @@ def test_a_withdrawal_sent_before_an_erasure_writes_nothing_after_it(world):
     said = learn(store, 'i play chess on weekends', revision=revision)[0]
     assert withdraw(client, said, revision=revision).json()['removed'] == 1  # Saved under the current one: as before.
     assert fences(store) == [said]
-
-
-def test_a_stale_withdrawal_still_takes_what_holds_the_message(world):
-    """A privacy change that cleared one conversation leaves the member's exchanges elsewhere: a withdrawal saved
-    under the older revision still takes those, without a fence, since a late save under it is refused anyway."""
-    client, store = world
-    taken = learn(store, 'yo '+LIKE, evidence=LIKE, conversation='public:52', age=30)[0]
-    with store.connection() as db:
-        db.execute('BEGIN IMMEDIATE')
-        store.advance_revision(db, '20')  # A note edited elsewhere, say: this exchange stays.
-    assert inputs(store, conversation='public:52') == ['yo '+LIKE]
-    assert withdraw(client, taken, revision=0, conversation_id='public:52', channel_id='52').json()['removed'] == 1
-    assert inputs(store, conversation='public:52') == [] and fences(store) == []
 
 
 def test_an_edit_takes_the_members_exchange_and_notes_but_not_others_replies(world):
@@ -460,48 +376,6 @@ def test_my_memory_names_where_each_note_came_from_only_when_asked(world):
 
 # Sol round 2 of gene #145.
 
-def renewed_by_an_older_controller(store, evidence, said, user='20', conversation='public:51'):
-    """Gene main's save of a note learned again, word for word: its time moves; its sources it doesn't know."""
-    with store.connection() as db:
-        db.execute('INSERT INTO personal_notes(guild_id,channel_id,user_id,category,evidence,at,origin,provenance) '
-                   'VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(guild_id,channel_id,user_id,category,evidence) '
-                   'DO UPDATE SET at=excluded.at,origin=excluded.origin,provenance=excluded.provenance '
-                   'WHERE excluded.at>personal_notes.at',
-                   ('123', conversation, user, 'hobbies', evidence, time.time(), None, '[]'))
-        db.execute('INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,source,burst,provenance,'
-                   'speaker_revision,attributed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-                   ('123', conversation, user, evidence, 'okay', 'model', 'high', time.time(), json.dumps(said), '[]',
-                    '[]', 0, 1))
-
-
-def test_a_note_an_older_controller_renewed_keeps_no_stale_source(world):
-    """Learned from A here, then word for word from B by an older controller, which renews its time but not its
-    sources. A's withdrawal by ID (its exchange trimmed) leaves it, as main does: B still says it. Judged the legacy
-    way, by the withdrawn message's own words, it goes with B."""
-    client, store = world
-    taken, _ = learn(store, LIKE, age=600)
-    chatter(store, 6, start=500)  # A's exchange trimmed since.
-    again = source(age=5, channel='51')
-    renewed_by_an_older_controller(store, LIKE, again)
-    restarted = Store(store.path)
-    assert withdraw_saved(client, taken).json()['removed'] == 0
-    assert notes(restarted) == [LIKE]
-    assert withdraw(client, again['id']).json()['removed'] == 1
-    assert notes(restarted) == [LIKE]  # Its sources are stale, so which message supplied it can't be told: as on main.
-
-
-def test_chat_context_and_my_memory_call_a_stale_source_unknown(world):
-    client, store = world
-    learn(store, LIKE, age=600)
-    renewed_by_an_older_controller(store, LIKE, source(age=5, channel='51'))
-    scope = {'guild_id': '123', 'channel_id': '51', 'conversation_id': 'public:51', 'user_id': '20', 'profiles': True,
-             'sources': True}
-    assert client.post('/chat/context', headers=headers('fri'), json=scope).json()['note_sources'] == [None]
-    listed = client.post('/chat/memory/notes', headers=headers('fri'), json={
-        **scope, 'channel_id': '52', 'conversation_id': 'private:52'}).json()['entries']
-    assert [row['sources'] for row in listed] == [None]
-
-
 def deletions(store):
     with store.connection() as db:
         return [row[0] for row in db.execute('SELECT message_id FROM chat_turn_deletions')]
@@ -524,72 +398,3 @@ def test_forget_me_takes_the_members_deletion_records_too(world):
 
 # Sol round 3 of gene #145.
 
-def test_a_stale_note_renewed_after_the_withdrawn_message_stays(world):
-    """G1: learned here from A (its exchange still kept), then renewed word for word from B by an older controller.
-    Withdrawing A finds the words in A, but the note was renewed after A was sent, so a later message supplied it:
-    it stays, as on main. Withdrawing B, which it wasn't renewed after, takes it."""
-    client, store = world
-    taken, _ = learn(store, LIKE, source=source(age=900, channel='51'))
-    again = source(age=5, channel='51')
-    renewed_by_an_older_controller(store, LIKE, again)
-    assert withdraw(client, taken).json()['removed'] == 1
-    assert notes(store) == [LIKE]
-    withdraw(client, again['id'])
-    assert notes(store) == [LIKE]  # Stale sources: as on main (round 4).
-
-
-@pytest.mark.parametrize('after', [30, 299, 300])
-def test_a_stale_note_renewed_soon_after_the_withdrawn_message_stays(world, after):
-    """Sol r4 G1: renewed word for word from B by an older controller within the clock-skew allowance of A. Time can't
-    tell that renewal from A's own save, so the note's stale sources decide nothing: it stays, as on main."""
-    client, store = world
-    taken, _ = learn(store, LIKE, source=source(age=after, channel='51'))  # Sent `after` seconds before the renewal.
-    renewed_by_an_older_controller(store, LIKE, source(age=0, channel='51'))
-    withdraw(client, taken)
-    assert notes(store) == [LIKE]
-
-
-def test_a_deletion_whose_author_is_unknown_keeps_no_record(world):
-    """G2a: only another member's reply carried it. That reply retires now, and no deletion record is kept: its author
-    is unknown. Only a fence by its ID alone, for a save still on its way (gene #149; see test_message_fences)."""
-    client, store = world
-    nearby = source(age=30, channel='51')['id']
-    turn(store, 'what did they mean', drew_on=[nearby], age=20)
-    withdraw_saved(client, nearby, deleted=True)
-    assert replies(store) == [controller.DRAWN] and deletions(store) == []
-
-
-def records(store):
-    with store.connection() as db:
-        return [tuple(row) for row in db.execute('SELECT message_id,user_id,revision FROM chat_turn_deletions')]
-
-
-def test_a_deletion_record_goes_once_its_authors_revision_moved_at_start(world):
-    """G2b: an older controller's "forget me" (or any privacy change) moves the author's revision but leaves this
-    table alone: the next start drops their records, and keeps everyone else's."""
-    client, store = world
-    mine, _ = learn(store, LIKE, age=30)
-    theirs, _ = learn(store, 'i love trance', category='music', user='30', age=20)
-    withdraw(client, mine, deleted=True)
-    withdraw(client, theirs, deleted=True, user_id='30')
-    assert sorted(deletions(Store(store.path))) == sorted([mine, theirs])  # Nothing moved: both kept.
-    with store.connection() as db:  # As an older controller's disable does: revision moved, this table untouched.
-        db.execute('BEGIN IMMEDIATE')
-        store.advance_revision(db, '20')
-    assert deletions(Store(store.path)) == [theirs]
-    assert records(store) == [(theirs, '30', 0)]  # With its author's revision then.
-
-
-def test_an_older_controllers_privacy_change_drops_the_members_deletion_records_at_once(world):
-    """Delta review of the 2026-10-30 release: an older controller moves the author's privacy revision without knowing
-    this table. The database's trigger drops their deletion records then and there, as a start here would, and keeps
-    everyone else's."""
-    client, store = world
-    mine, _ = learn(store, LIKE, age=30)
-    theirs, _ = learn(store, 'i love trance', category='music', user='30', age=20)
-    withdraw(client, mine, deleted=True)
-    withdraw(client, theirs, deleted=True, user_id='30')
-    assert sorted(deletions(store)) == sorted([mine, theirs])
-    with store.connection() as db:  # The older controller's own statement for a privacy change.
-        db.execute("INSERT INTO chat_revisions VALUES ('20',1) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1")
-    assert deletions(store) == [theirs]

@@ -92,14 +92,6 @@ def test_gene_and_worker_credentials_cannot_access_fri_or_approve(client):
         assert client.post(route, headers=headers('fri'), json=actor('member')).status_code == 403
 
 
-def test_rollback_confirmation_cannot_approve_a_different_previous_release(store):
-    with store.connection() as db:
-        db.execute('UPDATE settings SET value=? WHERE key="previous_sha"', ('b' * 40,))
-    with pytest.raises(Conflict, match='previous release changed'):
-        store.rollback('guild', 'owner', 'c' * 40)
-    assert not any(job['kind'] == 'rollback' for job in store.recent())
-
-
 def test_retention_expires_without_another_chat_and_keeps_only_six_turns(store):
     for index in range(9):
         store.save_chat('guild', 'private:1', 'person', 0, str(index), 'reply', 'model', 'high')

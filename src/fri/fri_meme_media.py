@@ -29,51 +29,40 @@ def gif_previews(message):
         if isinstance(embeds, (list, tuple)) else []
 
 
-def link_previews(message):
-    """The still Discord's own proxy made of each link card's picture, from the first two cards: a video's
-    thumbnail, an X or Reddit card's image, a pasted image link. It's what every member sees on the card, never
-    the page or the clip. None when one can't be shown whole: no proxy copy of it (never fetched from the site
-    itself), or no size Discord measured within an attachment's limit. A GIF link's preview isn't one (see
-    gif_previews), and a spoilered post shows none."""
-    embeds = getattr(message, 'embeds', None)
-    if not isinstance(embeds, (list, tuple)) or '||' in str(getattr(message, 'content', '') or ''):
-        return []
-    result = []
-    for embed in [e for e in embeds if getattr(e, 'type', None) in LINK_CARDS][:2]:
-        picture = next((part for part in (getattr(embed, 'image', None), getattr(embed, 'thumbnail', None))
-                        if getattr(part, 'proxy_url', None) or getattr(part, 'url', None)), None)
-        if picture is None:
-            continue  # A card without a picture: its text is all there is.
-        url, width, height = (getattr(picture, key, None) for key in ('proxy_url', 'width', 'height'))
-        # Its size as Discord measured it, known and within an attachment's limit (see load_image for the bytes').
-        if not url or not urlsplit(str(url)).path.startswith('/external/') or not measured(width, height):
-            return None
-        result.append(str(url))
-    return result
-
-
 def video_card(embed):
     """A video link's card (YouTube, Twitch, an X video): Discord's unfurl of a link, never an uploaded clip."""
     kind = getattr(embed, 'type', None)
     return kind != 'gifv' and (kind == 'video' or bool(getattr(embed, 'video', None)))
 
 
-def video_previews(message):
-    """The thumbnail Discord's own proxy made of each video link's card among the first two cards, each one that can
-    be shown whole as link_previews requires; none on a post with spoiler markup. Never the clip, or the site."""
+def _card_previews(message, *, only_video=False, strict=False):
     embeds = getattr(message, 'embeds', None)
     if not isinstance(embeds, (list, tuple)) or '||' in str(getattr(message, 'content', '') or ''):
         return []
     result = []
     for embed in [e for e in embeds if getattr(e, 'type', None) in LINK_CARDS][:2]:
-        if not video_card(embed):
+        if only_video and not video_card(embed):
             continue
         picture = next((part for part in (getattr(embed, 'image', None), getattr(embed, 'thumbnail', None))
                         if getattr(part, 'proxy_url', None) or getattr(part, 'url', None)), None)
+        if picture is None:
+            continue
         url, width, height = (getattr(picture, key, None) for key in ('proxy_url', 'width', 'height'))
         if url and urlsplit(str(url)).path.startswith('/external/') and measured(width, height):
             result.append(str(url))
+        elif strict:
+            return None
     return result
+
+
+def link_previews(message):
+    """Discord proxy stills for the first two link cards, or None when any card picture can't be shown whole."""
+    return _card_previews(message, strict=True)
+
+
+def video_previews(message):
+    """Discord proxy thumbnails for video link cards among the first two cards."""
+    return _card_previews(message, only_video=True)
 
 
 def sources(message, most=2, *, gifs=False, cards=False):

@@ -11,7 +11,6 @@ import pytest
 
 from compat_tests.shared_helpers import CONTEXT
 from compat_tests.test_fri_chat import response_event
-from compat_tests.test_fri_heartbeat import STATE
 from compat_tests.test_fri_member_profiles import (
     DM,
     GAMING,
@@ -24,11 +23,8 @@ from compat_tests.test_fri_member_profiles import (
     turns,
     world,
 )
-from fri import feedback as commands
 from fri.fri import SUMMARIZED, Fri
-from fri.fri_agent import Agent
 from fri.fri_chat import INSTRUCTIONS, SUMMARY_RULE, Chat, ChatResult
-from fri.fri_errors import ControllerRejected
 from fri.fri_member_summary import SCHEMA, build
 from fri.fri_memory import profiled
 from fri.fri_memory_panel import EditSummary, show
@@ -174,53 +170,6 @@ def test_a_reply_built_on_the_summary_inherits_whose_words_it_drew_on(monkeypatc
     run(scenario)
 
 
-def test_a_channel_closed_while_fri_signs_in_drops_the_summary(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await summarize(monkeypatch, w)
-            sent = []
-
-            def handler(request):
-                sent.append(json.loads(json.loads(request.content)['input'][-1]['content']))
-                return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(
-                    {'reply': 'sure', 'request_draft': None})))+'\n\n')
-
-            def access_token():
-                w.readable[GENERAL] = False  # Closed after Fri gathered context.
-                return 'test'
-            w.fri.chat = Chat(SimpleNamespace(access_token=access_token), httpx.MockTransport(handler))
-
-            async def call(text, context):
-                return await Fri.chat_once(w.fri, text, context)
-            w.fri.chat_once = AsyncMock(side_effect=call)
-            await w.say(GAMING, 'fri what were we on about')
-            assert sent and 'your_summary_of_speaker_untrusted' not in sent[-1]
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_channel_closed_while_fri_thinks_keeps_a_reply_built_on_it_unsaid(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await summarize(monkeypatch, w, 13*3600)  # Past what other channels see, so only the summary is from there.
-            saved = len(turns(w))
-
-            async def respond(text, context):
-                assert context['member_summary']['text'] == SUMMARY and context['elsewhere'] == []
-                w.readable[GENERAL] = False
-                return ChatResult(status='completed', reply='still on that raid?')
-            model(w, respond)
-            with pytest.raises(commands.UserFeedbackCheckFailure, match='went private'):
-                await w.say(GAMING, 'fri what were we on about')
-            assert len(turns(w)) == saved
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
 def test_the_model_reads_it_as_fris_own_untrusted_summary():
     seen, rules = [], []
 
@@ -297,52 +246,6 @@ def test_my_memory_shows_edits_and_clears_it(monkeypatch, tmp_path):
 
 
 
-def test_the_builder_runs_as_its_own_stage_only_against_a_capable_controller(monkeypatch, tmp_path):
-    monkeypatch.setattr('fri.fri_member_summary.recheck', AsyncMock())
-    built = AsyncMock()
-    monkeypatch.setattr('fri.fri_member_summary.build', built)
-    for name in ('fri.fri_workspace.deliver_one', 'fri.fri_social.deliver_one', 'fri.fri_fixes.check'):
-        monkeypatch.setattr(name, AsyncMock())
-
-    async def api(method, path, payload=None):
-        return {'/agent/state': STATE, '/agent/reports': []}[path]
-    fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=AsyncMock(side_effect=api),
-                          get_user=lambda _: None, wait_until_ready=AsyncMock(), capabilities=frozenset(),
-                          data=tmp_path)
-    agent = Agent(fri)
-    agent.channel_withdrawals.settle = AsyncMock()
-    agent.learn, agent.attend, agent.check_memes = AsyncMock(), AsyncMock(), AsyncMock()
-    asyncio.run(agent.heartbeat.coro(agent))
-    built.assert_awaited_once_with(agent)
-    assert agent.heartbeat_status == 'ok'
-    fri.capabilities = frozenset({'member-summaries'})
-    asyncio.run(agent.heartbeat.coro(agent))
-    assert built.await_count == 2
-    assert agent.stages['member_summaries']['error'] is None
-    monkeypatch.setitem(STATE, 'config', {**STATE['config'], 'learning_enabled': False})
-    asyncio.run(agent.heartbeat.coro(agent))
-    assert built.await_count == 2 and 'member_summaries' not in agent.stages
-
-
-def test_a_controller_rolled_back_past_summaries_stops_the_builder(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            seen = summarizer(monkeypatch, w)
-            original = w.fri.api
-
-            async def older(method, path, payload=None):
-                if path.startswith('/agent/member-summary'):
-                    raise ControllerRejected('Not Found', 404)
-                return await original(method, path, payload)
-            w.fri.api = older
-            assert await build(w.fri.agent) is None
-            assert 'member-summaries' in w.fri.capabilities and not seen
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
 CONTINUATION = 'still up for that raid?'
 
 
@@ -358,39 +261,6 @@ def signed_in_chat(w, handler, access_token=lambda: 'test'):
     async def call(text, context):
         return await Fri.chat_once(w.fri, text, context)
     w.fri.chat_once = AsyncMock(side_effect=call)
-
-
-@pytest.mark.parametrize('when', ['signin', 'inference'])
-def test_a_destination_closed_mid_turn_drops_the_summary_or_keeps_its_reply_unsaid(monkeypatch, tmp_path, when):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await summarize(monkeypatch, w, 13*3600)  # From #general; #general stays readable throughout.
-            saved, sent = len(turns(w)), []
-
-            def access_token():
-                if when == 'signin':
-                    w.readable[GAMING] = False  # Where it would show, restricted after Fri gathered context.
-                return 'test'
-
-            def handler(request):
-                sent.append(json.loads(json.loads(request.content)['input'][-1]['content']))
-                if when == 'inference':
-                    w.readable[GAMING] = False
-                return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(
-                    {'reply': CONTINUATION, 'request_draft': None})))+'\n\n')
-            signed_in_chat(w, handler, access_token)
-            if when == 'signin':
-                await w.say(GAMING, 'fri what were we on about')
-                assert sent and 'your_summary_of_speaker_untrusted' not in sent[-1]
-            else:
-                with pytest.raises(commands.UserFeedbackCheckFailure, match='went private'):
-                    await w.say(GAMING, 'fri what were we on about')
-                assert SUMMARY in sent[-1]['your_summary_of_speaker_untrusted']  # It was readable when sent.
-                assert len(turns(w)) == saved  # Nothing built on it is said or kept.
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 @pytest.mark.parametrize('closed', [GENERAL, GAMING])
@@ -421,142 +291,3 @@ def test_a_reply_built_on_a_summary_from_another_channel_is_saved_as_a_breadcrum
     run(scenario)
 
 
-def test_a_reply_built_on_a_summary_from_another_channel_never_reaches_the_live_view(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await summarize(monkeypatch, w, 13*3600)
-
-            async def first(text, context):
-                return recalls(context)
-            model(w, first)
-            result, saved, _ = await w.say(GAMING, 'fri what were we on about')
-            assert result.reply == CONTINUATION and saved
-            assert result.echo is None  # So Agent.reply_once leaves it out of every other member's view.
-            w.readable[GENERAL] = False
-            recent = []
-
-            async def followup(text, context):
-                recent.extend(row['text'] for row in context.get('recent', []))
-                return ChatResult(status='completed', reply='sure')
-            model(w, followup)
-            await w.say(GAMING, 'fri what is going on', user=30)
-            assert CONTINUATION not in recent
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-@pytest.mark.parametrize('where', [GENERAL, DM])
-def test_a_reply_built_on_a_summary_from_the_same_channel_or_in_private_is_kept_as_said(monkeypatch, tmp_path, where):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await summarize(monkeypatch, w, 13*3600)  # From #general.
-
-            async def respond(text, context):
-                return recalls(context)
-            model(w, respond)
-            result, saved, _ = await w.say(where, 'fri what were we on about')
-            assert result.reply == CONTINUATION and saved and turns(w)[-1]['reply'] == CONTINUATION
-            # Where it was said, its own audience; in private, only the member, as for their notes.
-            assert (result.echo or {}).get('text') == (CONTINUATION if where == GENERAL else None)
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_reply_after_a_tool_built_on_a_summary_from_another_channel_is_a_breadcrumb(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await summarize(monkeypatch, w, 13*3600)
-
-            async def respond(text, context):
-                if 'work_list' in context['actions']:
-                    return ChatResult(status='completed', action={'kind': 'work_list', 'work_id': ''})
-                return recalls(context)
-            model(w, respond)
-            text = 'fri anything saved from what we were on about'
-            event = w.message(GAMING, text)
-            w.channels[GAMING].fetch_message = AsyncMock(return_value=event)  # The tool rereads it, unchanged.
-            result, saved, _ = await w.say(GAMING, text, event=event)
-            assert result.reply == CONTINUATION and saved
-            assert turns(w)[-1]['reply'] == SUMMARIZED and result.echo is None
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_an_edited_summary_fences_delivery_on_where_it_shows(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await summarize(monkeypatch, w)
-            await w.fri.api('POST', '/chat/memory/summary', {
-                'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900',
-                'source': dm_control(), 'revision': 0, 'action': 'replace', 'text': 'mostly raids'})
-            assert summarized(w)['origins'] == []  # In their own words: it came from nowhere.
-            saved = len(turns(w))
-
-            async def respond(text, context):
-                assert context['member_summary']['text'] == 'mostly raids'
-                w.readable[GAMING] = False  # Where it shows, restricted while Fri thinks.
-                return ChatResult(status='completed', reply='still mostly raids?')
-            model(w, respond)
-            with pytest.raises(commands.UserFeedbackCheckFailure, match='went private'):
-                await w.say(GAMING, 'fri what were we on about')
-            assert len(turns(w)) == saved
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-@pytest.mark.parametrize('followup_user', [20, 30])
-def test_a_clarification_drawing_on_a_summary_from_elsewhere_is_kept_neutral(monkeypatch, tmp_path, followup_user):
-    """Its saved reply and pending question go neutral: closing the summary's channel later leaves nothing behind,
-    for the member's own follow-up or for another member replying to the question."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await w.say(GENERAL, 'fri we are planning a violet dragon raid')
-            await w.say(GENERAL, 'fri which class for the violet dragon raid')
-            settled(w, 13*3600)
-            summarizer(monkeypatch, w, reply='they are planning a violet dragon raid')
-            assert await build(w.fri.agent) == {'kept': True}
-            w.fri.agent.state['web_search_enabled'] = True
-            text = 'fri look up raid builds'
-            event = w.message(GAMING, text)
-            w.channels[GAMING].fetch_message = AsyncMock(return_value=event)
-            question = 'for that violet dragon raid you are planning, which class?'
-
-            async def clarify(text, context):
-                assert context['member_summary']['text'] == 'they are planning a violet dragon raid'
-                assert 'clarify' in context['actions']
-                return ChatResult(status='completed', action={'kind': 'clarify', 'goal': 'web',
-                    'topic': 'raid builds', 'question': question})
-            model(w, clarify)
-            result, saved, sent = await w.say(GAMING, text, event=event)
-            assert saved and result.clarification
-            w.readable[GENERAL] = False
-
-            async def followup(text, context):
-                assert context.get('member_summary') is None
-                return ChatResult(status='completed', reply='which one?')
-            model(w, followup)
-            followup_text = 'fri what were we talking about'
-            followup_event = w.message(GAMING, followup_text, user=followup_user)
-            events = {event.id: event, followup_event.id: followup_event}
-            if followup_user != 20:
-                target = w.message(GAMING, question, user=99)
-                target.id = sent.id
-                target.author.bot = True
-                events[target.id] = target
-                followup_event.reference = SimpleNamespace(message_id=target.id, channel_id=GAMING)
-            w.channels[GAMING].fetch_message = AsyncMock(side_effect=lambda mid: events[mid])
-            await w.say(GAMING, followup_text, user=followup_user, event=followup_event)
-            context = model_context(w)
-            assert 'violet dragon' not in json.dumps(context, default=str)
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())

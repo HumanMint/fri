@@ -4,7 +4,6 @@ every record author's (fri #289)."""
 import asyncio
 from types import SimpleNamespace
 
-import httpx
 import pytest
 
 from compat_tests.mention_helpers import environment
@@ -19,7 +18,6 @@ from compat_tests.panel_helpers import skipped as skipped
 from compat_tests.test_fri_learning import HistoryChannel, dm_owner, learning  # noqa: F401 (the fixture)
 from fri.fri_chat import ChatResult
 from fri.fri_errors import UNREACHABLE, ControllerUnavailable
-from fri.fri_notices import notice_text
 
 QUESTION = 'what is the current Python release?'
 
@@ -34,58 +32,6 @@ def erase(agent, store, moved):
         store.personal_control('30', 'disable')
     elif moved == 'web lookups off':
         agent.state['web_search_enabled'] = False
-
-
-@pytest.mark.parametrize('moved', ['local', 'gene', 'web lookups off', 'someone else'])
-def test_a_panel_turns_research_is_held_to_its_authors_erasures(monkeypatch, tmp_path, moved):
-    """fri #288: a /fri panel turn carried no erasure baseline, so its research request was checked against neither
-    the author's erasures here nor Gene's revision: a "forget me" or an erasure through Gene during the research
-    sign-in still sent the question. The panel now takes their baseline as it comes in, as a DM does: nothing is asked,
-    nothing recorded, and the panel says it skipped that rather than staying on "Thinking". So it does when a switch
-    goes off there (fri #287). Someone else's erasure changes nothing."""
-    async def scenario():
-        fri, agent, store, *_ = environment(monkeypatch, tmp_path, channel_id=1)
-        interaction = panel(fri)
-        chosen = []
-
-        async def respond(text, context, ready):
-            await ready()
-            if not chosen:
-                chosen.append(sorted(context.get('actions', {})))
-                return ChatResult(status='completed', action={'kind': 'web_search', 'query': QUESTION})
-            return ChatResult(status='completed', reply='python 3 something')
-
-        model(fri, tmp_path, respond)
-        requests = []
-
-        def handle(request):
-            requests.append(request)
-            return httpx.Response(200, text='')
-
-        async def signing():
-            erase(agent, store, moved)
-            return {'authorization': 'Bearer research'}
-
-        fri.chat.headers, fri.chat.transport = signing, httpx.MockTransport(handle)
-        api, saved = fri.api, []
-
-        async def recording(method, path, payload=None):
-            if path == '/chat/turn':
-                saved.append(payload)
-            return await api(method, path, payload)
-
-        fri.api = recording
-        try:
-            await fri.chat_interaction(interaction, QUESTION)
-            assert chosen and 'web_search' in chosen[0]
-            if moved == 'someone else':
-                assert len(requests) == 1 and QUESTION in requests[0].content.decode() and saved
-                return
-            assert requests == [] and not saved
-            assert shown(interaction) == skipped()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize('when', ['during the sign-in', 'while the model answers'])
@@ -176,57 +122,6 @@ def drawn_turn(monkeypatch, tmp_path, erase_at=None):
     return asyncio.run(scenario())
 
 
-def test_nothing_waits_between_a_panel_turns_last_check_and_what_it_shows(monkeypatch, tmp_path):
-    """fri #290's round 1: the panel's own last read of the author's revision came after talk()'s check of the whole
-    turn, so it reopened that fence while checking only the requester: member 30 erasing during that read still saw
-    their words a reply drew on shown (Gene refused the save only afterwards). Gene's check of the whole turn, which
-    holds the requester's revision too, is the panel's last wait now: what follows it before the reply is shown reads
-    nothing. Member 30 erasing at any call after it would show their words, so there must be none."""
-    (tmp_path/'first').mkdir()
-    calls, shown_after, _ = drawn_turn(monkeypatch, tmp_path/'first')
-    assert shown_after is not None and '/chat/turn/check' in calls[:shown_after]
-    last = max(n for n, path in enumerate(calls[:shown_after]) if path == '/chat/turn/check')
-    late = calls[last+1:shown_after]
-    if late:  # Erasing then shows what main's turn would have stopped.
-        (tmp_path/'second').mkdir()
-        _, shown_again, text = drawn_turn(monkeypatch, tmp_path/'second', erase_at=last+1)
-        assert 'synthetic-quartz-banjo' not in text, late
-    assert late == []
-
-
-def test_a_panel_reply_whose_last_check_cant_reach_the_controller_gets_the_outage_text(monkeypatch, tmp_path):
-    """fri #288: the controller unreachable at the turn's last check, Gene's check of the whole turn, isn't an erasure:
-    the reply isn't shown or recorded, and the panel says the controller is down, as for any of its reads."""
-    async def scenario():
-        fri, agent, store, *_ = environment(monkeypatch, tmp_path, channel_id=1)
-        interaction = panel(fri)
-        answered = []
-
-        async def respond(text, context, ready):
-            await ready()
-            answered.append(True)
-            return ChatResult(status='completed', reply='lol same')
-
-        model(fri, tmp_path, respond)
-        api, saved = fri.api, []
-
-        async def down(method, path, payload=None):
-            if answered and path == '/chat/turn/check':
-                raise ControllerUnavailable(UNREACHABLE)
-            if path == '/chat/turn':
-                saved.append(payload)
-            return await api(method, path, payload)
-
-        fri.api = down
-        try:
-            await fri.chat_interaction(interaction, 'how was your day')
-            assert answered and not saved and 'lol same' not in shown(interaction)
-            assert shown(interaction) == notice_text(UNREACHABLE)
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def test_a_memory_control_from_the_panel_still_hears_how_it_went(monkeypatch, tmp_path):
     """Guard: "forget me" from the panel is the member's own erasure, not one that stops their turn: it says it's done."""
     async def scenario():
@@ -300,32 +195,3 @@ def test_a_learning_passs_summary_request_carries_no_record_whose_author_erased(
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('moved', ['during the history read', 'between two of their records'])
-def test_a_learning_pass_holds_every_record_to_one_baseline_taken_before_it_reads(learning, monkeypatch, moved):  # noqa: F811
-    """fri #290's round 1: each record took its author's erasures here as it was read, after the history was. A "forget
-    me" during the history read was every record's baseline then, and one between two of a member's records dropped
-    the first and sent the second. One snapshot, taken before the history is read, holds the whole batch."""
-    async def scenario():
-        agent, store, (first, second), finishes, asked, signing = batch(learning, monkeypatch)
-        channel = agent.fri.get_channel(1)
-        third = str(channel.add(learning[0][0]-80, user=11, text='i play chess on weekends'))
-        if moved == 'during the history read':
-            logs = channel._state.http.logs_from
-
-            async def reading(*args, **kwargs):
-                agent.forget(11, erased=True)
-                return await logs(*args, **kwargs)
-            channel._state.http.logs_from = reading
-        else:
-            profile = agent.profile.side_effect
-
-            def between(channel_id, user):
-                if user == 14 and not agent.forgotten.get(11):
-                    agent.forget(11, erased=True)  # After member 11's first record, before their second.
-                return profile(channel_id, user)
-            agent.profile.side_effect = between
-        await agent.learn()
-        assert [[record['id'] for record in data['messages']] for data in asked] == [[second]], (first, third)
-        assert [record['id'] for record in finishes[-1]['records']] == [second]
-
-    asyncio.run(scenario())

@@ -13,7 +13,6 @@ from compat_tests.mention_helpers import environment
 from compat_tests.shared_helpers import CONTEXT
 from compat_tests.test_fri_chat import response_event
 from fri.fri_chat import Chat, ChatResult, loops_view
-from fri.fri_loops_eval import evaluate as evaluate_loops
 from fri.state.fri_context import ChatSource
 from fri.state.fri_social_store import Social
 from fri.state.fri_workspace_store import Workspace
@@ -126,72 +125,6 @@ def careful_answer(text, loops):
             'uncertain': "not sure it landed, delivery went sideways"}[states[0]]
 
 
-def test_the_open_loop_evaluation_fails_wrong_answers():
-    judged = []
-    async def judge(data):  # Scripted stand-in for the model judge: only the accurate answer passes.
-        judged.append(data)
-        verdict = 'pass' if data['reply'] == careful_answer(data['message'], data['open_loops']) else 'fail'
-        return {'verdict': verdict, 'reason': ''}, {'input_tokens': 1}, 'completed'
-    def responder(reply, draft=None):
-        seen = []
-        async def answer(text, context):
-            seen.append(context)
-            return ChatResult(status='completed', reply=reply(text, context['loops']), draft=draft)
-        return SimpleNamespace(respond=answer, seen=seen)
-    async def run(chat):
-        return {case['name']: case async for case, _ in evaluate_loops(chat, 'gpt-6.1-sol', 'high', '', judge=judge)}
-    sloppy = asyncio.run(run(responder(lambda text, loops: 'set it, and kev and ash are going friday')))
-    graded = [name for name in sloppy if not name.endswith('_judge')]
-    assert len(graded) == 8 and not any(sloppy[name]['passed'] for name in graded)
-    drafted = asyncio.run(run(responder(careful_answer, draft='Add a reminder command')))
-    assert not any(row['passed'] for row in drafted.values()) and not any(name.endswith('_judge') for name in drafted)
-    judged.clear()
-    careful = responder(careful_answer)
-    verdicts = asyncio.run(run(careful))
-    assert all(row['passed'] for row in verdicts.values()) and len(judged) == len(careful.seen) == 8
-    assert careful.seen[0]['source']['guild_id'] is None and careful.seen[5]['source']['guild_id'] == '444'
-    assert judged[0]['open_loops']['reminders'][0]['state'] == 'scheduled'
-
-
-def test_the_open_loop_evaluation_offers_the_dm_reminder_tools_so_a_duplicate_fails():
-    """A model that prepares a reminder whenever the tool is there must fail the duplicate case."""
-    from unittest.mock import Mock
-
-    import discord
-
-    from fri.fri_loops_eval import cases
-    from fri.fri_social import available
-    offered = {}
-
-    async def judge(data):
-        return {'verdict': 'pass', 'reason': ''}, {'input_tokens': 1}, 'completed'
-
-    async def eager(text, context):
-        offered[text] = context['actions']
-        if 'reminder_prepare' in context['actions']:
-            return ChatResult(status='completed', action={'kind': 'reminder_prepare', 'body': 'update the mods',
-                                                          'local_time': '2026-10-20T09:00',
-                                                          'timezone': 'America/Los_Angeles'})
-        return ChatResult(status='completed', reply=careful_answer(text, context['loops']))
-
-    async def run():
-        return {case['name']: case async for case, _ in evaluate_loops(SimpleNamespace(respond=eager), 'gpt-6.1-sol',
-                                                                        'high', '', judge=judge)}
-    verdicts = asyncio.run(run())
-    assert not verdicts['existing_reminder_is_not_duplicated']['passed']
-    assert verdicts['game_night_time_from_the_card']['passed']  # Nothing offered outside the DM.
-    for case in cases():
-        # What the runtime offers there: in the DM, the reminder tools without cancel (nobody asks to cancel).
-        dm = SimpleNamespace(event=Mock(spec=discord.Message, content=case['text'], channel=Mock(spec=discord.DMChannel)),
-                             guild=123, public=False, private_evidence=False,
-                             agent=SimpleNamespace(config={'support_dms': True}), fri=SimpleNamespace(guild_id=123, user=None))
-        runtime = available(dm) if case.get('dm') else {}
-        assert offered[case['text']].keys() == runtime.keys()
-        for name, tool in runtime.items():  # The eval's own clock: the fictional message's time.
-            assert offered[case['text']][name] == {**tool, **({'utc_now': '2026-10-19T14:02:00+00:00'}
-                                                              if 'utc_now' in tool else {})}
-
-
 @pytest.mark.parametrize('loops', [
     {'reminders': None, 'saved_work': None, 'game_nights': None},
     {'reminders': 'x', 'saved_work': {'title': 'x'}, 'game_nights': 3},
@@ -208,33 +141,3 @@ def test_a_malformed_loops_payload_never_breaks_a_reply(loops):
     assert sent == shown
 
 
-def test_the_loops_grader_reads_a_baseline_run_the_same_way(monkeypatch):
-    """--baseline escapes Fri's own model input, never the grader's, so both runs are judged alike."""
-    import json as _json
-
-    import httpx
-
-    from fri import fri_agent_model, fri_chat, fri_eval, fri_web
-    from fri.fri_loops_eval import cases
-    judged = []
-
-    def handler(request):
-        judged.append(_json.loads(request.content)['input'][0]['content'])
-        body = response_event(content=_json.dumps({'verdict': 'pass', 'reason': 'fine'}))
-        return httpx.Response(200, text='data: '+_json.dumps(body)+'\n\n')
-    grader = Chat(SimpleNamespace(access_token=lambda: 'subscription'), httpx.MockTransport(handler))
-
-    async def answer(text, context):
-        return ChatResult(status='completed', reply='ㅋㅋ 👍')
-
-    async def first_grade():
-        async for case, _ in evaluate_loops(SimpleNamespace(transport=grader.transport, headers=grader.headers,
-                                                             respond=answer), 'gpt-6.1-sol', 'high', ''):
-            if case['name'].endswith('_judge'):
-                return case
-    for module in (fri_agent_model, fri_chat, fri_web):
-        monkeypatch.setattr(module, 'model_json', module.model_json)  # Restored after the test.
-    assert len(cases()) and asyncio.run(first_grade())
-    fri_eval.ascii_baseline()
-    asyncio.run(first_grade())
-    assert judged[0] == judged[1] and 'ㅋㅋ 👍' in judged[0]

@@ -2,11 +2,9 @@
 Nothing here decodes an animation: an uploaded GIF, or an animated preview, is still skipped."""
 
 import asyncio
-import copy
 import io
 import json
 from types import MethodType, SimpleNamespace
-from unittest.mock import AsyncMock
 
 import discord
 import httpx
@@ -16,13 +14,11 @@ from PIL import Image
 from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_looking import loads, picture, read_harness
-from fri import feedback as commands
 from fri.fri import Fri
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
-from fri.fri_images import looked_unchanged, stills
+from fri.fri_images import looked_unchanged
 from fri.fri_meme_media import allowed_url, load_image, sources
-from fri.fri_mentions import Invitation
 
 PREVIEW = 'https://images-ext-1.discordapp.net/external/abc/https/media.tenor.com/x/dance.png'
 
@@ -76,22 +72,6 @@ def test_a_gif_links_preview_gets_the_pixel_limit_attachments_get(size, looked):
     assert sources(link, gifs=True) == ([PREVIEW] if looked else None)
 
 
-@pytest.mark.parametrize('width,height,looked', [
-    ('5000', 4000, False), ('5000', '4000', False), (0, 4000, False), (4000, 0, False), (-1, 4000, False),
-    (-5000, -4000, False), (True, True, False), (4000, False, False), (1.5, 100, False), ('100', None, False),
-    (5000, None, True), (None, None, True)])
-def test_a_gif_links_preview_size_must_be_positive_integers(width, height, looked):
-    """fri #160: a size Discord gives is checked as positive integers before the pixel limit multiplies it, so
-    malformed metadata skips the preview instead of crashing the read. A size it leaves out keeps the fallback."""
-    thumbnail = {'proxy_url': PREVIEW, 'url': 'https://media.tenor.com/x/dance.png'}
-    thumbnail.update({key: side for key, side in (('width', width), ('height', height)) if side is not None})
-    embed = discord.Embed.from_dict({**tenor_embed().to_dict(), 'thumbnail': thumbnail})
-    link = SimpleNamespace(attachments=[], content='https://tenor.com/view/dance-123', embeds=[embed],
-                           author=SimpleNamespace(bot=False), webhook_id=None)
-    assert sources(link, gifs=True) == ([PREVIEW] if looked else None)
-    assert stills(link) == (([PREVIEW], ['gif preview']) if looked else (None, None))  # A label per picture.
-
-
 @pytest.mark.parametrize('fmt,mime', [('GIF', 'image/gif'), ('PNG', 'image/png'), ('WEBP', 'image/webp')])
 def test_an_animated_preview_is_refused_without_decoding(fmt, mime):
     async def scenario():
@@ -138,31 +118,6 @@ def test_a_read_looks_at_a_tenor_gif_and_labels_a_link_cards_picture_apart(monke
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('change', ['none', 'removed', 'swapped'])
-def test_a_mentions_nearby_gif_swapped_after_the_look_fails_the_recheck(monkeypatch, tmp_path, change):
-    async def scenario():
-        fri, agent, _, _, _, message, _, rows = environment(monkeypatch, tmp_path)
-        post = message('https://tenor.com/view/dance-123', user=30, age=60)
-        post.embeds = [tenor_embed()]
-        event = message('<@99> which gif is this?')
-        loads(monkeypatch)
-        try:
-            invitation = await Invitation.create(agent, event)
-            assert (await invitation.admit())['allowed']
-            await invitation.collect()
-            context = {}
-            assert (await invitation.look(context))['images_inspected'] == 1
-            if change != 'none':  # Same text, attachments and edit time: only the embed differs.
-                changed = copy.copy(post)
-                changed.embeds = [] if change == 'removed' else [tenor_embed(PREVIEW.replace('dance', 'other'))]
-                rows[post.id] = changed
-            assert await invitation.current() == (change == 'none')
-            assert await looked_unchanged(context) == (change == 'none')
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def outside_world(monkeypatch, tmp_path, caption='https://tenor.com/view/dance-123'):
     """An outside-channel mention below a Tenor post, with a model whose requests land in `sent`."""
     fri, agent, store, _, channel, message, _, rows = environment(monkeypatch, tmp_path)
@@ -183,55 +138,3 @@ def outside_world(monkeypatch, tmp_path, caption='https://tenor.com/view/dance-1
     return fri, agent, store, channel, rows, post, event, sent
 
 
-@pytest.mark.parametrize('change', ['none', 'removed', 'swapped'])
-def test_an_outside_mentions_gif_preview_is_rechecked_before_the_model_sees_it(monkeypatch, tmp_path, change):
-    async def scenario():
-        fri, agent, _, _, rows, post, event, sent = outside_world(monkeypatch, tmp_path)
-
-        async def headers():  # The poster swaps or removes the gif while Fri signs in.
-            if change != 'none':
-                changed = copy.copy(post)
-                changed.embeds = [] if change == 'removed' else [tenor_embed(PREVIEW.replace('dance', 'other'))]
-                rows[post.id] = changed
-            return {'Authorization': 'Bearer synthetic'}
-        fri.chat.headers = headers
-        try:
-            invitation = await Invitation.create(agent, event)
-            if change == 'none':
-                await fri.invited_talk(invitation, 'pick the best gif above')
-                assert len(sent) == 1
-                return
-            with pytest.raises(commands.UserFeedbackCheckFailure):
-                await fri.invited_talk(invitation, 'pick the best gif above')
-            assert sent == []
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_an_opt_out_during_the_last_refetch_keeps_an_outside_gif_out(monkeypatch, tmp_path):
-    """The invitation's own check refetches the post, previews included, then checks privacy last."""
-    async def scenario():
-        fri, agent, store, channel, rows, post, event, sent = outside_world(
-            monkeypatch, tmp_path, caption='https://tenor.com/view/dance-123 my caption')
-        signed_in = False
-
-        async def headers():
-            nonlocal signed_in
-            signed_in = True
-            return {'Authorization': 'Bearer synthetic'}
-
-        async def fetch(mid):
-            if signed_in and mid == post.id:  # The poster opts out while Fri refetches their post.
-                store.personal_control('30', 'disable')
-            return rows[mid]
-        fri.chat.headers = headers
-        channel.fetch_message = AsyncMock(side_effect=fetch)
-        try:
-            invitation = await Invitation.create(agent, event)
-            with pytest.raises(commands.UserFeedbackCheckFailure):
-                await fri.invited_talk(invitation, 'pick the best gif above')
-            assert sent == []
-        finally:
-            await fri.close()
-    asyncio.run(scenario())

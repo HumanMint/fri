@@ -112,10 +112,9 @@ async def analyze(chat, instruction, data, model, effort, schema, *, images=(), 
                 {'type': 'input_image', 'image_url': image, 'detail': 'auto'} for image in images]
         return content
 
-    async def attempt(backend, attempted_model, attempted_effort, _gate=None):
-        async def cleared(_eligible=False):
-            allowed = ready is None or await ready(backend)
-            return allowed
+    async def attempt(backend, attempted_model, attempted_effort):
+        async def cleared():
+            return ready is None or await ready(backend)
 
         if backend == 'claude':
             return await claude_analysis(chat, instruction, prepare_content, attempted_model, attempted_effort,

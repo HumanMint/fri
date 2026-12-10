@@ -125,3 +125,33 @@ LEARNING_WITHDRAWALS = 'learning-withdrawals'  # Gene says which messages a pass
 
 DEPENDENCY_MARKER = 'synthetic-quoted-marker'
 ERASURE_MARKER = 'thirty-oud-marker'
+VOICE = ' '.join(['keep it dry and short.'] * 40) + ' and say ' + ERASURE_MARKER + ' sometimes.'
+DM_SCOPE = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900'}
+
+
+def edits(interaction, words):
+    """How many of the panel's edits carried these words."""
+    return sum(words in ' '.join(embed.description or '' for embed in call.kwargs.get('embeds') or [])
+               for call in interaction.edit_original_response.await_args_list)
+
+
+listed = edits
+
+
+def click():
+    """A Next or Back click on the preview, its own checks passed."""
+    return SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()))
+
+
+def dm_panel(fri):
+    """Member 20's My memory in their DM with Fri, its panel edits recorded."""
+    fri.private_panels = PrivatePanels()
+    interaction = Mock(spec=discord.Interaction)
+    interaction.id = discord.utils.time_snowflake(dt.datetime.now(dt.timezone.utc))
+    interaction.user = SimpleNamespace(id=20, display_name='friend')
+    interaction.guild_id, interaction.channel_id = None, 900
+    interaction.response = SimpleNamespace(is_done=lambda: True)
+    interaction.message = SimpleNamespace(id=1234, flags=SimpleNamespace(ephemeral=True))
+    interaction.edit_original_response = AsyncMock(return_value=SimpleNamespace(id=1234))
+    interaction.delete_original_response = AsyncMock()
+    return interaction

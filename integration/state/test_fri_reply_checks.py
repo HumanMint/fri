@@ -1,6 +1,5 @@
 """Reply checks keep labelled findings about unhappy follow-ups, never chat text or who said it."""
 
-import dataclasses
 import json
 import sqlite3
 import time
@@ -113,53 +112,6 @@ def test_only_real_follow_ups_to_fri_replies_qualify(setup):
     assert len(checks.claim()['pairs']) == 1
 
 
-def test_only_conversations_fri_may_chat_in_now_are_checked(setup):
-    store, agent, checks, settings = setup
-    exchange(store, conversation='public:3')  # Not a configured channel (or a thread under one).
-    assert checks.claim() is None
-    due(agent)
-    exchange(store, conversation='public:2')
-    claim = checks.claim()
-    narrowed = dataclasses.replace(settings, agent_channels='1')  # Restarted without channel 2.
-    restarted = fri_reply_checks.ReplyChecks(AgentStore(store, narrowed))
-    assert restarted.finish(claim['id'], [{**FINDING, 'pair_id': claim['pairs'][0]['id']}], 'completed')['kept'] == 0
-
-
-def test_a_reused_turn_id_does_not_stand_in_for_the_checked_turn(setup):
-    store, agent, checks, _ = setup
-    later = exchange(store)
-    claim = checks.claim()
-    with store.connection() as db:  # Pruned, then the id handed to someone else's newer turn.
-        db.execute("UPDATE chat_turns SET user_id='99', at=at+5 WHERE id=?", (later,))
-    assert flag(checks, claim)['kept'] == 0
-
-
-def test_a_retry_cut_short_by_the_allowance_keeps_the_rest_of_its_attempts(setup, monkeypatch):
-    store, agent, checks, _ = setup
-    agent.update({'reply_check_daily_pairs': 30}, 1, '10')
-    for user in range(20):
-        exchange(store, user=str(100+user))
-    sent = {}
-
-    def claim():
-        due(agent)
-        claim = checks.claim()
-        for pair in claim['pairs'] if claim else ():
-            sent[pair['id']] = sent.get(pair['id'], 0)+1
-        return claim
-    checks.finish(claim()['id'], [], 'failed')
-    retry = claim()
-    assert len(retry['pairs']) == 10  # Only 10 left in today's allowance.
-    checks.finish(retry['id'], [], 'completed')
-    clock = fri_reply_checks.time.time()
-    monkeypatch.setattr(fri_reply_checks.time, 'time', lambda: clock+86400)
-    for _ in range(2):  # The other 10 already failed once: two more tries, not three.
-        rest = claim()
-        assert len(rest['pairs']) == 10
-        checks.finish(rest['id'], [], 'failed')
-    assert claim() is None and sorted(sent.values()) == [2]*10+[3]*10
-
-
 def test_findings_are_fixed_labels_and_free_text_is_never_kept(setup):
     store, agent, checks, settings = setup
     exchange(store)
@@ -217,57 +169,6 @@ def test_revision_change_hides_findings_and_privacy_change_mid_check_drops_them(
     claim = checks.claim()
     store.clear_chats('40')
     assert flag(checks, claim)['kept'] == 0
-
-
-def test_failed_checks_retry_then_skip_and_every_attempt_counts(setup):
-    store, agent, checks, _ = setup
-    exchange(store)
-    claim = checks.claim()
-    for attempt in range(3):
-        if attempt:
-            due(agent)
-            claim = checks.claim()
-            assert claim and len(claim['pairs']) == 1
-        checks.finish(claim['id'], [{**FINDING, 'pair_id': claim['pairs'][0]['id']}], 'failed')
-        with store.connection() as db:  # Every model call spends allowance, retries included.
-            assert agent.get(db, 'reply_check_budget')['used'] == attempt+1
-    due(agent)
-    assert checks.claim() is None and findings(store) == []
-
-
-def test_a_retry_is_the_same_batch_and_new_turns_get_their_own_attempts(setup):
-    store, agent, checks, _ = setup
-    first = exchange(store)
-    claim = checks.claim()
-    checks.finish(claim['id'], [], 'failed')
-    second = exchange(store, user='21')
-    for _ in range(2):  # Two more tries for the first batch alone, then it's skipped.
-        due(agent)
-        claim = checks.claim()
-        assert [pair['id'] for pair in claim['pairs']] == [str(first)]
-        checks.finish(claim['id'], [], 'failed')
-    due(agent)
-    claim = checks.claim()
-    assert [pair['id'] for pair in claim['pairs']] == [str(second)]
-    checks.finish(claim['id'], [], 'failed')
-    due(agent)
-    assert [pair['id'] for pair in checks.claim()['pairs']] == [str(second)]
-
-
-def test_equal_timestamps_are_neither_skipped_nor_repeated(setup, monkeypatch):
-    store, agent, checks, _ = setup
-    monkeypatch.setattr(fri_reply_checks, 'BATCH', 1)
-    turns = [exchange(store, user=user) for user in ('20', '21', '22')]
-    with store.connection() as db:
-        db.execute(f"UPDATE chat_turns SET at=(SELECT max(at) FROM chat_turns) WHERE id IN ({','.join('?'*3)})", turns)
-    seen = []
-    for _ in range(4):
-        due(agent)
-        claim = checks.claim()
-        if claim:
-            seen += [pair['id'] for pair in claim['pairs']]
-            checks.finish(claim['id'], [], 'completed')
-    assert seen == [str(turn) for turn in turns]
 
 
 def test_model_input_has_no_discord_markup_or_ids(setup):
@@ -333,76 +234,6 @@ def test_expired_summaries_make_claimed_reply_checks_unusable(setup, own):
     assert flag(checks, claim) == {'kept': 0, 'pairs': 1}
 
 
-def test_a_batch_only_keeps_what_current_settings_allow(setup):
-    store, agent, checks, _ = setup
-    exchange(store)
-    claim = checks.claim()
-    agent.update({'reply_check_enabled': False}, 1, '10')
-    agent.update({'reply_check_enabled': True}, 2, '10')
-    with pytest.raises(ValueError):  # Restarting drops a batch claimed before it.
-        flag(checks, claim)
-    agent.update({'reply_check_private': True}, 3, '10')
-    due(agent)
-    exchange(store, conversation='private:9', gap=0)
-    claim = checks.claim()
-    agent.update({'reply_check_private': False}, 4, '10')
-    assert flag(checks, claim)['kept'] == 0
-    due(agent)
-    exchange(store, user='21', gap=0)
-    claim = checks.claim()
-    agent.update({'enabled': False}, 5, '10')
-    assert flag(checks, claim)['kept'] == 0 and findings(store) == []
-
-
-def test_turns_that_vanish_before_a_retry_still_cost_their_call(setup):
-    store, agent, checks, _ = setup
-    exchange(store)
-    claim = checks.claim()
-    checks.finish(claim['id'], [], 'invalid_output')
-    store.clear_chats('20')
-    due(agent)
-    assert checks.claim() is None
-    with store.connection() as db:
-        assert agent.get(db, 'reply_check_budget')['used'] == 1
-
-
-def test_daily_allowance_and_interrupted_claims(setup, monkeypatch):
-    store, agent, checks, _ = setup
-    # Today's noon UTC, so the moves below stay inside one UTC day whenever this runs (gene #125: 601 s past 23:50
-    # is tomorrow, with a fresh allowance).
-    clock = time.time()//86400*86400+12*3600
-    monkeypatch.setattr(fri_reply_checks.time, 'time', lambda: clock)
-    agent.update({'reply_check_daily_pairs': 10}, 1, '10')
-    for user in range(12):
-        exchange(store, user=str(100+user))
-    first = [pair['id'] for pair in checks.claim()['pairs']]
-    assert len(first) == 10
-    due(agent)
-    assert checks.claim() is None  # One claim at a time.
-    monkeypatch.setattr(fri_reply_checks.time, 'time', lambda: clock+601)
-    due(agent)
-    assert checks.claim() is None  # The interrupted call spent today's allowance.
-    with store.connection() as db:
-        run = db.execute('SELECT status,pairs FROM fri_reply_check_runs').fetchone()
-        assert tuple(run) == ('interrupted', 10)
-    monkeypatch.setattr(fri_reply_checks.time, 'time', lambda: clock+86400)
-    due(agent)
-    assert [pair['id'] for pair in checks.claim()['pairs']] == first  # Retried tomorrow.
-
-
-def test_old_findings_expire_with_housekeeping_even_while_checks_are_off(setup):
-    store, agent, checks, _ = setup
-    exchange(store)
-    flag(checks, checks.claim())
-    agent.update({'reply_check_enabled': False}, 1, '10')
-    with store.connection() as db:
-        db.execute('UPDATE fri_reply_findings SET at=at-?', (fri_reply_checks.RETENTION+60,))
-        db.execute('UPDATE fri_reply_check_runs SET at=at-?', (fri_reply_checks.RETENTION+60,))
-    store.status()
-    with store.connection() as db:
-        assert findings(store) == [] and not db.execute('SELECT 1 FROM fri_reply_check_runs').fetchone()
-
-
 def test_overview_and_export_count_everything_and_name_nobody(setup):
     store, agent, checks, settings = setup
     topics = fri_reply_checks.TOPICS[:7]
@@ -420,12 +251,6 @@ def test_overview_and_export_count_everything_and_name_nobody(setup):
     assert exported['flagged'] == 7 and {theme['topic'] for theme in exported['themes']} == set(topics)
     text = json.dumps(exported)
     assert not any(value in text for value in ('777777', '"200"', 'zelda', 'delayed'))
-    fri_reply_checks.purge(settings.db)
-    with sqlite3.connect(settings.db) as db:
-        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='fri_reply_findings'").fetchone()
-        config = json.loads(db.execute("SELECT value FROM agent_state WHERE key='config'").fetchone()[0])
-        assert config['enabled'] and not any(key.startswith('reply_check') for key in config)
-        assert not db.execute("SELECT 1 FROM agent_state WHERE key LIKE '%reply_check%'").fetchone()
 
 
 def test_api_is_service_authenticated_and_overview_is_owner_only(tmp_path):

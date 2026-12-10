@@ -1,7 +1,6 @@
 """Fri reads another channel or a thread when someone asks about it, within what this audience could read."""
 
 import asyncio
-import copy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -9,8 +8,7 @@ import discord
 import pytest
 
 from compat_tests.test_fri_links import world
-from fri.fri_actions import MAX_THREADS, Actions
-from fri.fri_chat import INSTRUCTIONS
+from fri.fri_actions import Actions
 
 
 def around(monkeypatch, tmp_path):
@@ -79,19 +77,6 @@ def test_a_look_around_offers_what_this_audience_could_read_anyway(monkeypatch, 
     asyncio.run(scenario())
 
 
-def test_threads_are_capped_newest_first(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channels, _, _, thread = around(monkeypatch, tmp_path)
-        for n in range(MAX_THREADS+3):
-            thread(channels[1], 1100+n, active=n)
-        try:
-            wide = await Actions(agent, 20, 1, True).channels(around=True)
-            assert list(wide)[2:] == [str(1100+n) for n in reversed(range(3, MAX_THREADS+3))]
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def test_reading_another_public_channel_from_here_is_fenced_like_this_one(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, channels, _, post, thread = around(monkeypatch, tmp_path)
@@ -115,27 +100,6 @@ def test_reading_another_public_channel_from_here_is_fenced_like_this_one(monkey
     asyncio.run(scenario())
 
 
-def test_a_revoke_the_cache_has_not_seen_still_fences_another_channel_read(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channels, _, post, thread = around(monkeypatch, tmp_path)
-        busy = thread(channels[2], 2001)
-        post(2, 'movie night friday?', age=300)
-        actions = Actions(agent, 20, 1, True)
-        actions.event = SimpleNamespace(id=1, channel=channels[1])
-        try:
-            await actions.execute({'kind': 'read_recent', 'channel_id': '2001', 'window': 'recent'})
-            assert actions.sources == {'2001'} and await actions.valid()
-            # Discord already took #2 away from the speaker; the cached channel still lets them read it.
-            fetched = SimpleNamespace(**{**vars(channels[2]), 'permissions_for': lambda who: discord.Permissions()})
-            channels[1].guild.fetch_channel = AsyncMock(side_effect=lambda cid: fetched if cid == 2 else channels[cid])
-            assert busy.permissions_for(channels[1].guild.me).view_channel
-            assert '2001' not in await actions.channels(fresh=True, around=True)
-            assert not await actions.valid()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 @pytest.mark.parametrize('where', ['general', 'dm'])
 def test_a_channel_that_keeps_one_role_out_is_not_read_from_public(monkeypatch, tmp_path, where):
     async def scenario():
@@ -152,27 +116,6 @@ def test_a_channel_that_keeps_one_role_out_is_not_read_from_public(monkeypatch, 
             assert ('2' in wide, '2001' in wide) == ((False, False) if where == 'general' else (True, True))
             if where == 'general':
                 assert (await actions.execute({'kind': 'read_recent', 'channel_id': '2', 'window': 'recent'}))['blocked']
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_role_kept_out_after_the_read_drops_it_before_the_next_request(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channels, _, post, _ = around(monkeypatch, tmp_path)
-        post(2, 'movie night friday?', age=300)
-        actions = Actions(agent, 20, 1, True)
-        actions.event = SimpleNamespace(id=1, channel=channels[1])
-        try:
-            await actions.execute({'kind': 'read_recent', 'channel_id': '2', 'window': 'recent'})
-            assert actions.sources == {'2'} and await actions.valid()
-            # Discord now keeps one role out of #2; the cached channel hasn't heard yet.
-            fetched = SimpleNamespace(**{**vars(channels[2]), 'overwrites': {
-                discord.Object(id=50): discord.PermissionOverwrite(read_message_history=False)}})
-            channels[1].guild.fetch_channel = AsyncMock(side_effect=lambda cid: fetched if cid == 2 else channels[cid])
-            assert '2' in await actions.channels(around=True)
-            assert '2' not in await actions.channels(fresh=True, around=True)
-            assert not await actions.valid()
         finally:
             await fri.close()
     asyncio.run(scenario())
@@ -209,10 +152,6 @@ def test_a_mention_can_read_another_channel_without_its_nearby_rules(monkeypatch
     asyncio.run(scenario())
 
 
-def test_the_instructions_send_fri_to_read_the_channel_they_name():
-    assert 'another channel or a thread' in INSTRUCTIONS and 'thread_in' in INSTRUCTIONS
-
-
 @pytest.mark.parametrize('where', ['public', 'dm'])
 def test_a_configured_forum_is_never_read_as_a_channel(monkeypatch, tmp_path, where):
     from compat_tests.test_fri_links_fences import real_server
@@ -232,62 +171,6 @@ def test_a_configured_forum_is_never_read_as_a_channel(monkeypatch, tmp_path, wh
             assert 'blocked' in receipt and '2' not in actions.sources
         finally:
             await w.fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_thread_already_read_stays_valid_when_busier_threads_pass_it(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channels, _, post, thread = around(monkeypatch, tmp_path)
-        others = [thread(channels[2], 1100+n) for n in range(MAX_THREADS)]
-        read = thread(channels[2], 2001, active=50)
-        actions = Actions(agent, 20, 1, True)
-        actions.event = SimpleNamespace(id=1, channel=channels[1])
-        try:
-            await actions.execute({'kind': 'read_recent', 'channel_id': '2001', 'window': 'recent'})
-            assert await actions.valid()
-            for other in others:  # Six other threads get newer posts; nothing about the read changed.
-                other.last_message_id = read.last_message_id+100
-            assert '2001' not in await Actions(agent, 20, 1, True).channels(around=True)
-            assert await actions.valid()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_thread_discord_archived_after_the_read_drops_it(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channels, _, post, thread = around(monkeypatch, tmp_path)
-        read = thread(channels[2], 2001)
-        actions = Actions(agent, 20, 1, True)
-        actions.event = SimpleNamespace(id=1, channel=channels[1])
-        try:
-            await actions.execute({'kind': 'read_recent', 'channel_id': '2001', 'window': 'recent'})
-            assert await actions.valid()
-            archived = copy.copy(read)
-            archived.archived = True  # The cached thread still says it's active.
-            channels[1].guild.fetch_channel = AsyncMock(side_effect=lambda cid: archived if cid == 2001 else channels[cid])
-            assert not await actions.valid()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_thread_whose_parent_discord_now_marks_age_restricted_is_dropped(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channels, _, post, thread = around(monkeypatch, tmp_path)
-        thread(channels[2], 2001)
-        actions = Actions(agent, 20, 999, False)  # A DM: no audience rule to lean on.
-        actions.event = SimpleNamespace(id=1, channel=SimpleNamespace(id=999))
-        try:
-            await actions.execute({'kind': 'read_recent', 'channel_id': '2001', 'window': 'recent'})
-            assert actions.sources == {'2001'} and await actions.valid()
-            fetched = copy.copy(channels[2])
-            fetched.nsfw, fetched.is_nsfw = True, lambda: True  # The cached parent still says it isn't.
-            channels[1].guild.fetch_channel = AsyncMock(side_effect=lambda cid: fetched if cid == 2 else channels[cid])
-            assert '2001' not in await actions.channels(fresh=True, around=True)
-            assert not await actions.valid()
-        finally:
-            await fri.close()
     asyncio.run(scenario())
 
 
@@ -317,45 +200,3 @@ def test_a_dm_whose_only_reading_is_a_forums_threads_still_gets_the_read(monkeyp
     asyncio.run(scenario())
 
 
-def test_a_source_restricted_during_the_last_delivery_refetch_holds_the_answer(monkeypatch, tmp_path):
-    """valid() judges access after its Discord refetches, not before them."""
-    from compat_tests.test_fri_links_fences import everyone_reads, hosted
-    from compat_tests.test_fri_member_profiles import world
-    from fri.fri import Fri
-    from fri.fri_chat import ChatResult
-
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        everyone_reads(w, 1, 2)
-        target = w.message(2, 'whats going on in gaming', user=30, age=60)
-        target.created_at = discord.utils.snowflake_time(target.id)
-        target.jump_url = f'https://discord.com/channels/123/2/{target.id}'
-        event = w.message(1, 'fri whats going on in gaming')
-        hosted(w, 1, event)
-        event.reply = AsyncMock(return_value=SimpleNamespace(id=event.id+1, content='a reply'))
-        delivering = False
-
-        async def history(**_):
-            if delivering:  # One role loses #2 during delivery's refetch; speaker and Fri keep it.
-                w.channels[2].overwrites = {discord.Object(id=50): discord.PermissionOverwrite(view_channel=False)}
-            yield target
-        w.channels[2].history = history
-
-        async def respond(text, context, ready):
-            nonlocal delivering
-            await ready()
-            if not context.get('action_result'):
-                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '2', 'window': 'recent'})
-            delivering = True
-            return ChatResult(status='completed', reply='they are planning movie night')
-
-        async def chat_once(text, context):
-            return await Fri.chat_once(w.fri, text, context)
-        w.fri.chat, w.fri.chat_once, w.fri.flush_usage = SimpleNamespace(respond=respond), chat_once, AsyncMock()
-        try:
-            await w.fri.agent.reply_once(event, event.content)
-            assert delivering
-            assert not any('movie night' in str(call.args) for call in event.reply.await_args_list)
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())

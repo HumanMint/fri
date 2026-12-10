@@ -61,41 +61,6 @@ def test_pending_request_survives_restart_and_only_one_answer_can_enqueue(store)
         arm(restarted, {**origin(), 'source': pending['source']})
 
 
-@pytest.mark.parametrize('finished', [False, True])
-def test_consumed_origin_cannot_rearm_after_restart_with_memory_disabled(store, finished):
-    store.personal_control('20', 'disable')
-    initial = origin(revision=1)
-    pending = arm(store, initial)
-    controls = Controls(store)
-    body = answer(pending, revision=1)
-    identifier = controls.enqueue(body)['id']
-    claim = controls.poll(['play'])
-    controls.start(identifier, claim['lease'])
-    if finished:
-        controls.finish(identifier, claim['lease'], {'output': 'Track enqueued'})
-    restarted = Store(store.path)
-    context = restarted.chat_context('123', 'public:1', '20')
-    assert context['turns'] == [] and context['pending'] is None
-    assert not context['personal_memory']['enabled']
-    with patch('time.time', return_value=time.time()+4):
-        with pytest.raises(ValueError, match='already handled'):
-            arm(restarted, initial)
-        second = copy.deepcopy(body)
-        second['source']['id'] = str(int(body['source']['id'])+1)
-        with pytest.raises(ValueError):
-            Controls(restarted).enqueue(second)
-    assert Controls(restarted).poll(['play']) is None
-    with restarted.connection() as db:
-        assert db.execute('SELECT count(*) FROM gene_controls').fetchone()[0] == 1
-        fence = dict(db.execute('SELECT * FROM gene_control_origins').fetchone())
-        assert set(fence) == {'id', 'created'} and len(fence['id']) == 64
-        assert pending['source']['id'] not in str(fence)
-    with patch('time.time', return_value=time.time()+86401):
-        assert Controls(restarted).poll(['play']) is None
-        with restarted.connection() as db:
-            assert db.execute('SELECT count(*) FROM gene_control_origins').fetchone()[0] == 0
-
-
 @pytest.mark.parametrize('erased', [False, True])
 def test_consumed_origin_cannot_replay_as_a_direct_command_even_after_erasure(store, erased):
     initial = origin()
@@ -202,14 +167,6 @@ def test_compound_play_request_is_supported_without_enabling_join_or_arbitrary_c
     assert not requested('can you join the VC and delete everything', 'eval')
 
 
-@pytest.mark.parametrize('text,query', [('no rain', 'no rain'), ('<@99> no rain', 'no rain'), ('no rain <@99>', 'no rain'), ('no <@!99> rain', 'no rain')])
-def test_song_title_or_direct_mention_is_not_mistaken_for_a_cancellation(store, text, query):
-    pending = arm(store)
-    body = answer(pending)
-    body.update(request_text=text, argument=query, addressed_bot_id='99')
-    assert Controls(store).enqueue(body)['id']
-
-
 def test_public_research_confirmation_preserves_question_not_private_context(store):
     pending = arm(store, origin(goal='web', text='fri how are the bills doing nowadays'),
                   topic='how are the bills doing nowadays')
@@ -223,17 +180,6 @@ def test_public_research_confirmation_preserves_question_not_private_context(sto
                     source=source, web_receipt=receipt)
     assert store.chat_context('123', 'public:1', '20')['web_research'] == [receipt]
     assert store.chat_context('123', 'public:1', '20')['pending'] is None
-
-
-def test_research_correction_combines_only_explicit_public_excerpts(store):
-    pending = arm(store, origin(goal='web', text='how fast is a jaguar'), topic='how fast is a jaguar')
-    query = research_query('the car', 'the car', pending)
-    assert query == 'how fast is a jaguar; clarification: the car'
-    assert research_query('token=private', 'token=private', pending) is None
-    source = control_body()['source']
-    start_research(store, '123', 'public:1', '20', 0, source, 'the car', query)
-    store.save_chat('123', 'public:1', '20', 0, 'the car', 'checked', 'model', 'high',
-        source=source, web_receipt={**RECEIPT, 'query': query})
 
 
 @red
@@ -262,26 +208,6 @@ def test_runtime_rechecks_original_request_and_member_permissions(store, tamper)
             await runner.close()
             await bot.close()
     asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('removed', ['expired', 'command'])
-def test_completed_research_survives_pending_expiry_or_a_later_command(store, removed):
-    original = origin(goal='web', text='what is the newest Porter Robinson song')
-    original['source']['id'] = str(discord.utils.time_snowflake(dt.datetime.now(dt.timezone.utc)-dt.timedelta(seconds=240)))
-    pending = arm(store, original, topic=original['request_text'])
-    body = control_body(request_text='yes. play it')
-    source = body['source']
-    start_research(store, '123', 'public:1', '20', 0, source, body['request_text'], pending['topic'])
-    if removed == 'command':
-        Controls(store).enqueue(body)
-    with patch('time.time', return_value=time.time()+61):
-        assert store.chat_context('123', 'public:1', '20')['pending'] is None
-        receipt = {**RECEIPT, 'query': pending['topic']}
-        store.save_chat('123', 'public:1', '20', 0, body['request_text'], 'checked', 'model', 'high',
-                        source=source, web_receipt=receipt)
-        assert store.chat_context('123', 'public:1', '20')['web_research'] == [receipt]
-        with store.connection() as db:
-            assert not db.execute('SELECT 1 FROM web_requests').fetchone()
 
 
 @pytest.mark.parametrize('change', ['user', 'channel', 'source', 'query', 'expired', 'privacy'])

@@ -16,8 +16,6 @@ from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_chat import response_event
 from fri.fri_chat import Chat
 from fri.fri_times import ASK
-from fri.fri_times_eval import cases, checked
-from fri.fri_times_eval import evaluate as evaluate_times
 
 
 def tomorrow_at_eight():
@@ -119,26 +117,6 @@ def test_a_name_call_in_a_configured_channel_saves_the_rendered_reply(monkeypatc
     asyncio.run(scenario())
 
 
-def test_a_read_further_up_then_the_answer_renders_too(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, channel, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        wall, epoch = tomorrow_at_eight()
-        message('game night 8pm EST tomorrow', user=30, age=15*60)
-        event = message('<@99> what time was game night for everyone')
-        sent = model(fri, tmp_path, [{'action': {'kind': 'read_recent', 'channel_id': str(channel.id), 'window': 'recent'}},
-                           f'game night is [[time {wall} America/New_York]]'])
-        texts = delivered(event)
-        try:
-            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
-                await agent.handle(event)
-            assert len(sent) == 2 and shown(sent[1])['action_result_untrusted']
-            assert texts == [f'game night is <t:{epoch}:F>']
-            assert saved_replies(calls) and '[[' not in saved_replies(calls)[0]
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 @pytest.mark.parametrize('configured', [True, False])
 @pytest.mark.parametrize('broken', ['[[time tomorrow 8pm EST]]', '[[time 2026-02-30T20:00 America/New_York]]',
                                     '[[time {wall} Eastern/Somewhere]]', '[[reltime {wall} America/New_York'])
@@ -176,90 +154,6 @@ def test_a_burst_reply_renders_its_timestamps(monkeypatch, tmp_path):
             assert all(row['source']['at'] for row in shown(sent[-1])['message_burst'])
             assert texts == [f'<t:{epoch}:F> for you lot']
             assert saved_replies(calls) == [f'<t:{epoch}:F> for you lot']
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_the_times_evaluation_checks_epochs_without_a_model():
-    """Scripted stand-ins: a right answer for each case passes the checks; wrong ones never reach the judge."""
-    judged = []
-
-    async def judge(data):
-        judged.append(data)
-        return {'verdict': 'pass', 'reason': 'ok'}, {}, 'completed'
-
-    def right(case):
-        if 'epoch' in case:
-            return f"that's <t:{case['epoch']}:F>, <t:{case['epoch']}:R>"
-        return 'what timezone is bro on' if case.get('asks') else 'pineapple is a choice, not a crime'
-
-    def wrong(case):
-        if 'epoch' in case:
-            return f"that's <t:{case['epoch']+3600}:F>"  # An hour off, as a guessed zone would be.
-        return 'that is <t:1794535200:F>' if case.get('asks') else '[[time 2026-11-12T21:00 America/New_York]]'
-
-    async def run(answer):
-        chat = SimpleNamespace(respond=AsyncMock(side_effect=lambda text, context: SimpleNamespace(
-            status='completed', response_kind='reply', action=None, draft=None, counters={},
-            reply=answer(next(case for case in cases() if case['text'] == text and
-                              case['recent'] == context['recent'])))))
-        return [case async for case, _ in evaluate_times(chat, 'gpt-6.1-sol', 'high', '', judge=judge)]
-
-    passed = asyncio.run(run(right))
-    assert [case['passed'] for case in passed if not case['name'].endswith('_judge')] == [True]*len(cases())
-    assert len(judged) == len(cases())
-    judged.clear()
-    failed = asyncio.run(run(wrong))
-    assert [case['passed'] for case in failed] == [False]*len(cases()) and not judged
-    assert not checked({'epoch': 1}, SimpleNamespace(status='completed', response_kind='reply', action=None,
-                                                     draft=None, reply=ASK))
-
-
-def test_the_times_evaluation_shows_the_model_dated_posts():
-    """Each case's posts reach the model with dates that agree with their ids, and its fixed send time."""
-    seen = []
-
-    def handler(request):
-        seen.append(shown(json.loads(request.content)))
-        return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps({
-            'response_kind': 'reply', 'allow_closing': False, 'reaction': None, 'reply': 'eh',
-            'request_draft': None, 'notes': [], 'action': None})))+'\n\n')
-
-    async def judge(data):
-        return {'verdict': 'pass', 'reason': 'ok'}, {}, 'completed'
-
-    async def run():
-        chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(handler))
-        return [case async for case, _ in evaluate_times(chat, 'gpt-6.1-sol', 'high', '', judge=judge)]
-    asyncio.run(run())
-    assert len(seen) == len(cases())
-    for case, payload in zip(cases(), seen):
-        assert payload['source']['at'] == case.get('now', '2026-11-12T18:00:00+00:00')
-        for row in payload['recent_channel_context']:
-            assert row['at'] == discord.utils.snowflake_time(int(row['id'])).isoformat(timespec='seconds')
-        for row in payload['reply_target']:
-            assert row['source']['at'] == discord.utils.snowflake_time(int(row['source']['id'])).isoformat(timespec='seconds')
-
-
-@pytest.mark.parametrize('bad', [False, True])
-def test_a_clarifying_question_renders_its_times_like_a_reply(monkeypatch, tmp_path, bad):
-    """An action's question reaches Discord and the saved turn as a reply would: rendered, or the ask."""
-    async def scenario():
-        fri, agent, store, _, _, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        wall = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1)).strftime('%Y-%m-%dT20:00')
-        token = '[[time tomorrow 8pm UTC]]' if bad else f'[[time {wall} UTC]]'
-        topic = 'what time is the chess final for everyone'
-        event = message(f'fri {topic}, tomorrow or friday at 8pm UTC?')
-        model(fri, tmp_path, [{'action': {'kind': 'clarify', 'goal': 'web', 'topic': topic,
-                                          'question': f'do you mean {token}?'}}])
-        texts = delivered(event)
-        try:
-            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
-                await agent.handle(event)
-            assert texts and not any('[[' in text for text in texts)
-            assert texts == [ASK] if bad else '<t:' in texts[0]
-            assert not any('[[' in reply for reply in saved_replies(calls))
         finally:
             await fri.close()
     asyncio.run(scenario())

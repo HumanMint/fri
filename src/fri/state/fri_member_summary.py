@@ -14,11 +14,8 @@ controller without it: python -m gene.fri_member_summary purge <database>
 
 import json
 import re
-import sqlite3
-import sys
 import time
 import uuid
-from pathlib import Path
 
 from pydantic import BaseModel, Field
 
@@ -1094,36 +1091,6 @@ def edit(store, guild, conversation, user, revision, source, action, text=''):
     return entries(store, guild, conversation, user, summaries=True)
 
 
-def purge(path):
-    """Run before rolling the controller back to a release that can neither show nor erase summaries."""
-    if not Path(path).is_file():
-        raise SystemExit(f'Nothing changed. {path} is not a controller database.')
-    db = sqlite3.connect(path)
-    try:
-        with db:
-            # An older controller can't tell which saved replies drew on a summary, so none keeps its words.
-            columns = {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}
-            if 'summary_dependencies' in columns:  # Nor which depended on another member's (fri #193).
-                retire_dependents(db, '1')
-            retire_writes(db, '1')  # Nor which work and reminders did (fri #216).
-            if 'summary_generation' in columns:
-                retire(db, '1')
-            db.execute('DROP TABLE IF EXISTS fri_member_summaries')
-            db.execute('DROP TABLE IF EXISTS fri_member_summary_calls')
-            db.execute('DROP TABLE IF EXISTS fri_member_summary_generations')
-            db.execute('DROP TABLE IF EXISTS fri_member_summary_sources')
-            db.execute('DROP TABLE IF EXISTS fri_member_summary_rechecks')
-            for name in ('fri_member_summary_claim_revised', 'fri_member_summary_claim_revision_moved',
-                         'fri_own_summary_writes_work_gone', 'fri_own_summary_writes_reminder_gone'):
-                db.execute(f'DROP TRIGGER IF EXISTS {name}')  # Nothing left for them to clear.
-            db.execute('DROP TABLE IF EXISTS fri_own_summary_writes')  # Nothing is held without summaries.
-            db.execute('DELETE FROM agent_state WHERE key IN (?,?)', (CLAIM, NEXT))
-            # Nothing mirrored outlives the summaries (see expiry_triggers): their refresh times go with them.
-            db.execute('DELETE FROM agent_state WHERE substr(key,1,?)=?', (len(MIRROR), MIRROR))
-    finally:
-        db.close()
-
-
 class SummaryScope(BaseModel):
     conversations: list[str] = Field(default_factory=list, max_length=EXCHANGES)
     previous: bool = False
@@ -1169,15 +1136,3 @@ def register(app, agent, auth):
             raise ValueError('That summary build expired')
         return finish(agent, claim_id, body.summary, body.status, body.conversations, body.previous,
                       body.messages)
-
-
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if len(argv) != 2 or argv[0] != 'purge':
-        raise SystemExit('usage: python -m gene.fri_member_summary purge <database>')
-    purge(argv[1])
-    print('Member summaries removed.')
-
-
-if __name__ == '__main__':
-    main()

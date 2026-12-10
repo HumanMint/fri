@@ -148,25 +148,18 @@ def loops_view(loops, source=None):
     panel is private too, so its empty reminder list becomes null: reminders never show there. A kind or row
     in an unexpected shape is dropped rather than breaking the reply.
     """
-    def date(value):
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return None
-        try:
-            return datetime.fromtimestamp(value, timezone.utc).isoformat(timespec='seconds')
-        except (OverflowError, OSError, ValueError):
-            return None
     def rows(kind):
         value = loops.get(kind) if isinstance(loops, dict) else None
         return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else None
     dm = (source or {}).get('kind') == 'discord_message' and (source or {}).get('guild_id') is None
     reminders, saved_work, game_nights = rows('reminders'), rows('saved_work'), rows('game_nights')
     return {'reminders': None if reminders is None or not dm else
-                [{**row, 'text': str(row.get('text', ''))[:300], 'due': date(row.get('due'))} for row in reminders],
+                [{**row, 'text': str(row.get('text', ''))[:300], 'due': iso(row.get('due'))} for row in reminders],
             'saved_work': None if saved_work is None else
-                [{**row, 'updated': date(row.get('updated'))} for row in saved_work],
+                [{**row, 'updated': iso(row.get('updated'))} for row in saved_work],
             'game_nights': None if game_nights is None else
-                [{**row, 'options': [date(value) for value in row['options']] if isinstance(row.get('options'), list)
-                  else None, 'chosen': date(row.get('chosen'))} for row in game_nights]}
+                [{**row, 'options': [iso(value) for value in row['options']] if isinstance(row.get('options'), list)
+                  else None, 'chosen': iso(row.get('chosen'))} for row in game_nights]}
 
 
 def submittable(draft):

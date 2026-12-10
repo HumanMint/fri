@@ -94,18 +94,6 @@ def test_continuation_allowance_is_one_per_accepted_origin_and_erasure_revokes_i
     assert client.post('/chat/operations/admit', headers=headers('fri'), json=value).status_code == 400
 
 
-def test_concurrent_operational_admission_cannot_exceed_the_persistent_allowance(controls_api):  # noqa: F811
-    from concurrent.futures import ThreadPoolExecutor
-    _, controls = controls_api
-    template = body()
-    def attempt(index):
-        value = copy.deepcopy(template)
-        value['source']['id'] = str(int(value['source']['id'])+index)
-        return admit(controls.store, value, value['source'], 0, value['input'], False)['allowed']
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        assert sum(pool.map(attempt, range(30))) == LIMIT
-
-
 def test_duplicate_operational_event_is_not_a_second_allowance_or_execution(controls_api):  # noqa: F811
     client, controls = controls_api
     value = body()

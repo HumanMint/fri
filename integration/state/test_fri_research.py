@@ -91,29 +91,6 @@ def test_requested_links_are_clear_and_only_from_verified_receipt():
     assert 'view original artwork' not in inline  # No redundant sources footer.
 
 
-def test_database_research_validation_has_no_model_or_auth_dependencies(tmp_path):
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-    root = Path(__file__).resolve().parents[2]
-    code = '''
-import sys
-from pathlib import Path
-for module in ('jwt', 'fri.subscription', 'fri.fri_chat', 'fri.fri_web'):
-    sys.modules[module] = None
-from fri.state.store import Store
-store = Store(Path(sys.argv[1]))
-receipt = {'query':'Python release', 'answer':'Public facts', 'sources':['https://www.python.org/'],
-           'checked_at':'2026-10-19T20:00:00+00:00'}
-store.save_chat('123','public:1','20',0,'Python release','checked','model','high',web_receipt=receipt)
-assert store.chat_context('123','public:1','20')['web_research'] == [receipt]
-'''
-    result = subprocess.run([sys.executable, '-c', code, str(tmp_path/'offline.sqlite3')], cwd=root,
-        env={**os.environ, 'PYTHONPATH': str(root/'src')}, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
-
-
 ASKED = 'can you explain the lantern heist quest in skyforge 3'
 TOPIC = 'the lantern heist quest in skyforge 3'
 
@@ -184,11 +161,3 @@ def test_research_never_reuses_anything_but_the_members_own_current_saved_words(
         assert not db.execute('SELECT 1 FROM web_requests').fetchone()
 
 
-def test_current_message_and_older_fri_requests_are_unchanged(store):
-    said(store)
-    look_again(store, query='the harbor race in skyforge 3', text='look up the harbor race in skyforge 3')
-
-
-def test_controller_advertises_research_from_own_turns():
-    from fri.state.fri_protocol import compatible, contract
-    assert 'research-own-turns' in contract()['capabilities'] and compatible(contract())

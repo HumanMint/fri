@@ -13,7 +13,6 @@ from compat_tests.shared_helpers import (
 )
 from compat_tests.test_fri_social import DM, confirmed, source
 from compat_tests.test_fri_social import api as social_api  # noqa: F401
-from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri import feedback as commands
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected

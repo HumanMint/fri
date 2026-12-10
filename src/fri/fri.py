@@ -58,7 +58,6 @@ from .fri_usage import (
     usage_requested,
     window_applied,
 )
-from .loop_lag import LoopLag
 from .panels import defer_panel
 from .privacy import clean
 from .subscription import Subscription, private_json
@@ -258,7 +257,7 @@ def persistent_buttons():
 
 
 class Fri(discord.Client):
-    controller = lag = None  # Set by setup_hook: the embedded controller, and the loop-lag ticker.
+    controller = None  # Set by setup_hook: the embedded controller.
 
     def __init__(self, *, env=None, jpcall=True):
         env = os.environ if env is None else env
@@ -342,8 +341,6 @@ class Fri(discord.Client):
         self.url = self.controller.url
 
     async def setup_hook(self):
-        self.lag = LoopLag()
-        self.lag.start()
         await Fri._start_controller(self)
         from .fri_agent import Agent
         self.agent = Agent(self)
@@ -480,7 +477,6 @@ class Fri(discord.Client):
             prepared = False
             attempt_messages.clear()
             fence = context.get('fence')
-            context.pop('follow_up', None)
 
             async def refreshed():
                 """A context read before a channel's withdrawal was accepted: what it held of the channel can't be told
@@ -733,8 +729,6 @@ class Fri(discord.Client):
                 depends['summary'] = UNDATED
         result.shown, result.dependencies = seen, depends
         result.channels = (context.get('fence') or {}).get('channels')  # As its last read was (see ready).
-        if agent := getattr(self, 'agent', None):  # What stops it from here was withheld after composing.
-            agent.ledger.composed(context)
         return result
 
     async def talk(self, guild_id, channel_id, user_id, text, visibility, display_name='', *, event=None, burst=(), inspect_images=True, invitation=None, revision=None, forgotten=None, typing=None, last_look=None, addressed=False):
@@ -993,8 +987,9 @@ class Fri(discord.Client):
                 if actions and guild_id == self.guild_id:
                     from .gene_controls import current_music_context, grounded
                     recent = await self.api('POST', '/controls/recent', scope)
-                    readable = await actions.channels(fresh=True)
-                    context['gene_receipts'] = grounded([r for r in recent.get('receipts', []) if r['channel_id'] in readable])
+                    receipts = recent.get('receipts', [])
+                    readable = await actions.channels(fresh=True) if receipts else {}
+                    context['gene_receipts'] = grounded([r for r in receipts if r['channel_id'] in readable])
                     actions.sources.update(r['channel_id'] for r in context['gene_receipts'])
                     actions.music_context = current_music_context(context['gene_receipts'])
                     actions.music_receipts = context['gene_receipts']
@@ -1706,8 +1701,6 @@ class Fri(discord.Client):
             self.agent.edit(payload.channel_id, payload.message, self.agent.saved_in(payload))
 
     async def on_message(self, message):
-        from .fri_fixes import seen
-        seen(self, message)  # A requester notice whose send's answer was lost, as Discord posted it (fri #221).
         try:
             await self.agent.handle(message)
         except (commands.UserFeedbackCheckFailure, discord.HTTPException) as exc:
@@ -1796,12 +1789,10 @@ class Fri(discord.Client):
                 'started': self.agent.heartbeat_started, 'finished': self.agent.heartbeat_finished,
                 'status': self.agent.heartbeat_status, 'stages': self.agent.stages,
                 'current': self.agent.heartbeat_current} if self.agent else None,
-            'outcomes': self.agent.ledger.snapshot() if self.agent else None,
             'withdrawals': self.agent.saved_turns.status() if self.agent else None,
             'channel_withdrawals': self.agent.channel_withdrawals.status() if self.agent else None,
             'rejected_usage': len(list((self.data / 'usage' / 'rejected').glob('*.json'))),
             'claude_skipped': self.chat.latched(),  # After a billing or auth failover: why and until when.
-            'loop_lag': self.lag.status() if self.lag else None,
             'guild_connected': bool(self.is_ready() and guild and not guild.unavailable),
             'jpcall_budget': budget,
             'sha': os.getenv('FRI_RELEASE_SHA', 'development'), 'guild_id': self.guild_id,
@@ -1827,8 +1818,6 @@ class Fri(discord.Client):
             if self.agent:
                 self.agent.close()
             self.health.cancel()
-            if self.lag:
-                self.lag.stop()
             self.owner_reviews.cancel()
             if self.watching:
                 self.watching.cancel()

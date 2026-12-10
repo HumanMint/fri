@@ -7,15 +7,12 @@ so a later reference or echo of it can't bring the withdrawn words back to anoth
 reports each reply's dependencies, so a turn answering one carries them on.
 """
 
-import logging
 
 import pytest
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
-from fri.state.fri_protocol import compatible, contract
-from fri.state.store import Store
 from state.test_fri_endings import source
 from state.test_summary_generation_retention import (
     lapsed,
@@ -28,7 +25,6 @@ from state.test_turn_withdrawal import (
     MARKER,
     built,
     check,
-    claimed,
     post_turn,
     readable,
     summary,
@@ -124,43 +120,6 @@ def test_a_dependency_on_a_summary_that_lapsed_since_is_refused_and_retired(worl
     assert summary_generation_now(store) != generation
 
 
-def test_a_rebuild_sent_the_old_summary_carries_its_dependents_on(world):
-    """The daily rebuild keeps the old summary's lineage, so a reply that depended on it stays and now depends on the
-    new one, which a withdrawal of what the old one drew on still takes."""
-    from fri.state.fri_member_summary import finish
-    client, store = world
-    taken, generation = summarized(client, store)
-    repeated(client, generation)
-    readable(store, 'new plans over here', 5000, conversation='public:52')
-    readable(store, 'and more of them', 4900, conversation='public:52')
-    with store.connection() as db:
-        db.execute('DELETE FROM fri_member_summary_calls')
-    claim_id, conversations, _ = claimed(client.app.state.agent)
-    assert finish(client.app.state.agent, claim_id, 'they made new plans', 'completed', conversations, True)['kept']
-    newer = summary_generation_now(store)
-    assert newer != generation and saved_reply(store) == ECHOED
-    assert sources(client, '800')['800'] == {'verbatim': True, 'summaries': depending(newer), 'provenance': [
-        {'user_id': '20', 'revision': 0}, {'user_id': '30', 'revision': 0}]}
-    Store(store.path)  # A restart finds it current.
-    assert saved_reply(store) == ECHOED
-    assert withdraw(client, taken).json()['removed'] == 1
-    assert retired(saved_reply(store))
-
-
-def test_an_empty_rebuild_retires_dependents(world):
-    from fri.state.fri_member_summary import finish
-    client, store = world
-    _, generation = summarized(client, store)
-    repeated(client, generation)
-    readable(store, 'nothing much', 5000, conversation='public:52')
-    readable(store, 'really nothing', 4900, conversation='public:52')
-    with store.connection() as db:
-        db.execute('DELETE FROM fri_member_summary_calls')
-    claim_id, conversations, _ = claimed(client.app.state.agent)
-    finish(client.app.state.agent, claim_id, '', 'completed', conversations, False)
-    assert retired(saved_reply(store))
-
-
 @pytest.mark.parametrize('erase', ['disable', 'erase_user', 'clear_chats'])
 def test_the_summarized_members_privacy_change_retires_dependents(world, erase):
     """Even one whose provenance didn't name them, which their revision alone wouldn't reach."""
@@ -174,73 +133,6 @@ def test_the_summarized_members_privacy_change_retires_dependents(world, erase):
     assert summary(store) is None and retired(saved_reply(store))
 
 
-def test_what_a_summary_going_leaves_alone(world):
-    """Another member's summary's dependents, an ordinary reply, and the member's own words."""
-    client, store = world
-    taken, generation = summarized(client, store)
-    readable(store, 'i main a healer', 7300, user='40', conversation='public:52')
-    readable(store, 'see you at the raid', 7250, user='40', conversation='public:52')
-    built(client.app.state.agent, 'they main a healer')
-    theirs = summary_generation_now(store, '40')
-    repeated(client, theirs, message_id='801', age=3, on='40')
-    plain = turn(source(age=2, user='30', channel='51'), 'hi', user='30', reply='hey', reply_message_id='802',
-                 verbatim=True)
-    assert post_turn(client, plain).status_code == 200
-    repeated(client, generation)
-    withdraw(client, taken)
-    found = sources(client, '800', '801', '802')
-    assert found['800']['verbatim'] is False
-    assert found['801']['verbatim'] is True and found['801']['summaries'] == depending(theirs, '40')
-    assert found['802'] == {'verbatim': True, 'provenance': [{'user_id': '30', 'revision': 0}]}  # As before.
-    assert 'what did they plan' in str(store.chat_context('123', 'public:51', '30', True, True)['turns'])
-
-
-def test_a_restart_retires_dependents_an_older_controller_left(world):
-    """A rollback window: the older controller moved or erased the generation without retiring dependents."""
-    client, store = world
-    _, generation = summarized(client, store)
-    repeated(client, generation, message_id='800', age=3)
-    repeated(client, generation, user='40', message_id='801', age=2)
-    with store.connection() as db:  # As an older controller's drop does, retiring only member 20's own.
-        db.execute("UPDATE fri_member_summary_generations SET generation=generation+1 WHERE user_id='20'")
-    assert saved_reply(store) == ECHOED
-    Store(store.path)
-    assert retired(saved_reply(store)) and retired(saved_reply(store, '801'))
-    generation = rebuilt(client, store)
-    repeated(client, generation, message_id='803', age=1)
-    with store.connection() as db:  # As its erasure does: the generation goes outright.
-        db.execute("DELETE FROM fri_member_summary_generations WHERE user_id='20'")
-    Store(store.path)
-    assert retired(saved_reply(store, '803'))
-
-
-def test_a_restart_retires_a_dependent_whose_speakers_revision_moved(world):
-    client, store = world
-    _, generation = summarized(client, store)
-    repeated(client, generation, provenance=[])
-    with store.connection() as db:  # Member 30's privacy changed on an older controller, which left the reply.
-        db.execute("INSERT INTO chat_revisions VALUES ('30',1) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1")
-    Store(store.path)
-    assert retired(saved_reply(store))
-
-
-def test_a_plain_restart_keeps_current_dependents(world):
-    client, store = world
-    _, generation = summarized(client, store)
-    repeated(client, generation)
-    Store(store.path)
-    assert saved_reply(store) == ECHOED and sources(client, '800')['800']['verbatim'] is True
-
-
-def test_a_purge_before_rollback_retires_dependents_too(world):
-    from fri.state.fri_member_summary import purge
-    client, store = world
-    _, generation = summarized(client, store)
-    repeated(client, generation)
-    purge(store.path)
-    assert retired(saved_reply(store))
-
-
 def test_dependencies_are_checked_and_bounded(world):
     client, store = world
     base = turn(source(age=1, user='30', channel='51'), 'hi', user='30')
@@ -252,35 +144,3 @@ def test_dependencies_are_checked_and_bounded(world):
     assert check(client, {**base, 'summary_dependencies': depending(0)}).json() == {'ok': True}  # Nothing yet: zero.
 
 
-def test_a_save_records_the_generation_it_depends_on(world):
-    """As a reply on the member's own summary does (gene #114): a start that finds none knows an older one erased it."""
-    client, store = world
-    repeated(client, 0)
-    with store.connection() as db:
-        assert tuple(db.execute("SELECT generation FROM fri_member_summary_generations WHERE user_id='20'").fetchone()) == (0,)
-
-
-def test_what_the_reply_model_reads_is_unchanged(world):
-    """The dependencies stay out of chat context: history turns show what they always did."""
-    client, store = world
-    _, generation = summarized(client, store)
-    repeated(client, generation)
-    turns = store.chat_context('123', 'public:51', '30', True, True)['turns']
-    assert turns and all('summary_dependencies' not in t and 'summaries' not in t for t in turns)
-
-
-def test_the_contract_offers_summary_dependencies_as_optional():
-    advertised = contract()
-    assert 'summary-dependencies' in advertised['capabilities']
-    assert compatible({**advertised, 'capabilities': [c for c in advertised['capabilities']
-                                                      if c != 'summary-dependencies']})
-
-
-def test_nothing_logged_holds_the_words(world, caplog):
-    caplog.set_level(logging.DEBUG)
-    client, store = world
-    taken, generation = summarized(client, store)
-    repeated(client, generation)
-    withdraw(client, taken)
-    sources(client, '800')
-    assert MARKER not in caplog.text

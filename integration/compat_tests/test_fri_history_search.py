@@ -280,43 +280,6 @@ def test_history_action_schema_and_runner_keep_one_refinement_and_remove_persist
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('text', ["fri find kev's meme from yesterday",
-    'fri pull up that screenshot from yesterday', 'fri show me that clip from last night',
-    'fri could you pull up the second option from our chat yesterday'])
-def test_plain_retrieval_offers_and_runs_bounded_search(monkeypatch, tmp_path, text):
-    async def scenario():
-        fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path, text=text)
-        try:
-            assert 'history_search' in await actions.available()
-            result = await actions.execute(query())
-            assert len(result['messages']) == 5
-            assert actions.private_evidence
-            assert 'blocked' in await actions.execute(query(channel_id='2'))
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('text', ['fri show me how to mute someone in this chat',
-                                'fri show me a workout for monday', 'fri do not search chat'])
-def test_help_does_not_run_history_search(monkeypatch, tmp_path, text):
-    async def scenario():
-        fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path,
-            text=text)
-        try:
-            offered = await actions.available()
-            assert 'history_search' in offered
-            result, receipts, _ = await run(fri, actions, text, {**CONTEXT, 'actions': offered},
-                                             ChatResult(status='completed', reply='okay'))
-            assert result.reply == 'okay' and not receipts
-            if text == 'fri do not search chat':
-                assert 'blocked' in await actions.execute(query())
-            fri.http.request.assert_not_awaited()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def test_search_after_disable_and_reenable_excludes_pre_removal_posts(monkeypatch, tmp_path, setup_agent):
     from fri.state.fri_agent_store import AgentStore
     from fri.state.store import Store
@@ -382,58 +345,3 @@ def dm_setup(monkeypatch, tmp_path):
     monkeypatch.setattr(discord.DMChannel, 'history', history)
     fri.get_channel = lambda _: None
     return fri, agent, actions, rows, fetched, calls
-@pytest.mark.parametrize('change', ['edit', 'delete', 'memory', 'revision', 'cutoff'])
-def test_dm_search_is_bounded_and_only_tool(monkeypatch, tmp_path, change):
-    async def scenario():
-        fri, agent, actions, rows, _, calls = dm_setup(monkeypatch, tmp_path)
-        offered = await actions.available()
-        assert set(offered) == {'history_search'} and offered['history_search']['channels'] == []
-        result = await actions.execute(query(channel_id=''))
-        assert [m['text'] for m in result['messages']] == [r.content for r in rows[:5]]
-        assert calls[0]['limit'] == 100 and calls[0]['oldest_first'] is False
-        assert 29.99 < (dt.datetime.now(dt.timezone.utc)-calls[0]['after']).total_seconds()/86400 < 30.01
-        assert not actions.sources and not result['channel_id'] and not result['next_cursor']
-        assert await actions.valid() and await actions.available() == {}
-        for action in (query(channel_id=''), {'kind': 'read_recent'}):
-            assert 'blocked' in await actions.execute(action)
-        if change == 'edit':
-            rows[0].content = 'changed'
-        elif change == 'delete':
-            agent.unsent[rows[0].id] = time.monotonic()
-        elif change in ('memory', 'revision'):
-            agent.profile.return_value['enabled' if change == 'memory' else 'revision'] = False if change == 'memory' else 1
-        else:
-            agent.profile.return_value['removed_at'] = time.time()
-        assert not await actions.valid()
-        await fri.close()
-    asyncio.run(scenario())
-@pytest.mark.parametrize('change', ['peer', 'bot', 'veto', 'off', 'guild', 'dm_off'])
-def test_dm_search_refuses_unbound_requests(monkeypatch, tmp_path, change):
-    async def scenario():
-        fri, agent, actions, _, _, calls = dm_setup(monkeypatch, tmp_path)
-        if change == 'peer':
-            fri.fetch_channel.return_value.recipients = [SimpleNamespace(id=21, bot=False)]
-        elif change == 'bot':
-            actions.event.author.bot = True
-        elif change == 'veto':
-            actions.message = actions.event.content = "don't search our dm"
-        elif change == 'off':
-            monkeypatch.delenv('FRI_DM_HISTORY_SEARCH')
-        elif change == 'guild':
-            actions.event.guild = SimpleNamespace(id=123)
-        else:
-            agent.config['support_dms'] = False
-        assert 'history_search' not in await actions.available()
-        assert 'blocked' in await actions.execute(query(channel_id=''))
-        assert not calls
-        await fri.close()
-    asyncio.run(scenario())
-def test_dm_search_raw_cap_and_cutoff(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, actions, rows, _, calls = dm_setup(monkeypatch, tmp_path)
-        for row in rows[:100]:
-            row.content = 'other'
-        result = await actions.execute(query(channel_id=''))
-        assert result['messages'] == [] and len(calls) == 1
-        await fri.close()
-    asyncio.run(scenario())

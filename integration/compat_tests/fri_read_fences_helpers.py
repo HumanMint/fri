@@ -1,12 +1,34 @@
 import datetime as dt
+import json
 from types import MethodType, SimpleNamespace
 from unittest.mock import AsyncMock
 
 import discord
+import httpx
 
-from compat_tests.test_fri_looking_fences import model, picture
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_member_profiles import GENERAL, world
 from fri.fri import Fri
+from fri.fri_chat import Chat
+
+
+def picture(channel, name):
+    return SimpleNamespace(url=f'https://cdn.discordapp.com/attachments/{channel}/1/{name}',
+                           content_type='image/png', size=100, width=100, height=100,
+                           is_spoiler=lambda: False)
+
+
+def model(sent, channel_id, reply):
+    """A model that reads the channel first, then answers; every request it gets lands in `sent`."""
+    def handler(request):
+        sent.append(json.loads(request.content))
+        answer = {'response_kind': 'reply', 'reaction': None, 'reply': reply,
+                  'request_draft': None, 'action': None, 'notes': [], 'allow_closing': False}
+        if len(sent) == 1:
+            answer['reply'] = ''
+            answer['action'] = {'kind': 'read_recent', 'channel_id': str(channel_id), 'window': 'recent'}
+        return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(answer)))+'\n\n')
+    return Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(handler))
 
 
 def snowflake(bound):

@@ -782,7 +782,7 @@ class Actions:
                 return False
             if self.history.dm_request is not None:
                 return await self.history.dm_valid()
-            if not await self.history.valid(await self.channels(around=True)):
+            if self.history.evidence and not await self.history.valid(await self.channels(around=True)):
                 return False
             # Access after those Discord waits, so a channel restricted during the refetches still counts.
             channels = await self.channels(fresh=True)

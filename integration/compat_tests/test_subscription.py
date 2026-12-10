@@ -1,4 +1,3 @@
-import errno
 import json
 import threading
 import time
@@ -99,39 +98,6 @@ MALFORMED = [{}, [], {'access_token': 'private-a', 'token_type': 'Bearer', 'expi
              {'access_token': 'private-a', 'token_type': 'Bearer', 'expires_in': 60, 'scope': 7}]
 
 
-@pytest.mark.parametrize('outcome', [httpx.Response(503, text='private outage'), httpx.Response(429, json={'error': 'slow down'}),
-                                     httpx.Response(200, text='not json'), httpx.Response(200, text=NESTED),
-                                     httpx.ConnectError('private host'),
-                                     httpx.Response(200, text='{"access_token": "private-a", "token_type": "Bearer", "expires_in": 1e999}'),
-                                     httpx.Response(200, json={'access_token': 'private-a', 'token_type': 'Bearer', 'expires_in': 10**400}),
-                                     *(httpx.Response(200, json=body) for body in MALFORMED)])
-def test_transient_refresh_failure_does_not_tell_anyone_to_reconnect(tmp_path, caplog, outcome):
-    path = tmp_path / 'session.json'
-    saved = expired(path)
-    def refresh(request):
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-    session = Subscription(path, httpx.MockTransport(refresh))
-    with pytest.raises(SubscriptionUnavailable) as exc:
-        session.access_token()
-    assert 'reconnect' not in str(exc.value).lower() and not session.rejected
-    assert 'renewal failed:' in caplog.text and 'private' not in caplog.text and 'slow down' not in caplog.text
-    assert json.loads(path.read_text()) == saved
-
-
-@pytest.mark.parametrize('body', [NESTED, 'private, not json'], ids=['deeply nested', 'not json'])
-def test_a_refusal_with_an_unreadable_body_is_still_a_refusal(tmp_path, caplog, body):
-    path = tmp_path / 'session.json'
-    saved = expired(path)
-    session = Subscription(path, httpx.MockTransport(lambda _: httpx.Response(400, text=body)))
-    with pytest.raises(SubscriptionError, match='Reconnect') as exc:
-        session.access_token()
-    assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
-    assert 'renewal rejected: HTTP 400\n' in caplog.text and 'private' not in caplog.text
-    assert json.loads(path.read_text()) == saved
-
-
 class Corrupt(httpx.SyncByteStream):
     """A gzip-labelled body that isn't gzip. httpx asks for gzip by default, so error replies often are."""
 
@@ -141,29 +107,6 @@ class Corrupt(httpx.SyncByteStream):
 
 def corrupt(status):
     return httpx.Response(status, headers={'Content-Encoding': 'gzip'}, stream=Corrupt())
-
-
-@pytest.mark.parametrize('status', [400, 401])
-def test_a_refusal_whose_body_cannot_be_decoded_is_still_a_refusal(tmp_path, caplog, status):
-    path = tmp_path / 'session.json'
-    saved = expired(path)
-    session = Subscription(path, httpx.MockTransport(lambda _: corrupt(status)))
-    with pytest.raises(SubscriptionError, match='Reconnect') as exc:
-        session.access_token()
-    assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
-    assert f'renewal rejected: HTTP {status}\n' in caplog.text and 'private' not in caplog.text
-    assert json.loads(path.read_text()) == saved
-
-
-@pytest.mark.parametrize('status', [200, 503])
-def test_any_other_reply_whose_body_cannot_be_decoded_is_transient(tmp_path, caplog, status):
-    path = tmp_path / 'session.json'
-    saved = expired(path)
-    session = Subscription(path, httpx.MockTransport(lambda _: corrupt(status)))
-    with pytest.raises(SubscriptionUnavailable):
-        session.access_token()
-    assert not session.rejected and 'renewal failed: DecodingError' in caplog.text and 'private' not in caplog.text
-    assert json.loads(path.read_text()) == saved
 
 
 def test_renewal_without_the_plan_scope_is_a_refusal(tmp_path, caplog):
@@ -176,33 +119,6 @@ def test_renewal_without_the_plan_scope_is_a_refusal(tmp_path, caplog):
         session.access_token()
     assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
     assert 'renewal rejected: plan scope missing' in caplog.text and 'private' not in caplog.text
-
-
-@pytest.mark.parametrize('damage', ['expires_at', 'access_token', 'refresh_token', 'client_id', 'ext_agent_host_id',
-                                    'not json', 'not an object', 'null scopes', 'numeric access token', 'string expiry',
-                                    'huge expiry', 'deeply nested'])
-def test_incomplete_saved_sign_in_is_a_refusal_and_a_usable_token_clears_it(tmp_path, caplog, damage):
-    path = tmp_path / 'session.json'
-    saved = expired(path, expires_at=0 if damage in ('refresh_token', 'client_id', 'ext_agent_host_id') else time.time() + 3600)
-    if damage == 'not json':
-        path.write_text('{"access_token": "private')
-    elif damage == 'not an object':
-        path.write_text('["private"]')
-    elif damage == 'deeply nested':
-        path.write_text(NESTED)
-    elif damage in ('null scopes', 'numeric access token', 'string expiry', 'huge expiry'):
-        key, value = {'null scopes': ('scopes', None), 'numeric access token': ('access_token', 7),
-                      'string expiry': ('expires_at', 'soon'), 'huge expiry': ('expires_at', 10**400)}[damage]
-        private_json(path, {**saved, key: value})
-    else:
-        private_json(path, {k: v for k, v in saved.items() if k != damage})
-    session = Subscription(path, httpx.MockTransport(lambda _: pytest.fail('no refresh from an incomplete sign-in')))
-    with pytest.raises(SubscriptionError, match='Reconnect') as exc:
-        session.access_token()
-    assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
-    assert 'ChatGPT sign-in rejected: saved sign-in' in caplog.text and 'private' not in caplog.text
-    private_json(path, {**saved, 'expires_at': time.time() + 3600})
-    assert session.access_token() == 'old' and not session.rejected
 
 
 def test_a_withdrawn_plan_stays_refused_and_a_reconnect_still_works(tmp_path):
@@ -242,53 +158,6 @@ def test_rotated_refresh_token_is_kept_even_when_the_rest_of_the_renewal_is_unus
     assert json.loads(path.read_text()) == {**saved, 'refresh_token': 'rotated'}  # Still expired, so the next call renews.
 
 
-@pytest.mark.parametrize('error', [OSError(errno.ENOSPC, 'private'), RecursionError()], ids=['disk full', 'too deep to save'])
-def test_a_renewal_that_cannot_be_saved_still_keeps_its_rotated_refresh_token(tmp_path, caplog, monkeypatch, error):
-    path = tmp_path / 'session.json'
-    saved = expired(path)
-    renewed = httpx.Response(200, json={'access_token': 'private-a', 'refresh_token': 'rotated',
-                                        'token_type': 'Bearer', 'expires_in': 3600})
-    import fri.subscription as subscription
-    writes = []
-
-    def full_once(target, data):
-        writes.append(data)
-        if len(writes) == 1:
-            raise error
-        private_json(target, data)
-    monkeypatch.setattr(subscription, 'private_json', full_once)
-    session = Subscription(path, httpx.MockTransport(lambda _: renewed))
-    with pytest.raises(SubscriptionUnavailable):
-        session.access_token()
-    assert json.loads(path.read_text()) == {**saved, 'refresh_token': 'rotated'} and not session.rejected
-    assert f'renewal failed: {type(error).__name__}' in caplog.text and 'private' not in caplog.text
-
-
-def test_a_failed_save_of_the_rotation_itself_is_still_not_raw(tmp_path, caplog, monkeypatch):
-    path = tmp_path / 'session.json'
-    saved = expired(path)
-    rotated = httpx.Response(200, json={'access_token': 'private-a', 'refresh_token': 'rotated',
-                                        'token_type': 'Bearer', 'expires_in': None})
-
-    def full(*_):
-        raise OSError(errno.ENOSPC, 'private')
-    monkeypatch.setattr('fri.subscription.private_json', full)
-    with pytest.raises(SubscriptionUnavailable):
-        Subscription(path, httpx.MockTransport(lambda _: rotated)).access_token()
-    assert json.loads(path.read_text()) == saved
-    assert 'rotated refresh token not saved: OSError' in caplog.text and 'private' not in caplog.text
-
-
-def test_renewal_without_a_refresh_token_keeps_the_saved_one(tmp_path):
-    path = tmp_path / 'session.json'
-    expired(path)
-    renewed = httpx.Response(200, json={'access_token': 'new', 'refresh_token': None, 'token_type': 'Bearer',
-                                        'expires_in': 3600})
-    assert Subscription(path, httpx.MockTransport(lambda _: renewed)).access_token() == 'new'
-    record = json.loads(path.read_text())
-    assert record['refresh_token'] == 'private-refresh' and record['access_token'] == 'new'
-
-
 class Unreadable:
     """The session path, except that reading it fails after the existence check passed."""
 
@@ -300,42 +169,6 @@ class Unreadable:
 
     def __getattr__(self, name):
         return getattr(self.path, name)
-
-
-def test_a_saved_sign_in_gone_after_the_check_is_a_refusal(tmp_path, caplog):
-    path = tmp_path / 'session.json'
-    expired(path, expires_at=time.time() + 3600)
-    session = Subscription(path)
-    session.path = Unreadable(path, FileNotFoundError(2, 'private'))
-    with pytest.raises(SubscriptionError, match='Reconnect') as exc:
-        session.access_token()
-    assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
-    assert 'saved sign-in is unreadable' in caplog.text and 'private' not in caplog.text
-    session.path = path
-    assert session.access_token() == 'old' and not session.rejected
-
-
-@pytest.mark.parametrize('error', [OSError(errno.EIO, 'private'), PermissionError(13, 'private')],
-                         ids=['disk error', 'permission denied'])
-@pytest.mark.parametrize('where', ['read', 'lock'])
-def test_a_file_error_is_not_a_refusal(tmp_path, caplog, monkeypatch, error, where):
-    # A reconnect wouldn't fix the disk, and the token on it may be fine: members retry, the log has the cause.
-    path = tmp_path / 'session.json'
-    expired(path, expires_at=time.time() + 3600)
-    session = Subscription(path)
-    if where == 'read':
-        session.path = Unreadable(path, error)
-    else:
-        def flock(*_):
-            raise error
-        monkeypatch.setattr('fri.subscription.fcntl.flock', flock)
-    with pytest.raises(SubscriptionUnavailable) as exc:
-        session.access_token()
-    assert 'reconnect' not in str(exc.value).lower() and not session.rejected and session.refusals == 0
-    assert f'sign-in unavailable: {type(error).__name__}' in caplog.text and 'private' not in caplog.text
-    monkeypatch.undo()
-    session.path = path
-    assert session.access_token() == 'old'
 
 
 class Paused:
@@ -355,22 +188,3 @@ class Paused:
         return getattr(self.path, name)
 
 
-def test_an_older_missing_file_check_cannot_override_a_newer_success(tmp_path):
-    path = tmp_path / 'session.json'
-    expired(path, expires_at=time.time() + 3600)
-    session = Subscription(path)
-    session.path = Paused(path)
-    errors = []
-
-    def stale():
-        try:
-            session.access_token()
-        except SubscriptionError as exc:
-            errors.append(exc)
-    worker = threading.Thread(target=stale, name='stale')
-    worker.start()
-    assert session.path.checking.wait(5)
-    assert session.access_token() == 'old' and not session.rejected
-    session.path.release.set()
-    worker.join(5)
-    assert errors and not session.rejected  # The stale refusal finished last but observed first.

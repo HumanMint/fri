@@ -199,70 +199,34 @@ class Store:
             maintenance.initialize(db)
             from .runtime_state import initialize as initialize_runtime_state
             initialize_runtime_state(db)
-            columns = {row['name'] for row in db.execute('PRAGMA table_info(jobs)')}
-            for name in ('model', 'effort', 'intake_approved_by', 'intake_approved_ref', 'progress'):
-                if name not in columns:
-                    db.execute(f'ALTER TABLE jobs ADD COLUMN {name} TEXT')
-            if 'provenance' not in columns:
-                # Other members whose messages shaped a submitted draft, with the revision seen.
-                db.execute("ALTER TABLE jobs ADD COLUMN provenance TEXT NOT NULL DEFAULT '[]'")
-            if 'attributed' not in columns:
-                # Submitted with a provenance list. Older requests may quote anyone with no record of whom.
-                db.execute('ALTER TABLE jobs ADD COLUMN attributed INTEGER NOT NULL DEFAULT 0')
+            def ensure_columns(table, specs):
+                existing = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
+                for name, definition in specs:
+                    if name not in existing:
+                        db.execute(f'ALTER TABLE {table} ADD COLUMN {name} {definition}')
+
+            ensure_columns('jobs', (
+                ('model', 'TEXT'), ('effort', 'TEXT'), ('intake_approved_by', 'TEXT'),
+                ('intake_approved_ref', 'TEXT'), ('progress', 'TEXT'),
+                ('provenance', "TEXT NOT NULL DEFAULT '[]'"), ('attributed', 'INTEGER NOT NULL DEFAULT 0'),
+            ))
             db.execute('CREATE INDEX IF NOT EXISTS jobs_requester ON jobs(guild_id, user_id, updated)')
-            if 'source' not in {r['name'] for r in db.execute('PRAGMA table_info(chat_turns)')}:
-                db.execute("ALTER TABLE chat_turns ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+            ensure_columns('chat_turns', (('source', "TEXT NOT NULL DEFAULT ''"),))
             from .fri_memory_store import initialize as initialize_personal_notes
             initialize_personal_notes(db)
             from .fri_member_summary import initialize as initialize_summaries
             initialize_summaries(db)
-            if 'burst' not in {r['name'] for r in db.execute('PRAGMA table_info(chat_turns)')}:
-                db.execute("ALTER TABLE chat_turns ADD COLUMN burst TEXT NOT NULL DEFAULT '[]'")
-            columns = {r['name'] for r in db.execute('PRAGMA table_info(chat_turns)')}
-            if 'response_kind' not in columns:
-                db.execute("ALTER TABLE chat_turns ADD COLUMN response_kind TEXT NOT NULL DEFAULT 'reply'")
-            if 'reaction' not in columns:
-                db.execute('ALTER TABLE chat_turns ADD COLUMN reaction TEXT')
-            if 'allow_closing' not in columns:
-                db.execute('ALTER TABLE chat_turns ADD COLUMN allow_closing INTEGER NOT NULL DEFAULT 0')
-            if 'provenance' not in columns:
-                # Other members whose messages shaped a saved reply, with the privacy revision seen.
-                db.execute("ALTER TABLE chat_turns ADD COLUMN provenance TEXT NOT NULL DEFAULT '[]'")
-            if 'reply_message_id' not in columns:
-                # Fri's delivered Discord message, so later references resolve to these sources.
-                db.execute('ALTER TABLE chat_turns ADD COLUMN reply_message_id TEXT')
-                db.execute('ALTER TABLE chat_turns ADD COLUMN verbatim INTEGER NOT NULL DEFAULT 0')
-            if 'speaker_revision' not in {r['name'] for r in db.execute('PRAGMA table_info(chat_turns)')}:
-                # The speaker's revision when saved; references fail closed once it moves.
-                db.execute('ALTER TABLE chat_turns ADD COLUMN speaker_revision INTEGER')
-            if 'attributed' not in {r['name'] for r in db.execute('PRAGMA table_info(chat_turns)')}:
-                # Saved with a provenance list. Older turns, and any a legacy companion writes, may quote
-                # other members with no record of whom, so capable companions withhold their replies.
-                db.execute('ALTER TABLE chat_turns ADD COLUMN attributed INTEGER NOT NULL DEFAULT 0')
-            if 'audience' not in {r['name'] for r in db.execute('PRAGMA table_info(chat_turns)')}:
-                # server: said where everyone in the server could read it, so the member's other
-                # conversations there may see it. Everything saved before stays where it was said.
-                db.execute("ALTER TABLE chat_turns ADD COLUMN audience TEXT NOT NULL DEFAULT 'conversation'")
-            if 'summary_generation' not in {r['name'] for r in db.execute('PRAGMA table_info(chat_turns)')}:
-                # The member summary's generation the saved reply drew on, if it drew on one (fri #172).
-                db.execute('ALTER TABLE chat_turns ADD COLUMN summary_generation INTEGER')
-            if 'summary_dependencies' not in {r['name'] for r in db.execute('PRAGMA table_info(chat_turns)')}:
-                # Other members' summaries it may repeat through another reply of Fri's, with their generations: a
-                # JSON list, or NULL for none (fri #193). An older controller leaves it alone.
-                db.execute('ALTER TABLE chat_turns ADD COLUMN summary_dependencies TEXT')
-            if 'drew_on' not in {r['name'] for r in db.execute('PRAGMA table_info(chat_turns)')}:
-                # The Discord messages its model requests carried besides its own (gene #141): a JSON list, or NULL for
-                # none or an older Fri. One withdrawn retires the reply (see _retire_drawn). An older controller
-                # leaves it alone.
-                db.execute('ALTER TABLE chat_turns ADD COLUMN drew_on TEXT')
+            ensure_columns('chat_turns', (
+                ('burst', "TEXT NOT NULL DEFAULT '[]'"), ('response_kind', "TEXT NOT NULL DEFAULT 'reply'"),
+                ('reaction', 'TEXT'), ('allow_closing', 'INTEGER NOT NULL DEFAULT 0'),
+                ('provenance', "TEXT NOT NULL DEFAULT '[]'"), ('reply_message_id', 'TEXT'),
+                ('verbatim', 'INTEGER NOT NULL DEFAULT 0'), ('speaker_revision', 'INTEGER'),
+                ('attributed', 'INTEGER NOT NULL DEFAULT 0'), ('audience', "TEXT NOT NULL DEFAULT 'conversation'"),
+                ('summary_generation', 'INTEGER'), ('summary_dependencies', 'TEXT'), ('drew_on', 'TEXT'),
+            ))
             from .saved_answers import initialize as initialize_answers
             initialize_answers(db)
-            from .fri_followup_store import initialize as initialize_followups
-            initialize_followups(db)
-            columns = {r['name'] for r in db.execute('PRAGMA table_info(chat_turn_deletions)')}
-            for column, kind in (('user_id', 'TEXT'), ('revision', 'INTEGER')):  # A deletion's author (see _deleted).
-                if column not in columns:
-                    db.execute(f'ALTER TABLE chat_turn_deletions ADD COLUMN {column} {kind}')
+            ensure_columns('chat_turn_deletions', (('user_id', 'TEXT'), ('revision', 'INTEGER')))
             from .fri_member_summary import erasure_triggers, expiry_triggers, summary_triggers
             from .fri_member_summary import settle as settle_summaries
             erasure_triggers(db)  # They act on later revision moves, an older controller's too; settling moves none.
@@ -333,8 +297,6 @@ class Store:
             from .fri_pending import TTL as pending_ttl
             db.execute('DELETE FROM chat_pending WHERE created<?', (time.time()-pending_ttl,))
             db.execute('DELETE FROM chat_turns WHERE at<?', (time.time() - 7 * 86400,))
-            from .fri_followup_store import prune as prune_followups
-            prune_followups(db, time.time())
             db.execute('DELETE FROM personal_notes WHERE at<?', (time.time() - TTL,))
             db.execute('DELETE FROM web_research WHERE created<?', (time.time()-86400,))
             db.execute('DELETE FROM web_requests WHERE created<?', (time.time()-600,))
@@ -1158,70 +1120,6 @@ class Store:
         db.execute('INSERT INTO chat_revisions VALUES (?,1) ON CONFLICT(user_id) '
                    'DO UPDATE SET revision=revision+1', (user_id,))
 
-    def downgrade_turn_provenance(self):
-        """Before starting a controller without turn-provenance, which can't erase derived state."""
-        with self.connection() as db:
-            db.execute('BEGIN IMMEDIATE')
-            db.execute("DELETE FROM chat_turns WHERE provenance <> '[]'")
-            db.execute("DELETE FROM chat_pending WHERE json_array_length(json_extract(body, '$.provenance')) > 0")
-            self._erase_jobs(db, db.execute("SELECT id,proposal FROM jobs WHERE provenance <> '[]'").fetchall(),
-                             '[Request withdrawn before a controller downgrade]')
-            # The older controller writes summaries positionally.
-            db.execute('ALTER TABLE agent_summaries DROP COLUMN revisions')
-
-    @staticmethod
-    def downgrade_refusal(db, channels):
-        """Why a member-profile downgrade must not run, or None. Reads only, so it can run before a migration."""
-        if malformed := [str(c) for c in channels if not re.fullmatch(r'[0-9]{1,25}', str(c))]:
-            return 'Channels are Discord channel ids (digits only), not '+', '.join(malformed[:5])+'.'
-        try:
-            fenced = db.execute("SELECT 1 FROM personal_note_removals WHERE channel_id='server' LIMIT 1").fetchone()
-        except sqlite3.OperationalError:  # Older than removals: nothing to keep.
-            fenced = None
-        if fenced and not channels:
-            return ('Profile removals need the configured channels (FRI_CHANNEL_IDS and '
-                    'FRI_HISTORY_CHANNEL_IDS, or --channels) to be kept after the downgrade.')
-        return None
-
-    def downgrade_member_profiles(self, channels=()):
-        with self.connection() as db:
-            return self.downgrade_profiles(db, channels)
-
-    @staticmethod
-    def downgrade_profiles(db, channels):
-        """Before starting a controller without member profiles, which could neither show nor edit them.
-
-        An older controller checks removal fences only in the conversation it writes to, so each profile
-        removal is copied to every public conversation it could learn into: the channels given (the
-        configured chat and learning channels) and every one this database knows. A removed preference
-        stays removed. Without the channels a channel never learned in yet would be missed, so it refuses.
-        It changes the database as it is and never migrates it, so it composes with other downgrades.
-        False when the database never had member profiles.
-        """
-        db.execute('BEGIN IMMEDIATE')
-        if refusal := Store.downgrade_refusal(db, channels):
-            raise ValueError(refusal)
-        if 'audience' not in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}:
-            return False
-        known = {row[0] for row in db.execute(
-            "SELECT channel_id FROM personal_notes UNION SELECT channel_id FROM personal_note_removals "
-            "UNION SELECT channel_id FROM chat_turns UNION SELECT 'public:'||channel_id FROM agent_summaries")}
-        from .fri_agent_store import AgentStore
-        known |= {'public:'+str(c) for c in [*channels, *AgentStore.get(db, 'cursors', {})]}
-        known = sorted(c for c in known if re.fullmatch(r'public:[0-9]{1,25}', c))
-        fences = db.execute("SELECT guild_id,user_id,digest,at FROM personal_note_removals "
-                            "WHERE channel_id='server'").fetchall()
-        for guild, user, digest, at in fences:
-            for conversation in known:
-                db.execute('INSERT INTO personal_note_removals VALUES (?,?,?,?,?) '
-                           'ON CONFLICT(guild_id,channel_id,user_id,digest) '
-                           'DO UPDATE SET at=max(at,excluded.at)', (guild, conversation, user, digest, at))
-        db.execute("DELETE FROM personal_notes WHERE channel_id='server'")
-        db.execute("DELETE FROM personal_note_removals WHERE channel_id='server'")
-        # An older controller ignores the audience, so these stay in the conversation they were said in.
-        db.execute("UPDATE chat_turns SET audience='conversation'")
-        return True
-
     def check_chat(self, user_id, revision, provenance=(), *, guild_id=None, messages=(), summary_generation=None,
                    summary_dependencies=(), drew_on=(), conversation_id=None, source=None, burst=(), parent=None):
         """The save's privacy fence without writing: run before a reply is delivered.
@@ -1327,7 +1225,7 @@ class Store:
                   input_tokens=None, output_tokens=None, notes=(), source=None, web_receipt=None, clarification=None,
                   *, response_kind='reply', reaction=None, allow_closing=False, burst=(), provenance=None,
                   reply_message_id=None, verbatim=False, audience='conversation', summary_generation=None,
-                  summary_dependencies=(), drew_on=(), carried_answers=(), parent=None, followup_source_version=None):
+                  summary_dependencies=(), drew_on=(), carried_answers=(), parent=None):
         # None: a legacy companion that doesn't track sources. A list, even empty, is complete attribution.
         attributed = provenance is not None
         if audience not in ('server', 'conversation') or (audience == 'server' and not channel_id.startswith('public:')):
@@ -1471,9 +1369,6 @@ class Store:
                        'AND id NOT IN (SELECT id FROM chat_turns WHERE guild_id=? AND channel_id=? '
                        'AND user_id=? ORDER BY id DESC LIMIT 6)',
                        (guild_id, channel_id, user_id, guild_id, channel_id, user_id))
-            if inserted.rowcount == 1 and source and followup_source_version and not burst and not clarification:
-                from .fri_followup_store import capture
-                capture(db, turn_id, source, revision, text, followup_source_version, time.time())
             shown = SERVER if SERVER in fresh else channel_id if fresh else scope  # The notice names the wider.
             return {'ok': True, 'first_memory': bool(fresh),
                     'memory_scope': 'server' if shown == SERVER else 'conversation'}
@@ -1530,8 +1425,6 @@ class Store:
             db.execute('INSERT INTO personal_preferences VALUES (?,?) ON CONFLICT(user_id) '
                        'DO UPDATE SET enabled=excluded.enabled', (user_id, action == 'enable'))
             if action == 'disable':
-                from .fri_followup_store import erase as erase_followups
-                erase_followups(db, user_id)
                 from .fri_explore_store import erase
                 erase(db, user_id)
                 from .fri_workspace_store import erase as erase_workspace
@@ -1574,13 +1467,6 @@ class Store:
                 db.execute('DELETE FROM agent_reports')
             # Invalidate even an in-flight reply that began before memory was toggled.
             self.advance_revision(db, user_id)
-
-    def downgrade_followups(self):
-        """Purge follow-up data transactionally before an older controller opens this database."""
-        from .fri_followup_store import purge
-        with self.connection() as db:
-            db.execute('BEGIN IMMEDIATE')
-            purge(db)
 
     def clear_chats(self, user_id):
         with self.connection() as db:

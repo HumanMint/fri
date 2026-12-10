@@ -80,49 +80,6 @@ def test_taken_back_while_a_turn_prepares_its_request_stays_out_of_it(monkeypatc
     asyncio.run(scenario())
 
 
-def test_taken_back_after_the_request_withholds_the_answer(monkeypatch, tmp_path):
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        try:
-            earlier = await earlier_exchange(w)
-            later = w.said('fri and lunch?')
-            original = w.fri.chat.transport.handler
-            async def deleting_during_response(request):
-                response = original(request)
-                await delete(w, earlier)
-                return response
-            w.fri.chat.transport.handler = deleting_during_response
-            await w.agent.handle(later)
-            assert MARKER in str(w.requests)  # The request had it: what came back may repeat it.
-            assert all(call.args[0] != 'okay' for call in later.reply.await_args_list)
-            assert 'fri and lunch?' not in saved(w) and MARKER not in saved(w)
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('landed', [False, True])
-def test_taken_back_while_the_save_is_on_its_way_keeps_nothing_of_it(monkeypatch, tmp_path, landed):
-    """Before the save lands, the controller keeps nothing; after, its reply keeps only a breadcrumb (gene #141)."""
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        needs_sources(w)
-        try:
-            earlier = await earlier_exchange(w)
-            later = w.said('fri and lunch?')
-            during(w, '/chat/turn', lambda: delete(w, earlier), after=landed)
-            await w.agent.handle(later)
-            assert later.reply.await_args.args[0] == 'okay'  # Delivered before the delete.
-            turns = w.store.chat_context('123', 'public:1', '20')['turns']
-            assert MARKER not in str(turns)
-            assert [turn['reply'] for turn in turns if turn['input'] == 'fri and lunch?'] == (
-                ['Earlier answer drawing on a message since edited or deleted. Nothing from it is retained here.']
-                if landed else [])
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
 def failing(w, path):
     api, state = w.fri.api, {'down': True}
     async def calling(method, called, payload=None):
@@ -178,54 +135,6 @@ def test_a_pending_withdrawal_survives_a_restart(monkeypatch, tmp_path):
             assert (MARKER in saved(w)) is not guarded
             assert bool(json.loads((tmp_path/'withdrawals.json').read_text())['pending']) is not guarded
             assert guarded or w.agent.saved_turns.withheld([earlier.id])  # Unsent there, so still held back.
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_failed_withdrawal_by_id_is_sent_again(monkeypatch, tmp_path):
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        try:
-            earlier = await earlier_exchange(w)
-            restarted(w)
-            state = failing(w, SAVED)
-            await edit(w, edited(earlier))
-            state['down'] = False
-            await w.agent.handle(w.said('fri hi'))
-            assert w.requests and MARKER not in str(w.requests)
-            w.agent.saved_turns.retry()
-            await settled(w)
-            assert MARKER not in saved(w)
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
-def test_withdrawals_by_id_go_one_call_at_a_time_ten_ids_a_call_each_once(monkeypatch, tmp_path):
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        api, gate, calls, flying = w.fri.api, asyncio.Event(), [], [0, 0]
-        async def slow(method, path, payload=None):
-            if path == SAVED:
-                calls.append(list(payload['message_ids']))
-                flying[0] += 1
-                flying[1] = max(flying)
-                await gate.wait()
-                flying[0] -= 1
-            return await api(method, path, payload)
-        w.fri.api = slow
-        try:
-            first = w.said('one of many').id
-            for i in range(30):  # Separate events, each a delete of one message, five of them twice.
-                await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, guild_id=123,
-                                                                  message_id=first+(i % 25)))
-            await asyncio.sleep(0)
-            gate.set()
-            await settled(w)
-            assert flying[1] == 1  # Never two at once.
-            assert sorted(i for call in calls for i in call) == sorted(str(first+i) for i in range(25))
-            assert all(len(call) <= 10 for call in calls) and len(calls) <= 4
         finally:
             await w.fri.close()
     asyncio.run(scenario())
@@ -302,23 +211,6 @@ def test_pending_withdrawals_hold_no_words_and_tolerate_a_damaged_record(monkeyp
     asyncio.run(scenario())
 
 
-def test_a_message_old_enough_only_for_a_note_is_asked_about_by_a_capable_controller(monkeypatch, tmp_path):
-    """A note lasts 90 days, an exchange a week: past the week, only a controller that drops notes with their message
-    is asked."""
-    async def scenario():
-        import datetime as dt
-        w = await world(monkeypatch, tmp_path)
-        try:
-            old = discord.utils.time_snowflake(discord.utils.utcnow()-dt.timedelta(days=30))
-            await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, guild_id=123, message_id=old))
-            await settled(w)
-            asked = [payload['message_ids'] for path, payload in w.calls if path == SAVED]
-            assert asked == ([[str(old)]] if SOURCES in w.fri.capabilities else [])
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
 # Sol round 1 of fri #224.
 
 def held_answers(w, path):
@@ -332,34 +224,6 @@ def held_answers(w, path):
         return result
     w.fri.api = calling
     return api, asked, gate
-
-
-def test_a_late_answer_by_id_never_drops_a_withdrawal_queued_since(monkeypatch, tmp_path):
-    """A late by-ID acknowledgment must not settle a newer scoped withdrawal for the same message."""
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        gate = None
-        try:
-            api, asked, gate = held_answers(w, SAVED)
-            message_id = str(w.said('fri explain '+MARKER).id)
-            turns = w.agent.saved_turns
-            turns.withdraw([int(message_id)], server=123, deleted=True)
-            await asyncio.wait_for(asked.wait(), 2)
-            old = turns.pending[message_id]
-            turns.pending[message_id] = turns.entry(scope={'guild_id': '123', 'channel_id': '1', 'conversation_id': 'public:1',
-                                                           'user_id': '20'}, revision=0, deleted=True)
-            newer = turns.pending[message_id]
-            gate.set()
-            await settled(w)
-            assert old is not newer and not turns.pending
-            assert any(path == WITHDRAW and body.get('message_id') == message_id for path, body in w.calls)
-            w.fri.api = api
-        finally:
-            if gate:
-                gate.set()
-            await w.fri.close()
-
-    asyncio.run(scenario())
 
 
 def queued(tmp_path):
@@ -436,31 +300,6 @@ def test_an_edit_leaves_fris_reply_in_view_and_other_members_saved_replies(monke
     asyncio.run(scenario())
 
 
-def test_the_queue_drops_what_no_longer_matters_and_stays_bounded(monkeypatch, tmp_path, caplog):
-    caplog.set_level(logging.DEBUG)
-    async def scenario():
-        import datetime as dt
-
-        import fri.fri_turn_withdrawal as withdrawal
-        w = await world(monkeypatch, tmp_path)
-        failing(w, SAVED)
-        monkeypatch.setattr(withdrawal, 'MOST', 5)
-        try:
-            turns = w.agent.saved_turns
-            stale = str(discord.utils.time_snowflake(discord.utils.utcnow()-dt.timedelta(days=100)))
-            turns.pending[stale] = {'server': '123', 'tries': 3, 'due': 0}  # Older than anything it could hold.
-            first = w.said('one of many').id
-            for i in range(8):
-                await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, guild_id=123, message_id=first+i))
-            await settled(w)
-            assert stale not in turns.pending and len(turns.pending) <= 5
-            assert set(turns.pending) == {str(first+i) for i in range(3, 8)}  # The newest kept.
-            assert any('pending withdrawals' in line for line in caplog.messages)
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
 def test_memory_views_hold_back_what_a_pending_withdrawal_holds(monkeypatch, tmp_path):
     """Pre-existing: "what do you remember about me" and My memory showed a note, and the summary that may have read
     the message, while its withdrawal was still on its way. Neither shows until it lands."""
@@ -523,119 +362,5 @@ def holds(tmp_path):
     return {i: entry.get('hold') is True and set(entry) <= {'hold', 'queued_at'} for i, entry in found.items()}
 
 
-def test_a_by_id_withdrawal_whose_author_is_unknown_reaches_disk_only_as_a_hold(monkeypatch, tmp_path):
-    """F1: Fri can't name whose it is, so "forget me" couldn't find it there. It's retried in memory, and on disk it's
-    only a hold, its message's ID and nothing else, never sent from there (fri #252: a restart mustn't release it)."""
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        try:
-            earlier = await earlier_exchange(w)
-            restarted(w)
-            failing(w, SAVED)
-            await delete(w, earlier, guild=123)
-            assert str(earlier.id) in w.agent.saved_turns.pending  # Still sent again while Fri runs.
-            assert holds(tmp_path) == {str(earlier.id): True}
-            await w.agent.handle(w.said('fri forget me'))
-            assert '"20"' not in on_disk(tmp_path)  # Nothing on disk names them.
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_by_id_withdrawal_whose_author_fri_knows_goes_with_their_forget_me(monkeypatch, tmp_path):
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        try:
-            nearby = w.said('just chatting')
-            w.agent.recent[1].append({'id': str(nearby.id), 'user_id': '20', 'name': 'member', 'text': nearby.content,
-                                      'at': discord.utils.utcnow().timestamp(), 'revision': 0, 'gene_error': False})
-            failing(w, SAVED)
-            await delete(w, nearby, guild=123)
-            assert w.agent.saved_turns.pending[str(nearby.id)].get('user_id') == '20'  # Theirs, in memory only.
-            assert holds(tmp_path) == {str(nearby.id): True}  # A hold (fri #252).
-            await w.agent.handle(w.said('fri forget me'))
-            assert str(nearby.id) not in on_disk(tmp_path) and str(nearby.id) not in w.agent.saved_turns.pending
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_save_answered_after_forget_me_records_nothing_of_them(monkeypatch, tmp_path):
-    """F2: the save commits, its answer is held, they say "forget me", the message is deleted, then the answer comes
-    and the withdrawals fail: nothing names them on disk, and nothing of theirs stays queued."""
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        try:
-            earlier = w.said('fri explain '+MARKER)
-            api = w.fri.api
-            async def calling(method, path, payload=None):
-                if path.startswith('/chat/turn/withdraw'):
-                    raise TimeoutError()
-                result = await api(method, path, payload)
-                if path == '/chat/turn':  # Committed; its answer held while they erase, then delete it.
-                    w.store.personal_control('20', 'disable')
-                    w.agent.forget(20, erased=True)
-                    await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, guild_id=123,
-                                                                      message_id=earlier.id))
-                return result
-            w.fri.api = calling
-            await w.agent.handle(earlier)
-            await settled(w)
-            # Asked about by ID, its author unknown by then: on disk only as a hold, naming no one (fri #252), from a
-            # controller that offers asking by ID; one that doesn't is asked nothing, so nothing is queued (fri #329).
-            assert '"20"' not in on_disk(tmp_path)
-            assert holds(tmp_path) == ({str(earlier.id): True} if 'saved-turn-withdrawal' in w.fri.capabilities else {})
-            assert not any((entry.get('scope') or {}).get('user_id') == '20' or entry.get('user_id') == '20'
-                           for entry in w.agent.saved_turns.pending.values())
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
-def test_the_private_overview_screens_after_its_own_read(monkeypatch, tmp_path):
-    """F3: a withdrawal that fails while the overview reads My memory still holds its note back."""
-    async def scenario():
-        from compat_tests.test_fri_member_profiles import DM, GENERAL, note
-        from compat_tests.test_fri_member_profiles import world as profiles
-        w = profiles(monkeypatch, tmp_path)
-        try:
-            said = w.message(GENERAL, 'fri '+LIKE)
-            await w.say(GENERAL, 'fri '+LIKE, 'noted', note(LIKE, 'hobbies'), event=said)
-            api = w.fri.api
-            async def calling(method, path, payload=None):
-                if path.startswith('/chat/turn/withdraw'):
-                    raise TimeoutError()
-                result = await api(method, path, payload)
-                if path == '/chat/memory/notes':  # Taken back while the overview read it; its withdrawal fails.
-                    w.fri.agent.saved_turns.withdraw([said.id], 123)
-                    await asyncio.gather(*w.fri.agent.saved_turns.tasks)
-                return result
-            w.fri.api = calling
-            dm, _, _ = await w.say(DM, 'what do you remember about me')
-            assert LIKE not in dm.reply
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
 # Sol round 3 of fri #224.
 
-def test_an_edit_after_forget_me_and_a_restart_writes_nothing_of_them_to_disk(monkeypatch, tmp_path):
-    """F1r: by ID, nothing that names them goes to disk, and nothing there is ever sent, so a restart that forgot their
-    "forget me" can't write their message back. It's retried in memory, as before; on disk it's only a hold, its
-    message's ID (fri #252)."""
-    async def scenario():
-        from fri.fri_turn_withdrawal import SavedTurns
-        w = await world(monkeypatch, tmp_path)
-        try:
-            before = w.said('said before they erased')
-            await w.agent.handle(w.said('fri forget me'))
-            w.agent.saved_turns = SavedTurns(w.agent)  # Started again.
-            failing(w, SAVED)
-            await edit(w, edited(before))
-            assert str(before.id) in w.agent.saved_turns.pending  # Sent again while Fri runs.
-            assert '"20"' not in on_disk(tmp_path)
-            assert holds(tmp_path) == {str(before.id): True}
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())

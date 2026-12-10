@@ -2,7 +2,6 @@
 
 import asyncio
 import copy
-import datetime as dt
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -58,43 +57,6 @@ def everyone_reads(w, *cids):
             discord.Permissions(view_channel=True, read_message_history=True) if getattr(who, 'name', '') == '@everyone'
             else discord.Permissions.all())
         w.channels[cid].overwrites = {}
-
-
-@pytest.mark.parametrize('change', ['none', 'edit', 'delete', 'access', 'image_access'])
-def test_a_linked_post_that_changes_while_fri_signs_in_never_reaches_the_model(monkeypatch, tmp_path, change):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        target = w.message(GENERAL, 'kev cooked with this one', user=30, age=60)
-        if change == 'image_access':
-            target.attachments = [picture(GENERAL, 'meme.png')]
-        current = hosted(w, GENERAL, target)
-        text = f'fri thoughts on https://discord.com/channels/123/{GENERAL}/{target.id}'
-        event = w.message(DM, text)
-
-        def happen():
-            if change == 'edit':
-                edited = copy.copy(target)
-                edited.content, edited.edited_at = 'nvm', dt.datetime.now(dt.timezone.utc)
-                current[0] = edited
-            elif change == 'delete':
-                current.clear()
-            elif change in ('access', 'image_access'):
-                before = w.channels[GENERAL].permissions_for
-                w.channels[GENERAL].permissions_for = lambda who: (
-                    discord.Permissions.none() if getattr(who, 'id', None) == 20 else before(who))
-        loads(monkeypatch)
-        sent = signing_in(w, happen)
-        try:
-            if change == 'none':
-                await w.fri.talk(123, DM, 20, text, 'private', 'member 20', event=event)
-                assert [row['text'] for row in sent[0]['reply_target']] == ['kev cooked with this one']
-                return
-            with pytest.raises(commands.UserFeedbackCheckFailure):
-                await w.fri.talk(123, DM, 20, text, 'private', 'member 20', event=event)
-            assert sent == []  # Neither the old text nor the image went out.
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize('image', [False, True])

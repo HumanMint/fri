@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import functools
 import hmac
-import time
-from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
@@ -151,15 +149,6 @@ class ChatScope(Actor):
     summaries: bool = False
 
 
-class FollowupControl(ChatScope):
-    action: Literal['on', 'off', 'clear']
-    revision: int = Field(ge=0)
-
-
-class FollowupClaim(ChatScope):
-    claim: str | None = Field(default=None, pattern=r'^[a-f0-9]{32}$')
-
-
 class SummaryDependency(BaseModel):
     """A member summary another reply of Fri's drew on, which this one may repeat, at the generation Fri was told."""
     model_config = ConfigDict(extra='forbid')
@@ -169,7 +158,6 @@ class SummaryDependency(BaseModel):
 
 class ChatTurn(ChatScope):
     source: ChatSource
-    followup_source_version: str | None = Field(default=None, min_length=1, max_length=80)
     web_receipt: ResearchReceipt | None = None
     clarification: Clarification | None = None
     revision: int = Field(ge=0)
@@ -346,41 +334,14 @@ def read_chat_context(settings: Settings, store: Store, body: ContextRequest):
                               body.sources, body.dependencies)
 
 
-async def validated_context_request(app, body, path='/chat/context'):
-    """Validate a copied request using the selected route's own FastAPI body and error structure. A
-    copied model isn't validated again by being copied. Raises `RequestValidationError`, as the route's handler would."""
-    from fastapi.dependencies.utils import request_body_to_args
-    from fastapi.exceptions import RequestValidationError
-    route = next(r for r in app.routes if getattr(r, 'path', None) == path)
-    data = body.model_dump(mode='json', warnings=False)
-    values, errors = await request_body_to_args(route.dependant.body_params, data, route._embed_body_fields)
-    if errors:
-        raise RequestValidationError(errors, body=data)
-    return next(iter(values.values()))
-
-
 def service_ready(settings, role, authorization=None):
-    """Whether `role`'s credential is set, and, given the request's `Authorization` header, whether it matches. The
-    state facade has no header: it asks only that the credential is configured, as every route behind `auth` does."""
     token = getattr(settings, f'{role}_token')
     return bool(token) and (authorization is None or hmac.compare_digest(authorization, 'Bearer ' + token))
 
 
-def check_service(settings, role='fri'):
-    if not service_ready(settings, role):
-        raise HTTPException(401, 'Invalid service credentials')
-
-
-def create_app(settings: Settings | None = None):
-    settings = settings or Settings.from_env()
+def create_app(settings: Settings):
     store = Store(settings.db)
-
-    @asynccontextmanager
-    async def lifespan(app):
-        yield
-
-    app = FastAPI(title='Gene controller', docs_url=None, redoc_url=None,
-                  openapi_url=None, lifespan=lifespan)
+    app = FastAPI(title='Gene controller', docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
 
     def auth(*roles):
@@ -621,8 +582,7 @@ def create_app(settings: Settings | None = None):
                               reply_message_id=body.reply_message_id, verbatim=body.verbatim, audience=body.audience,
                               summary_generation=body.summary_generation,
                               summary_dependencies=[row.model_dump() for row in body.summary_dependencies],
-                              drew_on=body.drew_on, carried_answers=body.carried_answers, parent=body.channel_id,
-                              followup_source_version=body.followup_source_version)
+                              drew_on=body.drew_on, carried_answers=body.carried_answers, parent=body.channel_id)
 
     @app.post('/chat/turn/check', dependencies=[auth('fri')])
     def chat_turn_check(body: ChatTurn):
@@ -714,41 +674,6 @@ def create_app(settings: Settings | None = None):
         from .fri_memory_store import entries
         return entries(store, body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
                        sources=body.sources)
-
-    @app.post('/chat/memory/followups', dependencies=[auth('fri')])
-    def followup_controls(body: FollowupControl):
-        chat_scope(body)
-        from .fri_followup_store import control
-        with store.connection() as db:
-            db.execute('BEGIN IMMEDIATE')
-            if store._privacy_state(db, body.user_id)[0] != body.revision:
-                raise Conflict('Your memory changed. Open the panel again.')
-            control(db, body.user_id, body.action)
-        return {'ok': True}
-
-    @app.post('/chat/memory/followups/list', dependencies=[auth('fri')])
-    def followup_list(body: ContextRequest):
-        chat_scope(body)
-        with store.connection() as db:
-            enabled = bool(db.execute('SELECT 1 FROM followup_consent WHERE user_id=?', (body.user_id,)).fetchone())
-            pending = [dict(row) for row in db.execute(
-                'SELECT event,event_at,channel_id FROM followup_pending WHERE user_id=? AND claim IS NULL '
-                'AND expires_at>? ORDER BY event_at', (body.user_id, time.time()))]
-        return {'enabled': enabled, 'pending': pending}
-
-    @app.post('/chat/memory/followups/claim', dependencies=[auth('fri')])
-    def followup_claim(body: FollowupClaim):
-        chat_scope(body)
-        if not body.conversation_id.startswith('public:'):
-            raise Conflict('Follow-ups require a public channel')
-        from .fri_followup_store import claim, current
-        channel = body.conversation_id[7:]
-        with store.connection() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row = current(db, body.claim) if body.claim else claim(db, body.guild_id, channel, body.user_id)
-            if row and (row['guild_id'], row['channel_id'], row['user_id']) == (body.guild_id, channel, body.user_id):
-                return dict(row)
-        return None
 
     @app.post('/chat/memory/summary', dependencies=[auth('fri')])
     def edit_summary(body: SummaryEdit):
@@ -850,12 +775,3 @@ def create_app(settings: Settings | None = None):
         return {'ok': True}
 
     return app
-
-
-def main():
-    import uvicorn
-    uvicorn.run(create_app(), host='0.0.0.0', port=8787, access_log=False)
-
-
-if __name__ == '__main__':
-    main()
