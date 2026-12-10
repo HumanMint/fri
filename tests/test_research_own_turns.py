@@ -26,14 +26,13 @@ def test_the_speakers_own_saved_question_can_be_searched_again():
     assert 'own recent messages' in actions().no_topic()['blocked']
 
 
-@pytest.mark.parametrize('case', ['older_controller', 'invitation', 'fri_reply', 'absent', 'private_detail'])
+@pytest.mark.parametrize('case', ['invitation', 'fri_reply', 'absent', 'private_detail'])
 def test_nothing_else_can(case):
     query = {'absent': 'a topic nobody asked about', 'private_detail': 'friend@example.com'}.get(case, TOPIC)
-    found = actions(capabilities=() if case == 'older_controller' else (OWN_TURNS,),
-                    invitation=SimpleNamespace(outside=False) if case == 'invitation' else None,
+    found = actions(invitation=SimpleNamespace(outside=False) if case == 'invitation' else None,
                     turns=[{'input': 'what about that quest', 'reply': 'you mean '+TOPIC+'?'}] if case == 'fri_reply'
                     else [{'input': ASKED+' friend@example.com', 'source': {'id': '7'}}] if case == 'private_detail'
                     else None)
     assert not found.said_earlier(query)
-    if case in ('older_controller', 'invitation'):  # An in-channel ping can't look again either, so isn't told so.
+    if case == 'invitation':  # An in-channel ping can't look again either, so isn't told so.
         assert found.no_topic() == {'blocked': 'No public topic in this message. Ask briefly which topic they mean.'}

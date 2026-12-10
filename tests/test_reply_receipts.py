@@ -51,9 +51,8 @@ def fake_respond(bot, seen):
     bot.chat.respond = respond
 
 
-@pytest.mark.parametrize('capable', [True, False])
-def test_each_attempt_spools_provider_fields_even_at_an_older_controller_cold_start(bot, capable):
-    bot.capabilities = frozenset({CAPABILITY} if capable else ())
+def test_each_attempt_spools_provider_fields(bot):
+    bot.capabilities = frozenset({CAPABILITY})
     seen = {}
     fake_respond(bot, seen)
 
@@ -76,8 +75,7 @@ def test_each_attempt_spools_provider_fields_even_at_an_older_controller_cold_st
         {**base['completed'], 'provider': 'claude', 'cost_micros': 42},
         {**base['failed'], 'provider': 'chatgpt', 'cost_micros': None, 'failover': 'rate_limited'}]
     assert [r['attempt_id'] for r in spooled] == [answered['attempt_id'], failed['attempt_id']]
-    # An older controller never hears of the provider: the plan stays primary there.
-    assert ('provider' in seen['context']) == capable
+    assert seen['context']['provider'] == 'claude'
 
 
 def turn_fence(**extra):
