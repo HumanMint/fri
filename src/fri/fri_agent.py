@@ -88,7 +88,6 @@ SUMMONS = re.compile(rf'(?i)(?:{GREETING}\b[\s,.!?~-]*)*(?:fri\b[\s,.!?~-]*)?(?:
 RECHARGING = ('🪫')
 ERASED = 'erased'  # owner_control: the author erased their chats while it waited.
 # Gene says which messages a learning pass holds it knows were withdrawn, as its finish would refuse them (fri #335).
-LEARNING_WITHDRAWALS = 'learning-withdrawals'
 # A controller whose history channels' narrower answer says the removal cutoff on Discord's clock on request (#368).
 HISTORY_CUTOFFS = 'history-cutoffs'
 NO_USAGE = {'input_tokens': 0, 'output_tokens': 0, 'reasoning_output_tokens': 0}  # A learning batch that asked nothing.
@@ -292,7 +291,6 @@ class Agent:
         self.passes = weakref.WeakSet()  # Each running learning or exploration pass's Watch, while it runs (fri #325).
         self.learning_paused = False  # The last scheduled pass asked for no batch: the withdrawal queue is closed.
         # Or the controller doesn't say which messages a pass holds it knows were withdrawn (fri #346).
-        self.learning_waits_for_gene = False
         self.saving = set()  # Fri's delivered replies whose turn is still being saved.
         # Messages a turn's model request carried -> (when (monotonic), whether Fri or Gene wrote it), oldest first:
         # see unsend and edit.
@@ -2347,15 +2345,6 @@ class Agent:
         return ({i for i in ids if int(i) in window.ids or int(i) in self.unsent} | (ids & self.withdrawn.keys())
                 | self.saved_turns.withheld(ids))
 
-    async def learning_offered(self):
-        """Whether the controller says which messages a learning pass holds it knows were withdrawn (see gene_withdrawn),
-        which a pass needs before it sends anything. While it doesn't, its contract is read again first, no more often
-        than the withdrawal queue's own reread allows (REREAD_SECONDS), so a controller upgraded since resumes learning
-        (fri #346)."""
-        if LEARNING_WITHDRAWALS not in getattr(self.fri, 'capabilities', ()):
-            await self.saved_turns.reread()
-        return LEARNING_WITHDRAWALS in getattr(self.fri, 'capabilities', ())
-
     async def gene_withdrawn(self, batch, held):
         """Of these (message ID, author) a learning pass is about to send, those Gene knows were withdrawn, as its
         finish would refuse them: a withdrawal only Gene knows about, one Fri never saw (fri #335). A controller that
@@ -2364,18 +2353,8 @@ class Agent:
         held = [(str(i), str(user)) for i, user in held]
         if not held:
             return set()
-        if LEARNING_WITHDRAWALS not in getattr(self.fri, 'capabilities', ()):
-            raise ValueError("Messages Gene knows were taken back can't be told apart; this pass waits")
-        try:
-            answer = await self.fri.api('POST', f'/agent/learning/{batch}/withdrawn',
-                                        {'messages': [{'id': i, 'user_id': user} for i, user in held]})
-        except ControllerRejected as exc:
-            if exc.status == 404:  # Its endpoint's gone: a controller rolled back under Fri since it read its contract.
-                # Not offered any more, so the next pass reads the contract again, through the withdrawal queue's
-                # throttled reader, before it claims (see learning_offered), and waits while it can't say (fri #351).
-                self.fri.capabilities = frozenset(getattr(self.fri, 'capabilities', ())) - {LEARNING_WITHDRAWALS}
-                raise ValueError("Messages Gene knows were taken back can't be told apart; this pass waits") from None
-            raise
+        answer = await self.fri.api('POST', f'/agent/learning/{batch}/withdrawn',
+                                    {'messages': [{'id': i, 'user_id': user} for i, user in held]})
         withdrawn = answer.get('withdrawn') if isinstance(answer, dict) else None
         asked = {i for i, _ in held}
         # Only the IDs it was asked about, as strings: anything else (null, an object, a number, another ID) means the
@@ -2451,11 +2430,6 @@ class Agent:
             # owner's own run is refused before it asks too (see fri_actions).
             self.learning_paused = self.saved_turns.closed()
             if self.learning_paused:
-                return
-            # Nor while the controller can't say which messages it knows were withdrawn: the pass's request would wait
-            # anyway, and its claim would spend the day's allowance (fri #346). Read again first, it may say now.
-            self.learning_waits_for_gene = not await self.learning_offered()
-            if self.learning_waits_for_gene:
                 return
             claim = await self.fri.api('POST', '/agent/learning/claim')
         if not claim:

@@ -3,7 +3,6 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 
@@ -49,20 +48,6 @@ def test_runtime_client_handshake_and_wrong_service_actions(client):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('response',[{}, {**contract(),'protocol':'gene-fri/2'},
-                                    {**contract(),'capabilities':[]}])
-def test_incompatible_controller_cannot_start_background_or_discord_views(client,monkeypatch,response):
-    async def scenario():
-        import fri.fri as module
-        runtime=SimpleNamespace(session=None,api=None,add_view=Mock())
-        runtime.api=lambda method,path: Fri.api(SimpleNamespace(url='http://controller',
-            token='fri-'+'x'*32,session=runtime.session),method,path)
-        monkeypatch.setattr(module.aiohttp,'ClientSession',lambda **kwargs:Session(client,response))
-        with pytest.raises(RuntimeError,match='unsupported'):
-            await Fri.setup_hook(runtime)
-        runtime.add_view.assert_not_called()
-        assert len(runtime.session.calls)==1
-    asyncio.run(scenario())
 
 
 def test_settings_hashes_and_persistent_review_components_remain_identical():

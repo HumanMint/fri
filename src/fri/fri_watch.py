@@ -419,10 +419,6 @@ class Watch:
                          + f" ({', '.join(missing)}), so none can be checked; they resume once it does" if missing else
                          '- member summaries: paused and none used until the next build, now that the controller '
                          'offers what checking them needs')
-        if getattr(agent, 'learning_waits_for_gene', False):  # A scheduled pass skipped for it (fri #346).
-            lines.append("- learning: paused, the controller doesn't say which messages it knows were taken back "
-                         "(learning-withdrawals); its contract is read again before each pass, and learning resumes "
-                         'once it does')
         if agent:
             from .fri_ledger import describe, describe_forwards
             outcomes = agent.ledger.snapshot()

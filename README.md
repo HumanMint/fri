@@ -66,9 +66,7 @@ off; [step 6](docs/quickstart.md#6-say-hi) shows how to turn them on.
   owner approvals, jobs and releases. Gene is the only deployment authority.
 - **Gene / Red**: Gene's Red-DiscordBot cogs. Fri queues music and status commands for it through the
   controller's audited command catalog; Red's member, voice and DJ checks still apply.
-- **The contract.** Every call carries `gene-fri/1`. At startup Fri reads `/fri/contract` and won't start
-  on an incompatible controller. Contract changes land in Gene first and are pinned in
-  [`docs/integration-pair.json`](docs/integration-pair.json); Gene releases first, then Fri.
+- **The contract.** Calls carry `gene-fri/1`; the embedded controller exposes `/fri/contract` for external consumers.
 
 [docs/architecture.md](docs/architecture.md) follows a message through the system and lists the trust
 boundaries.
@@ -77,7 +75,7 @@ boundaries.
 
 | Path | What it holds |
 | --- | --- |
-| `src/fri/fri.py` | Entry point (`fri`), the Discord client, the startup contract check, `/fri`, the health file |
+| `src/fri/fri.py` | Entry point (`fri`), the Discord client, the embedded controller, `/fri`, the health file |
 | `src/fri/fri_agent.py` | Message handling: addressing, bursts, follow-ups, owner controls, the background heartbeat |
 | `src/fri/fri_chat.py` | The model client, and Fri's persona (`VOICE`, `INSTRUCTIONS`) |
 | `src/fri/fri_runner.py`, `fri_actions.py`, `fri_outcomes.py` | A turn's tool loop, the tools, and truthful receipts |

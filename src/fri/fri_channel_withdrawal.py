@@ -206,14 +206,10 @@ class ChannelWithdrawals:
         says it took are taken back here too (see taken). Nothing without a controller that takes them. A failure
         leaves the rest queued, for the heartbeat to send again."""
         for channel, entry in sorted(self.pending.items()):
-            if not self.offered():
-                return
             try:
                 answer = await self.agent.fri.api('POST', '/chat/channels/withdraw', {
                     'guild_id': entry['guild_id'], 'channel_ids': [channel, *entry['threads']][:MOST]})
-            except ControllerRejected as exc:
-                if exc.status == 404:  # Rolled back past it since Fri started: held back until it's offered again.
-                    self.agent.fri.capabilities = frozenset(self.agent.fri.capabilities) - {CAPABILITY}
+            except ControllerRejected:
                 LOG.warning('A channel withdrawal was refused; it stays queued and saved context stays held back')
                 return
             except (ControllerUnavailable, discord.DiscordException, aiohttp.ClientError, asyncio.TimeoutError,
@@ -304,11 +300,7 @@ class ChannelWithdrawals:
     async def settle(self):
         """The heartbeat's stage: what's queued is sent, and, first thing after a start and hourly after that, the
         sweep, whose finds are sent too; while recovering, every tick. Recovery ends once a sweep had every held channel
-        answered and the controller took all it found (Sol round 1 of #372, F3). A controller read as not taking
-        channels is read again, at most a minute apart, while the queue holds (Sol round 1 of #372, F6)."""
-        if not self.offered():
-            if not (self.pending or self.recovering) or not await self.agent.saved_turns.reread() or not self.offered():
-                return
+        answered and the controller took all it found (Sol round 1 of #372, F3)."""
         await self.send()
         if self.recovering or not self.swept:
             through = await self.sweep()

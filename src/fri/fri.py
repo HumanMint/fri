@@ -50,7 +50,7 @@ from .fri_memory import (
 )
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_panel import DraftView, HomeView, authorized, card, reply, sessions
-from .fri_protocol import PROTOCOL, compatible
+from .fri_protocol import PROTOCOL, contract
 from .fri_provider import CAPABILITY as MODEL_PROVIDER
 from .fri_provider import SPOOL, metadata_stored, save_receipt
 from .fri_reports import ReportButton
@@ -302,7 +302,7 @@ class Fri(discord.Client):
         self.sign_in_notice = None
         self.session = None
         self.agent = None
-        self.capabilities = frozenset()
+        self.capabilities = frozenset(contract()['capabilities'])
         from .fri_watch import Watch
         self.watcher = Watch(self)
         self.watching = None
@@ -340,20 +340,12 @@ class Fri(discord.Client):
     def first_memory(self, saved):
         return '\n\n'+self.first_alone(saved)
 
-    async def _start_controller(self, env=None, *, retry_unreachable=True):
+    async def _start_controller(self, env=None):
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))
         from .state.embed import Controller
         # Any failure here ends the cold start: Controller.start stops what it began, then close() runs.
         self.controller = await Controller.start() if env is None else await Controller.start(env)
         self.url = self.controller.url
-
-        async def read_contract():
-            return await self.api('GET', '/fri/contract')
-
-        contract = await patiently(self, read_contract) if retry_unreachable else await read_contract()
-        if not compatible(contract):
-            raise RuntimeError('unsupported gene controller contract; fri did not start')
-        self.capabilities = frozenset(contract['capabilities'])
 
     async def setup_hook(self):
         self.lag = LoopLag()

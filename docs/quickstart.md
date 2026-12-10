@@ -112,8 +112,7 @@ Make sure Fri can see and post in the workshop channel.
 uv run --no-sync --env-file .env.local fri
 ```
 
-Fri starts the embedded controller with those settings, logs in to Discord, reads the
-controller's contract (and refuses to start on an incompatible one), registers `/fri` in your server
+Fri starts the embedded controller with those settings, logs in to Discord, registers `/fri` in your server
 and starts its background heartbeat. It stays invisible unless `FRI_PRESENCE=online`. Ctrl-C stops it.
 `.state/fri-data/fri-health.json` shows whether it's connected.
 
