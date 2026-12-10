@@ -205,26 +205,6 @@ def test_a_marked_echo_whose_mark_would_expire_mid_turn_is_still_rechecked(monke
     run(scenario)
 
 
-def test_without_summary_dependencies_fri_sends_none_as_before(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        w.fri.capabilities -= {DEPENDENCIES}
-        try:
-            await summarized_from(monkeypatch, w)
-            model(w, recalls)
-            await echoed(w)
-            model(w, repeats)
-            before = len(w.calls)
-            await echoed(w, 'fri what did they say', user=30)
-            _, _, delivered = await w.say(GENERAL, 'fri what were we on about')
-            event = reply_to_fri(w, delivered)
-            await w.say(GENERAL, event.content, user=30, event=event)
-            assert not [body for body in sent(w, TURN, CHECK, since=before) if 'summary_dependencies' in body]
-            asked = [ids for path, body in w.calls[before:] if path == SOURCES for ids in body['message_ids']]
-            assert len(set(asked)) == 2  # The first echo, and the reply target: B's echo isn't marked, as before.
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_an_ordinary_turn_sends_nothing_new(monkeypatch, tmp_path):

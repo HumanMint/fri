@@ -31,7 +31,7 @@ from compat_tests.test_fri_withdrawal_rollback import module_clock
 from compat_tests.test_fri_withheld_history import delete, failing, needs_sources
 from fri.fri_actions import Actions
 from fri.fri_agent import Agent
-from fri.fri_turn_withdrawal import KEPT_SECONDS, NOTED_SECONDS, SOURCES, SavedTurns
+from fri.fri_turn_withdrawal import NOTED_SECONDS, SOURCES, SavedTurns
 
 TRANCE = 'I love trance'  # Member 11's message in the learning batch, and what Fri learned from it earlier.
 # Discord doesn't say the message is gone: it refuses, fails, times out, or answers a 404 that isn't about the message
@@ -315,7 +315,7 @@ def test_an_archive_searchs_recheck_takes_back_a_result_deleted_since_it_was_sho
 # L1: a hold past its time.
 
 @pytest.mark.parametrize('check', ['withholding', 'withheld', 'status'])
-@pytest.mark.parametrize('horizon', ['a note’s 90 days', 'a week, from a controller without withdrawal-sources'])
+@pytest.mark.parametrize('horizon', ['a note’s 90 days'])
 def test_a_hold_past_its_time_stops_holding_back_as_soon_as_anything_asks(monkeypatch, tmp_path, check, horizon):
     """The issue: a by-ID hold restored from disk, then past its deadline, stayed pending when withholding() or
     status() asked, and summaries stayed paused, until another withdrawal, a saved turn or a restart pruned it. Each
@@ -331,9 +331,6 @@ def test_a_hold_past_its_time_stops_holding_back_as_soon_as_anything_asks(monkey
             w.agent.saved_turns = turns = SavedTurns(w.agent)  # Restarted: held from disk.
             assert turns.pending[str(old.id)].get('hold') is True
             kept = NOTED_SECONDS
-            if horizon.startswith('a week'):
-                w.fri.capabilities = frozenset(w.fri.capabilities)-{SOURCES}
-                kept = KEPT_SECONDS
 
             def holding():
                 if check == 'withholding':

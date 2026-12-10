@@ -3,8 +3,6 @@ screen by, so nothing is claimed or sent until it holds nothing back, and the sa
 
 import asyncio
 import datetime as dt
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -274,44 +272,6 @@ def test_an_edit_before_the_save_never_withdraws_the_exchange(monkeypatch, tmp_p
             assert not agent.saved_turns.pending and str(events[0].id) not in agent.withdrawn
             assert 'raid tonight' in str(w.store.chat_context('123', f'public:{GENERAL}', '20')['turns'])
             assert len(seen) == 1 and 'which build' in str(seen[0]['data'])  # The others are summarized.
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_fri_health_says_summaries_wait_for_the_controller(monkeypatch, tmp_path):
-    """Sol round 1 of #348, S1: against a controller that doesn't name a claim's messages, summaries paused without a
-    word in fri health. It says so once a build was skipped for it."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            w.fri.chat = SimpleNamespace(headers=AsyncMock(return_value={'Authorization': 'Bearer test'}))
-            w.fri.capabilities = w.fri.capabilities - {'summary-sources'}
-            assert 'summary-sources' not in await w.fri.watcher.report()
-            assert await build(w.fri.agent) is None
-            assert any('summar' in line and 'summary-sources' in line
-                       for line in (await w.fri.watcher.report()).splitlines())
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_controller_that_names_no_messages_gets_no_claim(monkeypatch, tmp_path):
-    """Against a controller that doesn't name a claim's messages (before summary-sources), they can't be checked, so
-    nothing is claimed or sent (fri #333)."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await exchanges(w)
-            asked = []
-
-            async def analyze(*args, **kwargs):
-                asked.append(args)
-                return {'summary': 'x'}, {}, 'completed'
-            monkeypatch.setattr('fri.fri_member_summary.analyze', analyze)
-            w.fri.chat = SimpleNamespace(headers=AsyncMock(return_value={'Authorization': 'Bearer test'}))
-            w.fri.capabilities = w.fri.capabilities - {'summary-sources'}
-            assert await build(w.fri.agent) is None and asked == [] and claimed(w) == []
         finally:
             await w.fri.close()
     run(scenario)

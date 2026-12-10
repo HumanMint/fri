@@ -252,6 +252,11 @@ def test_a_learning_passs_summary_request_carries_no_record_whose_author_erased(
     async def scenario():
         agent, store, (first, second), finishes, asked, signing = batch(learning, monkeypatch)
         profile = agent.profile.side_effect
+        api = agent.fri.api
+        async def unavailable(method, path, payload=None):
+            if path == '/agent/authors/check':
+                raise ControllerUnavailable(UNREACHABLE)
+            return await api(method, path, payload)
 
         def move():
             if moved in ('local', 'both'):
@@ -264,7 +269,7 @@ def test_a_learning_passs_summary_request_carries_no_record_whose_author_erased(
                 agent.forget(30, erased=True)
                 store.personal_control('30', 'disable')
             if moved == 'controller down':
-                agent.profile.side_effect = ControllerUnavailable(UNREACHABLE)
+                agent.fri.api = unavailable
 
         if moved == 'local, during the read':
             def reading(channel, user):

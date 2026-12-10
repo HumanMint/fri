@@ -1301,7 +1301,7 @@ def test_showing_their_memory_keeps_what_they_sent_before_waiting(monkeypatch, t
                 show = message('fri what do you remember about me?')
                 show.reply.return_value = SimpleNamespace(id=show.id+1, content='memory')
                 await agent.handle(show)
-                assert show.reply.await_args.args[0].startswith('Memory is on.')
+                assert show.reply.await_args.args[0].startswith('memory’s on.')
                 fri.busy.discard(20)
                 await asyncio.wait_for(task, 5)
             assert [item.args[0] for item in waiting.reply.await_args_list] == [str(ReplyInProgress()), 'here']
@@ -2802,9 +2802,9 @@ def test_on_demand_meme_read_checks_sources_before_reply_and_prevents_persistenc
 @pytest.mark.parametrize('prefix', ['fri', '<@99>'])
 @pytest.mark.parametrize('utility,expected,user', [
     ('controls', 'music controls:', 20),
-    ('what do you remember about me?', 'memory is on', 20),
+    ('what do you remember about me?', 'memory’s on', 20),
     ('forget me', 'erased our saved chats', 20),
-    ('what do u remember abt me', 'memory is on', 20), ('forget about me pls', 'erased our saved chats', 20),
+    ('what do u remember abt me', 'memory’s on', 20), ('forget about me pls', 'erased our saved chats', 20),
     ('show usage', 'nothing recorded', 10),
 ])
 def test_configured_local_utilities_keep_addressing_parity_during_cooldown(monkeypatch, tmp_path, prefix, utility, expected, user):

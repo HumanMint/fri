@@ -57,7 +57,7 @@ def harness(learning, tmp_path):
         change_presence=AsyncMock())
     agent = Agent(fri)
     fri.agent = agent
-    agent.state = scheduler.state()
+    agent.state = {**scheduler.state(), 'model_provider': 'chatgpt'}
     agent.member = AsyncMock(return_value=object())
     agent.run = AsyncMock(return_value=({'lines': LINES}, {}, 'completed'))
     agent.presence = Presence(agent)
@@ -252,9 +252,12 @@ def test_real_subscription_wire_format_and_status_usage_receipt(harness):
     asyncio.run(scenario())
 
 
-def test_status_failure_does_not_stop_other_heartbeat_work(harness):
+def test_status_failure_does_not_stop_other_heartbeat_work(harness, monkeypatch):
+    monkeypatch.setattr('fri.fri_member_summary.build', AsyncMock())
+    monkeypatch.setattr('fri.fri_member_summary.recheck', AsyncMock())
     async def scenario():
         h = harness
+        h.agent.channel_withdrawals.settle = AsyncMock()
         h.agent.presence.path.parent.mkdir(parents=True)
         h.agent.presence.path.write_text('corrupt cache')
         h.agent.send_reports = AsyncMock()

@@ -12,6 +12,7 @@ from compat_tests.panel_helpers import batch
 from compat_tests.test_fri_learning import (
     learning,  # noqa: F401 (the fixture)
 )
+from fri.fri_errors import UNREACHABLE, ControllerUnavailable
 from fri.fri_turn_withdrawal import SavedTurns
 
 
@@ -104,7 +105,12 @@ def test_a_learning_pass_holds_back_where_gene_cant_say_what_was_withdrawn(learn
     read again (fri #335). One that doesn't say before the claim gets none asked for (see test_fri_pass_pause)."""
     async def scenario():
         agent, store, (first, second), finishes, asked, signing = batch(learning, monkeypatch)
-        signing.append(lambda: setattr(agent.fri, 'capabilities', agent.fri.capabilities-{'learning-withdrawals'}))
+        api = agent.fri.api
+        async def unavailable(method, path, payload=None):
+            if path.endswith('/withdrawn'):
+                raise ControllerUnavailable(UNREACHABLE)
+            return await api(method, path, payload)
+        signing.append(lambda: setattr(agent.fri, 'api', unavailable))
         await agent.learn()
         assert asked == [] and 'learning pass could not complete' in finishes[-1]['error']
 
