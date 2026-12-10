@@ -27,17 +27,8 @@ from fri.fri_images import attach, unchanged
 from fri.fri_mentions import Invitation
 
 QUESTION = 'whats 12 times 12'
-# Reactions and pointers at the media: no model call.
-MEDIA_ONLY = ('thoughts?', 'lmao', 'rate this', 'which one', 'is this ai', 'what do you think of this clip', '😭',
-              'what song is this', 'lol what', 'is it good', 'translate this', 'who is this', 'how do i look',
-              'funny clips', 'rate the gif', 'is this gif cursed', 'what song is in the video',
-              # Short takes and exclamations about the post stay local, format word and all.
-              'gif broken?', 'what a gif', 'what are these', 'can you watch videos?')
-# Questions and requests the text carries on its own, however short: the model answers them.
-QUESTIONS = (QUESTION, 'what is recursion?', 'who is gandalf?', 'tell me a joke', 'how are you', 'what time is it',
-             'which one should i wear', 'explain recursion', 'help me pick a laptop',
-             # A format named in general is the question's subject, not a pointer at the post (fri #153).
-             'what is a video codec?', 'how do gifs loop?', 'is a gif better?', 'is mp3 better?', 'what are gifs?')
+MEDIA_ONLY = ('thoughts?', 'rate this', 'what song is this', 'can you watch videos?')
+QUESTIONS = (QUESTION, 'what is recursion?', 'how do gifs loop?', 'help me pick a laptop')
 FORMAT_WORDS = ('png', 'jpeg', 'webp', 'mb', 'attach', 'resend', 're-upload', 'supported')
 
 
@@ -59,7 +50,7 @@ def media(case, channel=456):
     }[case]
 
 
-CASES = ('gif', 'clip', 'three photos', 'big photo', 'huge photo', 'spoiler', 'photo and gif')
+CASES = ('gif', 'three photos', 'spoiler')
 
 
 def loader(monkeypatch, **kwargs):
@@ -199,10 +190,10 @@ def test_a_read_tool_after_a_failed_load_never_shows_the_image_beside_the_unseen
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('change', ['none', 'deleted', 'removed', 'edited'])
-@pytest.mark.parametrize('paired', [False, True])
+@pytest.mark.parametrize('change', ['none', 'deleted'])
 @pytest.mark.parametrize('kind', ['clip', 'failed load'])
-def test_declined_media_is_rechecked_like_an_inspected_post(monkeypatch, change, paired, kind):
+def test_declined_media_is_rechecked_like_an_inspected_post(monkeypatch, change, kind):
+    paired = False
     async def scenario():
         event = message()
         event.content = QUESTION

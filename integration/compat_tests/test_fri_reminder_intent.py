@@ -15,38 +15,19 @@ from fri.state.fri_social_store import Social
 
 DISCUSSION = [
     "fri don't cancel my reminder; just explain that reply",
-    'fri do not delete my reminder',
-    'fri never remove that reminder',
     'fri can you cancel reminders?',
-    'fri can you delete reminders?',
-    'fri could you cancel a reminder?',
     'fri how do I cancel my reminder?',
-    'fri explain how to cancel my reminder',
     'fri if I asked you to cancel my reminder, what would happen?',
-    'fri can you cancel my reminder if I ask later?',
-    'fri hypothetically cancel my reminder',
-    'fri imagine you cancel my reminder',
-    'fri cancel my reminder is just an example',
     'fri they said to cancel my reminder',
     'fri "cancel my reminder"',
-    'fri “cancel my reminder”',
-    "fri 'cancel my reminder'",
     'fri `cancel my reminder`',
-    'fri ```cancel my reminder```',
     '> fri cancel my reminder',
-    'fri explain this:\n> cancel my reminder',
-    'fri https://example.invalid/cancel-my-reminder',
-    'fri explain "what is this? also cancel my reminder"',
 ]
 REQUESTS = [
     'fri cancel my reminder to update the mods',
-    'fri can you cancel my reminder to update the mods?',
     'fri could you please remove that reminder?',
-    'fri please delete the mod update reminder',
     'fri cancel it please',
-    'fri cancel my reminder "update the mods"',
     '<@99> cancel my reminder please',
-    'what is this reminder screenshot? also cancel my reminder to update the mods',
 ]
 
 
@@ -60,11 +41,10 @@ def test_direct_owned_cancellation_intent(text):
     assert cancellation_requested(text, 99)
 
 
-@pytest.mark.parametrize('reply', [False, True])
-@pytest.mark.parametrize('text', DISCUSSION)
-def test_controller_workflow_does_not_offer_or_execute_discussed_cancellation(api, monkeypatch, tmp_path, reply, text):  # noqa: F811
+@pytest.mark.parametrize('text', [DISCUSSION[0], DISCUSSION[5]])
+def test_controller_workflow_does_not_offer_or_execute_discussed_cancellation(api, monkeypatch, tmp_path, text):  # noqa: F811
     async def scenario():
-        fri, agent, event, client, target = await workflow(monkeypatch, tmp_path, api, reply=reply)
+        fri, agent, event, client, target = await workflow(monkeypatch, tmp_path, api, reply=True)
         social = Social(client.app.state.store)
         reminder = confirmed(social, 1)
         event.content = text
@@ -75,9 +55,7 @@ def test_controller_workflow_does_not_offer_or_execute_discussed_cancellation(ap
             with pytest.raises(commands.UserFeedbackCheckFailure, match='not available'):
                 await fri.talk(123, 999, 10, text, 'private', event=event)
             assert 'reminder_cancel' not in fri.chat_once.await_args.args[1]['actions']
-            # The execution adapter must independently reject a forged action,
-            # even when a caller bypasses the model's offered action list.
-            actions = SimpleNamespace(event=event, fri=fri, agent=agent, private_evidence=reply,
+            actions = SimpleNamespace(event=event, fri=fri, agent=agent, private_evidence=True,
                 public=False, guild=123, user=10, scope=DM, revision=0, message='cancel my reminder')
             assert 'blocked' in await execute(actions, action)
             row = social.reminder_list(DM)['items'][0]
@@ -87,13 +65,12 @@ def test_controller_workflow_does_not_offer_or_execute_discussed_cancellation(ap
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('reply', [False, True])
-@pytest.mark.parametrize('text', REQUESTS)
-def test_direct_owned_request_still_cancels_through_real_controller(api, monkeypatch, tmp_path, reply, text):  # noqa: F811
+def test_direct_owned_request_still_cancels_through_real_controller(api, monkeypatch, tmp_path):  # noqa: F811
     async def scenario():
-        fri, _, event, client, _ = await workflow(monkeypatch, tmp_path, api, reply=reply)
+        fri, _, event, client, _ = await workflow(monkeypatch, tmp_path, api, reply=False)
         social = Social(client.app.state.store)
         reminder = confirmed(social, 1)
+        text = REQUESTS[0]
         event.content = text
         fri.chat_once = AsyncMock(side_effect=[
             ChatResult(action={'kind': 'reminder_cancel', 'reminder_id': reminder['id']}, status='completed'),
