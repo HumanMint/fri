@@ -269,7 +269,7 @@ def test_rejected_sign_in_sends_one_owner_dm_until_a_token_works_again(tmp_path)
         for _ in range(3):
             await Fri.subscription_notice(fri)
         owner.dm.send.assert_awaited_once()
-        assert owner.dm.send.await_args.args == (SIGN_IN_NOTICE.text,)
+        assert owner.dm.send.await_args.args == (SIGN_IN_NOTICE,)
         work(fri.chat.subscription)
         await Fri.subscription_notice(fri)
         refuse(fri.chat.subscription)
