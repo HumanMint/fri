@@ -26,14 +26,17 @@ PREPARE_POST = ('Prepare a single owner DM preview of exact saved work (work_id,
             'Only after the owner asks to send/post. Nothing is sent until they click Send once. '
             'May target a permitted server text/announcement channel outside ambient reply scope. '
             'No crossposting to followers, pings, DMs to others or permission changes. Max 1900 Discord characters.')
-REMINDER_PREPARE = ('Prepare a ONE-OFF personal DM reminder only when requested. '
+SCHEDULE_TASK = ('Schedule ONE future one-shot back to this conversation, only when asked, scheduled at once with no Confirm button. '
+            'task_kind: remind (the text, as written), agent_task (a small job at that time: at most two public web or recent-channel reads, then one reply; nothing else) '
+            'or checkin (one short friendly follow-up, 30 minutes to 14 days out, skipped if the channel moved on). '
             'Resolve natural dates against utc_now. local_time=YYYY-MM-DDTHH:MM (24-hour), timezone=explicit IANA zone '
             'or labeled server_default_timezone. Ask ONE brief question for ambiguous AM/PM or genuinely missing details. '
-            'body is the reminder text, max 1000 characters; due in 1 minute–30 days. This is only a preview; a fresh '
-            'Confirm button authorizes it. No recurring jobs, other-member DMs or future tools/code/music. '
+            'body is the text or the job, max 600 characters (200 for a checkin), no secrets or role pings; due in 1 minute–30 days. '
+            'No recurring jobs, other-member DMs or tools/code/music at wake. '
             'DST repeated/nonexistent local times require clarification or explicit UTC.')
-REMINDER_LIST = ('List this member’s personal DM reminders, exact IDs and delivery states. reminder_id="".')
-REMINDER_CANCEL = ('Cancel a reminder only when this member explicitly asks. First list to get its exact reminder_id; never guess.')
+LIST_TASKS = ('List this member’s scheduled reminders, tasks and check-ins from here, with exact IDs and states. '
+            'include_recent=true also shows ones that just finished.')
+CANCEL_TASK = ('Cancel a scheduled task only when this member explicitly asks. First list to get its exact task_id; never guess.')
 PLAN_PREPARE = ('When asked to organize a game night or choose between times, prepare '
             'an availability/RSVP card for THIS channel. title is an exact activity excerpt from the CURRENT message, max 100 characters; ask for it if missing. local_times is 2–4 '
             'YYYY-MM-DDTHH:MM options separated by newlines, timezone is an IANA zone (or labeled server default). '

@@ -1,19 +1,25 @@
 """Fri sees the speaker's own unfinished things, only in the conversation each one already shows in."""
 
+import sqlite3
 import time
 
 from fri.state.fri_social_store import Social
 from fri.state.fri_workspace_store import Workspace
+from state.test_erasure_rollback import without_task_triggers
 from state.test_fri_social import (
     DM,
     PUBLIC,
     confirmed,
     due,
+    event,
     future,
     plan,
     published,
     reminder,
     source,
+    task,
+    task_due,
+    task_rows,
 )
 from state.test_fri_workspace import source as work_source
 
@@ -131,3 +137,57 @@ def test_the_api_returns_loops_for_the_speakers_conversation(store):
     assert [row['text'] for row in context['loops']['reminders']] == ['stretch']
 
 
+
+
+def test_tasks_show_in_the_conversation_they_were_scheduled_in_with_their_ids_and_never_cross(store):
+    social = Social(store)
+    private, public = task(social, 1, 'agent_task'), task(social, 2, scope=PUBLIC)
+    [row] = loops(store)['tasks']
+    assert row == {'id': private['id'], 'kind': 'agent_task', 'text': 'ping the raid group', 'due': private['due'],
+                   'local_time': private['local_time'], 'timezone': 'UTC', 'state': 'scheduled'}
+    assert [item['id'] for item in loops(store, 'public:456')['tasks']] == [public['id']]
+    for conversation, user in (('private:456', '10'), ('public:457', '10'), ('private:999', '11'), ('public:456', '11')):
+        assert 'tasks' not in loops(store, conversation, user)  # Only when there are any.
+
+
+def test_settled_tasks_stay_a_day_and_cancelled_or_suppressed_ones_never_show(store):
+    social = Social(store)
+    delivered, cancelled, suppressed = task(social, 1), task(social, 2), task(social, 3, 'checkin', PUBLIC)
+    social.task_cancel(cancelled['id'], DM, event(DM, 4), 0)
+    with store.connection() as db:
+        db.execute("UPDATE fri_tasks SET state='suppressed',body='' WHERE id=?", (suppressed['id'],))
+    task_due(store, delivered['id'])
+    claim = social.task_claim()
+    social.task_sending(claim['id'], claim['lease'])
+    social.task_finish(claim['id'], claim['lease'], 'sent', '555')
+    assert [(row['state'], row['text']) for row in loops(store)['tasks']] == [('sent', 'ping the raid group')]
+    assert 'tasks' not in loops(store, 'public:456')
+    with store.connection() as db:
+        db.execute('UPDATE fri_tasks SET due=?,lease_until=? WHERE id=?', (time.time()-86500, time.time()-86401, delivered['id']))
+    assert 'tasks' not in loops(store)
+
+
+def test_a_task_a_privacy_change_will_stop_is_not_called_scheduled(store):
+    task(Social(store), 1)
+    without_task_triggers(store)  # What the older controller's trigger would have cancelled outright.
+    store.clear_chats('10')
+    assert [row['state'] for row in loops(store)['tasks']] == ['will_not_send']
+
+
+def test_open_loops_settle_an_expired_lease_as_prune_would_without_writing_it(store):
+    social = Social(store)
+    claimed, sending = task(social, 1), task(social, 2)
+    task_due(store, claimed['id'], 20)
+    task_due(store, sending['id'], 10)
+    social.task_claim()
+    second = social.task_claim()
+    social.task_sending(second['id'], second['lease'])
+    with store.connection() as db:
+        db.execute('UPDATE fri_tasks SET lease_until=?', (time.time()-5,))
+    before = task_rows(store)
+    watch = sqlite3.connect(store.path)
+    version = watch.execute('PRAGMA data_version').fetchone()[0]
+    assert {row['id']: row['state'] for row in loops(store)['tasks']} == {claimed['id']: 'failed', sending['id']: 'uncertain'}
+    assert watch.execute('PRAGMA data_version').fetchone()[0] == version and task_rows(store) == before  # No write at all.
+    watch.close()
+    assert {row['state'] for row in before.values()} == {'claimed', 'sending'}

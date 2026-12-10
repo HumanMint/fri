@@ -236,6 +236,8 @@ class Store:
             self._settle_withdrawals(db)
             from .fri_channel_withdrawal import initialize as initialize_channel_withdrawals
             initialize_channel_withdrawals(db)  # Once every table and column its triggers name exists.
+            from .fri_social_store import task_triggers
+            task_triggers(db)  # Tasks' own, once everything they name exists: they act for an older controller too.
             # Existing queued requests have never received intake approval. Fail closed
             # during migration; completed/running jobs and release approvals retain their history.
             db.execute('UPDATE jobs SET state="awaiting_owner" WHERE state="queued" '
@@ -968,7 +970,7 @@ class Store:
         if not enabled:  # Memory off: Fri keeps none of these, and forget-me erased them.
             return {'reminders': reminders, 'saved_work': [], 'game_nights': game_nights}
         from .fri_member_summary import current_writes, held_writes
-        from .fri_social_store import ACTIVE, Social
+        from .fri_social_store import ACTIVE, TASKS_DEP, Social
         # What shows here holds nothing of a summary since lapsed: a reminder's text, a draft's title (gene #158). Nor
         # of one held back until it's read again: those are left out meanwhile (HumanMint/fri#355).
         held = set()
@@ -980,21 +982,23 @@ class Store:
         current_writes(db, 'fri_work_dependencies', mine, (guild_id, user_id, conversation), held_back=False)
         held |= held_writes(db, 'fri_work_dependencies', mine, (guild_id, user_id, conversation))
         now = time.time()
+
+        def settled(table, columns, where, active):
+            # What Social.prune would settle or delete is shown as it would be, unwritten; a settled one stays a day.
+            lapsed = "state IN ('claimed','sending') AND lease_until<:now"
+            active = ','.join(map(repr, active))
+            return (f"SELECT * FROM (SELECT {columns},CASE WHEN {lapsed} THEN CASE state WHEN 'sending' THEN 'uncertain' ELSE 'failed' END ELSE state END AS state,"
+                    f"CASE WHEN {lapsed} THEN max(expires,lease_until+:settled_for) ELSE expires END AS expires FROM {table} WHERE {where}) "
+                    f"WHERE (expires>=:now OR (state IN ('claimed','sending') AND lease_until>=:now)) AND (state IN ({active}) OR "
+                    f"(state IN ('sent','failed','uncertain') AND max(due,lease_until)>:settled)) "
+                    f"ORDER BY state IN ({active}) DESC, due LIMIT :items")
         if kind == 'private':
             # A settled one stays a day from when it settled: delivery stamps lease_until (two minutes on) when it
             # claims and sends, so a late send after an outage doesn't vanish the moment it goes out. Read only: what
             # Social.prune would settle or delete (prune_expired) is shown as it would be, without writing it.
-            active = ','.join(repr(a) for a in ACTIVE)
-            settles = "state IN ('claimed','sending') AND lease_until<:now"
             for row in db.execute(
-                    f"SELECT * FROM (SELECT id,body,due,local_time,timezone,revision,lease_until,"
-                    f"CASE WHEN {settles} THEN CASE state WHEN 'sending' THEN 'uncertain' ELSE 'failed' END ELSE state END AS state,"
-                    f"CASE WHEN {settles} THEN max(expires,lease_until+:settled_for) ELSE expires END AS expires "
-                    f"FROM fri_reminders WHERE guild_id=:guild AND user_id=:user AND dm_id=:place "
-                    f"AND NOT (state='pending' AND created<:stale)) WHERE (expires>=:now OR "
-                    f"(state IN ('claimed','sending') AND lease_until>=:now)) AND (state IN ({active}) OR "
-                    f"(state IN ('sent','failed','uncertain') AND max(due,lease_until)>:settled)) "
-                    f"ORDER BY state IN ({active}) DESC, due LIMIT :items",
+                    settled('fri_reminders', 'id,body,due,local_time,timezone,revision,lease_until',
+                            "guild_id=:guild AND user_id=:user AND dm_id=:place AND NOT (state='pending' AND created<:stale)", ACTIVE),
                     {'guild': guild_id, 'user': user_id, 'place': place, 'now': now, 'stale': now-900,
                      'settled': now-LOOP_SETTLED_SECONDS, 'settled_for': LOOP_SETTLED_SECONDS, 'items': LOOP_ITEMS}):
                 if row['id'] in held:
@@ -1021,7 +1025,23 @@ class Store:
                 game_nights.append({'title': plan['title'], 'state': plan['state'], 'timezone': plan['timezone'],
                                     'options': plan['slots'], 'available': plan['available'], 'chosen': chosen,
                                     'rsvps': plan['rsvps'] if chosen is not None else None})
-        return {'reminders': reminders, 'saved_work': saved_work,
+        # Tasks scheduled from this conversation, read only: a settled one is shown as prune would leave it.
+        shown = ('SELECT id FROM fri_tasks WHERE guild_id=? AND user_id=? AND conversation_id=?', (guild_id, user_id, conversation))
+
+        def lost(row):  # The own summary it drew on is gone, replaced or past its 30 days (nothing is written here).
+            from .fri_member_summary import TTL, generation
+            return row['own_summary_gen'] is not None and not (generation(db, guild_id, user_id) == row['own_summary_gen'] and db.execute(
+                'SELECT 1 FROM fri_member_summaries WHERE guild_id=? AND user_id=? AND refreshed>=?', (guild_id, user_id, now-TTL)).fetchone())
+        current_writes(db, TASKS_DEP, *shown, held_back=False)
+        held = held_writes(db, TASKS_DEP, *shown)
+        tasks = [{'id': row['id'], 'kind': row['kind'], 'text': row['body'], 'due': row['due'], 'local_time': row['local_time'], 'timezone': row['timezone'],
+                  'state': 'will_not_send' if row['state'] in ('scheduled', 'claimed') and (row['revision'] != revision or lost(row)) else row['state']}
+                 for row in db.execute(
+                     settled('fri_tasks', 'id,kind,body,due,local_time,timezone,revision,lease_until,own_summary_gen', 'guild_id=:guild AND user_id=:user AND conversation_id=:place',
+                             ('scheduled', 'claimed', 'sending')),
+                     {'guild': guild_id, 'user': user_id, 'place': conversation, 'now': now, 'settled': now-LOOP_SETTLED_SECONDS,
+                      'settled_for': LOOP_SETTLED_SECONDS, 'items': LOOP_ITEMS}) if row['id'] not in held]
+        return {'reminders': reminders, 'saved_work': saved_work, **({'tasks': tasks} if tasks else {}),  # Only when any.
                 'game_nights': None if game_nights is None else game_nights[:LOOP_ITEMS]}
 
     @staticmethod
@@ -1548,6 +1568,8 @@ class Store:
         # (gene #84).
         sources = sorted({message_id, *(turn['source_id'] for turn in turns if turn['source_id'])})
         marks = ','.join('?'*len(sources))
+        from .fri_social_store import withdraw_tasks
+        withdraw_tasks(db, guild_id, sources)  # Tasks scheduled from it.
         db.execute(f'DELETE FROM chat_pending WHERE guild_id=? AND conversation_id=? AND user_id=? '
                    f'AND source_id IN ({marks})', (guild_id, conversation_id, user_id, *sources))
         db.execute(f'DELETE FROM web_requests WHERE guild_id=? AND channel_id=? AND user_id=? '
@@ -1697,9 +1719,10 @@ class Store:
         from .fri_member_summary import taken as summaries_taken
         from .fri_research import naming as research_naming
         from .fri_research import withdraw as withdraw_research
+        from .fri_social_store import tasks_naming, withdraw_tasks
         with self.connection() as db:
             if not (deleted or self._learning(db) is not None or held(db) or noted(db)
-                    or naming(db, json.loads(ids)) or summaries_naming(db, guild_id, json.loads(ids))
+                    or tasks_naming(db, guild_id, json.loads(ids)) or naming(db, json.loads(ids)) or summaries_naming(db, guild_id, json.loads(ids))
                     or research_naming(db, guild_id, json.loads(ids))):
                 return {'ok': True, 'removed': 0}
             db.execute('BEGIN IMMEDIATE')  # Read again once locked: a save may have landed in between.
@@ -1707,6 +1730,7 @@ class Store:
             # #244). By ID, with no channel to go by: one with no record of what it read is only held back.
             withdraw_learning(db, json.loads(ids))
             summaries_taken(db, guild_id, json.loads(ids))  # And a member summary or a build in flight (gene #249).
+            withdraw_tasks(db, guild_id, json.loads(ids))
             holding = held(db)
             removed = sum(self._withdraw_turn(db, guild_id, conversation, user, message, deleted=deleted)
                           for conversation, user, message in holding)

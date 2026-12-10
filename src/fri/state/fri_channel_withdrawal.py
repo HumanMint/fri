@@ -148,6 +148,7 @@ def held(store, guild):
                       'SELECT DISTINCT channel_id FROM personal_notes WHERE guild_id=?',
                       'SELECT DISTINCT origin FROM personal_notes WHERE guild_id=?',
                       'SELECT DISTINCT o.value FROM fri_member_summaries s, json_each(s.origins) o WHERE s.guild_id=?',
+                      "SELECT DISTINCT conversation_id FROM fri_tasks WHERE guild_id=? AND body<>''",  # Past its turns' week, still held.
                       *(f'SELECT DISTINCT {column} FROM {table} WHERE guild_id=?' for table, column in BY_CONVERSATION)):
             found |= {channel for row in rows(db, query, guild) if (channel := channel_of(row[0]))}
         for table in INVENTORY:
@@ -191,6 +192,8 @@ def take(db, guild, channels, now):
     db.executemany('INSERT INTO chat_channel_withdrawals VALUES (?,?,?) ON CONFLICT(guild_id,channel_id) '
                    'DO UPDATE SET at=excluded.at', [(guild, channel, now) for channel in ids])
     where = marks(conversations)
+    from .fri_social_store import withdraw_tasks
+    withdraw_tasks(db, guild, conversations, 'conversation_id')  # Tasks scheduled in it.
     # Its exchanges, and the messages they hold: the members', and Fri's replies.
     turns = db.execute(f"SELECT json_extract(NULLIF(source,''),'$.id') AS source_id,burst,reply_message_id "
                        f"FROM chat_turns WHERE guild_id=? AND channel_id IN ({where})", (guild, *conversations))

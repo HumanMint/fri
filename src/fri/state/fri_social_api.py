@@ -52,14 +52,64 @@ class Finish(Lease):
     message_id: str = Field(default='', pattern=r'^[0-9]{0,25}$')
 
 
+class TaskSchedule(Reminder):
+    kind: Literal['remind', 'agent_task', 'checkin']
+    body: str = Field(min_length=1, max_length=600)
+    source_digest: str = Field(default='', max_length=128)
+    request_text: str = Field(default='', max_length=4000)
+
+
+class TaskList(Scope):
+    include_recent: bool = False
+
+
+class TaskCancel(Event):
+    interaction: bool = False
+
+
+class TaskFinish(Finish):
+    state: Literal['sent', 'failed', 'uncertain', 'cancelled', 'suppressed']
+    result_note: str = Field(default='', max_length=200)
+
+
 def register(app, store, settings, auth, chat_scope):
     social = Social(store)
 
     def scope(body, kind):
         chat_scope(body)
-        if body.guild_id != settings.guild_id or not body.conversation_id.startswith('private:' if kind == 'reminder' else 'public:'):
+        if body.guild_id != settings.guild_id or not body.conversation_id.startswith({'reminder': 'private:', 'task': ('public:', 'private:')}.get(kind, 'public:')):
             raise HTTPException(403, 'Personal reminders require a member DM; game-night cards require an allowed server channel.')
         return {key: getattr(body, key) for key in Scope.model_fields}
+
+    @app.post('/social/tasks/schedule', dependencies=[auth('fri')])
+    def task_schedule(body: TaskSchedule):
+        return social.task_schedule(scope(body, 'task'), body.source, body.revision, body.kind, body.body, body.local_time,
+                                    body.timezone, source_digest=body.source_digest, request_text=body.request_text, summary_generation=body.summary_generation,
+                                    summary_dependencies=[row.model_dump() for row in body.summary_dependencies])
+
+    @app.post('/social/tasks/list', dependencies=[auth('fri')])
+    def task_list(body: TaskList):
+        return social.task_list(scope(body, 'task'), include_recent=body.include_recent)
+
+    @app.post('/social/tasks/claim', dependencies=[auth('fri')])
+    def task_claim():
+        return social.task_claim()
+
+    @app.post('/social/tasks/{item}/cancel', dependencies=[auth('fri')])
+    def task_cancel(item: str, body: TaskCancel):
+        return social.task_cancel(item, scope(body, 'task'), body.source, body.revision, interaction=body.interaction)
+
+    @app.post('/social/tasks/{item}/ready', dependencies=[auth('fri')])
+    def task_ready(item: str, body: Lease):
+        return social.task_ready(item, body.lease)
+
+    @app.post('/social/tasks/{item}/sending', dependencies=[auth('fri')])
+    def task_sending(item: str, body: Lease):
+        return social.task_sending(item, body.lease)
+
+    @app.post('/social/tasks/{item}/finish', dependencies=[auth('fri')])
+    def task_finish(item: str, body: TaskFinish):
+        return social.task_finish(item, **body.model_dump())
 
     @app.post('/social/reminders/prepare', dependencies=[auth('fri')])
     def reminder_prepare(body: Reminder):

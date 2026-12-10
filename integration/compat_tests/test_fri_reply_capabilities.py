@@ -3,9 +3,8 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
-import discord
 import httpx
 import pytest
 
@@ -17,7 +16,7 @@ from compat_tests.test_fri_social import DM, PUBLIC, api, confirmed, future, sou
 from fri import feedback as commands
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
-from fri.fri_social import SocialButton, available, show_preview
+from fri.fri_social import available
 from fri.state.fri_social_store import Social
 
 
@@ -25,8 +24,8 @@ from fri.state.fri_social_store import Social
 def test_reply_target_cannot_offer_or_create_persistent_reminder_or_plan(api, monkeypatch, tmp_path, private):  # noqa: F811
     async def scenario():
         fri, _, event, client, _ = await workflow(monkeypatch, tmp_path, api, private=private)
-        kind = 'reminder_prepare' if private else 'plan_prepare'
-        action = ({'kind': kind, 'body': 'Paddington game', 'local_time': future(), 'timezone': 'UTC'} if private else
+        kind = 'schedule_task' if private else 'plan_prepare'
+        action = ({'kind': kind, 'task_kind': 'remind', 'body': 'Paddington game', 'local_time': future(), 'timezone': 'UTC'} if private else
                   {'kind': kind, 'title': 'Paddington', 'local_times': future()+'\n'+future(2), 'timezone': 'UTC'})
         captured = []
         async def respond(text, context):
@@ -43,6 +42,7 @@ def test_reply_target_cannot_offer_or_create_persistent_reminder_or_plan(api, mo
             assert kind not in captured[0]['actions']
             with client.app.state.store.connection() as db:
                 assert not db.execute('SELECT 1 FROM fri_reminders').fetchone()
+                assert not db.execute('SELECT 1 FROM fri_tasks').fetchone()
                 assert not db.execute('SELECT 1 FROM fri_plans').fetchone()
                 assert 'Paddington' not in '\n'.join(db.iterdump())
         finally:
@@ -57,13 +57,13 @@ def test_explicit_owned_reminder_cancellation_survives_incidental_reply_context(
         reminder = confirmed(social, 1)
         event.content = 'fri cancel my reminder to update the mods'
         fri.chat_once = AsyncMock(side_effect=[
-            ChatResult(action={'kind': 'reminder_cancel', 'reminder_id': reminder['id']}, status='completed'),
+            ChatResult(action={'kind': 'cancel_task', 'task_id': reminder['id']}, status='completed'),
             ChatResult(reply='cancelled it', status='completed')])
         try:
             result = await fri.talk(123, 999, 10, event.content, 'private', event=event)
             assert result.reply == 'cancelled it'
             offered = fri.chat_once.await_args_list[0].args[1]['actions']
-            assert 'reminder_cancel' in offered and 'reminder_prepare' not in offered
+            assert 'cancel_task' in offered and 'schedule_task' not in offered
             assert social.reminder_list(DM)['items'][0]['state'] == 'cancelled'
             assert social.reminder_list(DM)['items'][0]['body'] == ''
             with client.app.state.store.connection() as db:
@@ -72,13 +72,13 @@ def test_explicit_owned_reminder_cancellation_survives_incidental_reply_context(
             actions.event, actions.private_evidence = event, True
             actions.message = 'fri what do you think of that?'
             event.content = actions.message
-            assert set(available(actions)) == {'reminder_list'}
+            assert set(available(actions)) == {'list_tasks', 'cancel_task'}
         finally:
             await fri.close()
     asyncio.run(scenario())
 
 
-def test_explicit_image_and_reminder_workflow_keeps_source_checks_preview_and_confirmation(api, monkeypatch, tmp_path):  # noqa: F811
+def test_explicit_image_and_task_workflow_keeps_source_checks_and_schedules_at_once(api, monkeypatch, tmp_path):  # noqa: F811
     async def scenario():
         fri, _, event, client, _ = await workflow(monkeypatch, tmp_path, api, reply=False)
         event.content = 'fri what does this image show? also remind me tomorrow at noon UTC to update the mods'
@@ -86,29 +86,17 @@ def test_explicit_image_and_reminder_workflow_keeps_source_checks_preview_and_co
             content_type='image/png', size=100, width=100, height=100, is_spoiler=lambda: False)]
         loader = AsyncMock(return_value='data:image/png;base64,aGVsbG8=')
         monkeypatch.setattr('fri.fri_images.load_image', loader)
-        fri.chat_once = AsyncMock(return_value=ChatResult(status='completed', action={
-            'kind': 'reminder_prepare', 'body': 'update the mods', 'local_time': future(), 'timezone': 'UTC'}))
+        fri.chat_once = AsyncMock(side_effect=[ChatResult(status='completed', action={
+            'kind': 'schedule_task', 'task_kind': 'remind', 'body': 'update the mods', 'local_time': future(), 'timezone': 'UTC'}),
+            ChatResult(status='completed', reply='that is a test image. reminder is set.')])
         try:
             result = await fri.talk(123, 999, 10, event.content, 'private', event=event)
-            context = fri.chat_once.await_args.args[1]
+            context = fri.chat_once.await_args_list[0].args[1]
             assert context['images'] == ['data:image/png;base64,aGVsbG8='] and context['reply_target'] == []
-            assert 'reminder_prepare' in context['actions'] and result.social_preview['kind'] == 'reminder'
+            assert 'schedule_task' in context['actions'] and not result.social_preview  # No preview or Confirm button.
             assert loader.await_count == 1
-            social = Social(client.app.state.store)
-            row = social.reminder_list(DM)['items'][0]
-            assert row['state'] == 'pending' and social.reminder_claim() is None
-            await show_preview(fri, event, result.social_preview)
-            assert event.reply.await_args.kwargs['allowed_mentions'].everyone is False
-            assert event.reply.await_args.kwargs['embed'].description == 'update the mods'
-            button = SocialButton('reminder', row['id'], 'confirm')
-            interaction = Mock(spec=discord.Interaction, client=fri, id=int(source(21, interaction=True).id),
-                user=SimpleNamespace(id=10, bot=False, display_name='Owner'), guild_id=None, channel_id=999, channel=event.channel,
-                message=SimpleNamespace(id=888, author=fri.user), data={'custom_id': button.item.custom_id},
-                response=SimpleNamespace(defer=AsyncMock()), edit_original_response=AsyncMock(),
-                followup=SimpleNamespace(send=AsyncMock()))
-            await button.callback(interaction)
-            assert social.reminder_list(DM)['items'][0]['state'] == 'scheduled'
-            interaction.followup.send.assert_not_awaited()
+            row = Social(client.app.state.store).task_list(DM)['items'][0]
+            assert (row['kind'], row['state'], row['body']) == ('remind', 'scheduled', 'update the mods')
             with client.app.state.store.connection() as db:
                 assert 'data:image' not in '\n'.join(db.iterdump())
                 assert 'cdn.discordapp.com' not in '\n'.join(db.iterdump())

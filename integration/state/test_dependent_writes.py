@@ -17,9 +17,11 @@ from fastapi.testclient import TestClient
 from fri.state.api import create_app
 from fri.state.config import Settings
 from state.test_api import headers
+from state.test_fri_endings import source
 from state.test_saved_dependencies import SAID, THEIRS, dm, reminder, rows, work, written
 from state.test_summary_dependencies import depending
 from state.test_summary_generation_retention import lapsed, summarized
+from state.test_summary_holds import answered, held_back
 from state.test_turn_withdrawal import MARKER, summary_generation_now, withdraw
 
 OWNER = {**THEIRS, 'user_id': '9'}  # The verified owner, whose DM drafts may become one-off posts.
@@ -225,3 +227,132 @@ def test_a_post_of_a_draft_whose_summary_lapsed_is_never_prepared_shown_or_sent(
     assert summary_generation_now(store) != generation
 
 
+
+
+# Scheduled tasks (gene-side `/social/tasks/*`): the same checks as a reminder's, and one in a channel as well as a DM.
+
+def task_body(said, dependencies=None, body=SAID, kind='remind', **extra):
+    return {**reminder(said, dependencies, body), 'kind': kind, **extra}
+
+
+def due_task(client, store, generation, age=1):
+    """B's task depending on A's summary, now due."""
+    item = written(client, '/social/tasks/schedule', task_body(dm(age), depending(generation)))
+    with store.connection() as db:
+        db.execute('UPDATE fri_tasks SET due=0 WHERE id=?', (item['id'],))
+    return item['id']
+
+
+def task_row(store, item):
+    row = rows(store, 'fri_tasks')[item]
+    return row['state'], row['body']
+
+
+def test_the_task_routes_run_a_task_in_a_dm_and_in_a_channel_and_keep_each_to_its_place(world):
+    client, store = world
+    channel = {**THEIRS, 'channel_id': '51', 'conversation_id': 'public:51'}
+    mine = written(client, '/social/tasks/schedule', task_body(dm(1), kind='agent_task'))
+    there = written(client, '/social/tasks/schedule', {**task_body(source(age=2, user='30', channel='51'), kind='checkin'), **channel, 'request_text': SAID})
+    assert (mine['conversation_id'], there['conversation_id']) == ('private:19', 'public:51')
+    listed = lambda scope: [item['id'] for item in written(client, '/social/tasks/list', scope)['items']]  # noqa: E731
+    assert sorted(listed(THEIRS)) == sorted([mine['id'], there['id']]) and listed(channel) == [there['id']]
+    assert client.post('/social/tasks/list', headers=headers('fri'), json={**THEIRS, 'guild_id': '999'}).status_code == 403
+    cancel = lambda item, scope, said: client.post(f'/social/tasks/{item}/cancel', headers=headers('fri'), json={  # noqa: E731
+        **scope, 'source': said, 'revision': 0})
+    assert cancel(mine['id'], channel, source(age=3, user='30', channel='51')).status_code >= 400  # A DM's, from a channel.
+    assert task_row(store, mine['id'])[0] == 'scheduled'
+    assert written(client, '/social/tasks/' + mine['id'] + '/cancel', {**THEIRS, 'source': dm(4), 'revision': 0})['state'] == 'cancelled'
+    with store.connection() as db:
+        db.execute('UPDATE fri_tasks SET due=0 WHERE id=?', (there['id'],))
+    claim = written(client, '/social/tasks/claim', {})
+    assert claim['id'] == there['id'] and claim['lease']
+    written(client, f"/social/tasks/{there['id']}/sending", {'lease': claim['lease']})
+    assert written(client, f"/social/tasks/{there['id']}/cancel", {**channel, 'source': source(age=5, user='30', channel='51'),
+                                                                   'revision': 0})['state'] == 'sending'
+    assert written(client, f"/social/tasks/{there['id']}/finish", {'lease': claim['lease'], 'state': 'sent', 'message_id': '987'}) == {'state': 'sent'}
+    assert listed(channel) == []
+
+
+def test_a_task_scheduled_on_a_summary_a_withdrawal_since_moved_is_refused(world):
+    client, store = world
+    taken, generation = summarized(client, store)
+    withdraw(client, taken)
+    refused = client.post('/social/tasks/schedule', headers=headers('fri'), json=task_body(dm(1), depending(generation)))
+    assert refused.status_code == 409 and MARKER not in refused.text and rows(store, 'fri_tasks') == {}
+    written(client, '/social/tasks/schedule', task_body(dm(2), depending(summary_generation_now(store))))
+
+
+def test_reading_tasks_retires_one_whose_summary_lapsed_first(world):
+    client, store = world
+    _, generation = summarized(client, store)
+    item = written(client, '/social/tasks/schedule', task_body(dm(1), depending(generation)))
+    lapsed(store)
+    answer = client.post('/social/tasks/list', headers=headers('fri'), json=THEIRS)
+    assert answer.status_code == 200 and MARKER not in answer.text
+    assert task_row(store, item['id']) == ('cancelled', '') and summary_generation_now(store) != generation
+
+
+def test_a_due_task_whose_summary_lapsed_is_never_claimed_and_a_claimed_one_never_sent(world):
+    client, store = world
+    _, generation = summarized(client, store)
+    first, second = due_task(client, store, generation), due_task(client, store, generation, 2)
+    claim = written(client, '/social/tasks/claim', {})
+    assert claim['id'] == first and SAID in claim['body']
+    lapsed(store)
+    refused = client.post(f"/social/tasks/{first}/sending", headers=headers('fri'), json={'lease': claim['lease']})
+    assert refused.status_code >= 400 and MARKER not in refused.text
+    assert written(client, '/social/tasks/claim', {}) is None
+    assert (task_row(store, first), task_row(store, second)) == (('cancelled', ''), ('cancelled', ''))
+
+
+def test_open_loops_retire_a_task_whose_summary_lapsed_first(world):
+    client, store = world
+    _, generation = summarized(client, store)
+    written(client, '/social/tasks/schedule', task_body(dm(1), depending(generation)))
+    context = {'guild_id': '123', 'channel_id': '50', 'conversation_id': 'private:19', 'user_id': '30'}
+    assert [item['text'] for item in client.post('/chat/context', headers=headers('fri'), json=context).json()['loops']['tasks']] == [SAID]
+    lapsed(store)
+    loops = client.post('/chat/context', headers=headers('fri'), json=context).json()['loops']
+    assert MARKER not in str(loops) and 'tasks' not in loops
+
+
+def test_tasks_depending_on_a_held_summary_are_kept_out_of_lists_loops_and_claims_until_it_checks_out(world):
+    client, store = world
+    _, generation = summarized(client, store)
+    held = due_task(client, store, generation)
+    plain = written(client, '/social/tasks/schedule', task_body(dm(3), body='stretch'))['id']
+    with store.connection() as db:
+        db.execute('UPDATE fri_tasks SET due=0 WHERE id=?', (plain,))
+    claim = held_back(client)
+    context = {'guild_id': '123', 'channel_id': '50', 'conversation_id': 'private:19', 'user_id': '30'}
+    assert [item['id'] for item in written(client, '/social/tasks/list', THEIRS)['items']] == [plain]
+    assert [item['id'] for item in client.post('/chat/context', headers=headers('fri'), json=context).json()['loops']['tasks']] == [plain]
+    assert written(client, '/social/tasks/claim', {})['id'] == plain and written(client, '/social/tasks/claim', {}) is None
+    assert task_row(store, held) == ('scheduled', SAID)  # Nothing retired.
+    answered(client, claim, 'ok')
+    assert written(client, '/social/tasks/claim', {})['id'] == held
+
+
+def test_a_task_on_the_members_own_expired_summary_reads_will_not_send_and_is_retired_when_claimed(world):
+    client, store = world
+    _, generation = summarized(client, store)
+    own = written(client, '/social/tasks/schedule', {**task_body(dm(2, '20'), kind='agent_task'), 'user_id': '20', 'summary_generation': generation})['id']
+    with store.connection() as db:
+        db.execute('UPDATE fri_tasks SET due=0 WHERE id=?', (own,))
+    context = {'guild_id': '123', 'channel_id': '50', 'conversation_id': 'private:19', 'user_id': '20'}
+    assert [item['state'] for item in client.post('/chat/context', headers=headers('fri'), json=context).json()['loops']['tasks']] == ['scheduled']
+    lapsed(store)
+    assert [item['state'] for item in client.post('/chat/context', headers=headers('fri'), json=context).json()['loops']['tasks']] == ['will_not_send']
+    assert task_row(store, own)[0] == 'scheduled' and summary_generation_now(store) == generation  # Reading wrote nothing.
+    assert written(client, '/social/tasks/claim', {}) is None and task_row(store, own) == ('cancelled', '')
+
+
+def test_the_task_list_names_each_ones_message_conversation_and_the_members_its_words_may_repeat(world):
+    client, store = world
+    _, generation = summarized(client, store)
+    item = written(client, '/social/tasks/schedule', task_body(dm(1), depending(generation)))
+    plain = written(client, '/social/tasks/schedule', task_body(dm(3), body='stretch'))
+    listed = {row['id']: row for row in written(client, '/social/tasks/list', THEIRS)['items']}
+    assert (listed[item['id']]['dep_users'], listed[item['id']]['source_id'], listed[item['id']]['conversation_id']) == (
+        ['20'], item['source_id'], 'private:19') and listed[plain['id']]['dep_users'] == []
+    assert (listed[item['id']]['summary_derived'], listed[plain['id']]['summary_derived']) == (True, False)

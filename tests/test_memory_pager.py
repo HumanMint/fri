@@ -42,7 +42,7 @@ def test_next_reaches_note_26_and_selects_it():
             view = reply.await_args.kwargs['view']
             assert view.selected['id'] == 26 and view.page == 1
             assert next(o for o in view.children[0].options if o.default).value == '26'
-            assert cog.api.await_count == 3  # Each navigation/selection re-reads Gene.
+            assert cog.api.await_count == 6  # Each navigation/selection re-reads Gene: the notes, then the member's tasks.
             await button(view, 'next').callback(click)
             view = reply.await_args.kwargs['view']
             assert [o.value for o in view.children[0].options] == ['51']
@@ -61,8 +61,8 @@ def test_remove_on_page_two_clamps_only_when_empty(remaining, expected):
         with patch('fri.fri_panel.reply', new=AsyncMock()) as reply, \
                 patch.object(panel, 'discord_source', return_value=NS(model_dump=dict)):
             await button(view, 'Remove selected').callback(click)
-            assert cog.api.await_args.args[1] == '/chat/memory/notes/26'
-            assert cog.api.await_args.args[2]['action'] == 'remove'
+            removal = next(call for call in cog.api.await_args_list if call.args[1] == '/chat/memory/notes/26')
+            assert removal.args[2]['action'] == 'remove'
             updated = reply.await_args.kwargs['view']
             assert updated.page == expected
             assert all(o.value != '26' for o in updated.children[0].options)

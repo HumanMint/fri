@@ -1,7 +1,9 @@
 """Natural-language preparation, persistent Discord controls and bounded reminder delivery."""
 
 import asyncio
+import contextlib
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -11,90 +13,44 @@ import discord
 import httpx
 
 from . import feedback as commands
+from .fri_agent_model import STRING, obj
 from .fri_context import ChatSource, addressed_content, discord_source
 from .fri_errors import HELD, ControllerRejected
+from .fri_links import link_posts
+from .fri_memory import before_removal
+from .fri_memory_panel import channel_generation, forgets, withdrawals
 from .fri_workspace import CHANGED, send_once, taken_back
 from .privacy import clean
 from .subscription import private_json
-from .surface.tools.text import PLAN_PREPARE, REMINDER_CANCEL, REMINDER_LIST, REMINDER_PREPARE
 
 NO_MENTIONS = discord.AllowedMentions.none()
 COMPONENT = re.compile(r'^fri:social:(reminder|plan):([a-f0-9]{32}):(confirm|cancel|publish|vote[0-3]|final[0-3]|going|maybe|cannot)$')
-SOCIAL_ACTIONS = {
-    'reminder_prepare': {'body': str, 'local_time': str, 'timezone': str},
-    'reminder_list': {'reminder_id': str},
-    'reminder_cancel': {'reminder_id': str},
-    'plan_prepare': {'title': str, 'local_times': str, 'timezone': str},
-}
-KINDS = set(SOCIAL_ACTIONS)
-REMINDER_REQUEST = re.compile(r'(?i)\bremind(?:er|ers)?\b')
 PLAN_REQUEST = re.compile(r'(?i)\b(plan|choose|organize|organise|availability|schedule|game night|set up)\b')
-
-
-def cancellation_requested(text, bot_id=0):
-    """Only a bounded direct current instruction authorizes natural-language cancellation.
-
-    Quotes/code remain data placeholders, so deleting them cannot join words into
-    a command. Ambiguous, negated and compound discussion needs a fresh request.
-    The actual reminder ID and ownership still come from the scoped controller.
-    """
-    if not isinstance(text, str) or not 1 <= len(text) <= 4000:
-        return False
-    text = re.sub(r'```[\s\S]*?```|`[^`]*`|["“][^"”]*["”]|‘[^’]*’|(?<!\w)\x27[^\x27\n]*\x27(?!\w)|(?m:^\s*>.*$)|https?://\S+',
-                  ' quoted ', text)
-    text = ' '.join(addressed_content(text, bot_id).casefold().replace('’', "'").split())
-    if re.search(r"\b(?:don't|dont|do not|never|not|no|can't|cannot|without|if|unless|"
-                 r"hypothetically|hypothetical|for example|suppose|imagine|pretend)\b", text):
-        return False
-    # A separate final "also" request may accompany an image question. Its
-    # text must still satisfy the complete direct-request grammar below.
-    text = re.split(r'[.!?;]\s+(?:also|and)\s+', text)[-1]
-    prefix = r'(?:(?:hey|hi|yo|bro|ok|okay|fri|please|pls|plz)[\s,:.!]+)*'
-    request = r"(?:(?:can|could|would|will) (?:you|u) (?:please |pls )?|(?:i want|i'd like|i would like) (?:you|u) to )?"
-    target = r'(?:(?:all )?(?:(?:my|the|this|that|these|those) )?(?:[a-z0-9_-]+ ){0,6}reminders?|it|that|this)'
-    text = re.sub('^'+prefix, '', text)
-    # A modal question about the general capability is not a request to affect
-    # an owned reminder. A specific possessive/demonstrative target is required.
-    if re.match(r'(?:can|could|would|will) (?:you|u) ', text) and not re.match(
-            request+r'(?:cancel|delete|remove|drop) (?:all )?(?:my |the |this\b|that\b|these |those |it\b)', text):
-        return False
-    match = re.fullmatch(request+r'(?:cancel|delete|remove|drop) '+target+r'(?P<tail>.*)', text)
-    if not match:
-        return False
-    tail = match['tail'].strip(' ,.!?')
-    if not tail or re.fullmatch(r'(?:(?:please|pls|thanks|thank you|now)[ ,]*)+', tail):
-        return True
-    # Titles and activity qualifiers can follow a direct reminder request. A
-    # statement such as "cancel my reminder is an example" cannot pass as one.
-    return bool(re.fullmatch(r'(?:to|for|about|called|named|at|on|quoted) [^;.!?]{1,240}|quoted|[a-f0-9]{32}', tail))
-
-
-def reminder_tools(clock):
-    """The reminder tools a member's DM offers, as the model reads them (the loops eval offers these too)."""
-    return {
-        'reminder_prepare': {**clock, 'description': REMINDER_PREPARE},
-        'reminder_list': {'description': REMINDER_LIST},
-        'reminder_cancel': {'description': REMINDER_CANCEL},
-    }
+WAKE_STEP = obj({'tool': {'type': 'string', 'enum': ['web_search', 'read_recent', 'done']}, 'query': STRING, 'reply': STRING})
+WAKE = {'agent_task': 'You are Fri waking for a task this member scheduled. `task` is their words; `found` is all you have read. '
+                      'With reads_left above 0 you may request web_search (query: an exact excerpt of the task; only if web is true) or '
+                      'read_recent (this channel only; not in a DM), else tool=done and reply: lowercase, dry, result first, under 1400 characters, '
+                      'from what you read only. No promises, actions or mentions.',
+        'checkin': 'You are Fri checking in on a friend about what they asked you to. Use only `task`. tool=done and reply: one short lowercase '
+                   'casual line, no questions piled on, no pings.'}
 
 
 def available(actions):
-    if not isinstance(actions.event, discord.Message) or actions.guild != actions.fri.guild_id:
+    """Tasks anywhere Fri talks with a verified member (DM or an allowed channel); game-night cards in channels only."""
+    if (not isinstance(actions.event, discord.Message) or actions.guild != actions.fri.guild_id
+            or getattr(getattr(actions, 'invitation', None), 'outside', False)):
+        return {}
+    dm = not actions.public and isinstance(actions.event.channel, discord.DMChannel) and actions.agent.config['support_dms']
+    if not (dm or actions.public):
         return {}
     clock = {'utc_now': dt.datetime.now(dt.timezone.utc).isoformat(),
              'server_default_timezone': os.getenv('FRI_TIMEZONE', 'America/Los_Angeles')}
-    if not actions.public and isinstance(actions.event.channel, discord.DMChannel) and actions.agent.config['support_dms']:
-        tools = reminder_tools(clock)
-        if actions.private_evidence:
-            tools.pop('reminder_prepare')
-        if not cancellation_requested(actions.event.content, getattr(actions.fri.user, 'id', 0)):
-            tools.pop('reminder_cancel')
-        return tools
-    if actions.public:
-        if actions.private_evidence:
-            return {}
-        return {'plan_prepare': {**clock, 'description': PLAN_PREPARE}}
-    return {}
+    tools = {'list_tasks': {}, 'cancel_task': {}}
+    if not actions.private_evidence:
+        tools['schedule_task'] = clock
+        if actions.public:
+            tools['plan_prepare'] = clock
+    return tools
 
 
 async def preparation_text(actions, context, pattern):
@@ -125,44 +81,44 @@ async def preparation_text(actions, context, pattern):
 
 async def execute(actions, action):
     kind = action['kind']
-    if kind == 'reminder_cancel' and not cancellation_requested(actions.event.content, getattr(actions.fri.user, 'id', 0)):
-        return {'blocked': 'Ask directly to cancel your reminder, for example: fri cancel my reminder to update the mods.'}
-    if actions.private_evidence and kind in ('reminder_prepare', 'plan_prepare'):
-        return {'blocked': 'Retrieved member history cannot become a persistent reminder or game-night card. Supply the details in your own fresh message.'}
+    if actions.private_evidence and kind in ('schedule_task', 'plan_prepare'):
+        return {'blocked': 'Retrieved member history cannot become a scheduled task or game-night card. Supply the details in your own fresh message.'}
     if kind not in available(actions):
-        return {'blocked': 'Personal reminders are available in your verified member DM; game-night cards are available in allowed server channels.'}
+        return {'blocked': 'Tasks are available in your verified member DM and allowed server channels; game-night cards in allowed server channels.'}
     original = await actions.event.channel.fetch_message(actions.event.id)
     if original.author.id != actions.user or original.webhook_id or original.content != actions.event.content:
         return {'blocked': CHANGED}
     current = await actions.fri.api('POST', '/chat/context', actions.scope)
     if current['revision'] != actions.revision:
-        return {'blocked': 'Privacy settings changed. Ask again for a fresh preview.'}
-    if kind == 'reminder_list':
-        return {'kind': kind, **await actions.fri.api('POST', '/social/reminders/list', actions.scope)}
-    source = discord_source(actions.event).model_dump()
-    payload = {**actions.scope, 'source': source, 'revision': actions.revision}
-    if kind == 'reminder_cancel':
-        item = action.get('reminder_id', '')
-        if not re.fullmatch(r'[a-f0-9]{32}', item):
-            return {'blocked': 'Ask explicitly to cancel an existing reminder; list your reminders to identify it.'}
-        if taken_back(actions):
+        return {'blocked': 'Privacy settings changed. Ask again.'}
+    if kind == 'list_tasks':
+        return {'kind': kind, **await actions.fri.api('POST', '/social/tasks/list', {
+            **actions.scope, 'include_recent': bool(action.get('include_recent', False))})}
+    payload = {**actions.scope, 'source': discord_source(actions.event).model_dump(), 'revision': actions.revision}
+    if kind == 'cancel_task':
+        if not re.fullmatch(r'[a-f0-9]{32}', action['task_id']) or taken_back(actions):
             return {'blocked': CHANGED}
-        row = await actions.fri.api('POST', '/social/reminders/'+item+'/decide', {**payload, 'decision': 'cancel'})
+        row = await actions.fri.api('POST', '/social/tasks/'+action['task_id']+'/cancel', payload)
         return {'kind': kind, 'id': row['id'], 'state': row['state'],
                 'detail': 'Delivery has already started; cancellation cannot undo it.' if row['state'] == 'sending' else ''}
-    request_text = await preparation_text(actions, current, REMINDER_REQUEST if kind == 'reminder_prepare' else PLAN_REQUEST)
+    if kind == 'schedule_task':
+        if taken_back(actions):
+            return {'blocked': CHANGED}
+        row = await actions.fri.api('POST', '/social/tasks/schedule', {
+            **payload, 'kind': action['task_kind'], 'body': action['body'], 'local_time': action['local_time'],
+            'timezone': action['timezone'], 'source_digest': hashlib.sha256(original.content.encode()).hexdigest(), 'request_text': original.content,
+            **actions.summary_generation()})  # The task's text is the model's: refused once the summary it drew on moved (fri #171).
+        return {'kind': kind, 'id': row['id'], 'task_kind': row['kind'], 'body': row['body'], 'local_time': row['local_time'],
+                'timezone': row['timezone'], 'due': row['due'], 'due_discord': f"<t:{int(row['due'])}:F>", 'state': row['state'],
+                'scope': 'this DM' if row['conversation_id'].startswith('private:') else 'this channel'}
+    request_text = await preparation_text(actions, current, PLAN_REQUEST)
     if not request_text:
-        return {'blocked': 'Ask explicitly for a reminder or game-night preview with its details. Earlier requests need a fresh matching clarification.'}
-    route = '/social/reminders/prepare' if kind == 'reminder_prepare' else '/social/plans/prepare'
-    if kind == 'plan_prepare':
-        payload['request_text'] = request_text
+        return {'blocked': 'Ask explicitly for a game-night preview with its details. Earlier requests need a fresh matching clarification.'}
     if taken_back(actions):
         return {'blocked': CHANGED}
-    # A reminder's text is the model's: refused once the summary the turn drew on has moved (fri #171).
-    written = actions.summary_generation() if kind == 'reminder_prepare' else {}
-    row = await actions.fri.api('POST', route, {**payload, **{key: value for key, value in action.items()
-                                                           if key != 'kind'}, **written})
-    return {'social_preview': {'kind': 'reminder' if kind == 'reminder_prepare' else 'plan', 'item': row}}
+    row = await actions.fri.api('POST', '/social/plans/prepare', {**payload, 'request_text': request_text,
+        **{key: value for key, value in action.items() if key != 'kind'}})
+    return {'social_preview': {'kind': 'plan', 'item': row}}
 
 
 def component(interaction, bot_id):
@@ -309,19 +265,22 @@ async def show_preview(fri, message, preview, delivered=None):
     await fri.api('POST', route, {**scope, 'message_id': str(posted.id)})
 
 
-async def deliver_one(fri):
-    """A confirmed reminder can attempt exactly one bounded HTTP send, without a model."""
-    directory = fri.data/'reminder-receipts'
+async def replay(fri, directory, route):
+    """Finish what a crash left unrecorded: each saved receipt goes to the controller, then goes."""
     for path in sorted(directory.glob('*.json')):
         try:
             receipt = json.loads(path.read_text())
         except FileNotFoundError:
             continue
-        try:
-            await fri.api('POST', '/social/reminders/'+path.stem+'/finish', receipt)
-        except ControllerRejected:
-            pass
+        with contextlib.suppress(ControllerRejected):
+            await fri.api('POST', f'/social/{route}/{path.stem}/finish', receipt)
         path.unlink(missing_ok=True)
+
+
+async def deliver_one(fri):
+    """A confirmed reminder can attempt exactly one bounded HTTP send, without a model."""
+    directory = fri.data/'reminder-receipts'
+    await replay(fri, directory, 'reminders')
     if not fri.agent.config['enabled'] or not fri.agent.config['support_dms']:
         return
     row = await fri.api('POST', '/social/reminders/claim')
@@ -359,3 +318,181 @@ async def deliver_one(fri):
             await preview.edit(**presentation('reminder', {**row, **receipt}))
     except (discord.HTTPException, ValueError):
         pass
+
+
+def marks(fri, row):
+    """Where the member's erasures, withdrawals and channel withdrawals stand (read before any wait, compared after)."""
+    return forgets(fri.agent).get(row['user_id']), channel_generation(fri), withdrawals(fri)
+
+
+async def task_channel(fri, row, seen):
+    """The conversation a due task came from, if all of it still holds (server, member, access, unedited source, nothing erased or withdrawn since `seen`), else None."""
+    agent, user = fri.agent, int(row['user_id'])
+    if (turns := getattr(agent, 'saved_turns', None)) is not None and turns.closed():  # Fail closed: nothing saved can be checked.
+        return None
+    member = await agent.member(user, fresh=True)
+    if str(fri.guild_id) != row['guild_id'] or not member or seen != marks(fri, row):
+        return None
+    try:
+        channel = await fri.fetch_channel(int(row['channel_id']))
+    except discord.NotFound:  # Deleted: it never goes, and its words are wiped.
+        return None
+    if row['conversation_id'].startswith('private:'):
+        if not (agent.config['support_dms'] and isinstance(channel, discord.DMChannel) and channel.recipient
+                and channel.recipient.id == user):
+            return None
+    else:
+        if getattr(getattr(channel, 'guild', None), 'id', None) != fri.guild_id or not agent.allowed(channel):
+            return None
+        for who in (member, channel.guild.me):
+            permissions = channel.permissions_for(who)
+            send = permissions.send_messages_in_threads if isinstance(channel, discord.Thread) else permissions.send_messages
+            if not (permissions.view_channel and permissions.read_message_history and send):
+                return None
+    try:
+        source = await channel.fetch_message(int(row['source_id']))
+    except discord.NotFound:
+        return None
+    if (source.author.id != user or source.webhook_id or
+            row['source_digest'] and hashlib.sha256(source.content.encode()).hexdigest() != row['source_digest']):
+        return None
+    return channel
+
+
+async def reads_ok(fri, channel, reads):
+    """Whether what a task read from other members' posts still stands: none of them erased or opted out since, and every post still there as read."""
+    posts, members = reads
+    for member, (erased, revision) in members.items():
+        profile = await fri.agent.profile(getattr(channel, 'parent_id', None) or channel.id, int(member))
+        if forgets(fri.agent).get(member, 0) != erased or not profile['enabled'] or profile['revision'] != revision:
+            return False
+    for post, digest in posts.items():
+        try:
+            if hashlib.sha256((await channel.fetch_message(post)).content.encode()).hexdigest() != digest:
+                return False
+        except discord.NotFound:
+            return False
+    return all(forgets(fri.agent).get(member, 0) == erased for member, (erased, _) in members.items())  # No await since: an erasure during a fetch counts.
+
+
+async def compose(fri, row, channel, ready, reads):
+    """What a wake says: a check-in's line, or an agent task's reply after at most two reads (a public web search, or this channel's last ten posts of members who allow it, once)."""
+    from .fri_actions import Actions
+    from .state.web_policy import public_query
+    agent, found, sources, task, did_read = fri.agent, [], [], row['kind'] == 'agent_task', False
+
+    async def gone():
+        return not await ready()
+
+    async def fenced():
+        if not await ready():
+            raise ValueError('The task changed')
+    for left in range(2 if task else 0, -1, -1):
+        plan, _, status = await agent.run('summary', WAKE[row['kind']], {
+            'task': row['body'], 'now': dt.datetime.now(dt.timezone.utc).isoformat(), 'found': found, 'reads_left': left,
+            'web': bool(agent.state.get('web_search_enabled')), 'public': not row['conversation_id'].startswith('private:')},
+            WAKE_STEP, erased=gone)
+        if status != 'completed':
+            return ''
+        if plan['tool'] == 'done' or not left:
+            break
+        if plan['tool'] == 'web_search' and agent.state.get('web_search_enabled') and public_query(plan['query'], row['body']):
+            search = Actions(agent, int(row['user_id']), channel.id, True)
+            search.model, search.effort, search.fenced = agent.config['summary_model'], agent.config['summary_effort'], fenced
+            result, state = await search.lookup_public(plan['query'])
+            sources += result.get('sources', []) if state == 'completed' else []
+            found.append({'web_search': clean(str(result.get('answer', 'no result')), 700)})
+        elif plan['tool'] == 'read_recent' and not did_read and row['conversation_id'].startswith('public:'):
+            did_read, seen, profiles = True, [], {}  # Once: a second read could move what the first one's checks stand on.
+            async for post in channel.history(limit=10):
+                if post.author.bot or post.webhook_id or not post.content.strip():
+                    continue
+                user = post.author.id
+                if user not in profiles:  # Erasures counted before the wait, compared again before anything goes (reads_ok).
+                    profiles[user] = (forgets(agent).get(str(user), 0), await agent.profile(getattr(channel, 'parent_id', None) or channel.id, user))
+                if profiles[user][1]['enabled'] and not before_removal(post.id, profiles[user][1]):
+                    seen.append({'name': clean(post.author.display_name, 60), 'text': clean(post.content, 300)})
+                    reads[0].setdefault(post.id, hashlib.sha256(post.content.encode()).hexdigest())
+                    reads[1].setdefault(str(user), (profiles[user][0], profiles[user][1]['revision']))
+            found.append({'read_recent': seen[::-1]})
+        else:
+            found.append({'refused': plan['tool']})
+    reply = clean(plan['reply'], 1400 if task else 200) if plan['tool'] == 'done' else ''
+    return link_posts(reply, {'action_results': [{'kind': 'web_search', 'sources': sources}]})
+
+
+async def deliver_task(fri):
+    """A due task goes back to the conversation it came from, once; a model is asked only after every check holds, and again right before sending."""
+    directory = fri.data/'task-receipts'
+    await replay(fri, directory, 'tasks')
+    if not fri.agent.config['enabled'] or ((turns := getattr(fri.agent, 'saved_turns', None)) is not None and turns.closed()):
+        return  # Fail closed: nothing is claimed, composed or sent while withdrawals can't be read.
+    row = await fri.api('POST', '/social/tasks/claim')
+    if not row:
+        return
+    seen, message_id, sending, held, stopped, reads = marks(fri, row), '', False, False, False, ({}, {})
+    kind, user, private = row['kind'], row['user_id'], row['conversation_id'].startswith('private:')
+
+    async def ready():
+        """The conversation if the task may still go: the controller's word, then every check here."""
+        nonlocal held, stopped
+        try:
+            await fri.api('POST', f"/social/tasks/{row['id']}/ready", {'lease': row['lease']})
+        except ControllerRejected as exc:
+            held, stopped = getattr(exc, 'status', None) == HELD, getattr(exc, 'status', None) != HELD
+            return None
+        channel = await task_channel(fri, row, seen)
+        ok = channel is not None and await reads_ok(fri, channel, reads)  # No await after this: whatever landed during the fetches is caught.
+        return channel if ok and not ((turns := getattr(fri.agent, 'saved_turns', None)) is not None and turns.closed()) and seen == marks(fri, row) else None
+
+    async def attempt():
+        nonlocal message_id, sending
+        channel = await ready()
+        if held or stopped:
+            return None  # Put back, or settled by the controller: nothing to record.
+        if channel is None:
+            return 'cancelled'
+        if kind == 'checkin' and (last := [post async for post in channel.history(limit=5)]) and last[0].author.id == fri.user.id:
+            return 'suppressed'
+        escaped = discord.utils.escape_mentions(row['body'])
+        if kind == 'remind':
+            when = f"<t:{int(row['due'])}:F>"
+            text = f'Reminder\nScheduled for {when}.' if private else f'<@{user}> reminder ({when}): '+discord.utils.escape_markdown(escaped)
+        else:
+            async with asyncio.timeout(60):
+                text = discord.utils.escape_mentions(await compose(fri, row, channel, ready, reads))
+            channel = await ready()  # Before `failed`: an edit, delete or withdrawal meanwhile wipes it as cancelled.
+            if held or stopped:
+                return None
+            if channel is None:
+                return 'cancelled'
+            if not text:
+                return 'failed'
+            text = text if private or kind == 'checkin' else f'<@{user}> '+text
+        try:
+            await fri.api('POST', f"/social/tasks/{row['id']}/sending", {'lease': row['lease']})
+        except ControllerRejected:
+            return None  # Held, or cancelled, suppressed or erased by the controller: nothing recorded.
+        sending = True
+        embed = reminder_embed(row) if kind == 'remind' and private else None
+        result = await send_once(fri, {'id': row['id'], 'target_id': row['channel_id'], 'body': text},
+                                 embed=embed.to_dict() if embed else None,
+                                 users=() if private or kind == 'checkin' else (user,))
+        message_id = str(int(result['id']))
+        return 'sent'
+    failed = (commands.UserFeedbackCheckFailure, discord.HTTPException, httpx.HTTPError, ValueError, KeyError, OSError, TimeoutError)
+    try:
+        state = await attempt()
+    except failed:
+        state = 'uncertain' if sending else 'failed'
+        if not sending:  # Whatever ended it meanwhile (an edit, delete, withdrawal, erasure) wipes it as cancelled, not failed.
+            with contextlib.suppress(*failed):
+                state = state if await ready() else 'cancelled'
+    if state is None or held or stopped:
+        return
+    receipt = {'lease': row['lease'], 'state': state, 'message_id': message_id}
+    path = directory/(row['id']+'.json')
+    private_json(path, receipt)
+    with contextlib.suppress(ControllerRejected):  # Erased meanwhile.
+        await fri.api('POST', f"/social/tasks/{row['id']}/finish", receipt)
+    path.unlink(missing_ok=True)

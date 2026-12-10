@@ -18,9 +18,9 @@ from fri.fri_chat import ChatResult
 
 WRITES = 'summary-generation-writes'
 DRAFT = 'raid notes: '+SUMMARY
-TABLES = {'work_save': 'fri_work', 'reminder_prepare': 'fri_reminders'}
-ASKS = {'work_save': 'fri save that as a draft', 'reminder_prepare': 'fri remind me about the raid tomorrow'}
-WRITE_PATHS = {'work_save': '/workspace/save', 'reminder_prepare': '/social/reminders/prepare'}
+TABLES = {'work_save': 'fri_work', 'schedule_task': 'fri_tasks'}
+ASKS = {'work_save': 'fri save that as a draft', 'schedule_task': 'fri remind me about the raid tomorrow'}
+WRITE_PATHS = {'work_save': '/workspace/save', 'schedule_task': '/social/tasks/schedule'}
 
 
 def dm_channel(w):
@@ -36,7 +36,7 @@ def action(tool):
     if tool == 'work_save':
         return {'kind': 'work_save', 'work_id': '', 'version': 0, 'title': 'raid notes', 'body': DRAFT, 'state': 'open'}
     when = (dt.datetime.now(dt.timezone.utc)+dt.timedelta(days=1)).strftime('%Y-%m-%dT%H:%M')
-    return {'kind': 'reminder_prepare', 'body': DRAFT, 'local_time': when, 'timezone': 'UTC'}
+    return {'kind': 'schedule_task', 'task_kind': 'remind', 'body': DRAFT, 'local_time': when, 'timezone': 'UTC'}
 
 
 def kept(w, table):

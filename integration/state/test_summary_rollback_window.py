@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
+from state.test_dependent_writes import privacy_change, task_body, task_row
 from state.test_fri_endings import source
 from state.test_saved_dependencies import (
     SAID,
@@ -207,3 +208,51 @@ def test_an_older_controllers_rebuild_not_sent_the_old_summary_retires_what_depe
 EVENTS = ['withdraw', 'disable', 'expire', 'rebuild', 'same-origin rebuild', 'covered rebuild']
 
 
+
+
+TASK_EVENTS = {'older withdrawal': True, 'older privacy change': True, 'uncovered rebuild': True,
+               'covered rebuild': False, 'covered rebuild, generation moved': True}
+
+
+@pytest.mark.parametrize('event', TASK_EVENTS)
+def test_an_older_controllers_summary_changes_cancel_the_tasks_that_drew_on_it_at_once(world, older, event):
+    """A task drawn on member 20's summary (another member's, or their own) goes when the summary does, in the
+    database's own triggers: withdrawn, replaced by a rebuild that kept less, or its member's privacy changed. A rebuild
+    that keeps everything and moves nothing carries them on. A task drawn on nothing stays."""
+    client, store = world
+    taken, generation = summarized(client, store)
+    theirs = written(client, '/social/tasks/schedule', task_body(dm(1), depending(generation)))['id']
+    own = written(client, '/social/tasks/schedule', {**task_body(dm(2, '20'), kind='agent_task'), 'user_id': '20',
+                                                      'summary_generation': generation})['id']
+    plain = written(client, '/social/tasks/schedule', task_body(dm(3), body='stretch'))['id']
+    with older(), store.connection() as db:
+        if event == 'older withdrawal':
+            withdraw(client, taken)
+        elif event == 'older privacy change':
+            privacy_change(store)
+        else:
+            if event == 'covered rebuild, generation moved':
+                db.execute("INSERT INTO fri_member_summary_generations VALUES ('123','20',?) ON CONFLICT(guild_id,user_id) "
+                           "DO UPDATE SET generation=excluded.generation", (generation+1,))
+            through = 'through-1' if event == 'uncovered rebuild' else 'through+1'
+            db.execute(f"UPDATE fri_member_summaries SET body=body||' more',through={through} WHERE user_id='20'")
+    gone = TASK_EVENTS[event]
+    expected = ('cancelled', '') if gone else ('scheduled', SAID)
+    assert task_row(store, theirs) == expected and task_row(store, own)[0] == expected[0]
+    assert task_row(store, plain) == ('scheduled', 'stretch')
+    with store.connection() as db:
+        assert bool(db.execute('SELECT 1 FROM fri_task_dependencies').fetchone()) != gone
+
+
+def test_a_start_cancels_tasks_an_older_controller_left_on_a_summary_that_went_without_the_triggers(world):
+    client, store = world
+    taken, generation = summarized(client, store)
+    item = written(client, '/social/tasks/schedule', task_body(dm(1), depending(generation)))['id']
+    with store.connection() as db:
+        for name in [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")]:
+            db.execute(f'DROP TRIGGER {name}')
+        db.execute("DELETE FROM fri_member_summaries WHERE user_id='20'")
+    assert task_row(store, item) == ('scheduled', SAID)
+    from fri.state.store import Store
+    Store(store.path)
+    assert task_row(store, item) == ('cancelled', '')

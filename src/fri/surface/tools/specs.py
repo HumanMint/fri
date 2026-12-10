@@ -6,6 +6,9 @@ import discord
 from ...fri_image_request import MAX_REQUEST as MAX_REQUEST
 from ...privacy import clean
 from .text import (
+    CANCEL_TASK as CANCEL_TASK,
+)
+from .text import (
     CHANNEL_CAPABILITIES as CHANNEL_CAPABILITIES,
 )
 from .text import (
@@ -18,19 +21,16 @@ from .text import (
     IMAGE_SEARCH as IMAGE_SEARCH,
 )
 from .text import (
+    LIST_TASKS as LIST_TASKS,
+)
+from .text import (
     PLAN_PREPARE as PLAN_PREPARE,
 )
 from .text import (
     PREPARE_POST as PREPARE_POST,
 )
 from .text import (
-    REMINDER_CANCEL as REMINDER_CANCEL,
-)
-from .text import (
-    REMINDER_LIST as REMINDER_LIST,
-)
-from .text import (
-    REMINDER_PREPARE as REMINDER_PREPARE,
+    SCHEDULE_TASK as SCHEDULE_TASK,
 )
 from .text import (
     WINDOWS as WINDOWS,
