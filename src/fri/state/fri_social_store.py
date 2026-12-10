@@ -174,9 +174,8 @@ class Social:
         now = time.time()
         db.execute("UPDATE fri_reminders SET state='expired' WHERE state='pending' AND created<?", (now-900,))
         for table in ('fri_reminders', 'fri_tasks'):
-            # A crash before the sending fence cannot post; after it, never replay. Settled, it keeps its day in open loops.
+            # A crash before the sending fence cannot post; after it, never replay. Never deleted mid-send: it settles first and keeps its day.
             db.execute(f"UPDATE {table} SET state=CASE WHEN state='sending' THEN 'uncertain' ELSE 'failed' END,expires=max(expires,lease_until+?) WHERE state IN ('claimed','sending') AND lease_until<?", (LOOP_SETTLED_SECONDS, now))
-            # Never mid-send: once its lease runs out it settles above and keeps its day; deleting it now loses Fri's report.
             db.execute(f"DELETE FROM {table} WHERE expires<? AND NOT (state IN ('claimed','sending') AND lease_until>=?)", (now, now))
         db.execute('DELETE FROM fri_plans WHERE expires<?', (now,))
         db.execute("UPDATE fri_plans SET state='expired' WHERE state='pending' AND created<?", (now-900,))
@@ -444,10 +443,14 @@ class Social:
                 current_writes(db, deps, *ids, held_back=False)
                 held = held_writes(db, deps, *ids)
                 key = 'task_id' if deps == TASKS_DEP else 'reminder_id'  # Whose words each may repeat, for the panel's rechecks.
-                return [{**row, 'dep_users': sorted(r[0] for r in db.execute(f'SELECT user_id FROM {deps} WHERE {key}=?', (row['id'],)))}
+                def derived(row):  # Drawn on a member summary (theirs or others'): hidden while summaries can't be shown.
+                    users = sorted(r[0] for r in db.execute(f'SELECT user_id FROM {deps} WHERE {key}=?', (row['id'],)))
+                    return {**row, 'dep_users': users, 'summary_derived': bool(row.get('summary_derived') or users or db.execute(
+                        'SELECT 1 FROM fri_own_summary_writes WHERE kind=? AND item=?', (deps, row['id'])).fetchone())}
+                return [derived(row)
                         for row in map(dict, db.execute(f'SELECT {columns} FROM {table} WHERE {where} AND ({LIVE} OR (?=1 AND max(due,lease_until)>?))',
                                                         (*args, *recent))) if row['id'] not in held]
-            rows = read('fri_tasks', TASKS_DEP, 'id,kind,body,due,local_time,timezone,state,message_id,result_note,source_id,conversation_id',
+            rows = read('fri_tasks', TASKS_DEP, 'id,kind,body,due,local_time,timezone,state,message_id,result_note,source_id,conversation_id,own_summary_gen IS NOT NULL AS summary_derived',
                         'guild_id=? AND user_id=?' + ' AND conversation_id=?' * public, (*key, *[scope['conversation_id']] * public))
             if not public:
                 rows += [{**row, 'legacy': True, 'kind': 'remind'} for row in read('fri_reminders', REMINDERS, 'id,body,due,local_time,timezone,state,message_id,source_id',

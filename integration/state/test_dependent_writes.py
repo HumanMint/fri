@@ -355,3 +355,4 @@ def test_the_task_list_names_each_ones_message_conversation_and_the_members_its_
     listed = {row['id']: row for row in written(client, '/social/tasks/list', THEIRS)['items']}
     assert (listed[item['id']]['dep_users'], listed[item['id']]['source_id'], listed[item['id']]['conversation_id']) == (
         ['20'], item['source_id'], 'private:19') and listed[plain['id']]['dep_users'] == []
+    assert (listed[item['id']]['summary_derived'], listed[plain['id']]['summary_derived']) == (True, False)

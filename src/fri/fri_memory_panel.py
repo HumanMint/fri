@@ -130,7 +130,8 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         return (await cog.api('POST', '/social/tasks/list', {**ours(scope), 'include_recent': False})).get('items', [])
     # Like the notes: none while the withdrawals record can't be read, and none whose message is being taken back.
     tasks = [] if not state['enabled'] or (turns is not None and turns.closed()) else [
-        task for task in await listed_tasks() if not (turns is not None and turns.withholding() and task.get('source_id') in turns.marked)]
+        task for task in await listed_tasks() if not (task.get('summary_derived') and (not summaries_usable(cog) or (turns is not None and turns.withholding()))) and
+        not (turns is not None and turns.withholding() and task.get('source_id') in turns.marked)]
     view = MemoryView(cog, scope, state, selected, confirm=confirm, page=page, tasks=tasks)
     page_entries = state['entries'][view.page*SHOWN:(view.page+1)*SHOWN]
     lines.append(f"page {view.page+1} of {max(1, (len(state['entries'])+SHOWN-1)//SHOWN)}")
@@ -176,7 +177,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         # the summary's generation until it arrives, or just taken, may be of a message under the summary or a note,
         # and only reading the listing again can tell. Held back until then; nothing listed rests on none. A summary
         # listed only while one may be shown at all (Sol round 1 of #354).
-        if summary and not summaries_usable(cog):
+        if (summary or any(task.get('summary_derived') for task in tasks)) and not summaries_usable(cog):
             return False
         return (withdrawals(cog) == screening and channel_generation(cog) == before) or not (summary or state['entries'] or tasks)
 

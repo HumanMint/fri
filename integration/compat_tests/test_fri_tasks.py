@@ -52,7 +52,7 @@ def world(api, tmp_path, *, public=False, text=TEXT, run=None, latest=()):
     default = ({'tool': 'done', 'query': '', 'reply': 'sure, here is the thing'}, {}, 'completed')
     agent = SimpleNamespace(config={'enabled': True, 'support_dms': True, 'summary_model': 'm', 'summary_effort': 'low'},
                             state={'web_search_enabled': True}, member=AsyncMock(return_value=member), allowed=lambda _: True,
-                            run=AsyncMock(side_effect=run or [default]), profile=AsyncMock(return_value={'enabled': True, 'revision': 0}), **UNTOUCHED)
+                            run=AsyncMock(side_effect=run or [default]), profile=AsyncMock(return_value={'enabled': True, 'revision': 0, 'removed_at_discord': 0}), **UNTOUCHED)
     fri = SimpleNamespace(api=call, data=tmp_path, guild_id=123, user=me, agent=agent,
                           fetch_channel=AsyncMock(return_value=channel))
     return fri, agent, channel, original
@@ -365,4 +365,91 @@ def test_my_memory_lists_no_task_while_withdrawals_cannot_be_read_and_skips_one_
             with client.app.state.store.connection() as db:  # Another member's erasure wipes it meanwhile.
                 db.execute("UPDATE fri_tasks SET state='cancelled',body='' WHERE id=?", (row['id'],))
             assert not await still()
+    asyncio.run(scenario())
+
+
+def read_world(api, tmp_path, run, **profile):
+    """A public agent task whose first step reads Bob's post (900, 2015 on the snowflake clock), and the pieces to change under it."""
+    latest = [SimpleNamespace(id=900, author=SimpleNamespace(id=7, bot=False, display_name='Bob'), webhook_id=None, content='hi')]
+    fri, agent, channel, original = world(api, tmp_path, public=True, run=run, latest=latest)
+    agent.profile.return_value = {'enabled': True, 'revision': 0, 'removed_at_discord': 0, **profile}
+    channel.fetch_message.side_effect = lambda mid: latest[0] if mid == 900 else original
+    return fri, agent, channel, latest
+
+
+READ = ({'tool': 'read_recent', 'query': '', 'reply': ''}, {}, 'completed')
+DONE = ({'tool': 'done', 'query': '', 'reply': 'bob said hi'}, {}, 'completed')
+
+
+def test_a_second_read_recent_is_refused_and_cannot_overwrite_what_the_first_checks_stand_on(api, tmp_path, sender):
+    async def scenario():
+        row = scheduled(api, 'agent_task', public=True)
+
+        async def run(*args, **kwargs):
+            if args[2]['reads_left'] == 1:
+                agent.profile.return_value['revision'] = 1  # Bob's memory moved after the first read; a second read would re-record it.
+            return {2: READ, 1: READ, 0: DONE}[args[2]['reads_left']]
+        fri, agent, _, _ = read_world(api, tmp_path, run)
+        await deliver_task(fri)
+        assert agent.run.await_args_list[2].args[2]['found'][1] == {'refused': 'read_recent'}
+        assert not sender.await_count and tuple(state_of(api, row['id'])) == ('cancelled', '', '')
+    asyncio.run(scenario())
+
+
+def test_read_recent_leaves_out_a_post_from_before_the_member_removed_their_memory(api, tmp_path, sender):
+    async def scenario():
+        scheduled(api, 'agent_task', public=True)
+        fri, agent, _, _ = read_world(api, tmp_path, [READ, DONE], removed_at_discord=time.time())  # Enabled again, but 900 predates it.
+        await deliver_task(fri)
+        assert agent.run.await_args_list[1].args[2]['found'] == [{'read_recent': []}] and sender.await_count
+    asyncio.run(scenario())
+
+
+def test_an_erasure_landing_while_the_read_posts_are_rechecked_stops_the_task_before_sending(api, tmp_path, sender):
+    async def scenario():
+        row = scheduled(api, 'agent_task', public=True)
+        fri, agent, channel, latest = read_world(api, tmp_path, [READ, DONE])
+        original, paths, real = channel.fetch_message.side_effect, [], fri.api
+
+        async def recorded(method, path, body=None):
+            paths.append(path)
+            return await real(method, path, body)
+
+        def fetch(mid):
+            if mid == 900 and agent.run.await_count == 2:  # The final recheck of what was read: Bob erases himself meanwhile.
+                agent.erased = {'7': 1}
+            return original(mid)
+        fri.api, channel.fetch_message.side_effect = recorded, fetch
+        await deliver_task(fri)
+        assert not sender.await_count and not any(path.endswith('/sending') for path in paths)
+        assert tuple(state_of(api, row['id'])) == ('cancelled', '', '')
+    asyncio.run(scenario())
+
+
+def test_my_memory_hides_summary_drawn_tasks_while_summaries_cannot_be_shown_or_a_withdrawal_is_pending(api):
+    async def scenario():
+        _, call = api
+        scheduled(api, 'remind', body='from my summary')
+        scheduled(api, 'remind', body='plain one')
+
+        async def listing(method, path, body=None):
+            out = await call(method, path, body)
+            if path == '/social/tasks/list':
+                return {**out, 'items': [{**item, 'summary_derived': item['body'] == 'from my summary'} for item in out['items']]}
+            return out
+        turns = SimpleNamespace(closed=lambda: False, withholding=lambda: False, marked={}, generation=0, screen=lambda _, state, *args: state)
+        agent = SimpleNamespace(member=AsyncMock(return_value=True), revision=AsyncMock(return_value=0), forget=Mock(), erased={},
+                                saved_turns=turns, summaries_rechecked=True)
+        cog = SimpleNamespace(user=SimpleNamespace(id=99), profiles=False, capabilities=(), guild_id=123, workshop_id=456, agent=agent, api=listing,
+                              get_channel=lambda _: None)
+        click = SimpleNamespace(user=SimpleNamespace(id=10), channel_id=999, guild_id=None, message=SimpleNamespace(author=cog.user),
+                                response=SimpleNamespace(is_done=lambda: False))
+        with __import__('unittest.mock').mock.patch('fri.fri_panel.reply', new=AsyncMock()) as reply:
+            seen = []
+            for rechecked, withholding in ((True, False), (False, False), (True, True)):
+                agent.summaries_rechecked, turns.withholding = rechecked, lambda held=withholding: held
+                await panel.show(cog, click, {**DM})
+                seen.append(reply.await_args.kwargs['embed'].description)
+            assert 'from my summary' in seen[0] and all('plain one' in text for text in seen)
+            assert 'from my summary' not in seen[1] and 'from my summary' not in seen[2]
     asyncio.run(scenario())

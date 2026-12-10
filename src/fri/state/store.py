@@ -984,8 +984,7 @@ class Store:
         now = time.time()
 
         def settled(table, columns, where, active):
-            # What Social.prune would settle or delete is shown as it would be, without writing it (an expired lease
-            # reads failed, or uncertain once sending), and a settled one stays a day from when it settled.
+            # What Social.prune would settle or delete is shown as it would be, unwritten; a settled one stays a day.
             lapsed = "state IN ('claimed','sending') AND lease_until<:now"
             active = ','.join(map(repr, active))
             return (f"SELECT * FROM (SELECT {columns},CASE WHEN {lapsed} THEN CASE state WHEN 'sending' THEN 'uncertain' ELSE 'failed' END ELSE state END AS state,"
@@ -1723,8 +1722,7 @@ class Store:
         from .fri_social_store import tasks_naming, withdraw_tasks
         with self.connection() as db:
             if not (deleted or self._learning(db) is not None or held(db) or noted(db)
-                    or tasks_naming(db, guild_id, json.loads(ids)) or naming(db, json.loads(ids))
-                    or summaries_naming(db, guild_id, json.loads(ids))
+                    or tasks_naming(db, guild_id, json.loads(ids)) or naming(db, json.loads(ids)) or summaries_naming(db, guild_id, json.loads(ids))
                     or research_naming(db, guild_id, json.loads(ids))):
                 return {'ok': True, 'removed': 0}
             db.execute('BEGIN IMMEDIATE')  # Read again once locked: a save may have landed in between.

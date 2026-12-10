@@ -17,6 +17,7 @@ from .fri_agent_model import STRING, obj
 from .fri_context import ChatSource, addressed_content, discord_source
 from .fri_errors import HELD, ControllerRejected
 from .fri_links import link_posts
+from .fri_memory import before_removal
 from .fri_memory_panel import channel_generation, forgets, withdrawals
 from .fri_workspace import CHANGED, send_once, taken_back
 from .privacy import clean
@@ -271,10 +272,8 @@ async def replay(fri, directory, route):
             receipt = json.loads(path.read_text())
         except FileNotFoundError:
             continue
-        try:
+        with contextlib.suppress(ControllerRejected):
             await fri.api('POST', f'/social/{route}/{path.stem}/finish', receipt)
-        except ControllerRejected:
-            pass
         path.unlink(missing_ok=True)
 
 
@@ -327,8 +326,7 @@ def marks(fri, row):
 
 
 async def task_channel(fri, row, seen):
-    """The conversation a due task came from, if all of it still holds: same server, member and access for both of us,
-    the message that scheduled it there and unedited, nothing erased or withdrawn since `seen`. None: it can't go."""
+    """The conversation a due task came from, if all of it still holds (server, member, access, unedited source, nothing erased or withdrawn since `seen`), else None."""
     agent, user = fri.agent, int(row['user_id'])
     if (turns := getattr(agent, 'saved_turns', None)) is not None and turns.closed():  # Fail closed: nothing saved can be checked.
         return None
@@ -374,15 +372,14 @@ async def reads_ok(fri, channel, reads):
                 return False
         except discord.NotFound:
             return False
-    return True
+    return all(forgets(fri.agent).get(member, 0) == erased for member, (erased, _) in members.items())  # No await since: an erasure during a fetch counts.
 
 
 async def compose(fri, row, channel, ready, reads):
-    """What a wake says: a check-in's line, or an agent task's reply after at most two reads (a public web search of an
-    excerpt of its own text, this channel's last ten posts of members who allow it). Nothing here can write or recurse."""
+    """What a wake says: a check-in's line, or an agent task's reply after at most two reads (a public web search, or this channel's last ten posts of members who allow it, once)."""
     from .fri_actions import Actions
     from .state.web_policy import public_query
-    agent, found, sources, task = fri.agent, [], [], row['kind'] == 'agent_task'
+    agent, found, sources, task, did_read = fri.agent, [], [], row['kind'] == 'agent_task', False
 
     async def gone():
         return not await ready()
@@ -405,17 +402,18 @@ async def compose(fri, row, channel, ready, reads):
             result, state = await search.lookup_public(plan['query'])
             sources += result.get('sources', []) if state == 'completed' else []
             found.append({'web_search': clean(str(result.get('answer', 'no result')), 700)})
-        elif plan['tool'] == 'read_recent' and row['conversation_id'].startswith('public:'):
-            seen, profiles = [], {}
+        elif plan['tool'] == 'read_recent' and not did_read and row['conversation_id'].startswith('public:'):
+            did_read, seen, profiles = True, [], {}  # Once: a second read could move what the first one's checks stand on.
             async for post in channel.history(limit=10):
                 if post.author.bot or post.webhook_id or not post.content.strip():
                     continue
                 user = post.author.id
                 if user not in profiles:  # Erasures counted before the wait, compared again before anything goes (reads_ok).
                     profiles[user] = (forgets(agent).get(str(user), 0), await agent.profile(getattr(channel, 'parent_id', None) or channel.id, user))
-                if profiles[user][1]['enabled']:
+                if profiles[user][1]['enabled'] and not before_removal(post.id, profiles[user][1]):
                     seen.append({'name': clean(post.author.display_name, 60), 'text': clean(post.content, 300)})
-                    reads[0][post.id], reads[1][str(user)] = hashlib.sha256(post.content.encode()).hexdigest(), (profiles[user][0], profiles[user][1]['revision'])
+                    reads[0].setdefault(post.id, hashlib.sha256(post.content.encode()).hexdigest())
+                    reads[1].setdefault(str(user), (profiles[user][0], profiles[user][1]['revision']))
             found.append({'read_recent': seen[::-1]})
         else:
             found.append({'refused': plan['tool']})
@@ -424,8 +422,7 @@ async def compose(fri, row, channel, ready, reads):
 
 
 async def deliver_task(fri):
-    """A due task goes back to the conversation it came from, once. A reminder needs no model; an agent task or check-in
-    asks it only after every check holds, and again right before sending (a check-in also stays quiet after Fri's own post)."""
+    """A due task goes back to the conversation it came from, once; a model is asked only after every check holds, and again right before sending."""
     directory = fri.data/'task-receipts'
     await replay(fri, directory, 'tasks')
     if not fri.agent.config['enabled'] or ((turns := getattr(fri.agent, 'saved_turns', None)) is not None and turns.closed()):
@@ -437,7 +434,7 @@ async def deliver_task(fri):
     kind, user, private = row['kind'], row['user_id'], row['conversation_id'].startswith('private:')
 
     async def ready():
-        """The conversation if the task may still go: the controller's word (held back, or settled for good), then every check here."""
+        """The conversation if the task may still go: the controller's word, then every check here."""
         nonlocal held, stopped
         try:
             await fri.api('POST', f"/social/tasks/{row['id']}/ready", {'lease': row['lease']})
@@ -445,7 +442,8 @@ async def deliver_task(fri):
             held, stopped = getattr(exc, 'status', None) == HELD, getattr(exc, 'status', None) != HELD
             return None
         channel = await task_channel(fri, row, seen)
-        return channel if channel is not None and await reads_ok(fri, channel, reads) else None
+        ok = channel is not None and await reads_ok(fri, channel, reads)  # No await after this: whatever landed during the fetches is caught.
+        return channel if ok and not ((turns := getattr(fri.agent, 'saved_turns', None)) is not None and turns.closed()) and seen == marks(fri, row) else None
 
     async def attempt():
         nonlocal message_id, sending
@@ -495,8 +493,6 @@ async def deliver_task(fri):
     receipt = {'lease': row['lease'], 'state': state, 'message_id': message_id}
     path = directory/(row['id']+'.json')
     private_json(path, receipt)
-    try:
+    with contextlib.suppress(ControllerRejected):  # Erased meanwhile.
         await fri.api('POST', f"/social/tasks/{row['id']}/finish", receipt)
-    except ControllerRejected:  # Erased meanwhile.
-        pass
     path.unlink(missing_ok=True)
