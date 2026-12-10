@@ -62,9 +62,7 @@ async def check(agent):
         try:
             claim = await agent.fri.api('POST', '/agent/reply-checks/claim')
         except ControllerRejected:
-            # A controller rolled back past reply checks; stop asking until Fri restarts against one.
-            agent.fri.capabilities = agent.fri.capabilities - {CAPABILITY}
-            LOG.warning('The controller refused reply checks; they stay off until Fri restarts')
+            LOG.warning('The controller refused reply checks')
             return None
         if not claim:
             return None

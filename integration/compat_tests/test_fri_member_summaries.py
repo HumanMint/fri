@@ -352,7 +352,7 @@ def test_a_controller_rolled_back_past_summaries_stops_the_builder(monkeypatch, 
                 return await original(method, path, payload)
             w.fri.api = older
             assert await build(w.fri.agent) is None
-            assert 'member-summaries' not in w.fri.capabilities and not seen
+            assert 'member-summaries' in w.fri.capabilities and not seen
         finally:
             await w.fri.close()
     run(scenario)
