@@ -11,6 +11,7 @@ L1: a hold read from disk stayed pending past its deadline, and so held back wha
 memory views), until another withdrawal, a saved turn or a restart pruned the queue.
 """
 import asyncio
+import datetime as dt
 from types import SimpleNamespace
 
 import discord
@@ -26,12 +27,23 @@ from compat_tests.test_fri_looking import read_harness
 from compat_tests.test_fri_pins import pinned
 from compat_tests.test_fri_saved_withdrawal import SAVED, SAVED_CAPABILITY
 from compat_tests.test_fri_turn_withdrawal import world
-from compat_tests.test_fri_withdrawal_old_sources import DAY, old_message, only_queued
 from compat_tests.test_fri_withdrawal_rollback import module_clock
 from compat_tests.test_fri_withheld_history import delete, failing, needs_sources
 from fri.fri_actions import Actions
 from fri.fri_agent import Agent
 from fri.fri_turn_withdrawal import NOTED_SECONDS, SOURCES, SavedTurns
+
+DAY = 86400
+
+
+def old_message(days=100):
+    when = dt.datetime.now(dt.timezone.utc)-dt.timedelta(days=days)
+    return SimpleNamespace(id=discord.utils.time_snowflake(when))
+
+
+def only_queued(monkeypatch):
+    import fri.fri_turn_withdrawal as withdrawal
+    monkeypatch.setattr(withdrawal, 'MARKED_SECONDS', 0)
 
 TRANCE = 'I love trance'  # Member 11's message in the learning batch, and what Fri learned from it earlier.
 # Discord doesn't say the message is gone: it refuses, fails, times out, or answers a 404 that isn't about the message

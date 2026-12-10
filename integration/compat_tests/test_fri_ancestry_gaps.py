@@ -16,10 +16,9 @@ import pytest
 
 from compat_tests.mention_helpers import environment
 from compat_tests.panel_helpers import DEPENDENCY_MARKER as MARKER
-from compat_tests.panel_helpers import model, panel, shown, skipped
+from compat_tests.panel_helpers import edits, model, panel, shown, skipped
 from compat_tests.test_fri_dependency_descendants import held_while_waiting
 from compat_tests.test_fri_endings import source
-from compat_tests.test_fri_panel_delivery import edits
 from compat_tests.test_fri_panel_dependency_holds import REPLY, quoting
 from fri.fri_chat import ChatResult
 from fri.fri_turn_withdrawal import SavedTurns

@@ -18,9 +18,8 @@ import pytest
 
 from compat_tests.mention_helpers import environment
 from compat_tests.panel_helpers import DEPENDENCY_MARKER as MARKER
-from compat_tests.panel_helpers import model, panel, shown, skipped
+from compat_tests.panel_helpers import edits, model, panel, shown, skipped
 from compat_tests.test_fri_endings import source
-from compat_tests.test_fri_panel_delivery import edits
 from fri.fri_chat import ChatResult
 
 REPLY = 'ash said '+MARKER
@@ -311,9 +310,9 @@ def test_324_my_memory_holds_the_summary_while_a_pending_withdrawal_may_be_its_s
     six exchanges only, so it showed. Now a pending withdrawal holds it back unless it can be shown unrelated: the
     message was sent after the summary was made, or its author is known and someone else."""
     async def scenario():
+        from compat_tests.panel_helpers import DM_SCOPE, dm_panel, listed
         from compat_tests.test_fri_member_profiles import GENERAL, world
         from compat_tests.test_fri_member_summaries import SUMMARY
-        from compat_tests.test_fri_panel_fences_2 import DM_SCOPE, dm_panel, listed
         from fri.fri_memory import profiled
         from fri.fri_memory_panel import show
         w = world(monkeypatch, tmp_path)
@@ -483,8 +482,8 @@ def test_382_r1_s2_a_withdrawal_the_controller_took_keeps_its_author_for_my_memo
     carried a deleted message are marked as Fri's. The summary's own source still hides it, and so does one whose
     author said "forget me" since: what Fri knew of them goes, so it can't be ruled out."""
     async def scenario():
+        from compat_tests.panel_helpers import DM_SCOPE, dm_panel, listed
         from compat_tests.test_fri_member_summaries import SUMMARY
-        from compat_tests.test_fri_panel_fences_2 import DM_SCOPE, dm_panel, listed
         from fri.fri_memory import profiled
         from fri.fri_memory_panel import show
         w = taken_by_the_controller(monkeypatch, tmp_path, taken)

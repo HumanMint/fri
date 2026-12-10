@@ -19,9 +19,8 @@ import pytest
 from compat_tests.fence_helpers import direct
 from compat_tests.mention_helpers import environment
 from compat_tests.panel_helpers import DEPENDENCY_MARKER as MARKER
-from compat_tests.panel_helpers import model, panel, shown, skipped
+from compat_tests.panel_helpers import edits, model, panel, shown, skipped
 from compat_tests.test_fri_endings import source
-from compat_tests.test_fri_panel_delivery import edits
 from compat_tests.test_fri_panel_dependency_holds import (
     REPLY,
     newer_exchanges,

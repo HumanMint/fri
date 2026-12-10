@@ -12,6 +12,7 @@
    exploration whose planner read the member's topics, which can come from any channel, still stops for every one.
 """
 import asyncio
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -21,12 +22,26 @@ from fastapi.testclient import TestClient
 from compat_tests.fri_reports_helpers import complete
 from compat_tests.panel_helpers import batch
 from compat_tests.shared_helpers import headers
-from compat_tests.test_fri_generation_consumers import read_by, sources_kept
 from compat_tests.test_fri_learning import dm_owner, learning  # noqa: F401 (the fixture)
 from compat_tests.test_fri_reports import event
 from fri.fri_agent import Agent
 from fri.fri_reports import ReportButton, report_message, summary
 from fri.state.api import create_app
+
+
+def sources_kept(store):
+    with store.connection() as db:
+        return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fri_learning_sources'")
+                    .fetchone())
+
+
+def read_by(store, report):
+    if not sources_kept(store):
+        pytest.skip('this controller keeps no record of what a report read (gene #247)')
+    with store.connection() as db:
+        row = db.execute("SELECT messages FROM fri_learning_sources WHERE kind='report' AND item=?",
+                         (report['id'],)).fetchone()
+    return json.loads(row[0])
 
 
 def delivering(learning, owner, *, final=None):  # noqa: F811

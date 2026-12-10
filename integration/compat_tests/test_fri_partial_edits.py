@@ -8,9 +8,15 @@ import discord
 import pytest
 
 from compat_tests.mention_helpers import environment
-from compat_tests.test_fri_evicted_copies import flood
 from compat_tests.test_fri_unsend import heard, model, no_debounce, row
 from fri.fri_chat import ChatResult
+
+
+async def flood(agent, message, item, looked=False):
+    for n in range(30):
+        await heard(agent, message(f'ordinary later line {n}', user=22))
+    assert all(r['id'] != str(item.id) for r in agent.recent[1])
+    assert (item.id in agent.looked) == looked and not agent.handling[item.id]
 
 MARKER = 'synthetic-private-marker'  # Synthetic words a withdrawal must keep from going anywhere.
 
