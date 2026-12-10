@@ -23,7 +23,7 @@ def test_card_retention_tracks_report_and_privacy_erasure(learning, removal):
     else:
         clock[0] += 7*86400+1
         assert scheduler.report(report['id']) is None
-        scheduler.state()  # Scheduled retention also removes the companion row.
+        store.prune_expired()  # Scheduled retention also removes the companion row.
     assert scheduler.report(report['id']) is None
     with store.connection() as db:
         assert db.execute('SELECT count(*) FROM agent_report_cards').fetchone()[0] == 0
@@ -61,3 +61,14 @@ def event(report):
     interaction.response = SimpleNamespace(defer=AsyncMock())
     interaction.followup = SimpleNamespace(send=AsyncMock())
     return fri, interaction
+
+
+def test_a_held_report_past_its_week_reads_as_expired_before_pruning(learning):
+    from fri.state.fri_learning_sources import EXPIRED, hold
+    clock, store, _, scheduler, report = complete(learning)
+    with store.connection() as db:
+        hold(db, 'report', report['id'])
+    assert 'held' in scheduler.reports()[0]['card']
+    clock[0] += 7*86400+1
+    (expired,) = scheduler.reports()  # Not written: prune_expired hasn't run.
+    assert expired['body'].endswith(EXPIRED) and 'held' not in expired['card']

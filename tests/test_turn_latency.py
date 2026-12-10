@@ -6,6 +6,7 @@ import contextlib
 import datetime as dt
 import fcntl
 import itertools
+import json
 import logging
 import re
 import sqlite3
@@ -18,6 +19,7 @@ import discord
 from fri.fri import Fri
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat, ChatResult
+from fri.fri_errors import GateClosed
 from fri.state.embed import (
     Controller,  # The real one: conftest swaps the module's name, not this import.
 )
@@ -221,3 +223,81 @@ def test_text_only_turns_skip_discord_and_photo_captions_still_pair():
     # An empty view (a cold start, a DM) asks Discord as it always did.
     paired, reads = caption_with([], upload)
     assert paired is upload and len(reads) == 1
+
+
+
+def a_turn(tmp_path, monkeypatch, world, setup, *, caption=False):
+    """One plain reply to the speaker's message, `setup(fri, agent, post, channel)` run first: what talk raised, if it did."""
+    async def go():
+        ready, fri, agent = await prepared(tmp_path, monkeypatch, world)
+        try:
+            post = message(SPEAKER, 'is this a dog' if caption else 'fri what do you think', 0)
+            channel, guild = discord_side(fri, world, post)
+            agent.member = AsyncMock(return_value=SimpleNamespace(id=SPEAKER))
+            agent.recent[CHANNEL].append(row(message(PEOPLE[0], 'anyone watching', 3), 'anyone watching'))
+            post.channel, post.guild = channel, guild
+            agent.arrived[post.id] = time.time()
+            monkeypatch.setattr(Chat, 'respond', AsyncMock(return_value=ChatResult(
+                status='completed', reply='a dog', response_kind='reply')))
+
+            async def typing(stage):
+                return True
+            await setup(fri, agent, post, channel)
+            try:
+                await fri.talk(GUILD, CHANNEL, SPEAKER, post.content, 'public', event=post, typing=typing)
+            except Exception as exc:  # What follows isn't this test's business.
+                return exc
+        finally:
+            await ready.__aexit__(None, None, None)
+    return asyncio.run(go())
+
+
+def test_an_opted_out_speakers_caption_still_looks_up_their_photo(tmp_path, monkeypatch):
+    """Their uncaptioned photos never reach the live view, so a view with someone else's line on top proves nothing."""
+    reads = []
+
+    async def setup(fri, agent, post, channel, opted_out=True):
+        if opted_out:
+            await fri.api('POST', '/chat/memory/control', {
+                'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL),
+                'conversation_id': f'public:{CHANNEL}', 'action': 'disable'})
+
+        async def history(**kwargs):
+            reads.append(kwargs)
+            yield photo(SPEAKER, 5)
+        channel.history = history
+    for tag, opted_out in (('off', True), ('on', False)):
+        reads.clear()
+        (tmp_path / tag).mkdir()
+        a_turn(tmp_path / tag, monkeypatch, World(), lambda *a: setup(*a, opted_out=opted_out), caption=True)
+        assert [r['limit'] for r in reads] == ([1] if opted_out else [])  # With memory on, the view shows nothing to pair.
+
+
+def test_the_gateways_copy_stands_in_for_the_refetch_only_while_untouched(tmp_path, monkeypatch):
+    """as_read(after_admit=True): the first check after admission trusts a fresh, untouched message; later ones refetch."""
+    cases = {'fresh': lambda a, p: None,
+             'old': lambda a, p: a.arrived.__setitem__(p.id, time.time()-3),
+             'edited': lambda a, p: a.withdrawn.__setitem__(str(p.id), time.time()+1),
+             'deleted': lambda a, p: a.unsent.__setitem__(p.id, time.monotonic())}
+    for tag, change in cases.items():
+        world = World()
+        (tmp_path / tag).mkdir()
+
+        async def setup(fri, agent, post, channel):
+            change(agent, post)
+        outcome = a_turn(tmp_path / tag, monkeypatch, world, setup)
+        assert bool(world.fetches) == (tag in ('old', 'edited')), tag
+        assert isinstance(outcome, GateClosed) == (tag == 'deleted'), tag
+
+
+def test_the_meme_status_read_follows_the_file(tmp_path):
+    from fri.fri_memes import Memes
+    agent = SimpleNamespace(fri=SimpleNamespace(data=tmp_path), state={'meme_channels': []}, config={
+        'enabled': True, 'meme_enabled': True, 'meme_model': 'm', 'meme_effort': 'low', 'meme_interval_minutes': 5})
+    memes = Memes(agent)
+    assert memes.status()['next_check'] == 0
+    with memes.state() as state:
+        state['next_check'] = 7  # Its own write drops what was kept.
+    assert memes.status()['next_check'] == 7
+    memes.path.write_text(json.dumps({**json.loads(memes.path.read_text()), 'next_check': 12345}))  # Another process's.
+    assert memes.status()['next_check'] == 12345

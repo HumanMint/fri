@@ -41,11 +41,23 @@ def settings_from_env(env=os.environ):
     return settings
 
 
+class TimedASGITransport(httpx.ASGITransport):
+    """httpx's in-process transport ignores timeouts; this one gives up on a stalled handler, as a socket would."""
+
+    def __init__(self, *args, timeout=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.timeout = timeout
+
+    async def handle_async_request(self, request):
+        async with asyncio.timeout(self.timeout):
+            return await super().handle_async_request(request)
+
+
 def local_client(headers, *, env=os.environ, timeout=30.0, default_url=None):
     """An httpx client for Fri's own controller reads: in process when GENE_DB is set, else over GENE_CONTROLLER_URL."""
     if env.get('GENE_DB'):
         return httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=create_app(settings_from_env(env)), raise_app_exceptions=False),
+            transport=TimedASGITransport(app=create_app(settings_from_env(env)), raise_app_exceptions=False, timeout=timeout),
             base_url='http://local', headers=headers, timeout=timeout, trust_env=False)
     url = (env['GENE_CONTROLLER_URL'] if default_url is None else env.get('GENE_CONTROLLER_URL', default_url)).rstrip('/')
     return httpx.AsyncClient(base_url=url, headers=headers, timeout=timeout, trust_env=False)
@@ -64,7 +76,7 @@ class Controller:
 
     def __init__(self, app, settings):
         self.app, self.settings, self.running, self.url, self.outside_port = app, settings, [], 'http://local', 0
-        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        self.client = httpx.AsyncClient(transport=TimedASGITransport(app=app, raise_app_exceptions=False, timeout=20.0),
                                         base_url=self.url, timeout=20.0)
 
     @classmethod

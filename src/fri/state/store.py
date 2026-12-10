@@ -1353,7 +1353,7 @@ class Store:
                 where = channel_id if note[0] in CONVERSATION_ONLY else scope
                 if where not in first:
                     first[where] = not db.execute('SELECT 1 FROM personal_notes WHERE guild_id=? AND channel_id=? '
-                                                  'AND user_id=?', (guild_id, where, user_id)).fetchone()
+                                                  'AND user_id=? AND at>=?', (guild_id, where, user_id, time.time() - TTL)).fetchone()  # Not an expired one
                 # With the messages it came from, so it goes when one is withdrawn (gene #141).
                 if save_note(db, guild_id, where, user_id, note, time.time(), channel_id if where == SERVER else None,
                              provenance if attributed else None, learned(note[1])) and first[where]:

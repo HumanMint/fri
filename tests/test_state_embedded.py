@@ -52,6 +52,17 @@ def test_fri_api_reaches_its_own_controller(tmp_path):
     assert compatible(asyncio.run(go()))
 
 
+def test_a_stalled_controller_handler_is_unreachable_not_a_hang(tmp_path):
+    async def go():
+        async with embedded(tmp_path) as fri:
+            async def stalled(scope, receive, send):
+                await asyncio.sleep(30)
+            fri.controller.client._transport.app, fri.controller.client._transport.timeout = stalled, 0.1
+            await fri.api('GET', '/fri/contract')
+    with pytest.raises(runtime.ControllerUnavailable):
+        asyncio.run(go())
+
+
 def test_wrong_token_is_a_rejection(tmp_path):
     async def go():
         async with embedded(tmp_path) as fri:

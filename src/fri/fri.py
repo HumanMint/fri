@@ -338,6 +338,7 @@ class Fri(discord.Client):
     async def _start_controller(self, env=None):
         from .state.embed import Controller
         # Any failure here ends the cold start: Controller.start stops what it began, then close() runs.
+        self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))  # For an external controller URL.
         self.controller = await Controller.start() if env is None else await Controller.start(env)
         self.url = self.controller.url
 
@@ -393,7 +394,10 @@ class Fri(discord.Client):
 
     async def controls_catalog(self):
         if self._controls_catalog is None or time.monotonic()-self._controls_catalog[0] > 60:
-            self._controls_catalog = time.monotonic(), await self.api('GET', '/controls/catalog')
+            data = await self.api('GET', '/controls/catalog')
+            if not data.get('actions'):  # Red may still be starting: an empty catalog isn't kept.
+                return data
+            self._controls_catalog = time.monotonic(), data
         return self._controls_catalog[1]
 
     async def api(self, method, path, payload=None):
@@ -493,7 +497,7 @@ class Fri(discord.Client):
     async def chat_once(self, text, context):
         attempt_messages = set()
         prepared = False
-        asked = time.monotonic()  # Moved to the end of ready() once it runs.
+        asked, before = None, time.monotonic()  # asked: the first ready() to finish; later attempts are model time.
 
         async def ready(depth=0):
             nonlocal asked, prepared
@@ -698,7 +702,7 @@ class Fri(discord.Client):
             if actions and actions.sources and self.agent and any(mid in self.agent.unsent for mid in read):
                 raise GateClosed('read changed')
             prepared = True
-            asked = time.monotonic()  # The checks above are pre-LLM time; the model call starts here.
+            asked = asked or time.monotonic()  # The checks above are pre-LLM time; the model call starts here.
         # Successful model calls in a turn share these sets across tool steps.
         seen = context['fence'].setdefault('messages', set()) if context.get('fence') else set()
         # And what the saved context it carried drew on, kept apart: never in a request, nor in the save's own drew_on
@@ -718,17 +722,18 @@ class Fri(discord.Client):
             if context.get('fence') is not None:  # Chat.respond's hooks for each attempt (see fri_provider.call).
                 context['fence'].update(record=record)
             result = await self.chat.respond(text, context, ready=ready)
-            done = time.monotonic()
+            done, asked = time.monotonic(), asked or before
             if not recorded:  # No attempt told of (none sent, or no fence): one receipt for the result, as before.
                 record(result.provider or 'chatgpt', context['model'], context['effort'], result, None)
         finally:  # Off the reply's path: delivery waits for nothing, and the outbox retries what's left (owner_reviews).
             self.deliver_usage()
         if result.error or result.status != 'completed':
             raise commands.UserFeedbackCheckFailure(result.error or 'that one fizzled on my end. try again in a sec.')
-        total = result.llm_total_ms if result.llm_total_ms is not None else (done-asked)*1000
+        llm_total, llm_ttft = getattr(result, 'llm_total_ms', None), getattr(result, 'llm_ttft_ms', None)
+        total = llm_total if llm_total is not None else (done-asked)*1000
         started = (context.get('fence') or {}).get('started', asked)  # Counts only numbers, never what was said.
         LOG.info('Turn timing: pre_llm=%.1fms llm_ttft=%.1fms llm_total=%.1fms total=%.1fms', (asked-started)*1000,
-                 total if result.llm_ttft_ms is None else result.llm_ttft_ms, total, (time.monotonic()-started)*1000)
+                 total if llm_ttft is None else llm_ttft, total, (time.monotonic()-started)*1000)
         if prepared:
             # The last cleared request produced this reply. Keep its sources along with earlier
             # successful tool steps, so a failed provider or schema retry cannot veto fresh output.
@@ -871,8 +876,10 @@ class Fri(discord.Client):
                      any(explicit_mention(row[1], getattr(self.user, 'id', 0)) for row in burst)))
                 context['acknowledgments_enabled'] = bool(self.agent and source.kind == 'discord_message' and not context['force_text_reply'])
                 from .fri_images import select_source
+                # Opted-out members' uncaptioned posts never reach the live view, so theirs are looked up.
+                seen_posts = self.agent.messages(channel_id) if self.agent and context.get('personal_memory', {}).get('enabled', True) else None
                 image_source = ((invitation.image if invitation else None) or await select_source(
-                    event, self.agent.messages(channel_id) if self.agent else None)) if inspect_images else None
+                    event, seen_posts)) if inspect_images else None
                 if image_source is not None and image_source is not event and self.agent and (
                         not invitation or image_source is not invitation.image):
                     # Their photo just before, paired with this message: from at or before their last erasure or
@@ -1539,6 +1546,7 @@ class Fri(discord.Client):
         from .fri_images import attach, image_context, own_links
         from .fri_mentions import force_text
         event, user = invitation.event, invitation.event.author.id
+        started = time.monotonic()
         forgotten = invitation.forgotten if forgotten is None else forgotten
         expected = addressed_content(event.content, self.user.id) or 'hey'
         if text != expected or not 1 <= len(text) <= 4000:
@@ -1580,7 +1588,7 @@ class Fri(discord.Client):
                 actions.image_context = image_context(context)
                 # See chat_once. What a Fri answer it reads drew on counts as shown: a delete of it withholds the reply.
                 context['fence'] = {'invitation': invitation, 'shown': set(), 'messages': set(invitation.carried),
-                                    'erased': erased}
+                                    'erased': erased, 'started': started}
                 result = await self.chat_once(text, context)
                 research = None
                 if result.action:

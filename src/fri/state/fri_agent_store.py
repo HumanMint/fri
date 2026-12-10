@@ -589,10 +589,8 @@ class AgentStore:
         with self.store.connection() as db:
             rows = [dict(r) for r in db.execute(self.REPORT+'WHERE r.delivered=0 ORDER BY r.at<?, r.at LIMIT 1', (now-ls.KEPT,))]
         for r in rows:  # Past its week: its wordless breadcrumb now, whether or not prune_expired has run (a read writes nothing).
-            if r['at'] < now-ls.KEPT and not r['body'].endswith((ls.TAKEN, ls.EXPIRED)) and not r['body'].startswith(ls.INTERRUPTED):
-                card = json.loads(r['card']) if r['card'] else {}
-                r['body'] = ls.breadcrumb(r['id'], ls.channel_of(r['body'], card), ls.EXPIRED)
-                r['card'] = json.dumps({**ls.wordless(card, expired=True), 'summary': ls.EXPIRED}) if card else None
+            if r['at'] < now-ls.KEPT and (gone := ls.expired_projection(r)):
+                r['body'], r['card'], r['held'] = *gone, 0  # Wordless, and shown as it is, not as held.
         return [self.report_row(r) for r in rows]
 
     @staticmethod
