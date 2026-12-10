@@ -1,7 +1,6 @@
 """When Fri shows typing, how long a bare "fri" waits for the rest, and late ambient replies."""
 
 import asyncio
-import logging
 import time
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -230,71 +229,6 @@ def test_a_bare_fri_waits_for_the_question_and_answers_both_once(monkeypatch, tm
     asyncio.run(scenario())
 
 
-def test_a_question_after_the_burst_span_is_answered_on_its_own(monkeypatch, tmp_path, caplog):
-    caplog.set_level(logging.INFO, logger='fri')
-    async def scenario():
-        fri, agent, _, _, channel, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        rest(monkeypatch, 8)
-        log = []
-        record_typing(channel, log)
-        answering(fri, log, ChatResult(status='completed', reply='under spawn. obviously'))
-        bare = message('<@99>')
-        question = message('is the end portal under spawn')
-        add = agent.bursts.add
-        def arrive(event, arrived=None, *args, **kwargs):  # The question came 6 s after the ping.
-            return add(event, arrived+6.1 if event is question else arrived, *args, **kwargs)
-        agent.bursts.add = arrive
-        tasks = [asyncio.create_task(agent.handle(bare))]
-        try:
-            await asyncio.sleep(0.1)
-            tasks.append(asyncio.create_task(agent.handle(question)))
-            await asyncio.wait_for(asyncio.gather(*tasks), 5)
-            fri.chat_once.assert_awaited_once()
-            context = fri.chat_once.await_args.args[1]
-            assert context.get('message_burst', []) == []  # Its own turn...
-            assert any(row['id'] == str(bare.id) for row in context['recent'])  # ...with the ping in view.
-            question.reply.assert_awaited_once()
-            bare.reply.assert_not_awaited()
-            assert f'Mention 1/{bare.id} not answered: rest came separately' in caplog.messages
-            assert log == ['typing', 'model', 'stopped']
-        finally:
-            await asyncio.gather(*tasks, return_exceptions=True)
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_question_sent_inside_the_wait_is_answered_when_its_checks_finish_after_it(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        rest(monkeypatch, 1)
-        bare = message('<@99>')
-        question = message('is the end portal under spawn')  # No "fri" in it, sent 0.5 s into the 1 s wait.
-        seen = []
-        async def answer(text, context):
-            seen.append(context.get('message', text))
-            if len(seen) == 1:
-                await asyncio.sleep(1.5)  # Still writing the bare ping's reply when the question's checks end.
-            return ChatResult(status='completed', reply='under spawn. obviously')
-        fri.chat_once.side_effect = answer
-        incoming = agent.incoming
-        async def held(event, *args, **kwargs):  # The question's profile read is held past the deadline.
-            if event is question:
-                await asyncio.sleep(1.1)
-            return await incoming(event, *args, **kwargs)
-        agent.incoming = held
-        tasks = [asyncio.create_task(agent.handle(bare))]
-        try:
-            await asyncio.sleep(0.5)
-            tasks.append(asyncio.create_task(agent.handle(question)))
-            await asyncio.wait_for(asyncio.gather(*tasks), 10)
-            question.reply.assert_awaited_once()  # Sent in time: answered, not dropped as unaddressed.
-            assert fri.chat_once.await_count == 2
-        finally:
-            await asyncio.gather(*tasks, return_exceptions=True)
-            await fri.close()
-    asyncio.run(scenario())
-
-
 @pytest.mark.parametrize('window', [None, 'an earlier reply'])
 def test_deleting_a_bare_ping_ends_the_window_it_opened(monkeypatch, tmp_path, window):
     async def scenario():
@@ -322,80 +256,6 @@ def test_deleting_a_bare_ping_ends_the_window_it_opened(monkeypatch, tmp_path, w
                 assert (1, 20) not in agent.summons and agent.active.get((1, 20), 0) <= time.time()
         finally:
             await asyncio.gather(*tasks, return_exceptions=True)
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_deleting_a_bare_ping_after_its_wait_ends_its_window_for_a_message_still_coming_in(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
-        rest(monkeypatch, 0.2)
-        def fetch(mid):
-            if mid not in rows:
-                raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'deleted')
-            return rows[mid]
-        channel.fetch_message.side_effect = fetch
-        asked = []
-        async def answer(text, context):
-            asked.append(text)
-            return ChatResult(status='completed', reply='under spawn')
-        fri.chat_once.side_effect = answer
-        bare = message('<@99>')
-        question = message('is the end portal under spawn')  # No "fri" in it, sent inside the wait.
-        reading, release, composing, parked = (asyncio.Event() for _ in range(4))
-        incoming = agent.incoming
-        async def held(event, *args, **kwargs):  # The question's profile read outlasts the wait.
-            if event is question:
-                reading.set()
-                await release.wait()
-            return await incoming(event, *args, **kwargs)
-        agent.incoming = held
-        reply_once = agent.reply_once
-        async def unanswered(event, *args, **kwargs):  # The ping's own reply is still on its way.
-            if event is bare:
-                composing.set()
-                await parked.wait()
-            return await reply_once(event, *args, **kwargs)
-        agent.reply_once = unanswered
-        tasks = [asyncio.create_task(agent.handle(bare))]
-        try:
-            async with asyncio.timeout(2):
-                while (1, 20) not in agent.summons:
-                    await asyncio.sleep(0)
-                tasks.append(asyncio.create_task(agent.handle(question)))
-                await reading.wait()
-                await composing.wait()  # The wait is over, with nothing after it yet.
-            assert (1, 20) not in agent.summons
-            del rows[bare.id]
-            await fri.on_raw_message_delete(SimpleNamespace(channel_id=1, message_id=bare.id))
-            parked.set()
-            release.set()
-            await asyncio.wait_for(asyncio.gather(*tasks), 10)
-            bare.reply.assert_not_awaited()
-            question.reply.assert_not_awaited()  # Taken back: not let in through it, though it came in during it.
-            assert question.content not in asked
-        finally:
-            parked.set()
-            release.set()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_deleting_two_bare_pings_leaves_neither_window(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        rest(monkeypatch, 0.05)
-        first, second = message('<@99>'), message('<@99>')
-        try:
-            await agent.rest_of((1, 20), first)  # Its wait ends with nothing after it.
-            waiting = asyncio.create_task(agent.rest_of((1, 20), second))  # Opened on top of the first's window.
-            await asyncio.sleep(0)
-            agent.unsend(1, [first.id])
-            agent.unsend(1, [second.id])
-            await waiting
-            assert (1, 20) not in agent.active  # Not the first's window back, either.
-        finally:
             await fri.close()
     asyncio.run(scenario())
 

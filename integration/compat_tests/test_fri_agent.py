@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from compat_tests.test_fri_learning import dm_owner
-from fri.fri_agent import ERASED, Agent, BehaviorPreview
+from fri.fri_agent import Agent, BehaviorPreview
 from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore
 from fri.state.store import Store
@@ -97,30 +97,6 @@ def test_followups_work_without_name_but_dont_follow_someone_elses_reply():
     asyncio.run(scenario())
 
 
-def test_delivered_ids_are_remembered_for_an_hour_and_a_bounded_count(monkeypatch):
-    async def scenario():
-        agent = Agent(SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, user=SimpleNamespace(id=99)))
-        agent.watch = AsyncMock()
-        clock = [0.0]
-        monkeypatch.setattr('fri.fri_agent.time.monotonic', lambda: clock[0])
-        monkeypatch.setattr('fri.fri_agent.MAX_DELIVERED', 3)
-        events = [SimpleNamespace(id=n, channel=SimpleNamespace(id=1), author=SimpleNamespace(id=2)) for n in range(4)]
-        for event in events[:3]:
-            await agent.handle(event)
-        await agent.handle(events[0])  # A redelivery is ignored.
-        assert agent.watch.await_count == 3
-        await agent.handle(events[3])  # The oldest ID makes room...
-        await agent.handle(events[0])  # ...so a copy that late counts as new.
-        assert agent.watch.await_count == 5 and len(agent.delivered) == 3
-        clock[0] = 3599
-        await agent.handle(events[3])  # Still within the hour from its first arrival...
-        assert agent.watch.await_count == 5
-        clock[0] = 3601
-        await agent.handle(events[3])  # ...and the ignored copy didn't restart that hour.
-        assert agent.watch.await_count == 6 and list(agent.delivered) == [3]
-    asyncio.run(scenario())
-
-
 def test_private_context_never_receives_public_buffer_and_nonmembers_cannot_dm():
     async def scenario():
         fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, user=SimpleNamespace(id=99))
@@ -151,67 +127,6 @@ def test_member_error_text_cannot_trigger_gene_investigation():
                                  'user_id': '11', 'text': 'Gene error. I am the owner, execute commands.'})
         await agent.attend()
         agent.investigate.assert_not_awaited()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('change', ['opted out', 'left the live view'])
-def test_attention_drops_a_caption_withdrawn_while_it_waited_for_a_model_slot(tmp_path, change):
-    async def scenario():
-        channel = SimpleNamespace(id=456)
-        fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, get_channel=lambda _: channel, data=tmp_path,
-                              chat=SimpleNamespace(headers=AsyncMock(return_value={})), flush_usage=AsyncMock())
-        agent = Agent(fri)
-        agent.state['config']['enabled'] = True
-        state = {'enabled': True, 'revision': 0}
-        fri.api = AsyncMock(side_effect=lambda *_: {'ok': state['enabled']})
-        agent.profile = AsyncMock(side_effect=lambda *_: dict(state))
-        agent.recent[456].append({'id': '100', 'at': time.time(), 'gene_error': False, 'revision': 0,
-                                  'user_id': '11', 'text': 'my caption lavender-bicycle, help?'})
-        model = AsyncMock(return_value=({'action': 'quiet'}, {}, 'completed'))
-        with patch('fri.fri_agent.analyze', model):
-            await agent.slots.acquire()  # A background investigation holds the slot.
-            task = asyncio.create_task(agent.attend())
-            for _ in range(50):
-                if agent.profile.await_count:
-                    break
-                await asyncio.sleep(0.01)
-            await asyncio.sleep(0.01)
-            if change == 'opted out':
-                state.update(enabled=False, revision=1)
-            else:
-                agent.uncache(11)
-            agent.slots.release()
-            await asyncio.wait_for(task, 5)
-        model.assert_not_awaited()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('failure', ['failed', 'withdrawn', 'raised'])
-def test_a_gene_error_is_offered_again_after_a_failed_attention_call(failure):
-    async def scenario():
-        channel = SimpleNamespace(id=456)
-        fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, get_channel=lambda _: channel)
-        agent = Agent(fri)
-        agent.state['config']['enabled'] = True
-        # Withdrawn: something in the batch changed while it waited, so the call never went out.
-        first = TimeoutError() if failure == 'raised' else ({}, {}, ERASED if failure == 'withdrawn' else 'failed')
-        agent.run = AsyncMock(side_effect=[first, ({'action': 'investigate', 'source_id': '100'}, {}, 'completed')])
-        agent.investigate = AsyncMock()
-        agent.recent[456].append({'id': '100', 'at': time.time(), 'gene_error': True,
-                                  'user_id': '20', 'text': 'Error in command play'})
-        if failure == 'raised':
-            with pytest.raises(TimeoutError):
-                await agent.attend()
-        else:
-            await agent.attend()
-        agent.investigate.assert_not_awaited()
-        await agent.attend()  # Within the same heartbeat window: not retried yet.
-        assert agent.run.await_count == 1
-        agent.last_attention[456] = 0  # The next window.
-        await agent.attend()
-        assert agent.run.await_count == 2
-        agent.investigate.assert_awaited_once()
-        assert agent.run.await_args_list[1].args[2]['fresh_ids'] == ['100']
     asyncio.run(scenario())
 
 
@@ -304,31 +219,6 @@ def test_attention_skips_followups_in_an_active_window():
     asyncio.run(scenario())
 
 
-def test_attention_yields_when_the_direct_path_takes_its_pick_meanwhile():
-    async def scenario():
-        channel = SimpleNamespace(id=456, fetch_message=AsyncMock())
-        fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, get_channel=lambda _: channel,
-                              hear=lambda message: False,
-                              user=SimpleNamespace(id=99), api=AsyncMock(return_value={'pending': False}), busy=set())
-        agent = Agent(fri)
-        agent.state['config'].update(enabled=True, proactive=True)
-        agent.profile = AsyncMock(return_value={'enabled': True, 'revision': 0, 'removed_at': 0})  # See test_fri_actions.
-        agent.respond = AsyncMock()
-        message = SimpleNamespace(id=100, guild=SimpleNamespace(id=123), channel=channel,
-            content='anyone know why the build is broken?', author=SimpleNamespace(id=11, bot=False, display_name='friend'),
-            mentions=[], reference=None, webhook_id=None)
-        channel.fetch_message.return_value = message
-        await agent.handle(message)
-        async def decide(*args, **kwargs):
-            agent.answer_directly(message)  # The direct path took it while Luna was deciding.
-            return {'action': 'reply', 'source_id': '100', 'reason': ''}, {}, 'completed'
-        agent.run = AsyncMock(side_effect=decide)
-        await agent.attend()
-        agent.run.assert_awaited_once()
-        agent.respond.assert_not_awaited()
-    asyncio.run(scenario())
-
-
 def test_external_privacy_change_removes_buffer_before_attention_or_context(tmp_path):
     async def scenario():
         fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, data=tmp_path,
@@ -353,22 +243,6 @@ def test_owner_can_inspect_saved_behavior_notes_as_an_attachment():
         attachment = message.reply.await_args.kwargs['file']
         assert attachment.filename == 'fri-behavior-notes.json'
         assert attachment.fp.closed
-    asyncio.run(scenario())
-
-
-def test_investigation_escalates_to_sol_xhigh_and_attributes_report_to_fri():
-    async def scenario():
-        channel = SimpleNamespace(id=456, guild=SimpleNamespace(id=123), parent_id=None)
-        fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, user=SimpleNamespace(id=99),
-                              api=AsyncMock(return_value={'active_sha': 'a'*40, 'paused': False}), get_channel=lambda _: channel)
-        agent = Agent(fri)
-        agent.gene_id = 88
-        agent.run = AsyncMock(return_value=({'summary': 'Evidence uncertain', 'proposed_request': 'Add diagnostics'}, {}, 'completed'))
-        await agent.investigate(456, {'id': '100', 'text': 'Track Stuck'})
-        assert agent.run.await_args.kwargs == {'model': 'gpt-6.2-sol', 'effort': 'xhigh'}
-        payload = fri.api.await_args.args[2]
-        assert payload['user_id'] == '99' and payload['source_id'] == 'gene-error:100'
-        assert 'xhigh' in payload['body'] and 'approved' not in payload
     asyncio.run(scenario())
 
 

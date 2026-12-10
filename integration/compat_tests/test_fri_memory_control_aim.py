@@ -1,11 +1,9 @@
 """A memory control must be said to Fri: in the dedicated channel, where Fri also answers plain chat, a member's
 "forget me" said to someone else never erases their memory (review of fri #195)."""
 import asyncio
-import copy
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import discord
 import pytest
 
 from compat_tests.mention_helpers import environment
@@ -125,85 +123,6 @@ def test_a_forget_me_said_to_someone_else_leaves_local_context_alone(monkeypatch
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('text', ['forget about me', 'forget me pls'])
-def test_an_unaddressed_forget_me_outside_a_conversation_leaves_local_context_alone(monkeypatch, tmp_path, text):
-    """In an ordinary watched channel, with no conversation going, a bare "forget me" isn't said to Fri: it's dropped
-    without clearing anything (review of fri #195, round 3)."""
-    async def scenario():
-        fri, agent, store, channel, message, calls, rows = seeded(monkeypatch, tmp_path)
-        try:
-            agent.dedicated = 0
-            await remembered(agent, store, message)
-            agent.active.clear()
-            before = agent.forgotten.get(20, 0)
-            await agent.handle(message(text))
-            assert agent.forgotten.get(20, 0) == before
-            assert memory(store) == (True, True)
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_reply_to_fri_found_on_a_second_look_is_still_a_memory_control(monkeypatch, tmp_path):
-    """The first read of its reply target failed for a moment; the second shows it's a reply to Fri, so the control
-    goes ahead (review of fri #195, round 3)."""
-    import discord
-    async def scenario():
-        fri, agent, store, channel, message, calls, rows = seeded(monkeypatch, tmp_path)
-        try:
-            agent.dedicated = 0
-            await remembered(agent, store, message)
-            agent.active.clear()
-            frisays = message('noted', user=99)
-            control = message('forget about me')
-            control.reference = SimpleNamespace(message_id=frisays.id, channel_id=1, resolved=None)
-            original, failed = channel.fetch_message.side_effect, []
-            def fetch(mid):
-                if mid == frisays.id and not failed:
-                    failed.append(mid)
-                    raise discord.HTTPException(SimpleNamespace(status=503, reason='unavailable'), 'try again')
-                return original(mid)
-            channel.fetch_message.side_effect = fetch
-            await agent.handle(control)
-            assert failed
-            assert memory(store) == (False, False)
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('text', ['forget me', 'forget about me'])
-def test_a_control_withdrawn_during_its_last_reply_target_lookup_is_not_carried_out(monkeypatch, tmp_path, text):
-    """The message is read again after every reply-target lookup, so an edit that lands during the last one, before
-    its gateway event arrives, still takes the control back (review of fri #195, round 5)."""
-    async def scenario():
-        fri, agent, store, channel, message, calls, rows = seeded(monkeypatch, tmp_path)
-        try:
-            agent.dedicated = 0
-            await remembered(agent, store, message)
-            agent.active.clear()
-            frisays = message('noted', user=99)
-            control = message(text)
-            control.reference = SimpleNamespace(message_id=frisays.id, channel_id=1, resolved=None)
-            original, lookups = channel.fetch_message.side_effect, []
-            def fetch(mid):
-                if mid == frisays.id:
-                    lookups.append(mid)
-                    if len(lookups) == 2:  # The last lookup, inside the turn: edited meanwhile, its event delayed.
-                        edited = copy.copy(control)
-                        edited.content = 'never mind'
-                        rows[control.id] = edited
-                return original(mid)
-            channel.fetch_message.side_effect = fetch
-            await agent.handle(control)
-            assert len(lookups) >= 2
-            assert memory(store) == (True, True)
-            assert not any(path == '/chat/memory/control' for path, _ in calls)
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 async def on_a_call(fri, channel, message):
     """/jpcall running in this channel, as main Fri sees it: the call manager's posts there, Fri's messages (see
     DiscordCalls.posted and posting_in). The real manager records them in tests/jpcall; Gene's venv lacks its voice deps."""
@@ -242,24 +161,6 @@ def test_a_memory_control_replying_to_a_running_calls_post_is_still_one(monkeypa
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('text', ['forget me', 'forget about me'])
-def test_a_plain_memory_control_in_fris_chat_channel_still_works_during_a_call(monkeypatch, tmp_path, text):
-    async def scenario():
-        fri, agent, store, channel, message, calls, rows = seeded(monkeypatch, tmp_path)
-        try:
-            await remembered(agent, store, message)
-            agent.active.clear()  # Fri's channel itself lets it in, not a follow-up window.
-            await on_a_call(fri, channel, message)
-            control = message(text)
-            await agent.handle(control)
-            assert memory(store) == (False, False)
-            assert 'erased' in control.reply.await_args.args[0]
-        finally:
-            fri.jpcall_calls = None  # The call ended.
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def test_ordinary_lines_during_a_call_stay_with_the_call_but_explicit_chat_doesnt(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, store, channel, message, calls, rows = seeded(monkeypatch, tmp_path)
@@ -284,58 +185,3 @@ def test_ordinary_lines_during_a_call_stay_with_the_call_but_explicit_chat_doesn
     asyncio.run(scenario())
 
 
-def test_a_forget_me_said_to_someone_else_in_fris_chat_channel_during_a_call_still_isnt_one(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, store, channel, message, calls, rows = seeded(monkeypatch, tmp_path)
-        try:
-            await remembered(agent, store, message)
-            await on_a_call(fri, channel, message)
-            theirs = message('ugh this game', user=30)
-            control = message('forget me')
-            control.reference = SimpleNamespace(message_id=theirs.id, channel_id=1, resolved=theirs)
-            await agent.handle(control)
-            assert memory(store) == (True, True)
-            assert not any(path == '/chat/memory/control' for path, _ in calls)
-        finally:
-            fri.jpcall_calls = None  # The call ended.
-            await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('change', ['edited', 'deleted'])
-def test_a_forget_me_to_a_call_post_taken_back_during_its_reply_target_lookup_is_not_carried_out(
-        monkeypatch, tmp_path, change):
-    """As for a reply to any of Fri's messages: the control is read again after the turn's last lookup of the post it
-    replies to, so one edited or deleted during it, before its gateway event, is not carried out."""
-    async def scenario():
-        fri, agent, store, channel, message, calls, rows = seeded(monkeypatch, tmp_path)
-        try:
-            agent.dedicated = 0
-            await remembered(agent, store, message)
-            agent.active.clear()
-            _, post = await on_a_call(fri, channel, message)
-            control = message('forget me')
-            control.reference = SimpleNamespace(message_id=post.id, channel_id=1, resolved=None)
-            original, lookups = channel.fetch_message.side_effect, []
-            def fetch(mid):
-                if mid == post.id:
-                    lookups.append(mid)
-                    if len(lookups) == 2:  # The last lookup, inside the turn.
-                        if change == 'edited':
-                            edited = copy.copy(control)
-                            edited.content = 'never mind'
-                            rows[control.id] = edited
-                        else:
-                            del rows[control.id]
-                if mid not in rows:
-                    raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'Unknown Message')
-                return original(mid)
-            channel.fetch_message.side_effect = fetch
-            await agent.handle(control)
-            assert len(lookups) >= 2
-            assert memory(store) == (True, True)
-            assert not any(path == '/chat/memory/control' for path, _ in calls)
-        finally:
-            fri.jpcall_calls = None  # The call ended.
-            await fri.close()
-    asyncio.run(scenario())

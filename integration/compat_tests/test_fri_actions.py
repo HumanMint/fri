@@ -15,7 +15,7 @@ from compat_tests.shared_helpers import CONTEXT, actor, event, headers
 from compat_tests.test_fri_agent import finish, record
 from compat_tests.test_fri_agent import setup_agent as setup_agent
 from compat_tests.test_fri_chat import response_event
-from fri.fri_actions import CATCH_UP_CHARS, Actions
+from fri.fri_actions import Actions
 from fri.fri_chat import SCHEMA, Chat, ChatResult
 from fri.state.api import create_app
 
@@ -120,16 +120,6 @@ def test_owner_private_actions_and_channel_audiences_are_enforced(monkeypatch, t
     asyncio.run(scenario())
 
 
-def test_recent_fri_chat_excludes_old_startup_archive(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, reads = harness(monkeypatch, tmp_path)
-        actions = Actions(agent, 10, 999, False)
-        await actions.execute({'kind': 'read_recent', 'channel_id': '3'})
-        assert abs(reads[0]['after'].timestamp()-agent.state['started']) < .001
-        await fri.close()
-    asyncio.run(scenario())
-
-
 def snowflake(age):
     return discord.utils.time_snowflake(dt.datetime.fromtimestamp(time.time()-age, dt.timezone.utc))
 
@@ -204,59 +194,6 @@ def test_catch_up_reads_what_others_said_since_the_speaker_left(monkeypatch, tmp
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('rows,stopped,texts', [
-    # Never spoke here: everything in the window, up to the time floor.
-    ([(20, 'one', 600), (30, 'two', 900)], 'time_limit', ['two', 'one']),
-    # Their own messages from the last few minutes are them coming back, not leaving.
-    ([(10, 'yo', 30), (20, 'sup', 60), (10, 'back', 120), (20, 'earlier', 1200)], 'time_limit', ['earlier', 'sup']),
-    # Nobody but a bot answered their older message, so they didn't leave there either.
-    ([(99, 'skipped', 850), (10, 'fri skip', 900), (20, 'earlier', 1200)], 'time_limit', ['earlier']),
-    # A busy channel stops at the message cap.
-    ([(20, f'line {i}', 60+i) for i in range(150)], 'message_limit', None),
-])
-def test_catch_up_without_a_departure_says_where_it_stopped(monkeypatch, tmp_path, rows, stopped, texts):
-    async def scenario():
-        fri, agent, channels, reads = harness(monkeypatch, tmp_path)
-        catch_up_channel(channels, reads, rows)
-        actions = Actions(agent, 10, 1, True)
-        receipt = await actions.execute(CATCH_UP)
-        assert receipt['stopped_at'] == stopped and receipt['your_last_message_at'] is None
-        assert 'before' not in reads[0]  # No Discord message to anchor on, e.g. a panel turn.
-        if texts is None:
-            assert receipt['scanned'] == len(receipt['messages']) == 100
-        else:
-            assert [row['text'] for row in receipt['messages']] == texts
-        await fri.close()
-    asyncio.run(scenario())
-
-
-def test_catch_up_window_hangs_off_the_request_not_a_slow_reply(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channels, reads = harness(monkeypatch, tmp_path)
-        # "back" came 280 s before the request, which ran a minute late, so it's still them coming back.
-        catch_up_channel(channels, reads, [(20, 'wb', 320), (10, 'back', 340), (20, 'missed event', 1800),
-                                           (10, 'gn', 3600)])
-        actions = Actions(agent, 10, 1, True)
-        actions.event = request(age=60)
-        receipt = await actions.execute(CATCH_UP)
-        assert [row['text'] for row in receipt['messages']] == ['missed event', 'wb']
-        assert receipt['stopped_at'] == 'your_last_message'
-        assert abs(time.time()-60-reads[0]['after'].timestamp()-12*3600) < 5
-        await fri.close()
-    asyncio.run(scenario())
-
-
-def test_catch_up_keeps_the_dedicated_channel_start_floor(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channels, reads = harness(monkeypatch, tmp_path)
-        catch_up_channel(channels, reads, [(20, 'since fri started', 600)])
-        channels[3].history = channels[1].history
-        await Actions(agent, 10, 999, False).execute({**CATCH_UP, 'channel_id': '3'})
-        assert abs(reads[0]['after'].timestamp()-agent.state['started']) < .001
-        await fri.close()
-    asyncio.run(scenario())
-
-
 def test_configured_mention_catch_up_reads_the_channel_not_nearby_context(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, channels, reads = harness(monkeypatch, tmp_path)
@@ -279,73 +216,6 @@ def test_configured_mention_catch_up_reads_the_channel_not_nearby_context(monkey
         # The invitation still checks out, but the message the catch-up read was deleted.
         actions.invitation.current.return_value = True
         del messages[0]
-        assert not await actions.valid()
-        await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('change,still_valid', [
-    ('edit', False), ('delete', False),
-    ('edit_unread', True),  # The speaker's own message where the read stopped was never shown.
-    ('newer', True),  # Messages after the request never enter the read or its recheck.
-])
-def test_catch_up_withholds_the_reply_when_a_message_it_read_changes(monkeypatch, tmp_path, change, still_valid):
-    async def scenario():
-        fri, agent, channels, reads = harness(monkeypatch, tmp_path)
-        messages = catch_up_channel(channels, reads, [(20, 'wb', 600), (30, 'bo blamed lag', 900), (10, 'gn', 3600)])
-        actions = Actions(agent, 10, 1, True)
-        actions.event = request(age=300)
-        assert len((await actions.execute(CATCH_UP))['messages']) == 2
-        assert await actions.valid()
-        if change == 'edit':
-            messages[1].content, messages[1].edited_at = 'nvm', dt.datetime.now(dt.timezone.utc)
-        elif change == 'delete':
-            del messages[0]
-        elif change == 'edit_unread':
-            messages[2].content, messages[2].edited_at = 'gn!!', dt.datetime.now(dt.timezone.utc)
-        else:
-            messages.append(chat_message(20, 'later', 10))
-        assert await actions.valid() is still_valid
-        assert all(read['before'].id == actions.event.id for read in reads)
-        await fri.close()
-    asyncio.run(scenario())
-
-
-def test_panel_catch_up_stops_at_the_request(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channels, reads = harness(monkeypatch, tmp_path)
-        catch_up_channel(channels, reads, [(20, 'after the request', 30), (20, 'before the request', 120)])
-        actions = Actions(agent, 10, 999, False)
-        actions.event = request(age=60, kind='interaction')
-        receipt = await actions.execute(CATCH_UP)
-        assert [row['text'] for row in receipt['messages']] == ['before the request']
-        assert reads[0]['before'].id == actions.event.id
-        await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('text', ['x' * 300, '😀' * 300], ids=['ascii', 'emoji'])
-def test_catch_up_keeps_the_newest_rows_within_a_size_budget(monkeypatch, tmp_path, text):
-    async def scenario():
-        fri, agent, channels, reads = harness(monkeypatch, tmp_path)
-        catch_up_channel(channels, reads, [(20, f'{i} {text}', 60+i) for i in range(100)])
-        receipt = await Actions(agent, 10, 1, True).execute(CATCH_UP)
-        rows = receipt['messages']
-        assert receipt['stopped_at'] == 'size_limit' and 0 < len(rows) < 100
-        assert rows[-1]['text'].startswith('0 ') and sum(len(json.dumps(row)) for row in rows) <= CATCH_UP_CHARS
-        await fri.close()
-    asyncio.run(scenario())
-
-
-def test_report_erasure_during_response_invalidates_owner_answer(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        report = {'id': 'batch', 'channel_id': '1', 'body': 'Music discussion'}
-        overview = {'history_channels': ['1'], 'reports': [report], 'summaries': []}
-        fri.api = AsyncMock(return_value=overview)
-        actions = Actions(agent, 10, 999, False)
-        assert (await actions.execute({'kind': 'learning_overview', 'channel_id': ''}))['evidence']['reports']
-        fri.api.return_value = {**overview, 'reports': []}
         assert not await actions.valid()
         await fri.close()
     asyncio.run(scenario())

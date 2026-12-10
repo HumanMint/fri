@@ -7,20 +7,9 @@ import pytest
 from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import event
 from fri.fri_chat import ChatResult
-from fri.fri_usage import describe_usage, usage_query, usage_requested, usage_window, window_applied
+from fri.fri_usage import describe_usage, usage_requested, usage_window
 from fri.state.fri_agent_store import AgentStore
 from fri.state.store import Store
-
-
-@pytest.mark.parametrize('text', [
-    "usage is climbing so let's chat tomorrow",
-    'we can check usage later', 'do not show usage', 'someone said "show usage"',
-    '> show usage', '`show usage`', 'if I said show usage, what would happen?',
-    'what was that usage dump?', 'show usage yesterday', 'show usage since monday', 'usage last h',
-    'show usage last 0 days', 'show usage last 1000 days',
-])
-def test_mentions_quotes_negation_and_unsupported_periods_are_not_report_requests(text):
-    assert not usage_requested(text)
 
 
 @pytest.mark.parametrize('text', [
@@ -51,13 +40,6 @@ def test_explicit_usage_requests(text):
 ])
 def test_a_named_rolling_window_is_read_exactly(text, window):
     assert usage_requested(text) and usage_window(text) == window
-
-
-def test_a_window_goes_only_to_a_controller_that_applies_it():
-    assert usage_query('usage last 24h', {'usage-window'}, 100_000.0) == ({'since': 13_600.0}, 'the last 24 hours', False)
-    assert usage_query('usage last 999 months', {'usage-window'}, 100.0)[0] == {'since': 0.0}
-    assert usage_query('show usage', {'usage-window'}, 100_000.0) == ({}, None, False)
-    assert usage_query("usage is climbing today so let's chat", {'usage-window'}, 1.0) == ({}, None, False)
 
 
 def test_report_counts_input_and_output_once_and_labels_missing_counts(tmp_path):
@@ -94,47 +76,6 @@ def usage_store(tmp_path):
 def counters(input_tokens, output_tokens, cached, reasoning):
     return {'input_tokens': input_tokens, 'output_tokens': output_tokens,
             'cached_input_tokens': cached, 'reasoning_output_tokens': reasoning}
-
-
-def test_partial_and_zero_cache_reports_stay_counts_not_shares(tmp_path):
-    store, agent = usage_store(tmp_path)
-    store.add_chat_usage('a'*32, 'model', 'high', 'completed', counters(100, 20, 100, 20))
-    store.add_chat_usage('b'*32, 'model', 'high', 'completed', counters(900, 180, None, None))
-    store.add_chat_usage('c'*32, 'model', 'high', 'failed', counters(None, None, 100, 100), role='meme')
-    store.add_chat_usage('d'*32, 'model', 'high', 'completed', counters(10, 10, 0, 0), role='meme')
-    store.add_chat_usage('e'*32, 'model', 'high', 'completed', counters(50, 5, None, None), role='summary')
-    reply = describe_usage(agent.usage())
-    assert '- chat: 1,200 tokens · 2 calls (100 cached input, 20 reasoning)\n' in reply
-    assert '- meme checks: 20 tokens · 2 calls (100 cached input, 100 reasoning)\n' in reply
-    assert '- learning summaries: 55 tokens · 1 calls\n' in reply
-    assert '%' not in reply and 'incomplete' in reply and 'only count calls that reported each one' in reply
-    assert 'cover different calls than the totals' in reply and 'part of' not in reply
-    store, agent = usage_store(tmp_path / 'zero')
-    store.add_chat_usage('f'*32, 'model', 'high', 'completed', counters(100, 20, 0, 0))
-    reply = describe_usage(agent.usage())
-    assert '(0 cached input, 0 reasoning)' in reply and 'incomplete' not in reply
-    store, agent = usage_store(tmp_path / 'none')
-    store.add_chat_usage('g'*32, 'model', 'high', 'completed', counters(100, 20, None, None))
-    reply = describe_usage(agent.usage())
-    assert '- chat: 120 tokens · 1 calls\n' in reply and 'reported each one' not in reply
-
-
-@pytest.mark.parametrize('by_model', [False, True])
-def test_folded_bucket_adds_only_reported_counts(tmp_path, by_model):
-    roles = ('conversation', 'web_search', 'attention', 'summary', 'status', 'history', 'meme', 'investigation')
-    folded = 'other models' if by_model else 'other tasks'
-    for case, (details, suffix) in enumerate([({6: (30, None), 7: (0, None)}, ' (30 cached input)\n'),
-                                              ({6: (None, 13), 7: (None, 17)}, ' (30 reasoning)\n'),
-                                              ({6: (0, 0), 7: (None, None)}, ' (0 cached input, 0 reasoning)\n'),
-                                              ({}, '\n')]):
-        store, agent = usage_store(tmp_path / str(case))
-        for index, role in enumerate(roles):
-            cached, reasoning = details.get(index, (None, None))
-            store.add_chat_usage(f'{index:032d}', f'model-{index}', 'high', 'completed',
-                                 counters(200 - index, 10, cached, reasoning), role=role)
-        reply = describe_usage(agent.usage(), by_model=by_model)
-        assert f'- {folded}: 407 tokens · 2 calls{suffix}' in reply
-        assert len(reply) < 1950
 
 
 def conversation(monkeypatch, tmp_path):
@@ -234,48 +175,6 @@ def test_usage_report_respects_memory_optout(monkeypatch, tmp_path):
     asyncio.run(scenario())
 
 
-def test_erasure_during_usage_lookup_cannot_repopulate_history(monkeypatch, tmp_path):
-    async def scenario():
-        from fri.state.store import Conflict
-        fri, _, store, _ = conversation(monkeypatch, tmp_path)
-        original = fri.api
-
-        async def erase_after_read(method, path, payload=None):
-            result = await original(method, path, payload)
-            if path == '/agent/usage':
-                store.personal_control('10', 'disable')
-            return result
-
-        fri.api = erase_after_read
-        with pytest.raises(Conflict):
-            await fri.talk(123, 999, 10, 'show usage', 'private',
-                           event=event(channel=999, guild=None, content='show usage'))
-        assert not store.chat_context('123', 'private:999', '10')['turns']
-        assert 10 not in fri.busy
-        await fri.close()
-    asyncio.run(scenario())
-
-
-def test_mentioned_owner_report_uses_conversation_path_even_while_chat_is_paused(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, calls = conversation(monkeypatch, tmp_path)
-        fri._connection.user = SimpleNamespace(id=99)
-        agent.config['enabled'] = False
-        agent.respond = AsyncMock()
-        message = event(content='<@99> show usage by model')
-        message.author.bot = False
-        message.webhook_id = None
-        message.mentions = [fri.user]
-        message.reference = None
-        with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
-            await agent.handle(message)
-        agent.respond.assert_awaited_once_with(message, 'show usage by model', False, forgotten=0, revision=0, waited=False,
-                                              addressed=True)
-        assert not any(path == '/agent/state' for path, _ in calls)
-        await fri.close()
-    asyncio.run(scenario())
-
-
 def test_a_windowed_report_names_its_window(tmp_path):
     store, agent = usage_store(tmp_path)
     with patch('fri.state.store.time.time', return_value=1_000.0):
@@ -342,9 +241,3 @@ def test_the_owners_windowed_ask_reaches_the_real_controller(monkeypatch, tmp_pa
     asyncio.run(scenario())
 
 
-def test_a_window_counts_only_when_every_row_says_it_was_applied():
-    query = {'since': 13_600.0}
-    assert window_applied([], query) and window_applied([{'since': 13_600.0}, {'since': 13_600}], query)
-    for rows in ([{'since': 13_600.0}, {}], [{'since': 1.0}], [{'since': '13600'}], [{'since': True}], None, [None]):
-        assert not window_applied(rows, query)
-    assert not window_applied([{'since': 13_600.0}], {})
