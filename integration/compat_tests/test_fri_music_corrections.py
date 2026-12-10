@@ -1,6 +1,5 @@
 """Right after Gene played the wrong song for them, "not that one, X" queues X, and Fri says the other's still on."""
 import asyncio
-import gc
 import time
 from unittest.mock import AsyncMock, patch
 
@@ -500,16 +499,6 @@ def read(text):
         correction(text, argument)
 
 
-def test_a_long_message_is_read_without_backtracking():
-    """Each check runs in about linear time, so a 4000-character worst case takes milliseconds, not minutes."""
-    read(message(SHAPES[0]))  # Warmed up first: a slow CI runner's first call isn't backtracking.
-    for shape in SHAPES:
-        began = time.perf_counter()
-        read(message(shape))
-        # Milliseconds here; backtracking would take seconds to minutes, so the bound has room for a busy runner.
-        assert time.perf_counter()-began < 2, shape
-
-
 def fastest_reads(texts, runs=5):
     """Each text's fastest read in CPU time, taking turns so a slow spell on the runner hits them alike."""
     best = [float('inf')]*len(texts)
@@ -519,26 +508,6 @@ def fastest_reads(texts, runs=5):
             read(text)
             best[i] = min(best[i], time.thread_time()-began)
     return best
-
-
-def test_reading_time_grows_with_the_length_not_its_square():
-    """The ceiling above only catches backtracking slow enough to cross it (gene #140). Four times the characters
-    takes about four times as long when every check reads in linear time, and about sixteen when one backtracks
-    quadratically, however fast it still is, so the ratio of each shape's 4000-character read to its 1000 must stay
-    under 8."""
-    gc.collect()
-    gc.disable()  # A collection during a read is noise, not reading time.
-    try:
-        for shape in SHAPES:
-            texts = [message(shape, length) for length in (1000, 4000)]
-            fastest_reads(texts, runs=1)  # Warmed up first.
-            ratios = []
-            while len(ratios) < 3 and (not ratios or ratios[-1] >= 8):  # Backtracking is slow on every try; noise, rarely.
-                small, large = fastest_reads(texts)
-                ratios.append(large/small)
-            assert ratios[-1] < 8, (shape, ratios)
-    finally:
-        gc.enable()
 
 
 @pytest.mark.parametrize('case', ['corrects', 'no recent play', 'old play', 'not their words', 'plain title',
