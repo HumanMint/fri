@@ -631,6 +631,9 @@ class SavedTurns:
         it was saved under, which the erasure moved, so the controller writes nothing for it (gene #141)."""
         user = str(user)
         self.erasures[user] = self.erasures.get(user, 0)+1
+        for token, (_, scope, _) in list(self.inflight.items()):
+            if scope.get('user_id') == user:
+                del self.inflight[token]
         for i in [i for i, entry in self.saved.items() if entry[1].get('user_id') == user]:
             del self.saved[i]
         for i in [i for i, entry in self.drawn.items() if entry[1] == user]:

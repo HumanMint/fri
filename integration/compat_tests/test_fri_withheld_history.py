@@ -355,26 +355,29 @@ def held_answers(w, path):
 
 
 def test_a_late_answer_by_id_never_drops_a_withdrawal_queued_since(monkeypatch, tmp_path):
-    """Deleted while its save was on the way: asked about by ID (nothing held it yet), then the save lands and names
-    it. The by-ID answer, arriving late, must not take the withdrawal its save queued with it."""
+    """A late by-ID acknowledgment must not settle a newer scoped withdrawal for the same message."""
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
+        needs_sources(w)
         try:
-            api, asked, gate = held_answers(w, SAVED)
+            _, asked, gate = held_answers(w, SAVED)
             earlier = w.said('fri explain '+MARKER)
             async def saving(method, path, payload=None):
-                if path == '/chat/turn':  # Delivered; deleted before the save reaches the controller.
+                if path == '/chat/turn':
                     await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, guild_id=123,
                                                                       message_id=earlier.id))
-                    await asked.wait()  # Asked by ID, and answered: nothing held it yet.
+                    assert 'scope' in w.agent.saved_turns.pending[str(earlier.id)]
                 return await held(method, path, payload)
             held, w.fri.api = w.fri.api, saving
+            monkeypatch.setattr(w.agent.saved_turns, 'immediate', lambda *args: False)
+            w.agent.saved_turns.withdraw([earlier.id], server=123)
+            await asyncio.wait_for(asked.wait(), 5)
             await w.agent.handle(earlier)
-            w.fri.api = held
             gate.set()
-            await settled(w)
+            await asyncio.wait_for(settled(w), 5)
+            assert [body for path, body in w.calls if path == WITHDRAW] == [
+                {'guild_id': '123', 'channel_id': '1', 'conversation_id': 'public:1', 'user_id': '20',
+                 'message_id': str(earlier.id), 'revision': 0, 'deleted': True}]
             assert MARKER not in saved(w)
             assert not w.agent.saved_turns.pending
         finally:
