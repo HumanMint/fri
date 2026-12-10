@@ -3,7 +3,7 @@
 import time
 
 from .fri_context import ChatSource
-from .gene_controls import arguments, requested
+from .gene_controls import arguments
 from .state.fri_pending import TTL, answer_text, cancelled
 from .state.fri_pending import Clarification as Clarification
 from .state.fri_pending import research_query as research_query
@@ -20,7 +20,6 @@ def completion(pending, text, action, argument, source, guild, conversation, use
                 and 0 < int(current.id)-int(origin.id) and pending['revision'] == revision
                 and -5 <= time.time()-origin.timestamp().timestamp() <= TTL
                 and -5 <= time.time()-current.timestamp().timestamp() <= TTL
-                and requested(pending['request_text'], action)
                 and ' '.join(argument.split()).casefold() == answer_text(text, bot_id).casefold()
                 and bool(arguments(action, argument)))
     except (ValueError, KeyError, TypeError):

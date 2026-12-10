@@ -8,7 +8,7 @@ import pytest
 
 from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import CONTEXT, actor, event, headers
-from compat_tests.test_fri_chat import response_event
+from compat_tests.test_fri_chat import call_event
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_web import cite_reply, lookup
@@ -79,9 +79,7 @@ def test_web_query_cannot_export_a_fact_absent_from_current_message():
 
 
 def test_search_action_requires_availability_and_current_exact_topic():
-    content = json.dumps({'reply': '', 'request_draft': None, 'notes': [],
-                          'action': {'kind': 'web_search', 'query': 'Python release'}})
-    chat = Chat(SimpleNamespace(access_token=lambda: 'plan'), transport([response_event(content=content)]))
+    chat = Chat(SimpleNamespace(access_token=lambda: 'plan'), transport([call_event('web_search', {'query': 'Python release'})]))
     assert asyncio.run(chat.respond('Python release', CONTEXT)).status == 'invalid_output'
     result = asyncio.run(chat.respond('Python release', {**CONTEXT, 'actions': {'web_search': {}}}))
     assert result.action['query'] == 'Python release'
@@ -142,7 +140,8 @@ def test_web_reply_preserves_sources_and_retains_the_delivered_answer(monkeypatc
         with patch('fri.fri_actions.lookup', new=AsyncMock(return_value=(receipt, {'input_tokens': 20}, 'completed'))):
             result = await fri.talk(123, 1, 20, 'fri Python release?', 'public',
                 event=event(user=20, channel=1, content='fri Python release?'))
-        assert 'http' not in result.reply and 'current release' in result.reply and result.draft is None
+        # A verified source the model linked stays as a labelled link (cite_reply's default); the draft is still dropped.
+        assert '[current release](<https://python.org/downloads/>)' in result.reply and result.draft is None
         context = fri.chat.respond.await_args.args[1]
         assert 'web_search' not in context['actions'] and 'web_refine' in context['actions']
         assert context['action_result'] == {**receipt, 'outcome': 'completed'}

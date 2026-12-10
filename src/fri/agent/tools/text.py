@@ -10,6 +10,8 @@ HISTORY_SEARCH = ('Search old server messages for the current question. Choose a
                 'cursor and unchanged fields for older matches, or refine the query with cursor="". '
                 'Only listed channels; public queries stay in the current channel. Ask which channel '
                 'in a DM if unclear. Old bot replies are excluded; never save archive discoveries.')
+HISTORY_SEARCH_DM = (' A blank channel_id searches this DM instead, once, with author, has and cursor blank, '
+                     'for the past 30 days.')
 WEB_SEARCH_HEAD = ('Look up current public facts with live web access and sources. '
                    'query is a short exact public question from the current message or pending web topic')
 WEB_SEARCH_AGAIN = ", or the speaker's own earlier message here when they ask to look again. "

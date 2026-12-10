@@ -113,14 +113,13 @@ def render(text, now=None):
     return ASK if broken or OPENING.search(rendered) else rendered
 
 
-# The one action field Fri writes for the member to read: a clarifying question. Every other field (a plan's
-# title, a saved draft's body, a topic, a query) must stay an exact excerpt of the member's own words for Gene.
-PROSE = {'clarify': frozenset({'question'})}
-
-
 def prose(action):
-    """Which of this action's fields may be rendered."""
-    return PROSE.get(action.get('kind'), frozenset()) if isinstance(action, dict) else frozenset()
+    """Which of this action's fields may be rendered: the one Fri writes for the member to read (a clarifying question,
+    per its ToolSpec). Every other field (a plan's title, a saved draft's body, a topic, a query) must stay an exact
+    excerpt of the member's own words for Gene."""
+    from .agent.tools import TOOLS
+    spec = TOOLS.get(action.get('kind')) if isinstance(action, dict) else None
+    return frozenset(spec.prose_fields) if spec else frozenset()
 
 
 def render_tree(value, now=None, keys=None):

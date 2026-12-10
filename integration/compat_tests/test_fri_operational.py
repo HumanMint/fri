@@ -17,7 +17,6 @@ from compat_tests.test_fri_continuity import arm, origin
 from compat_tests.test_fri_endings import context as closing_context
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
-from fri.state.fri_operation_store import command
 from fri.state.store import Store
 
 
@@ -243,6 +242,8 @@ def test_bare_stop_in_nonmusic_dm_never_forces_or_authorizes_a_music_command(mon
                 return {'allowed': True}
             if path == '/controls/recent':
                 return {'receipts': []}
+            if path == '/chat/pending/cancel':
+                return {'cancelled': False}
             return {'ok': True}
         fri.api = api
         fri.chat.respond = AsyncMock(side_effect=[
@@ -305,19 +306,3 @@ def test_confirmed_exact_control_is_not_hidden_by_breadcrumb_recording_outage(mo
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('text,verb', [
-    ('bro stop the music', 'stop'), ('pls pause the music', 'pause'),
-    ('please ask gene to skip the current track', 'skip'), ('can u resume playback', 'resume'),
-    ('plz stop music', 'stop'), ('okay fri, pause playback', 'pause'),
-    ('could you please skip this song', 'skip'), ('will u unpause the audio', 'resume'),
-    ('i would like you to stop the music', 'stop'), ('tell gene to pause music', 'pause'),
-    ('can you get gene to skip the track', 'skip'), ('hey fri, can u resume playback', 'resume'),
-])
-def test_explicit_music_controls_reuse_the_established_request_grammar(controls_api, text, verb):  # noqa: F811
-    from fri.fri_actions import Actions
-    from fri.gene_controls import requested
-    assert requested(text, verb)
-    assert Actions.command_requested(SimpleNamespace(message=text, event=None), {'action': verb, 'argument': ''})
-    assert command(text) == {'action': verb, 'argument': ''}
-    client, _ = controls_api
-    assert client.post('/chat/operations/admit', headers=headers('fri'), json=body(text)).json()['allowed']

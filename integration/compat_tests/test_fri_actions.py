@@ -14,9 +14,9 @@ from compat_tests.fri_actions_helpers import harness as harness
 from compat_tests.shared_helpers import CONTEXT, actor, event, headers
 from compat_tests.test_fri_agent import finish, record
 from compat_tests.test_fri_agent import setup_agent as setup_agent
-from compat_tests.test_fri_chat import response_event
+from compat_tests.test_fri_chat import call_event
 from fri.fri_actions import Actions
-from fri.fri_chat import SCHEMA, Chat, ChatResult
+from fri.fri_chat import Chat, ChatResult
 from fri.state.api import create_app
 
 GONE = {'code': 10008, 'message': 'Unknown Message'}  # Discord's 404 for a message that's gone, as it answers it.
@@ -241,20 +241,19 @@ def test_learning_questions_are_not_settings_commands(monkeypatch, tmp_path, tex
 RECENT = {'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'}
 
 
-@pytest.mark.parametrize('offered,reply,action,expected', [
-    (True, '', RECENT, 'completed'),
-    (True, '', {**RECENT, 'window': 'since_my_last_message'}, 'completed'),
-    (False, '', RECENT, 'invalid_output'),
-    (True, 'I already did it', RECENT, 'invalid_output'),
-    (True, '', {'kind': 'read_recent', 'channel_id': '1'}, 'invalid_output'),
-    (True, '', {**RECENT, 'window': 'everything'}, 'invalid_output'),
-    (True, '', {'kind': 'shell', 'channel_id': '1'}, 'invalid_output'),
+@pytest.mark.parametrize('offered,action,expected', [
+    (True, RECENT, 'completed'),
+    (True, {**RECENT, 'window': 'since_my_last_message'}, 'completed'),
+    (False, RECENT, 'invalid_output'),
+    (True, {'kind': 'read_recent', 'channel_id': '1'}, 'invalid_output'),
+    (True, {**RECENT, 'window': 'everything'}, 'invalid_output'),
+    (True, {'kind': 'shell', 'channel_id': '1'}, 'invalid_output'),
 ])
-def test_action_parser_accepts_only_offered_complete_requests(offered, reply, action, expected):
+def test_action_parser_accepts_only_offered_complete_requests(offered, action, expected):
     async def scenario():
-        output = {'reply': reply, 'notes': [], 'request_draft': None, 'action': action}
-        def handler(request):
-            return httpx.Response(200, text='data: '+json.dumps(response_event('completed', json.dumps(output)))+'\n\n')
+        def handler(request):  # A native tool call: its name and arguments, checked against what was offered.
+            return httpx.Response(200, text='data: '+json.dumps(call_event(action['kind'],
+                {k: v for k, v in action.items() if k != 'kind'}))+'\n\n')
         chat = Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(handler))
         result = await chat.respond('look around', {**CONTEXT, 'actions': {'read_recent': {}} if offered else {}})
         assert result.status == expected
@@ -262,10 +261,10 @@ def test_action_parser_accepts_only_offered_complete_requests(offered, reply, ac
 
 
 def test_read_recent_schema_always_names_a_window():
-    branches = [branch for branch in SCHEMA['properties']['action']['anyOf']
-                if 'read_recent' in branch.get('properties', {}).get('kind', {}).get('enum', [])]
-    assert len(branches) == 1 and branches[0]['required'] == ['kind', 'channel_id', 'window']
-    assert branches[0]['properties']['window']['enum'] == ['recent', 'since_my_last_message', 'pins']
+    from fri.agent.tools.registry import TOOLS
+    spec = TOOLS['read_recent']
+    assert 'window' in (spec.required or tuple(spec.parameters))
+    assert spec.parameters['window']['enum'] == ['recent', 'since_my_last_message', 'pins']
 
 
 @pytest.mark.parametrize('outcome', ['completed', 'failed', 'second_action', 'erased'])

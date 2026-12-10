@@ -72,9 +72,9 @@ async def read_recent(actions, offering):
 
 
 async def image_search(actions, offering):
-    from ...fri_image_share import descriptor, requested
+    from ...fri_image_share import descriptor
     if (actions.agent.state.get('web_search_enabled') and actions.media_allowed and not actions.private_evidence
-            and isinstance(actions.event, discord.Message) and requested(actions.message)):
+            and isinstance(actions.event, discord.Message)):
         return descriptor()
 
 
@@ -94,6 +94,11 @@ async def gene_command(actions, offering):
     catalog = await controls_catalog(actions.fri)
     commands = {key: COMMANDS[key][2] for key in catalog.get('actions', []) if key in COMMANDS}
     return {'commands': commands, 'description': GENE_COMMAND} if commands else None
+
+
+def valid_command(args, context):
+    from ...gene_controls import arguments
+    arguments(args['action'], args['argument'])
 
 
 def of(group, kind):

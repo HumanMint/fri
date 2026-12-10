@@ -40,12 +40,6 @@ CHECK_SCHEMA = obj({'verdict': {'type': 'string', 'enum': ['accept', 'reject', '
                     'description': STRING})
 
 
-def requested(text):
-    """Only current explicit image requests can start external media work."""
-    return bool(re.search(r'\b(?:show|send|share|find|post|upload|fetch|get|give|pick|search|look for)\b', text, re.I)
-                and re.search(r'\b(?:images?|pictures?|pics?|photos?|artwork|fanart|illustrations?)\b', text, re.I))
-
-
 def descriptor():
     from .surface.tools.text import IMAGE_SEARCH
     return {'description': IMAGE_SEARCH}
@@ -172,7 +166,7 @@ class ImageShare:
         a = self.actions
         brief = image_request(query, a.message)
         if (self.attempted or not a.media_allowed or a.private_evidence or not isinstance(a.event, discord.Message)
-                or not brief or not requested(brief)):
+                or not brief):
             return {'blocked': 'Ask for an image with its public subject in a fresh message.'}
         self.attempted = True
         self.source_text, self.source_edited = a.event.content, a.event.edited_at

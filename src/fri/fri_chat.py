@@ -14,9 +14,8 @@ from datetime import datetime, timezone
 
 import httpx
 
-from .agent.tools.schema import action_fields, action_union, work_actions
-from .fri_history_search import valid_action as valid_history_action
-from .fri_image_request import MAX_REQUEST
+from .agent.tools import TOOLS
+from .agent.tools.schema import claude_clean, claude_tools, openai_tools, validate_args
 from .fri_links import EMPTY as LINK_EMPTY
 from .fri_links import link_posts
 from .fri_memory import CATEGORIES
@@ -30,7 +29,6 @@ from .persona.core import INSTRUCTIONS, VOICE  # noqa: F401 (the old names stay 
 from .persona.rules import BESIDE_RULE, CARDS_RULE, SUMMARY_RULE, UNSEEN_RULE  # noqa: F401 (likewise)
 from .privacy import clean, model_json
 from .subscription import RESOURCE, SubscriptionError
-from .surface.tools.text import WINDOWS
 
 # Allow the 30s connect and 300s read timeouts, but bound streams that keep sending forever.
 MODEL_DEADLINE = 360
@@ -48,32 +46,17 @@ IMAGE_LINK = 'couldn’t load that image on my end, so nothing got sent. attach 
 REFUSED = 'gonna pass on that one.'
 
 
-SCHEMA = {'type': 'object', 'properties': {
+REPLY_SCHEMA = {'type': 'object', 'properties': {
           'response_kind': {'type': 'string', 'enum': list(KINDS)},
           'allow_closing': {'type': 'boolean'},
           'reaction': {'type': ['string', 'null'], 'enum': [None, *REACTIONS]},
           'reply': {'type': 'string'},
           'request_draft': {'type': ['string', 'null']},
-          'action': {'anyOf': action_union()},
           'notes': {'type': 'array', 'items': {'type': 'object', 'properties': {
               'category': {'type': 'string', 'enum': list(CATEGORIES)}, 'evidence': {'type': 'string'}},
               'required': ['category', 'evidence'], 'additionalProperties': False}}},
-          'required': ['response_kind', 'allow_closing', 'reaction', 'reply', 'request_draft', 'notes', 'action'], 'additionalProperties': False}
-
-
-WORK_ACTIONS = work_actions()
-
-
-def valid_work_action(action):
-    fields = WORK_ACTIONS.get(action.get('kind'), {})
-    return (bool(fields) and set(action) == {'kind', *fields} and
-        (action.get('kind') != 'history_search' or valid_history_action(action)) and
-        all(type(action[key]) is typ for key, typ in fields.items()) and
-        all(len(value) <= 4000 for value in action.values() if isinstance(value, str)) and
-        ('version' not in action or 0 <= action['version'] < 1000000) and
-        ('channel_id' not in action or re.fullmatch(r'[0-9]{0,25}', action['channel_id'])) and
-        ('work_id' not in action or re.fullmatch(r'(?:[a-f0-9]{32})?', action['work_id'])) and
-        ('state' not in action or action['state'] in ('open', 'completed', 'cancelled')))
+          'required': ['response_kind', 'allow_closing', 'reaction', 'reply', 'request_draft', 'notes'], 'additionalProperties': False}
+SCHEMA = REPLY_SCHEMA  # The old name; a tool call is the model's way to act, so the reply has no action of its own.
 
 
 def request_view(row):
@@ -101,7 +84,8 @@ def shows_links(context):
             return bool(value.get('link_cards')) or value.get('still') == 'link preview' or any(map(found, value.values()))
         return isinstance(value, (list, tuple)) and any(map(found, value))
     return bool(context.get('target_cards') or context.get('message_link_cards')) or found(
-        [context.get(key) for key in ('invited_context', 'action_result', 'action_results', 'inspected_images')])
+        [context.get(key) for key in ('invited_context', 'action_result', 'action_results', 'inspected_images')]
+        + [[step['receipt'] for step in context.get('tool_trace') or ()]])
 
 
 def carded(row, cards, reactions=None):
@@ -177,6 +161,7 @@ class ChatResult:
     error: str = ''
     notes: list = field(default_factory=list)
     action: dict | None = None
+    tool_call_id: str | None = None  # The provider's id for the tool call that made action.
     settings_preview: dict | None = None
     post_preview: dict | None = None
     social_preview: dict | None = None
@@ -240,51 +225,31 @@ class Refused(ValueError):
     """parse_reply's own refusal, its message a fixed reason that never quotes the output (ChatResult.detail)."""
 
 
+def invalid(result, exc):
+    """The output was unreadable: nothing is kept, and the detail is a fixed reason that never quotes it."""
+    result.status = 'invalid_output'
+    result.error = UNREADABLE
+    # Only the parsers' own fixed reasons; any other error (JSON, pydantic, a URL's port) may quote the output.
+    result.detail = str(exc) if type(exc) is Refused else type(exc).__name__
+    LOG.info('Model output refused: %s', result.detail)
+    return result
+
+
 def parse_reply(result, output, context):
     """Check and render a completed model's JSON reply into result, whichever model wrote it."""
     try:
         parsed = json.loads(output)
         reply, draft = parsed['reply'], parsed['request_draft']
-        action = parsed.get('action')
         response_kind, reaction = parsed.get('response_kind', 'reply'), parsed.get('reaction')
-        if action is not None:
-            web = isinstance(action, dict) and action.get('kind') in ('web_search', 'web_sources', 'web_refine', 'image_search')
-            control = isinstance(action, dict) and action.get('kind') == 'gene_command'
-            clarify = isinstance(action, dict) and action.get('kind') == 'clarify'
-            voice = isinstance(action, dict) and action.get('kind') == 'preview_voice'
-            image = isinstance(action, dict) and action.get('kind') == 'image_search'
-            recent = isinstance(action, dict) and action.get('kind') == 'read_recent'
-            parameter = 'voice_notes' if voice else ('query' if web else 'channel_id')
-            work = isinstance(action, dict) and action.get('kind') in WORK_ACTIONS
-            expected = {'kind', *WORK_ACTIONS[action['kind']]} if work else ({'kind', 'action', 'argument'} if control else {'kind', parameter})
-            if recent:
-                expected = {'kind', 'channel_id', 'window'}
-            if clarify:
-                from .fri_pending import Clarification
-                Clarification.model_validate({k: v for k, v in action.items() if k != 'kind'})
-                expected = {'kind', 'goal', 'question', 'topic'}
-                if action['goal'] not in context.get('actions', {}).get('clarify', {}).get('goals', []):
-                    raise Refused('Unavailable clarification')
-            if control:
-                from .gene_controls import arguments
-                arguments(action.get('action'), action.get('argument'))
-            if (not isinstance(action, dict) or set(action) != expected or
-                    action['kind'] not in context.get('actions', {}) or
-                    (work and not valid_work_action(action)) or
-                    (recent and action['window'] not in WINDOWS) or
-                    (not clarify and not control and not work and (not isinstance(action[parameter], str) or len(action[parameter]) > (1500 if voice else MAX_REQUEST if image else 240 if web else 25)))):
-                raise Refused('Invalid or unavailable action')
-            if reply or draft is not None or parsed.get('notes', []):
-                raise Refused('An action with a reply, draft or notes')
         if (not isinstance(reply, str) or len(reply) > 1800 or
                 (draft is not None and (not isinstance(draft, str) or not 5 <= len(draft) <= 4000))):
             raise Refused('Invalid reply shape')
         notes = parsed.get('notes', [])
         if not isinstance(notes, list) or len(notes) > 3:
             raise Refused('Invalid notes')
-        validate_response(response_kind, reply, reaction, draft=draft, notes=notes, action=action)
+        validate_response(response_kind, reply, reaction, draft=draft, notes=notes, action=None)
         allow_closing = parsed.get('allow_closing', False)
-        if type(allow_closing) is not bool or (allow_closing and (response_kind != 'reply' or action or draft)):
+        if type(allow_closing) is not bool or (allow_closing and (response_kind != 'reply' or draft)):
             raise Refused('Only a completed text exchange can allow a shortcut')
         if context.get('force_text_reply') and response_kind != 'reply':
             from .fri_mentions import force_text
@@ -293,14 +258,12 @@ def parse_reply(result, output, context):
             allow_closing = False
         if response_kind != 'reply' and not acknowledgment_allowed(context):
             raise Refused('This turn needs a text response or action')
-        # Every path's words pass here before delivery and saving: the reply, and what an
-        # action or draft would post or save later (a clarifying question, a draft's body).
+        # Every path's words pass here before delivery and saving: the reply, and what a draft would save later.
         if response_kind == 'reply':
             reply = link_posts(render_times(reply, said_at(context)), context)
-        action, rendered_action = render_tree(action, said_at(context), prose(action))
         draft, rendered_draft = render_tree(draft, said_at(context))
-        if not (rendered_action and rendered_draft):
-            reply, draft, action, response_kind = TIME_ASK, None, None, 'reply'
+        if not rendered_draft:
+            reply, draft, response_kind = TIME_ASK, None, 'reply'
         elif draft is not None:
             # Its body is shown in the preview and submitted as Fri's words (fri #204). A kept
             # link gains <…> and a dropped one shortens it: it must still fit, or the reply is
@@ -308,25 +271,45 @@ def parse_reply(result, output, context):
             draft = link_posts(draft, context, empty='')
             if not submittable(draft):
                 raise Refused('Invalid draft once its links are checked')
-        elif isinstance(action, dict) and action.get('kind') == 'clarify':
-            # Its question goes out and is saved as a reply would; the topic stays an exact excerpt.
-            question = link_posts(action['question'], context, empty='')
-            if len(question.strip()) < 3:  # Only a dropped link: no question left to hold.
-                reply, action, response_kind = LINK_EMPTY, None, 'reply'
-            else:
-                action = {**action, 'question': question}
-                # A kept link gains <…>: the question must still fit, or the reply is unreadable.
-                from .fri_pending import Clarification
-                Clarification.model_validate({k: v for k, v in action.items() if k != 'kind'})
-        result.reply, result.draft, result.notes, result.action = reply, draft, notes, action
+        result.reply, result.draft, result.notes, result.action = reply, draft, notes, None
         result.response_kind, result.reaction = response_kind, reaction
         result.allow_closing = allow_closing
     except (ValueError, KeyError, TypeError) as exc:
-        result.status = 'invalid_output'
-        result.error = UNREADABLE
-        # Only parse_reply's own fixed reasons; any other error (JSON, pydantic, a URL's port) may quote the output.
-        result.detail = str(exc) if type(exc) is Refused else type(exc).__name__
-        LOG.info('Model output refused: %s', result.detail)
+        invalid(result, exc)
+    return result
+
+
+def parse_tool_call(result, name, args, call_id, context):
+    """Check and render the model's one native tool call into result.action, whichever model made it. `args` may be
+    the raw JSON a provider streamed. The reply stays empty: the tool's receipt comes back for the next step."""
+    try:
+        if isinstance(args, str):
+            args = json.loads(args)
+        spec = TOOLS.get(name)
+        if spec is None or name not in context.get('actions', {}):
+            raise Refused('Invalid or unavailable action')
+        try:
+            action = {'kind': name, **validate_args(spec, args, context)}
+        except (ValueError, KeyError, TypeError):
+            raise Refused('Invalid or unavailable action') from None
+        # What the call would post or save later (a clarifying question) passes here as a reply's words do.
+        action, rendered = render_tree(action, said_at(context), prose(action))
+        if not rendered:
+            result.reply, action = TIME_ASK, None
+        elif name == 'clarify':
+            # Its question goes out and is saved as a reply would; the topic stays an exact excerpt.
+            question = link_posts(action['question'], context, empty='')
+            if len(question.strip()) < 3:  # Only a dropped link: no question left to hold.
+                result.reply, action = LINK_EMPTY, None
+            else:
+                from .fri_pending import Clarification
+                action = {**action, 'question': question}
+                # A kept link gains <…>: the question must still fit, or the reply is unreadable.
+                Clarification.model_validate({k: v for k, v in action.items() if k != 'kind'})
+        result.action, result.tool_call_id = action, call_id
+        result.status, result.error = 'completed', ''
+    except (ValueError, KeyError, TypeError) as exc:
+        invalid(result, exc)
     return result
 
 
@@ -339,62 +322,31 @@ def claude_key():
         return None
 
 
-def claude_schema(schema, offered, flat=False):
-    """The reply schema as Claude's structured outputs take it. Every action's grammar together is too large there, so
-    only the actions offered this turn are listed; parse_reply refuses any other anyway.
+DRAFT_NOTE = 'null, or a self-contained request of 5 to 4000 characters.'
 
-    flat: for a turn offering so many that even those are too large (an owner's turn offers about 20), one action object
-    instead, with kind and every field the offered kinds use, all required. Nullable or optional fields break the API's
-    union and complexity limits there. flat_action then keeps only the chosen kind's own fields. Its first kind, "none",
-    is no action: with every field required, a plain reply or a draft needs a way to say so (fri #422)."""
-    null, *branches = schema['properties']['action']['anyOf']
-    branches = [{**branch, 'properties': {**branch['properties'], 'kind': {**branch['properties']['kind'], 'enum': kinds}}}
-                for branch in branches if (kinds := [k for k in branch['properties']['kind']['enum'] if k in offered])]
-    if flat and branches:
-        fields = {key: value for branch in branches for key, value in branch['properties'].items() if key != 'kind'}
-        branches = [{'type': 'object', 'description': FLAT_NOTE, 'additionalProperties': False,
-                     'properties': {'kind': {'type': 'string', 'enum': ['none', *(kind for branch in branches
-                                                                                 for kind in branch['properties']['kind']['enum'])]},
-                                    **fields}, 'required': ['kind', *fields]}]
-    # Claude's schema carries no length limits (claude_clean), so the draft's bounds are said in words (fri #422).
+
+def claude_reply_schema(schema):
+    """The reply schema as Claude's structured outputs take it. Its schema carries no length limits (claude_clean), so
+    the draft's bounds are said in words (fri #422)."""
     draft = {**schema['properties']['request_draft'], 'description': DRAFT_NOTE}
-    return claude_clean({**schema, 'properties': {**schema['properties'], 'request_draft': draft,
-                                                  'action': {'anyOf': [null, *branches]} if branches else null}})
+    return claude_clean({**schema, 'properties': {**schema['properties'], 'request_draft': draft}})
 
 
-FLAT_NOTE = ('Kind "none" is no action: choose it for a plain reply or a request_draft. Otherwise fill the fields your '
-             'chosen kind uses. Every other field is ignored: give it an empty string, 0 or its first option.')
-DRAFT_NOTE = 'null, or a self-contained request of 5 to 4000 characters; null whenever action is set.'
-# Each action kind's own fields, the only ones a flat action keeps.
-ACTION_FIELDS = action_fields()
+def tool_names(context):
+    """The tools a request carries and how the model may use them. Every tool call in the turn so far keeps its
+    definition (the APIs require it); with nothing offered any more the turn's first tools stay too, only barred
+    from use, so the tools, system text and history ahead of the turn's own steps are the cache's bytes again."""
+    offered, trace = set(context.get('actions') or ()) & set(TOOLS), context.get('tool_trace') or ()
+    used = {step['name'] for step in trace} & set(TOOLS)
+    if offered:
+        return offered | used, 'auto'
+    initial = (set(context.get('initial_tools') or ()) & set(TOOLS)) | used
+    return (initial, 'none') if trace and initial else (set(), None)
 
 
-def flat_action(output):
-    """A flat-schema reply with its action cut to its kind's own fields, so parse_reply's exact key check still decides.
-    An unknown kind keeps every field and fails there; output that isn't JSON is left for parse_reply to refuse."""
-    try:
-        parsed = json.loads(output)
-        action = parsed['action']
-        if isinstance(action, dict) and action.get('kind') == 'none':  # The flat schema's way to say no action.
-            parsed['action'] = None
-        elif isinstance(action, dict):
-            parsed['action'] = {key: value for key, value in action.items()
-                                if key in ACTION_FIELDS.get(action.get('kind'), action)}
-        return json.dumps(parsed)
-    except (ValueError, KeyError, TypeError):
-        return output
-
-
-def claude_clean(value):
-    """No maxLength (parse_reply still checks lengths), and a nullable enum as anyOf, since null in an enum doesn't match
-    a declared type list there. The same values are allowed."""
-    if isinstance(value, dict) and isinstance(value.get('type'), list) and None in value.get('enum', ()):
-        types = [kind for kind in value['type'] if kind != 'null']
-        return {'anyOf': [{'type': 'null'}, claude_clean({**value, 'type': types[0] if len(types) == 1 else types,
-                                                          'enum': [item for item in value['enum'] if item is not None]})]}
-    if isinstance(value, dict):
-        return {key: claude_clean(item) for key, item in value.items() if key != 'maxLength'}
-    return [claude_clean(item) for item in value] if isinstance(value, list) else value
+def tool_id(step, index):
+    """A step's tool call id as Claude takes it (letters, digits, _ and -), the same in the call and its result."""
+    return re.sub(r'[^A-Za-z0-9_-]', '_', str(step.get('call_id') or '')) or f'toolu_{index}'
 
 
 def claude_content(content):
@@ -423,10 +375,11 @@ def wire_content(part):
         {'type': 'input_image', 'image_url': value, 'detail': 'auto'} for value in part.images]
 
 
-def claude_request(payload, context, model, effort, flat=False):
-    """The plan request as a Messages request, laid out for the prompt cache: the constant INSTRUCTIONS as system block 1
-    (breakpoint 1), the turn's variable rules in block 2, then history with breakpoint 2 on the last saved turn's
-    assistant message, and the final user message (context and images) uncached."""
+def claude_request(payload, context, model, effort):
+    """The plan request as a Messages request, laid out for the prompt cache: the tools, the constant INSTRUCTIONS as
+    system block 1 (breakpoint 1), the turn's variable rules in block 2, then history with breakpoint 2 on the last
+    saved turn's assistant message, and the final user message (context and images) uncached. The turn's tool calls
+    follow it, each a tool_use and its tool_result."""
     parts = assemble(Step.single, payload.turn, provider='claude')
     messages = []
     for part in parts:
@@ -435,12 +388,24 @@ def claude_request(payload, context, model, effort, flat=False):
             if part.cache:
                 content = [{'type': 'text', 'text': content, 'cache_control': {'type': 'ephemeral'}}]
             messages.append({'role': part.role.value, 'content': content})
+    for index, step in enumerate(context.get('tool_trace') or ()):
+        identifier = tool_id(step, index)
+        messages.append({'role': 'assistant', 'content': [
+            {'type': 'tool_use', 'id': identifier, 'name': step['name'], 'input': step['args']}]})
+        result = [{'type': 'text', 'text': model_json({'receipt': step['receipt'],
+                                                       'available_actions': step['remaining_actions']})}]
+        result += claude_content([{'type': 'input_image', 'image_url': image} for image in step['new_images']])
+        messages.append({'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': identifier, 'content': result}]})
     system = [part for part in parts if part.role is Role.system]
     request = {'model': model, 'max_tokens': 16000, 'messages': messages,
                'system': [{'type': 'text', 'text': plain(system[0]), 'cache_control': {'type': 'ephemeral'}},
                           {'type': 'text', 'text': ''.join(map(plain, system[1:]))}],
-               'output_config': {'effort': effort, 'format': {'type': 'json_schema', 'schema': claude_schema(
-                   payload['text']['format']['schema'], context.get('actions', {}), flat)}}}
+               'output_config': {'effort': effort, 'format': {'type': 'json_schema', 'schema': claude_reply_schema(
+                   payload['text']['format']['schema'])}}}
+    names, choice = tool_names(context)
+    if choice:
+        request['tools'] = claude_tools(names)
+        request['tool_choice'] = {'type': 'none'} if choice == 'none' else {'type': 'auto', 'disable_parallel_tool_use': True}
     if 'haiku' not in model:  # A refusal is retried on the model the API picks for it; Haiku has no such fallback.
         request.update(betas=['server-side-fallback-2026-07-01'], fallbacks='default')
     return request
@@ -467,7 +432,7 @@ def claude_failover(anthropic, exc):
 def legacy_turn(text, context):
     """shortcut: today's plain dicts handed to persona.assemble as one LegacyTurn, the only caller-facing shape until
     B's TurnContext (B-6) builds the user message as one Readable. `text` is the cleaned current message."""
-    memory = context.get('personal_memory', {'enabled': False, 'notes': []})
+    memory, tool_trace = context.get('personal_memory', {'enabled': False, 'notes': []}), context.get('tool_trace')
     data = {
         # Facts are data in a user message, never inserted into developer instructions.
         'approved_server_facts_for_reference': context['facts'],
@@ -488,7 +453,7 @@ def legacy_turn(text, context):
         'with_you_elsewhere_untrusted': [{'channel': row['channel'], 'minutes_ago': row['minutes_ago'],
                                           'message': row['input'][:300]} for row in context.get('elsewhere', [])],
         'meme_attention': context.get('meme_attention', {}),
-        'available_actions': context.get('actions', {}),
+        'available_actions': context.get('initial_actions', context.get('actions', {})),
         'response_options': {'quiet': acknowledgment_allowed(context),
                              'reactions': list(REACTIONS) if acknowledgment_allowed(context) else []},
         'pending_request': context.get('pending'),
@@ -498,13 +463,30 @@ def legacy_turn(text, context):
         'your_gene_requests': None if context.get('requests') is None else
             [request_view(row) for row in context['requests']],
         'your_open_loops': None if context.get('loops') is None else loops_view(context['loops'], context.get('source')),
-        'action_result_untrusted': context.get('action_result'),
-        'action_results_untrusted': context.get('action_results', []),
+        # A turn's tool results ride in tool_trace (the first message stays byte for byte); only a replay's carry here.
+        'action_result_untrusted': None if tool_trace else context.get('action_result'),
+        'action_results_untrusted': [] if tool_trace else context.get('action_results', []),
         'recent_web_research_untrusted': context.get('web_research', []),
         **({'message_link_cards': context['message_link_cards']} if context.get('message_link_cards') else {}),
         'speaker': context.get('speaker', {}), 'source': context.get('source'),
         'speaker_display_name': context.get('display_name', ''), 'message': text}
+    # What the turn's tools looked at rides in their results, after the turn's own message (see claude_request).
+    looked = sum(len(step['new_images']) for step in tool_trace or ())
+    if looked:
+        context = {**context, 'images': list(context.get('images') or ())[:-looked]}
     return LegacyTurn(context, data, shows_links(context), model_json)  # fri_eval.ascii_baseline swaps it
+
+
+def wire_step(step, index):
+    """One of the turn's tool calls as Responses input: the call, its result, and what the tool looked at."""
+    identifier = step.get('call_id') or f'call_{index}'
+    items = [{'type': 'function_call', 'call_id': identifier, 'name': step['name'], 'arguments': json.dumps(step['args'])},
+             {'type': 'function_call_output', 'call_id': identifier,
+              'output': model_json({'receipt': step['receipt'], 'available_actions': step['remaining_actions']})}]
+    if step['new_images']:
+        items.append({'role': 'user', 'content': [{'type': 'input_text', 'text': 'What that tool looked at:'}] + [
+            {'type': 'input_image', 'image_url': image, 'detail': 'auto'} for image in step['new_images']]})
+    return items
 
 
 class Payload(dict):
@@ -583,19 +565,24 @@ class Chat:
         """The plan's request for this turn; Claude's is laid out from it (claude_request)."""
         turn = legacy_turn(clean(text, 4000), context)
         parts = assemble(Step.single, turn, provider='chatgpt')
-        schema = SCHEMA
+        schema = REPLY_SCHEMA
         if context.get('force_text_reply'):
-            schema = {**SCHEMA, 'properties': {**SCHEMA['properties'],
+            schema = {**REPLY_SCHEMA, 'properties': {**REPLY_SCHEMA['properties'],
                 'response_kind': {'type': 'string', 'enum': ['reply']},
                 'reaction': {'type': 'null'}}}
         payload = Payload({'model': context['model'], 'reasoning': {'effort': context['effort']},
                            'store': False, 'stream': True,
                            'instructions': ''.join(plain(p) for p in parts if p.role is Role.system),
                            'input': [{'role': p.role.value, 'content': wire_content(p)}
-                                     for p in parts if p.role is not Role.system],
+                                     for p in parts if p.role is not Role.system] + [
+                               item for index, step in enumerate(context.get('tool_trace') or ())
+                               for item in wire_step(step, index)],
                            'text': {'format': {'type': 'json_schema', 'name': 'fri_reply',
                                                'strict': True, 'schema': schema}}})
         payload.turn = turn
+        names, choice = tool_names(context)
+        if choice:
+            payload.update(tools=openai_tools(names), tool_choice=choice, parallel_tool_calls=False)
         key = cache_key(context.get('source'))
         if key and time.monotonic() >= self.cache_off:
             payload['prompt_cache_key'] = key
@@ -611,7 +598,7 @@ class Chat:
             result.error, result.status = str(exc), 'failed'
             raise Failover('auth', result) from None
         payload = await cleared()
-        text_parts = {}
+        text_parts, calls = {}, {}  # Streamed text and tool calls by output index, for a terminal event without output.
         answered, produced, exempt, refused = False, False, False, False
         began = time.monotonic()
         try:
@@ -647,6 +634,15 @@ class Chat:
                             text_parts[key] = text_parts.get(key, '') + event.get('delta', '')
                         elif kind == 'response.output_text.done':
                             text_parts[key] = event.get('text', text_parts.get(key, ''))
+                        elif kind in ('response.output_item.added', 'response.output_item.done') and (
+                                (event.get('item') or {}).get('type') == 'function_call'):
+                            call = calls.setdefault(key[0], {})
+                            call.update({k: v for k, v in event['item'].items() if k in ('call_id', 'name', 'arguments') and v})
+                        elif kind == 'response.function_call_arguments.delta':
+                            call = calls.setdefault(key[0], {})
+                            call['arguments'] = call.get('arguments', '') + (event.get('delta') or '')
+                        elif kind == 'response.function_call_arguments.done':
+                            calls.setdefault(key[0], {})['arguments'] = event.get('arguments', calls.get(key[0], {}).get('arguments', ''))
                         if event.get('type') not in ('response.completed', 'response.failed', 'response.incomplete'):
                             continue
                         final = event.get('response') or {}
@@ -664,6 +660,13 @@ class Chat:
                                 raise Failover('usage_limit', result)
                             result.error = 'big ai didn’t finish that reply. check usage or try again in a bit.'
                             return result
+                        items = [item for item in final.get('output', []) if item.get('type') == 'function_call'] or [
+                            calls[index] for index in sorted(calls)]
+                        if items:
+                            if len(items) != 1:
+                                return invalid(result, Refused('More than one tool call'))
+                            return parse_tool_call(result, items[0].get('name'), items[0].get('arguments', ''),
+                                                   items[0].get('call_id'), context)
                         output = ''.join(part.get('text', '') for item in final.get('output', [])
                                          if item.get('type') == 'message' for part in item.get('content', [])
                                          if part.get('type') == 'output_text')
@@ -706,43 +709,35 @@ class Chat:
             raise Failover('connection') from None
         payload = await cleared()
         result = ChatResult(status='failed', error=FIZZLED, model=model, effort=effort, provider='claude')
-        flat = False
-        while True:
-            try:
-                request = claude_request(payload, context, model, effort, flat)
-            except ValueError:
-                result.error = IMAGE_LINK
-                return result
-            opened, finished = False, False
-            began = time.monotonic()
-            try:
-                sdk_args = {'http_client': anthropic.DefaultAsyncHttpxClient(trust_env=False)}
-                async with asyncio.timeout(MODEL_DEADLINE), anthropic.AsyncAnthropic(
-                        api_key=key, max_retries=0, **sdk_args) as client:
-                    async with client.beta.messages.stream(**request) as stream:
-                        opened = True
-                        async for event in stream:
-                            if event.type == 'content_block_start' and result.llm_ttft_ms is None:
-                                result.llm_ttft_ms = (time.monotonic()-began)*1000
-                            if event.type == 'message_stop':
-                                finished = True
-                        message = await stream.get_final_message()
-                        result.llm_total_ms = (time.monotonic()-began)*1000
-                break
-            except Exception as exc:  # Any failure (API, a dropped or malformed stream) is a failed reply, never a dead turn.
-                if (not opened and not flat and isinstance(exc, anthropic.BadRequestError) and
-                        ('grammar is too large' in str(exc) or 'too complex' in str(exc))):
-                    # The offered actions' grammar is too large: flat, once, after the turn's full checks again.
-                    flat, payload = True, await cleared()
-                    continue
-                reason = None if opened else claude_failover(anthropic, exc)
-                LOG.info('Claude attempt: model=%s stop_reason=None cache_read=0 failover=%s', model, reason)
-                if reason in ('billing', 'auth'):
-                    self.claude_off = (time.monotonic() + CLAUDE_LATCH, reason, time.time())
-                if reason:
-                    result.error = RATE_LIMITED if reason in ('rate_limited', 'billing') else CUT_OFF
-                    raise Failover(reason, result) from None
-                return result
+        try:
+            request = claude_request(payload, context, model, effort)
+        except ValueError:
+            result.error = IMAGE_LINK
+            return result
+        opened, finished = False, False
+        began = time.monotonic()
+        try:
+            sdk_args = {'http_client': anthropic.DefaultAsyncHttpxClient(trust_env=False)}
+            async with asyncio.timeout(MODEL_DEADLINE), anthropic.AsyncAnthropic(
+                    api_key=key, max_retries=0, **sdk_args) as client:
+                async with client.beta.messages.stream(**request) as stream:
+                    opened = True
+                    async for event in stream:
+                        if event.type == 'content_block_start' and result.llm_ttft_ms is None:
+                            result.llm_ttft_ms = (time.monotonic()-began)*1000
+                        if event.type == 'message_stop':
+                            finished = True
+                    message = await stream.get_final_message()
+                    result.llm_total_ms = (time.monotonic()-began)*1000
+        except Exception as exc:  # Any failure (API, a dropped or malformed stream) is a failed reply, never a dead turn.
+            reason = None if opened else claude_failover(anthropic, exc)
+            LOG.info('Claude attempt: model=%s stop_reason=None cache_read=0 failover=%s', model, reason)
+            if reason in ('billing', 'auth'):
+                self.claude_off = (time.monotonic() + CLAUDE_LATCH, reason, time.time())
+            if reason:
+                result.error = RATE_LIMITED if reason in ('rate_limited', 'billing') else CUT_OFF
+                raise Failover(reason, result) from None
+            return result
         data = message.usage
         cached, created = data.cache_read_input_tokens or 0, data.cache_creation_input_tokens or 0
         result.counters = {'input_tokens': data.input_tokens + cached + created, 'output_tokens': data.output_tokens,
@@ -758,9 +753,14 @@ class Chat:
         if message.stop_reason == 'refusal':  # A content decision, even after the server's fallback: never retried.
             result.error, result.failover = REFUSED, 'refusal'
             return result
-        if message.stop_reason != 'end_turn':
+        calls = [block for block in message.content if block.type == 'tool_use']
+        if message.stop_reason not in ('end_turn', 'tool_use'):
             return result
         result.status, result.error = 'completed', ''
-        output = ''.join(block.text for block in message.content if block.type == 'text')
-        result = parse_reply(result, flat_action(output) if flat else output, context)
-        return result
+        if message.stop_reason == 'tool_use':  # Any words beside the call are not the reply.
+            if len(calls) != 1:
+                return invalid(result, Refused('Exactly one tool call at a time'))
+            return parse_tool_call(result, calls[0].name, calls[0].input, calls[0].id, context)
+        if calls:
+            return invalid(result, Refused('A tool call without its stop'))
+        return parse_reply(result, ''.join(block.text for block in message.content if block.type == 'text'), context)

@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from compat_tests.mention_helpers import environment
-from compat_tests.test_fri_chat import response_event
+from compat_tests.test_fri_chat import call_event, response_event
 from fri.fri_chat import Chat
 from fri.fri_times import ASK
 
@@ -33,8 +33,12 @@ def model(fri, tmp_path, replies):
     def handler(request):
         sent.append(json.loads(request.content))
         reply = replies[min(len(sent), len(replies))-1]
+        if isinstance(reply, dict) and 'action' in reply:  # A native tool call, not JSON text.
+            call = reply['action']
+            return httpx.Response(200, text='data: '+json.dumps(call_event(call['kind'],
+                {k: v for k, v in call.items() if k != 'kind'}))+'\n\n')
         body = {'response_kind': 'reply', 'allow_closing': False, 'reaction': None, 'reply': '',
-                'request_draft': None, 'notes': [], 'action': None}
+                'request_draft': None, 'notes': []}
         body.update(reply if isinstance(reply, dict) else {'reply': reply})
         return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(body)))+'\n\n')
     fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(handler))
@@ -166,8 +170,8 @@ def test_a_drafts_body_stays_the_members_exact_words():
               'body': f'game night is [[time {wall} UTC]]', 'state': 'open'}
 
     def model_reply(request):
-        output = {'reply': '', 'request_draft': None, 'action': action, 'notes': []}
-        return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(output)))+'\n\n')
+        return httpx.Response(200, text='data: '+json.dumps(call_event(action['kind'],
+            {k: v for k, v in action.items() if k != 'kind'}))+'\n\n')
 
     async def scenario():
         chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(model_reply))
@@ -186,8 +190,9 @@ def test_a_topic_or_query_stays_an_exact_excerpt_of_the_message():
                {'kind': 'web_search', 'query': 'what is [[Time]] in wiki markup'}]
 
     def model_reply(request):
-        output = {'reply': '', 'request_draft': None, 'action': outputs.pop(0), 'notes': []}
-        return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(output)))+'\n\n')
+        call = outputs.pop(0)
+        return httpx.Response(200, text='data: '+json.dumps(call_event(call['kind'],
+            {k: v for k, v in call.items() if k != 'kind'}))+'\n\n')
 
     async def scenario():
         chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(model_reply))

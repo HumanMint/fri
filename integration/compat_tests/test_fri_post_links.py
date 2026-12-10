@@ -2,12 +2,13 @@
 
 import asyncio
 import datetime as dt
+import json
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from compat_tests.mention_helpers import environment
-from compat_tests.test_fri_times import delivered, model, saved_replies, shown
+from compat_tests.test_fri_times import delivered, model, saved_replies
 
 FOUND = 'https://discord.com/channels/123/2/1300000000000000005'
 MADE_UP = 'https://discord.com/channels/123/2/1300000000000000009'
@@ -69,7 +70,8 @@ def test_a_read_then_the_answer_links_the_post_it_found_and_drops_a_made_up_one(
         try:
             with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
                 await agent.handle(event)
-            assert clip.jump_url in str(shown(sent[1])['action_result_untrusted'])
+            output = next(item['output'] for item in sent[1]['input'] if item.get('type') == 'function_call_output')
+            assert clip.jump_url in str(json.loads(output)['receipt'])
             assert texts == [f'here: <{clip.jump_url}> (or )']
             assert saved_replies(calls)[0].startswith('Earlier check: read_recent')
             assert 'link posts you found' in sent[0]['instructions']

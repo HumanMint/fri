@@ -57,7 +57,7 @@ def test_confirmed_tool_result_survives_followup_failure_without_reexecution(fai
         if failure == 'repeat':
             chat = AsyncMock(return_value=ChatResult(status='completed', action=action))
         result, receipts, research = await run(SimpleNamespace(chat_once=chat),
-            SimpleNamespace(execute=execute), 'save milk', {'actions': {'work_save': {}}},
+            SimpleNamespace(execute=execute, private_evidence=False), 'save milk', {'actions': {'work_save': {}}},
             ChatResult(action=action, status='completed'))
         execute.assert_awaited_once()
         assert result.status == 'completed' and not result.action and not research

@@ -132,7 +132,7 @@ def outside_world(monkeypatch, tmp_path, caption='https://tenor.com/view/dance-1
     def handler(request):
         sent.append(json.loads(request.content))
         answer = {'response_kind': 'reply', 'reaction': None, 'reply': 'the dancing one',
-                  'request_draft': None, 'action': None, 'notes': [], 'allow_closing': False}
+                  'request_draft': None, 'notes': [], 'allow_closing': False}
         return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(answer)))+'\n\n')
     fri.chat = Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(handler))
     return fri, agent, store, channel, rows, post, event, sent

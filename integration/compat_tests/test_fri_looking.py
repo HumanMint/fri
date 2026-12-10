@@ -291,7 +291,7 @@ def test_inspected_images_reach_the_model_after_the_text(monkeypatch):
         def handler(request):
             seen.append(json.loads(request.content))
             reply = {'response_kind': 'reply', 'reaction': None, 'reply': 'the square', 'request_draft': None,
-                     'action': None, 'notes': [], 'allow_closing': False}
+                     'notes': [], 'allow_closing': False}
             return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(reply)))+'\n\n')
         inspected = [{'images': [1], 'source': {'id': '2', 'user_id': '30'}}, {'images': [2], 'source': {'id': '1', 'user_id': '40'}}]
         context = {**CONTEXT, 'images': ['data:image/png;base64,AA==', 'data:image/png;base64,BB=='],

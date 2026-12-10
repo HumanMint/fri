@@ -1,7 +1,7 @@
 """Synthetic contexts for pinning the exact prompt Fri sends (golden files in tests/golden/persona).
 
 `CONTEXTS[name] = {"text", "context", "variants"}`. A variant is "chatgpt" (Chat.payload), "claude" (claude_request on
-that payload), "claude_flat" (the same with flat=True) or "claude_haiku" (the Haiku model). Names, ids and text are
+that payload) or "claude_haiku" (the Haiku model). Names, ids and text are
 invented; each field has the shape the runtime builds (sources through ChatSource; media through fri_images'
 attach, own_links and look on real discord.py messages; a tool follow-up through fri_runner).
 """
@@ -174,8 +174,7 @@ def tool_follow_up():
     class Actions:  # Stands in for Actions.execute, which needs a live Discord and controller.
         event = None
 
-        def command_requested(self, action):
-            return True
+        private_evidence = False
 
         async def execute(self, action):
             return {'kind': 'gene_command', 'action': action['action'], 'done': True, 'output': 'Nothing is playing.'}

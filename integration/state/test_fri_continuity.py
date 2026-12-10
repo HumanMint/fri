@@ -12,7 +12,6 @@ from compat_tests.red import red, runtime
 from fri.state.control_store import Controls
 from fri.state.fri_pending import research_query
 from fri.state.fri_research import start as start_research
-from fri.state.gene_controls import requested
 from fri.state.store import Store
 from state.test_api import headers
 from state.test_fri_research import RECEIPT
@@ -150,21 +149,6 @@ def test_continuations_cannot_cross_scope_expiry_privacy_or_action(store, change
     with pytest.raises(ValueError):
         Controls(store).enqueue(body)
     assert Controls(store).poll(['play']) is None
-
-
-@pytest.mark.parametrize('text', ['could I ask you to play music?', 'for example play music',
-                                '> play music', 'I play music', 'do not join the VC and play music'])
-def test_assistant_question_cannot_create_authority_from_nonrequests(store, text):
-    with pytest.raises(ValueError):
-        arm(store, origin(text=text))
-    assert store.chat_context('123', 'public:1', '20')['pending'] is None
-
-
-def test_compound_play_request_is_supported_without_enabling_join_or_arbitrary_commands():
-    assert requested('<@99> can you join the VC and play music', 'play')
-    assert not requested('he asked can you join the VC and play music', 'play')
-    assert not requested('can you join the VC', 'play')
-    assert not requested('can you join the VC and delete everything', 'eval')
 
 
 def test_public_research_confirmation_preserves_question_not_private_context(store):
