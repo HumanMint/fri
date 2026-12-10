@@ -148,6 +148,7 @@ def held(store, guild):
                       'SELECT DISTINCT channel_id FROM personal_notes WHERE guild_id=?',
                       'SELECT DISTINCT origin FROM personal_notes WHERE guild_id=?',
                       'SELECT DISTINCT o.value FROM fri_member_summaries s, json_each(s.origins) o WHERE s.guild_id=?',
+                      "SELECT DISTINCT conversation_id FROM fri_tasks WHERE guild_id=? AND body<>''",  # Past its turns' week, still held.
                       *(f'SELECT DISTINCT {column} FROM {table} WHERE guild_id=?' for table, column in BY_CONVERSATION)):
             found |= {channel for row in rows(db, query, guild) if (channel := channel_of(row[0]))}
         for table in INVENTORY:

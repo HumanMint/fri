@@ -124,7 +124,13 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         lines.append(f"**My summary of what we’ve talked about lately** (from channels everyone in the server can "
                      f"read; updated <t:{int(summary['refreshed'])}:d>, expires <t:{int(summary['expires_at'])}:d>)\n"
                      + discord.utils.escape_markdown(summary['text']))
-    tasks = (await cog.api('POST', '/social/tasks/list', {**ours(scope), 'include_recent': False})).get('items', []) if state['enabled'] else []
+    turns = getattr(getattr(cog, 'agent', None), 'saved_turns', None)
+
+    async def listed_tasks():
+        return (await cog.api('POST', '/social/tasks/list', {**ours(scope), 'include_recent': False})).get('items', [])
+    # Like the notes: none while the withdrawals record can't be read, and none whose message is being taken back.
+    tasks = [] if not state['enabled'] or (turns is not None and turns.closed()) else [
+        task for task in await listed_tasks() if not (turns is not None and turns.withholding() and task.get('source_id') in turns.marked)]
     view = MemoryView(cog, scope, state, selected, confirm=confirm, page=page, tasks=tasks)
     page_entries = state['entries'][view.page*SHOWN:(view.page+1)*SHOWN]
     lines.append(f"page {view.page+1} of {max(1, (len(state['entries'])+SHOWN-1)//SHOWN)}")
@@ -146,7 +152,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     if tasks:  # Scheduled tasks and check-ins: Fri's, for this member, with a way to cancel each.
         lines.append('**Scheduled tasks & check-ins**')
         for task in tasks:
-            line = (f"• {task['kind'].replace('_', ' ')} · {'this DM' if scope['conversation_id'].startswith('private:') else 'this channel'}: "
+            line = (f"• {task['kind'].replace('_', ' ')} · {'this DM' if task.get('conversation_id', scope['conversation_id']).startswith('private:') else 'this channel'}: "
                     f"{discord.utils.escape_markdown(discord.utils.escape_mentions(clip(task['body'], 100)))} (<t:{int(task['due'])}:f>)")
             if units('\n\n'.join(lines+[line])) > 3700:
                 break
@@ -158,7 +164,8 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     from .fri_panel import HomeView, card, reply
     # Whose words the summary drew on, and which summary it is, as the chat context a request reads them (fri #315).
     drawn = (await cog.api('POST', '/chat/context', scope)).get('member_summary') or {} if summary else None
-    authors = {str(interaction.user.id), *(str(row['user_id']) for row in (drawn or {}).get('provenance') or [])}
+    authors = {str(interaction.user.id), *(str(row['user_id']) for row in (drawn or {}).get('provenance') or []),
+               *(member for task in tasks for member in task.get('dep_users', ()))}
     moved = []
 
     def unmoved():
@@ -177,6 +184,8 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         """Gene's word that the listing still stands: their revision as it was read under. With a summary, Gene's
         check of it as a turn would carry it: their revision, the revisions of everyone it drew on, and its
         generation, so one it dropped since (an erasure of theirs, a message taken back) counts (fri #315)."""
+        if tasks and {(task['id'], task['body']) for task in tasks} - {(task['id'], task['body']) for task in await listed_tasks()}:
+            return False  # One went (another member's erasure wiped it) since it was listed.
         if drawn is None:
             return await cog.agent.revision(interaction.user.id) == state['revision']
         if drawn.get('text') != summary.get('text'):  # Not the one listed, so it can't be checked: as if moved.

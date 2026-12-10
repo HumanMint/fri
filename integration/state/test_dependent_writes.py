@@ -252,7 +252,7 @@ def test_the_task_routes_run_a_task_in_a_dm_and_in_a_channel_and_keep_each_to_it
     client, store = world
     channel = {**THEIRS, 'channel_id': '51', 'conversation_id': 'public:51'}
     mine = written(client, '/social/tasks/schedule', task_body(dm(1), kind='agent_task'))
-    there = written(client, '/social/tasks/schedule', {**task_body(source(age=2, user='30', channel='51'), kind='checkin'), **channel})
+    there = written(client, '/social/tasks/schedule', {**task_body(source(age=2, user='30', channel='51'), kind='checkin'), **channel, 'request_text': SAID})
     assert (mine['conversation_id'], there['conversation_id']) == ('private:19', 'public:51')
     listed = lambda scope: [item['id'] for item in written(client, '/social/tasks/list', scope)['items']]  # noqa: E731
     assert sorted(listed(THEIRS)) == sorted([mine['id'], there['id']]) and listed(channel) == [there['id']]
@@ -331,3 +331,27 @@ def test_tasks_depending_on_a_held_summary_are_kept_out_of_lists_loops_and_claim
     assert task_row(store, held) == ('scheduled', SAID)  # Nothing retired.
     answered(client, claim, 'ok')
     assert written(client, '/social/tasks/claim', {})['id'] == held
+
+
+def test_a_task_on_the_members_own_expired_summary_reads_will_not_send_and_is_retired_when_claimed(world):
+    client, store = world
+    _, generation = summarized(client, store)
+    own = written(client, '/social/tasks/schedule', {**task_body(dm(2, '20'), kind='agent_task'), 'user_id': '20', 'summary_generation': generation})['id']
+    with store.connection() as db:
+        db.execute('UPDATE fri_tasks SET due=0 WHERE id=?', (own,))
+    context = {'guild_id': '123', 'channel_id': '50', 'conversation_id': 'private:19', 'user_id': '20'}
+    assert [item['state'] for item in client.post('/chat/context', headers=headers('fri'), json=context).json()['loops']['tasks']] == ['scheduled']
+    lapsed(store)
+    assert [item['state'] for item in client.post('/chat/context', headers=headers('fri'), json=context).json()['loops']['tasks']] == ['will_not_send']
+    assert task_row(store, own)[0] == 'scheduled' and summary_generation_now(store) == generation  # Reading wrote nothing.
+    assert written(client, '/social/tasks/claim', {}) is None and task_row(store, own) == ('cancelled', '')
+
+
+def test_the_task_list_names_each_ones_message_conversation_and_the_members_its_words_may_repeat(world):
+    client, store = world
+    _, generation = summarized(client, store)
+    item = written(client, '/social/tasks/schedule', task_body(dm(1), depending(generation)))
+    plain = written(client, '/social/tasks/schedule', task_body(dm(3), body='stretch'))
+    listed = {row['id']: row for row in written(client, '/social/tasks/list', THEIRS)['items']}
+    assert (listed[item['id']]['dep_users'], listed[item['id']]['source_id'], listed[item['id']]['conversation_id']) == (
+        ['20'], item['source_id'], 'private:19') and listed[plain['id']]['dep_users'] == []

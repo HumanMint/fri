@@ -1,6 +1,7 @@
 """Natural-language preparation, persistent Discord controls and bounded reminder delivery."""
 
 import asyncio
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -104,7 +105,7 @@ async def execute(actions, action):
             return {'blocked': CHANGED}
         row = await actions.fri.api('POST', '/social/tasks/schedule', {
             **payload, 'kind': action['task_kind'], 'body': action['body'], 'local_time': action['local_time'],
-            'timezone': action['timezone'], 'source_digest': hashlib.sha256(original.content.encode()).hexdigest(),
+            'timezone': action['timezone'], 'source_digest': hashlib.sha256(original.content.encode()).hexdigest(), 'request_text': original.content,
             **actions.summary_generation()})  # The task's text is the model's: refused once the summary it drew on moved (fri #171).
         return {'kind': kind, 'id': row['id'], 'task_kind': row['kind'], 'body': row['body'], 'local_time': row['local_time'],
                 'timezone': row['timezone'], 'due': row['due'], 'due_discord': f"<t:{int(row['due'])}:F>", 'state': row['state'],
@@ -329,10 +330,15 @@ async def task_channel(fri, row, seen):
     """The conversation a due task came from, if all of it still holds: same server, member and access for both of us,
     the message that scheduled it there and unedited, nothing erased or withdrawn since `seen`. None: it can't go."""
     agent, user = fri.agent, int(row['user_id'])
+    if (turns := getattr(agent, 'saved_turns', None)) is not None and turns.closed():  # Fail closed: nothing saved can be checked.
+        return None
     member = await agent.member(user, fresh=True)
     if str(fri.guild_id) != row['guild_id'] or not member or seen != marks(fri, row):
         return None
-    channel = await fri.fetch_channel(int(row['channel_id']))
+    try:
+        channel = await fri.fetch_channel(int(row['channel_id']))
+    except discord.NotFound:  # Deleted: it never goes, and its words are wiped.
+        return None
     if row['conversation_id'].startswith('private:'):
         if not (agent.config['support_dms'] and isinstance(channel, discord.DMChannel) and channel.recipient
                 and channel.recipient.id == user):
@@ -355,7 +361,23 @@ async def task_channel(fri, row, seen):
     return channel
 
 
-async def compose(fri, row, channel, ready):
+async def reads_ok(fri, channel, reads):
+    """Whether what a task read from other members' posts still stands: none of them erased or opted out since, and every post still there as read."""
+    posts, members = reads
+    for member, (erased, revision) in members.items():
+        profile = await fri.agent.profile(getattr(channel, 'parent_id', None) or channel.id, int(member))
+        if forgets(fri.agent).get(member, 0) != erased or not profile['enabled'] or profile['revision'] != revision:
+            return False
+    for post, digest in posts.items():
+        try:
+            if hashlib.sha256((await channel.fetch_message(post)).content.encode()).hexdigest() != digest:
+                return False
+        except discord.NotFound:
+            return False
+    return True
+
+
+async def compose(fri, row, channel, ready, reads):
     """What a wake says: a check-in's line, or an agent task's reply after at most two reads (a public web search of an
     excerpt of its own text, this channel's last ten posts of members who allow it). Nothing here can write or recurse."""
     from .fri_actions import Actions
@@ -389,9 +411,11 @@ async def compose(fri, row, channel, ready):
                 if post.author.bot or post.webhook_id or not post.content.strip():
                     continue
                 user = post.author.id
-                profiles.setdefault(user, (await agent.profile(getattr(channel, 'parent_id', None) or channel.id, user))['enabled'])
-                if profiles[user]:
+                if user not in profiles:  # Erasures counted before the wait, compared again before anything goes (reads_ok).
+                    profiles[user] = (forgets(agent).get(str(user), 0), await agent.profile(getattr(channel, 'parent_id', None) or channel.id, user))
+                if profiles[user][1]['enabled']:
                     seen.append({'name': clean(post.author.display_name, 60), 'text': clean(post.content, 300)})
+                    reads[0][post.id], reads[1][str(user)] = hashlib.sha256(post.content.encode()).hexdigest(), (profiles[user][0], profiles[user][1]['revision'])
             found.append({'read_recent': seen[::-1]})
         else:
             found.append({'refused': plan['tool']})
@@ -404,20 +428,30 @@ async def deliver_task(fri):
     asks it only after every check holds, and again right before sending (a check-in also stays quiet after Fri's own post)."""
     directory = fri.data/'task-receipts'
     await replay(fri, directory, 'tasks')
-    if not fri.agent.config['enabled']:
-        return
+    if not fri.agent.config['enabled'] or ((turns := getattr(fri.agent, 'saved_turns', None)) is not None and turns.closed()):
+        return  # Fail closed: nothing is claimed, composed or sent while withdrawals can't be read.
     row = await fri.api('POST', '/social/tasks/claim')
     if not row:
         return
-    seen, message_id, sending = marks(fri, row), '', False
+    seen, message_id, sending, held, stopped, reads = marks(fri, row), '', False, False, False, ({}, {})
     kind, user, private = row['kind'], row['user_id'], row['conversation_id'].startswith('private:')
 
     async def ready():
-        return await task_channel(fri, row, seen) is not None
+        """The conversation if the task may still go: the controller's word (held back, or settled for good), then every check here."""
+        nonlocal held, stopped
+        try:
+            await fri.api('POST', f"/social/tasks/{row['id']}/ready", {'lease': row['lease']})
+        except ControllerRejected as exc:
+            held, stopped = getattr(exc, 'status', None) == HELD, getattr(exc, 'status', None) != HELD
+            return None
+        channel = await task_channel(fri, row, seen)
+        return channel if channel is not None and await reads_ok(fri, channel, reads) else None
 
     async def attempt():
         nonlocal message_id, sending
-        channel = await task_channel(fri, row, seen)
+        channel = await ready()
+        if held or stopped:
+            return None  # Put back, or settled by the controller: nothing to record.
         if channel is None:
             return 'cancelled'
         if kind == 'checkin' and (last := [post async for post in channel.history(limit=5)]) and last[0].author.id == fri.user.id:
@@ -428,16 +462,19 @@ async def deliver_task(fri):
             text = f'Reminder\nScheduled for {when}.' if private else f'<@{user}> reminder ({when}): '+discord.utils.escape_markdown(escaped)
         else:
             async with asyncio.timeout(60):
-                text = discord.utils.escape_mentions(await compose(fri, row, channel, ready))
+                text = discord.utils.escape_mentions(await compose(fri, row, channel, ready, reads))
+            channel = await ready()  # Before `failed`: an edit, delete or withdrawal meanwhile wipes it as cancelled.
+            if held or stopped:
+                return None
+            if channel is None:
+                return 'cancelled'
             if not text:
                 return 'failed'
-            if not await ready():
-                return 'cancelled'
             text = text if private or kind == 'checkin' else f'<@{user}> '+text
         try:
             await fri.api('POST', f"/social/tasks/{row['id']}/sending", {'lease': row['lease']})
-        except ControllerRejected as exc:
-            return None if getattr(exc, 'status', None) == HELD else 'cancelled'  # Held: put back unsent, nothing recorded.
+        except ControllerRejected:
+            return None  # Held, or cancelled, suppressed or erased by the controller: nothing recorded.
         sending = True
         embed = reminder_embed(row) if kind == 'remind' and private else None
         result = await send_once(fri, {'id': row['id'], 'target_id': row['channel_id'], 'body': text},
@@ -445,14 +482,21 @@ async def deliver_task(fri):
                                  users=() if private or kind == 'checkin' else (user,))
         message_id = str(int(result['id']))
         return 'sent'
+    failed = (commands.UserFeedbackCheckFailure, discord.HTTPException, httpx.HTTPError, ValueError, KeyError, OSError, TimeoutError)
     try:
         state = await attempt()
-    except (commands.UserFeedbackCheckFailure, discord.HTTPException, httpx.HTTPError, ValueError, KeyError, OSError, TimeoutError):
+    except failed:
         state = 'uncertain' if sending else 'failed'
-    if state is None:
+        if not sending:  # Whatever ended it meanwhile (an edit, delete, withdrawal, erasure) wipes it as cancelled, not failed.
+            with contextlib.suppress(*failed):
+                state = state if await ready() else 'cancelled'
+    if state is None or held or stopped:
         return
     receipt = {'lease': row['lease'], 'state': state, 'message_id': message_id}
     path = directory/(row['id']+'.json')
     private_json(path, receipt)
-    await fri.api('POST', f"/social/tasks/{row['id']}/finish", receipt)
+    try:
+        await fri.api('POST', f"/social/tasks/{row['id']}/finish", receipt)
+    except ControllerRejected:  # Erased meanwhile.
+        pass
     path.unlink(missing_ok=True)

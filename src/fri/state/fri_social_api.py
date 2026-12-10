@@ -56,6 +56,7 @@ class TaskSchedule(Reminder):
     kind: Literal['remind', 'agent_task', 'checkin']
     body: str = Field(min_length=1, max_length=600)
     source_digest: str = Field(default='', max_length=128)
+    request_text: str = Field(default='', max_length=4000)
 
 
 class TaskList(Scope):
@@ -83,7 +84,7 @@ def register(app, store, settings, auth, chat_scope):
     @app.post('/social/tasks/schedule', dependencies=[auth('fri')])
     def task_schedule(body: TaskSchedule):
         return social.task_schedule(scope(body, 'task'), body.source, body.revision, body.kind, body.body, body.local_time,
-                                    body.timezone, source_digest=body.source_digest, summary_generation=body.summary_generation,
+                                    body.timezone, source_digest=body.source_digest, request_text=body.request_text, summary_generation=body.summary_generation,
                                     summary_dependencies=[row.model_dump() for row in body.summary_dependencies])
 
     @app.post('/social/tasks/list', dependencies=[auth('fri')])
@@ -97,6 +98,10 @@ def register(app, store, settings, auth, chat_scope):
     @app.post('/social/tasks/{item}/cancel', dependencies=[auth('fri')])
     def task_cancel(item: str, body: TaskCancel):
         return social.task_cancel(item, scope(body, 'task'), body.source, body.revision, interaction=body.interaction)
+
+    @app.post('/social/tasks/{item}/ready', dependencies=[auth('fri')])
+    def task_ready(item: str, body: Lease):
+        return social.task_ready(item, body.lease)
 
     @app.post('/social/tasks/{item}/sending', dependencies=[auth('fri')])
     def task_sending(item: str, body: Lease):

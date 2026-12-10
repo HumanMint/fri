@@ -1028,12 +1028,17 @@ class Store:
                                     'rsvps': plan['rsvps'] if chosen is not None else None})
         # Tasks scheduled from this conversation, read only: a settled one is shown as prune would leave it.
         shown = ('SELECT id FROM fri_tasks WHERE guild_id=? AND user_id=? AND conversation_id=?', (guild_id, user_id, conversation))
+
+        def lost(row):  # The own summary it drew on is gone, replaced or past its 30 days (nothing is written here).
+            from .fri_member_summary import TTL, generation
+            return row['own_summary_gen'] is not None and not (generation(db, guild_id, user_id) == row['own_summary_gen'] and db.execute(
+                'SELECT 1 FROM fri_member_summaries WHERE guild_id=? AND user_id=? AND refreshed>=?', (guild_id, user_id, now-TTL)).fetchone())
         current_writes(db, TASKS_DEP, *shown, held_back=False)
         held = held_writes(db, TASKS_DEP, *shown)
         tasks = [{'id': row['id'], 'kind': row['kind'], 'text': row['body'], 'due': row['due'], 'local_time': row['local_time'], 'timezone': row['timezone'],
-                  'state': 'will_not_send' if row['state'] in ('scheduled', 'claimed') and row['revision'] != revision else row['state']}
+                  'state': 'will_not_send' if row['state'] in ('scheduled', 'claimed') and (row['revision'] != revision or lost(row)) else row['state']}
                  for row in db.execute(
-                     settled('fri_tasks', 'id,kind,body,due,local_time,timezone,revision,lease_until', 'guild_id=:guild AND user_id=:user AND conversation_id=:place',
+                     settled('fri_tasks', 'id,kind,body,due,local_time,timezone,revision,lease_until,own_summary_gen', 'guild_id=:guild AND user_id=:user AND conversation_id=:place',
                              ('scheduled', 'claimed', 'sending')),
                      {'guild': guild_id, 'user': user_id, 'place': conversation, 'now': now, 'settled': now-LOOP_SETTLED_SECONDS,
                       'settled_for': LOOP_SETTLED_SECONDS, 'items': LOOP_ITEMS}) if row['id'] not in held]

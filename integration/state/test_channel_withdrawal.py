@@ -237,7 +237,7 @@ def test_a_deleted_channel_cancels_the_tasks_scheduled_in_it_and_its_threads_and
     test_erasure_rollback), and a record of the channel keeps a late claim out."""
     social = Social(store)
     remember_parent(store, '123', 'public:70', '456')
-    thread, elsewhere = {**PUBLIC, 'conversation_id': 'public:70'}, {**PUBLIC, 'conversation_id': 'public:457'}
+    thread, elsewhere = {**PUBLIC, 'conversation_id': 'public:70'}, {**PUBLIC, 'conversation_id': 'public:457', 'channel_id': '457'}
     rows = {'channel': task(social, 1, scope=PUBLIC), 'thread': task(social, 2, scope=thread), 'checkin': task(social, 3, 'checkin', PUBLIC),
             'elsewhere': task(social, 4, scope=elsewhere), 'dm': task(social, 5, scope=DM)}
     without_task_triggers(store)
@@ -250,3 +250,19 @@ def test_a_deleted_channel_cancels_the_tasks_scheduled_in_it_and_its_threads_and
         db.execute('UPDATE fri_tasks SET due=0')
     assert {social.task_claim()['id'], social.task_claim()['id']} == {rows['elsewhere']['id'], rows['dm']['id']}
     assert social.task_claim() is None and task_rows(store)[rows['channel']['id']]['state'] == 'cancelled'
+
+
+def test_a_channel_deleted_while_fri_was_away_is_found_from_its_tasks_and_a_thread_goes_with_its_channel(store):
+    from fri.state.fri_channel_withdrawal import held
+    social = Social(store)
+    thread = {**PUBLIC, 'conversation_id': 'public:70'}
+    row, under = task(social, 1, scope=PUBLIC), task(social, 2, scope=thread)
+    with store.connection() as db:  # Its turns are long gone (a week): only the tasks hold it.
+        db.execute('DELETE FROM chat_turns')
+    assert '456' in {channel['id'] for channel in held(store, '123')['channels']}
+    with store.connection() as db:  # The channel's withdrawal reached it, not the thread: its parent was recorded when scheduled.
+        assert db.execute('SELECT parent_id FROM chat_thread_parents WHERE thread_id=?', ('70',)).fetchone()
+        db.execute("INSERT INTO chat_channel_withdrawals VALUES ('123','456',?)", (time.time(),))
+        db.execute('UPDATE fri_tasks SET due=0')
+    assert social.task_claim() is None
+    assert {task_rows(store)[item['id']]['body'] for item in (row, under)} == {''}

@@ -30,7 +30,7 @@ def scheduled(api, kind, *, public=False, body=TEXT, text=TEXT):
     client, _ = api
     scope = PUBLIC if public else DM
     row = Social(client.app.state.store).task_schedule(scope, source(5, public=public), 0, kind, body, future(), 'UTC',
-                                                        source_digest=hashlib.sha256(text.encode()).hexdigest())
+                                                        source_digest=hashlib.sha256(text.encode()).hexdigest(), request_text=body)
     with client.app.state.store.connection() as db:
         db.execute('UPDATE fri_tasks SET due=? WHERE id=?', (time.time()-1, row['id']))
     return row
@@ -52,7 +52,7 @@ def world(api, tmp_path, *, public=False, text=TEXT, run=None, latest=()):
     default = ({'tool': 'done', 'query': '', 'reply': 'sure, here is the thing'}, {}, 'completed')
     agent = SimpleNamespace(config={'enabled': True, 'support_dms': True, 'summary_model': 'm', 'summary_effort': 'low'},
                             state={'web_search_enabled': True}, member=AsyncMock(return_value=member), allowed=lambda _: True,
-                            run=AsyncMock(side_effect=run or [default]), profile=AsyncMock(return_value={'enabled': True}), **UNTOUCHED)
+                            run=AsyncMock(side_effect=run or [default]), profile=AsyncMock(return_value={'enabled': True, 'revision': 0}), **UNTOUCHED)
     fri = SimpleNamespace(api=call, data=tmp_path, guild_id=123, user=me, agent=agent,
                           fetch_channel=AsyncMock(return_value=channel))
     return fri, agent, channel, original
@@ -160,8 +160,9 @@ def test_an_agent_task_reads_at_most_twice_then_answers_in_its_own_channel(api, 
                 lookups.append(query)
                 return {'answer': 'rain', 'sources': ['https://example.com/x']}, 'completed'
         monkeypatch.setattr('fri.fri_actions.Actions', Search)
-        latest = [SimpleNamespace(author=SimpleNamespace(id=7, bot=False, display_name='Bob'), webhook_id=None, content='hi')]
-        fri, agent, *_ = world(api, tmp_path, public=True, run=steps, latest=latest)
+        latest = [SimpleNamespace(id=900, author=SimpleNamespace(id=7, bot=False, display_name='Bob'), webhook_id=None, content='hi')]
+        fri, agent, channel, original = world(api, tmp_path, public=True, run=steps, latest=latest)
+        channel.fetch_message.side_effect = lambda mid: latest[0] if mid == 900 else original
         await deliver_task(fri)
         assert agent.run.await_count == 3 and lookups == ['weather in Paris'] and not sender.await_count
         assert state_of(api, row['id'])['state'] == 'failed'  # No reply to send is a failure, never a guess.
@@ -247,4 +248,121 @@ def test_my_memory_lists_tasks_and_cancels_one_from_the_select(api):
                 await select.callback(interaction)
             assert 'Cancelled it.' in reply.await_args.kwargs['embed'].description
         assert Social(client.app.state.store).task_list(DM)['items'] == []
+    asyncio.run(scenario())
+
+
+def test_an_agent_task_whose_read_post_was_edited_or_erased_meanwhile_is_cancelled_unsent(api, tmp_path, sender):
+    async def scenario():
+        for change in ('edited', 'erased'):
+            row = scheduled(api, 'agent_task', public=True, body=TEXT + ' ' * (change == 'erased'))
+            latest = [SimpleNamespace(id=900, author=SimpleNamespace(id=7, bot=False, display_name='Bob'), webhook_id=None, content='hi')]
+            fri, agent, channel, original = world(api, tmp_path, public=True, latest=latest)
+            channel.fetch_message.side_effect = lambda mid: latest[0] if mid == 900 else original
+
+            async def run(*args, **kwargs):
+                if args[2]['reads_left'] == 2:
+                    return {'tool': 'read_recent', 'query': '', 'reply': ''}, {}, 'completed'
+                if change == 'edited':
+                    latest[0].content = 'edited'  # Bob edits what it read, then asks for the reply.
+                else:
+                    agent.erased = {'7': 1}  # Or Bob forgets himself.
+                return {'tool': 'done', 'query': '', 'reply': 'bob said hi'}, {}, 'completed'
+            agent.run.side_effect = run
+            await deliver_task(fri)
+            assert not sender.await_count and tuple(state_of(api, row['id'])) == ('cancelled', '', '')
+    asyncio.run(scenario())
+
+
+def test_the_controller_is_asked_before_a_provider_and_a_closed_record_claims_nothing(api, tmp_path, sender):
+    async def scenario():
+        row = scheduled(api, 'agent_task')
+        fri, agent, *_ = world(api, tmp_path)
+        real = fri.api
+        for status in (HELD, 400):  # Held back, or settled by the controller itself: no model call, nothing recorded.
+            async def refuse(method, path, body=None):
+                if path.endswith('/ready'):
+                    raise ControllerRejected('no', status=status)
+                return await real(method, path, body)
+            fri.api = refuse
+            await deliver_task(fri)
+            assert not agent.run.await_count and not sender.await_count and not list((tmp_path/'task-receipts').glob('*.json'))
+            with state_store(api) as db:
+                db.execute("UPDATE fri_tasks SET state='scheduled',lease='' WHERE id=?", (row['id'],))
+        fri.api = real
+        agent.saved_turns = SimpleNamespace(closed=lambda: True)
+        await deliver_task(fri)
+        assert state_of(api, row['id'])['state'] == 'scheduled' and not agent.run.await_count  # Never claimed.
+    asyncio.run(scenario())
+
+
+def state_store(api):
+    return api[0].app.state.store.connection()
+
+
+def test_a_deleted_channel_or_an_edit_while_composing_cancels_and_wipes_instead_of_failing(api, tmp_path, sender):
+    async def scenario():
+        gone = discord.NotFound(SimpleNamespace(status=404, reason='gone'), 'gone')
+        row = scheduled(api, 'remind', public=True, body='update the mods')
+        fri, _, channel, _ = world(api, tmp_path, public=True)
+        fri.fetch_channel.side_effect = gone
+        await deliver_task(fri)
+        assert not sender.await_count and tuple(state_of(api, row['id'])) == ('cancelled', '', '')
+        row = scheduled(api, 'agent_task', public=True)
+        fri, agent, channel, original = world(api, tmp_path, public=True)
+
+        async def fails(*args, **kwargs):  # The model fails while the member edits the message that scheduled it.
+            original.content = 'something else'
+            return {}, {}, 'failed'
+        agent.run.side_effect = fails
+        await deliver_task(fri)
+        assert not sender.await_count and tuple(state_of(api, row['id'])) == ('cancelled', '', '')
+    asyncio.run(scenario())
+
+
+def test_a_send_the_controller_refuses_or_a_finish_after_an_erasure_never_crashes_or_strands_a_receipt(api, tmp_path, sender):
+    async def scenario():
+        row = scheduled(api, 'remind', body='update the mods')
+        fri, *_ = world(api, tmp_path)
+        real = fri.api
+
+        async def refuse(method, path, body=None):
+            if path.endswith('/sending'):
+                raise ControllerRejected('cancelled meanwhile', status=400)
+            return await real(method, path, body)
+        fri.api = refuse
+        await deliver_task(fri)  # Nothing sent, nothing recorded as failed.
+        assert not sender.await_count and not list((tmp_path/'task-receipts').glob('*.json')) and state_of(api, row['id'])['state'] == 'claimed'
+        with state_store(api) as db:
+            db.execute("UPDATE fri_tasks SET state='scheduled',lease='' WHERE id=?", (row['id'],))
+
+        async def erased(method, path, body=None):
+            if path.endswith('/finish'):
+                raise ControllerRejected('erased meanwhile', status=404)
+            return await real(method, path, body)
+        fri.api = erased
+        await deliver_task(fri)
+        assert sender.await_count == 1 and not list((tmp_path/'task-receipts').glob('*.json'))
+    asyncio.run(scenario())
+
+
+def test_my_memory_lists_no_task_while_withdrawals_cannot_be_read_and_skips_one_gone_before_it_shows(api):
+    async def scenario():
+        client, call = api
+        row = scheduled(api, 'remind', body='update the mods')
+        turns = SimpleNamespace(closed=lambda: True, withholding=lambda: False, marked={}, generation=0, screen=lambda _, state, *args: state)
+        cog = SimpleNamespace(user=SimpleNamespace(id=99), profiles=False, capabilities=(), guild_id=123, workshop_id=456,
+                              agent=SimpleNamespace(member=AsyncMock(return_value=True), revision=AsyncMock(return_value=0),
+                                                    forget=Mock(), erased={}, saved_turns=turns), api=call)
+        click = SimpleNamespace(user=SimpleNamespace(id=10), channel_id=999, guild_id=None, message=SimpleNamespace(author=cog.user),
+                                response=SimpleNamespace(is_done=lambda: False))
+        with __import__('unittest.mock').mock.patch('fri.fri_panel.reply', new=AsyncMock()) as reply:
+            await panel.show(cog, click, {**DM})
+            assert 'update the mods' not in reply.await_args.kwargs['embed'].description  # Fail closed.
+            turns.closed = lambda: False
+            await panel.show(cog, click, {**DM})
+            still = reply.await_args.kwargs['still']
+            assert 'update the mods' in reply.await_args.kwargs['embed'].description and await still()
+            with client.app.state.store.connection() as db:  # Another member's erasure wipes it meanwhile.
+                db.execute("UPDATE fri_tasks SET state='cancelled',body='' WHERE id=?", (row['id'],))
+            assert not await still()
     asyncio.run(scenario())

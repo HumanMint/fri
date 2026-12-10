@@ -359,8 +359,10 @@ class Social:
         """Whether a task may no longer go: memory or the privacy revision moved, the own summary it drew on went, or its message or channel was withdrawn."""
         from .store import Store
         guild, user, source, gen = row['guild_id'], row['user_id'], row['source_id'], row['own_summary_gen']
-        return (Store._privacy_state(db, user) != (row['revision'], True) or withdrawn(db, guild, [channel_of(row['conversation_id'])])
-                or (gen is not None and (fms.generation(db, guild, user) != gen or not db.execute(f"SELECT 1 WHERE {fms._standing('?', '?')}", (guild, user)).fetchone()))
+        here = channel_of(row['conversation_id'])  # Its thread's channel too, as known when it was scheduled.
+        above = db.execute('SELECT parent_id FROM chat_thread_parents WHERE guild_id=? AND thread_id=?', (guild, here)).fetchone()
+        return (Store._privacy_state(db, user) != (row['revision'], True) or withdrawn(db, guild, [here, above and above[0]])
+                or (gen is not None and (fms.generation(db, guild, user) != gen or fms.kept(db, guild, user) is None))  # kept: not lapsed
                 or bool(db.execute('SELECT 1 FROM chat_turn_withdrawals WHERE guild_id=?1 AND message_id=?2 UNION ALL SELECT 1 '
                                    'FROM chat_message_fences WHERE guild_id=?1 AND message_id=?2', (guild, source)).fetchone()))
 
@@ -376,7 +378,7 @@ class Social:
         return CANCEL if cls._void(db, row) else SUPPRESS if row['kind'] == 'checkin' and cls._cooling(db, row, now) else None
 
     def task_schedule(self, scope, source, revision, kind, body, local_time, timezone, *, source_digest='',
-                      summary_generation=None, summary_dependencies=()):
+                      summary_generation=None, summary_dependencies=(), request_text=''):
         """A one-shot task back to this conversation (the model never picks where); summary arguments as for reminder_prepare."""
         from .store import Store
         fresh(source, scope)
@@ -386,6 +388,8 @@ class Social:
         if (not body.strip() or len(body) > (200 if kind == 'checkin' else 600) or redact(body) != body
                 or any(ping in body.casefold() for ping in ('@everyone', '@here', '<@&'))):
             raise ValueError('Keep it short, without credentials or role pings.')
+        if public and ' '.join(body.casefold().split()) not in ' '.join(request_text.casefold().split()):  # As plan_prepare: only their own current message goes to the channel.
+            raise ValueError('In a public channel, task text must come from your own current message rather than other members’ context.')
         due, now = local_timestamp(local_time, timezone), time.time()
         if kind == 'checkin' and not now+CHECKIN_MIN_LEAD <= due <= now+CHECKIN_MAX_LEAD:
             raise ValueError('A check-in goes out between 30 minutes and 14 days from now.')
@@ -395,6 +399,9 @@ class Social:
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             self.prune(db)
+            if public and scope['channel_id'] != source.channel_id:  # A thread: its channel's withdrawal takes it too.
+                db.execute('INSERT INTO chat_thread_parents VALUES (?,?,?,?) ON CONFLICT(guild_id,thread_id) DO UPDATE SET '
+                           'parent_id=excluded.parent_id,at=excluded.at', (guild, source.channel_id, scope['channel_id'], now))
             fms.current_writes(db, TASKS_DEP, 'SELECT id FROM fri_tasks WHERE source_id=? AND kind=?', (source.id, kind))
             Store._summary_unchanged(db, guild, user, summary_generation)
             Store._dependencies_unchanged(db, guild, summary_dependencies)
@@ -430,17 +437,20 @@ class Social:
         recent = (int(include_recent), now-LOOP_SETTLED_SECONDS)
         with self.store.connection() as db:
             self.prune(db)
+            settle_tasks(db)  # What a lapsed summary or a withdrawal ended is wiped before it's listed.
 
             def read(table, deps, columns, where, args):
                 ids = (f'SELECT id FROM {table} WHERE {where}', args)
                 current_writes(db, deps, *ids, held_back=False)
                 held = held_writes(db, deps, *ids)
-                return [dict(row) for row in db.execute(f'SELECT {columns} FROM {table} WHERE {where} AND ({LIVE} OR (?=1 AND max(due,lease_until)>?))',
-                                                        (*args, *recent)) if row['id'] not in held]
-            rows = read('fri_tasks', TASKS_DEP, 'id,kind,body,due,local_time,timezone,state,message_id,result_note',
+                key = 'task_id' if deps == TASKS_DEP else 'reminder_id'  # Whose words each may repeat, for the panel's rechecks.
+                return [{**row, 'dep_users': sorted(r[0] for r in db.execute(f'SELECT user_id FROM {deps} WHERE {key}=?', (row['id'],)))}
+                        for row in map(dict, db.execute(f'SELECT {columns} FROM {table} WHERE {where} AND ({LIVE} OR (?=1 AND max(due,lease_until)>?))',
+                                                        (*args, *recent))) if row['id'] not in held]
+            rows = read('fri_tasks', TASKS_DEP, 'id,kind,body,due,local_time,timezone,state,message_id,result_note,source_id,conversation_id',
                         'guild_id=? AND user_id=?' + ' AND conversation_id=?' * public, (*key, *[scope['conversation_id']] * public))
             if not public:
-                rows += [{**row, 'legacy': True, 'kind': 'remind'} for row in read('fri_reminders', REMINDERS, 'id,body,due,local_time,timezone,state,message_id',
+                rows += [{**row, 'legacy': True, 'kind': 'remind'} for row in read('fri_reminders', REMINDERS, 'id,body,due,local_time,timezone,state,message_id,source_id',
                                                                                 'guild_id=? AND user_id=? AND dm_id=?', (*key, scope['conversation_id'][8:]))]
             return {'items': sorted(rows, key=lambda row: (row['state'] not in ACTIVE, row['due'] * (1 if row['state'] in ACTIVE else -1)))[:25]}
 
@@ -483,7 +493,11 @@ class Social:
                     return {**dict(row), 'state': 'claimed', 'lease': lease, 'lease_until': until}
             return None
 
-    def task_sending(self, item, lease):
+    def task_ready(self, item, lease):
+        """Whether it may still go (the controller's own checks, as before sending), before anything is asked of a provider."""
+        return self.task_sending(item, lease, sending=False)
+
+    def task_sending(self, item, lease, sending=True):
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             self.prune(db)
@@ -499,6 +513,8 @@ class Social:
                 db.execute(f'UPDATE fri_tasks SET {stop} WHERE id=?', (item,))
                 db.commit()  # Settled for good, though the refusal undoes the rest.
                 raise ValueError('Task delivery is no longer authorized.')
+            if not sending:
+                return {'ok': True}
             db.execute("UPDATE fri_tasks SET state='sending',lease_until=? WHERE id=?", (now+120, item))
             return {**row, 'state': 'sending'}
 

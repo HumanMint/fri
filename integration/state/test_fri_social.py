@@ -175,7 +175,7 @@ def event(scope, offset=0):
 
 
 def task(social, offset=0, kind='remind', scope=DM, when=None, body='ping the raid group', timezone='UTC', said=None, **extra):
-    return social.task_schedule(scope, said or event(scope, offset), 0, kind, body, when or future(), timezone, **extra)
+    return social.task_schedule(scope, said or event(scope, offset), 0, kind, body, when or future(), timezone, **{'request_text': body, **extra})
 
 
 def task_due(store, item=None, ago=1):
@@ -382,3 +382,10 @@ def test_a_memory_edit_carries_a_reminder_and_a_task_across_but_never_a_checkin(
                       'checkin': ('cancelled', '')}
     task_due(store)
     assert {social.task_claim()['id'], social.task_claim()['id']} == {remind['id'], agent['id']}
+
+
+def test_a_public_task_must_use_the_organizers_own_words(store):
+    social = Social(store)
+    with pytest.raises(ValueError, match='your own current message'):
+        task(social, 1, scope=PUBLIC, body='ask about the raid with ' + 'Bob’s plan', request_text='remind me in an hour')
+    assert task(social, 2, scope=PUBLIC, body='Ping  the raid group', request_text='fri, ping the raid\ngroup tomorrow')['state'] == 'scheduled'
