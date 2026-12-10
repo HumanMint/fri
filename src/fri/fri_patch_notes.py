@@ -278,16 +278,14 @@ def drafted(text, status):
 async def draft_from_controller(version, facts):
     import uuid
 
-    import httpx
-
     from .fri_chat import Chat
     from .fri_provider import SPOOL, metadata_stored, save_receipt
+    from .state.embed import local_client
     from .subscription import Subscription
-    url = os.getenv('GENE_CONTROLLER_URL', 'http://controller:8787').rstrip('/')
     headers = {'Authorization': 'Bearer '+os.environ['GENE_FRI_TOKEN']}
     chat = Chat(Subscription(os.getenv('FRI_CHATGPT_AUTH', '/auth/session.json')))
-    async with httpx.AsyncClient(timeout=30, trust_env=False, headers=headers) as client:
-        status, settings = await client.get(url+'/status'), await client.get(url+'/agent/state')
+    async with local_client(headers, default_url='http://controller:8787') as client:
+        status, settings = await client.get('/status'), await client.get('/agent/state')
         status.raise_for_status()
         settings.raise_for_status()
         status, config = status.json(), settings.json()['config']
@@ -308,7 +306,7 @@ async def draft_from_controller(version, facts):
             from .fri_agent_model import Analysis
             record('chatgpt', status['chat_model'], status['chat_effort'], Analysis({}, counters, done), None)
         for report, payload in receipts:
-            posted = await client.post(url+'/chat/usage/report', json=payload)
+            posted = await client.post('/chat/usage/report', json=payload)
             posted.raise_for_status()
             name = report['attempt_id']+'.json'
             (usage/name).unlink(missing_ok=True)

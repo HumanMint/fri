@@ -115,7 +115,7 @@ def test_notes_expire_on_idle_health_and_erasure(store):
     store.save_chat('guild', 'public:1', 'one', 0, note['evidence'], 'reply', 'model', 'high', notes=[note])
     with store.connection() as db:
         db.execute('UPDATE personal_notes SET at=0')
-    store.status()
+    store.prune_expired()
     assert not store.chat_context('guild', 'public:1', 'one')['personal_memory']['notes']
     store.erase_user('one')
     assert not store.chat_context('guild', 'public:1', 'one')['personal_memory']['enabled']

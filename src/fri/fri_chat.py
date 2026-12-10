@@ -200,6 +200,8 @@ class ChatResult:
     failover: str | None = None  # 'refusal': Claude declined it, recorded with the attempt's usage.
     detail: str = ''  # Why parse_reply refused the model's output: a fixed reason, never its content.
     elapsed_ms: int | None = None  # How long respond took, for evals.
+    llm_ttft_ms: float | None = None  # The provider's request to its first output, and to its end (see Fri.chat_once).
+    llm_total_ms: float | None = None
 
 
 OUTPUT_EVENTS = ('response.output_', 'response.content_part.', 'response.reasoning', 'response.refusal.',
@@ -611,6 +613,7 @@ class Chat:
         payload = await cleared()
         text_parts = {}
         answered, produced, exempt, refused = False, False, False, False
+        began = time.monotonic()
         try:
             async with asyncio.timeout(MODEL_DEADLINE), httpx.AsyncClient(
                     timeout=httpx.Timeout(300, connect=30), trust_env=False,
@@ -637,6 +640,8 @@ class Chat:
                         # output. Status, error and unknown events don't, so they still drop the hint below.
                         produced = produced or str(kind or '').startswith(OUTPUT_EVENTS) or bool(
                             (event.get('response') or {}).get('output'))
+                        if produced and result.llm_ttft_ms is None:
+                            result.llm_ttft_ms = (time.monotonic()-began)*1000
                         key = (event.get('output_index', 0), event.get('content_index', 0))
                         if kind == 'response.output_text.delta':
                             text_parts[key] = text_parts.get(key, '') + event.get('delta', '')
@@ -671,6 +676,7 @@ class Chat:
             if not answered and isinstance(exc, (TimeoutError, httpx.HTTPError)):  # Before any response at all.
                 raise Failover('connection', result) from None
         finally:
+            result.llm_total_ms = (time.monotonic()-began)*1000
             # The hint only saves tokens. If it breaks a request, the server answers and fails it before any
             # output, in whatever error format, so any such failure except auth and rate limits drops it for
             # an hour. The failed reply is never replayed; a needless drop costs tokens for that hour.
@@ -708,6 +714,7 @@ class Chat:
                 result.error = IMAGE_LINK
                 return result
             opened, finished = False, False
+            began = time.monotonic()
             try:
                 sdk_args = {'http_client': anthropic.DefaultAsyncHttpxClient(trust_env=False)}
                 async with asyncio.timeout(MODEL_DEADLINE), anthropic.AsyncAnthropic(
@@ -715,9 +722,12 @@ class Chat:
                     async with client.beta.messages.stream(**request) as stream:
                         opened = True
                         async for event in stream:
+                            if event.type == 'content_block_start' and result.llm_ttft_ms is None:
+                                result.llm_ttft_ms = (time.monotonic()-began)*1000
                             if event.type == 'message_stop':
                                 finished = True
                         message = await stream.get_final_message()
+                        result.llm_total_ms = (time.monotonic()-began)*1000
                 break
             except Exception as exc:  # Any failure (API, a dropped or malformed stream) is a failed reply, never a dead turn.
                 if (not opened and not flat and isinstance(exc, anthropic.BadRequestError) and

@@ -8,7 +8,7 @@ import sys
 import uuid
 from pathlib import Path
 
-import httpx
+import httpx  # noqa: F401 (tests patch fri_eval.httpx.AsyncClient)
 
 from .evals import baselines
 from .fri_agent_model import STRING, analyze, obj
@@ -17,6 +17,7 @@ from .fri_image_eval import cases as image_cases
 from .fri_image_eval import link_cases
 from .fri_provider import SPOOL, TIERS, metadata_stored, save_receipt
 from .privacy import model_json
+from .state.embed import local_client
 from .subscription import Subscription
 
 
@@ -703,11 +704,10 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
 async def run_eval(suite, baseline, provider, claude_model, record, grader):
     if baseline:
         ascii_baseline()
-    url = os.environ['GENE_CONTROLLER_URL']
     headers = {'Authorization': 'Bearer '+os.environ['GENE_FRI_TOKEN']}
     chat = Chat(Subscription(os.getenv('FRI_CHATGPT_AUTH', '/auth/session.json')))
-    async with httpx.AsyncClient(timeout=30, trust_env=False, headers=headers) as client:
-        status = await client.get(url+'/status')
+    async with local_client(headers) as client:
+        status = await client.get('/status')
         status.raise_for_status()
         status = status.json()
         # Replies only, on the provider asked for or the controller's (an older one names none: the plan, as before).
@@ -732,7 +732,7 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader):
             if not claude_key():
                 raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE)' + (
                     '' if provider else f' for {source}; pass --provider chatgpt to evaluate the plan'))
-        settings = await client.get(url+'/agent/state')
+        settings = await client.get('/agent/state')
         settings.raise_for_status()
         config = settings.json()['config']
         notes = config['voice_notes']
@@ -754,7 +754,7 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader):
                     'status': result.status, 'counters': result.counters, 'role': 'evaluation'}
                 usage = Path(os.getenv('FRI_DATA', '/data'))/'usage'
                 payload = save_receipt(usage, report, result.provider or 'chatgpt', result.cost_micros, result.failover)
-                posted = await client.post(url+'/chat/usage/report', json=payload)
+                posted = await client.post('/chat/usage/report', json=payload)
                 posted.raise_for_status()
                 (usage/(attempt+'.json')).unlink(missing_ok=True)  # The live outbox may have delivered it.
                 if payload is not report and metadata_stored(posted.json()):

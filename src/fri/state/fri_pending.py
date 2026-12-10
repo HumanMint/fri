@@ -60,9 +60,8 @@ def _current(db, sources):
 
 
 def read(db, guild, conversation, user, revision):
-    db.execute('DELETE FROM chat_pending WHERE created<?', (time.time()-TTL,))
     row = db.execute('SELECT * FROM chat_pending WHERE guild_id=? AND conversation_id=? AND user_id=? '
-                     'AND revision=?', (guild, conversation, user, revision)).fetchone()
+                     'AND revision=? AND created>=?', (guild, conversation, user, revision, time.time()-TTL)).fetchone()
     if not row:
         return None
     body = json.loads(row['body'])
@@ -70,8 +69,7 @@ def read(db, guild, conversation, user, revision):
     # before the member last turned memory off, once it's on again: an older controller saved those (HumanMint/fri#337),
     # and save_chat now leaves none. While memory is still off, it's read as before, so their answer can finish it.
     if not _current(db, body.get('provenance', [])) or _erased_since(db, user, body):
-        clear(db, guild, conversation, user)
-        return None
+        return None  # Left for prune_expired: a read writes nothing.
     return body
 
 

@@ -58,8 +58,7 @@ def check_controls_scope(settings, body):
 
 
 def read_recent_controls(controls, body):
-    return {'receipts': controls.recent(body.user_id, body.guild_id, body.conversation_id),
-            'correctable': controls.correctable(body.user_id, body.guild_id, body.conversation_id)}
+    return controls.recent_state(body.user_id, body.guild_id, body.conversation_id)
 
 
 def register(app, store, settings, auth):

@@ -774,4 +774,5 @@ def create_app(settings: Settings):
         store.finish_deploy(job_id, body.lease, body.success, body.detail, body.runtime_unknown)
         return {'ok': True}
 
+    store.prune_expired()  # Reads write nothing: expired rows go here, then every few minutes (/agent/prune).
     return app

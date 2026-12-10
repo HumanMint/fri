@@ -326,7 +326,7 @@ def test_the_fence_holds_no_words_and_lapses(world):
     assert len(fences(store)) == 1
     with store.connection() as db:
         db.execute('UPDATE chat_turn_withdrawals SET at=at-120')
-    store.chat_context('123', 'public:51', '20')
+    store.prune_expired()
     assert fences(store) == []
 
 

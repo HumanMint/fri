@@ -1,4 +1,4 @@
-"""The lifted controller served from the Fri process, driven over real loopback HTTP the way Fri.api calls it."""
+"""The lifted controller inside the Fri process: Fri.api calls it in process, and one real listener serves Red."""
 import asyncio
 import contextlib
 import json
@@ -17,7 +17,7 @@ import pytest
 from fri import fri as runtime
 from fri.fri_protocol import compatible
 from fri.state import serve
-from fri.state.embed import Controller, settings_from_env
+from fri.state.embed import Controller, local_client, settings_from_env
 
 TOKENS = {'GENE_RUNTIME_TOKEN': 'r' * 32, 'GENE_FRI_TOKEN': 'f' * 32}
 GOLDEN = Path(__file__).parent / 'golden' / 'red_request_schemas.json'
@@ -29,13 +29,18 @@ def environment(tmp_path, **more):
             'FRI_CONTROLLER_LISTEN': '127.0.0.1:0', **TOKENS, **more}
 
 
+class Caller(SimpleNamespace):
+    """What Fri.api needs of a Fri: its controller and token."""
+    api, answer = runtime.Fri.api, runtime.Fri.answer
+
+
 @contextlib.asynccontextmanager
 async def embedded(tmp_path, **more):
     controller = await Controller.start(environment(tmp_path, **more))
     try:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
-            yield SimpleNamespace(controller=controller, session=session, url=controller.url, token=TOKENS['GENE_FRI_TOKEN'],
-                                  outside=f'http://127.0.0.1:{controller.outside_port}')
+            yield Caller(controller=controller, session=session, token=TOKENS['GENE_FRI_TOKEN'],
+                         outside=f'http://127.0.0.1:{controller.outside_port}')
     finally:
         await controller.stop()
 
@@ -43,15 +48,26 @@ async def embedded(tmp_path, **more):
 def test_fri_api_reaches_its_own_controller(tmp_path):
     async def go():
         async with embedded(tmp_path) as fri:
-            return await runtime.Fri.api(fri, 'GET', '/fri/contract')
+            return await fri.api('GET', '/fri/contract')
     assert compatible(asyncio.run(go()))
+
+
+def test_a_stalled_controller_handler_is_unreachable_not_a_hang(tmp_path):
+    async def go():
+        async with embedded(tmp_path) as fri:
+            async def stalled(scope, receive, send):
+                await asyncio.sleep(30)
+            fri.controller.client._transport.app, fri.controller.client._transport.timeout = stalled, 0.1
+            await fri.api('GET', '/fri/contract')
+    with pytest.raises(runtime.ControllerUnavailable):
+        asyncio.run(go())
 
 
 def test_wrong_token_is_a_rejection(tmp_path):
     async def go():
         async with embedded(tmp_path) as fri:
             fri.token = 'nope'
-            await runtime.Fri.api(fri, 'GET', '/fri/contract')
+            await fri.api('GET', '/fri/contract')
     with pytest.raises(runtime.ControllerRejected) as caught:
         asyncio.run(go())
     assert caught.value.status == 401
@@ -69,7 +85,7 @@ def test_the_loop_keeps_turning_through_a_burst(tmp_path):
                 last = time.monotonic()
         async with embedded(tmp_path) as fri:
             beat = asyncio.create_task(heartbeat())
-            await asyncio.gather(*(runtime.Fri.api(fri, 'GET', '/fri/contract') for _ in range(200)))
+            await asyncio.gather(*(fri.api('GET', '/fri/contract') for _ in range(200)))
             stop.set()
             await beat
         return max(ticks)
@@ -93,13 +109,12 @@ def test_outside_listener_serves_only_reds_routes(tmp_path):
             hidden = [await status('GET', '/fri/contract', fri.token), await status('POST', '/deploy/claim', 'x'),
                       await status('POST', '/worker/claim', 'x'), await status('POST', '/runtime/controls/a%2Fb/start', red),
                       await status('GET', '/status/', red), await status('GET', '/openapi.json', '')]
-            async with fri.session.get(fri.url + '/fri/contract', headers={'Authorization': 'Bearer ' + fri.token}) as r:
-                local = r.status
+            local = (await fri.controller.client.get('/fri/contract', headers={'Authorization': 'Bearer ' + fri.token})).status_code
             return reached, hidden, local
     reached, hidden, local = asyncio.run(go())
     assert 404 not in reached and 200 in reached[:2]  # Reachable: the answer is Red's own (200, or a refusal of the body).
     assert hidden == [404] * 6
-    assert local == 200  # Fri-facing routes stay on the local listener.
+    assert local == 200  # Fri-facing routes are reached in process only.
 
 
 @pytest.mark.parametrize('method,path', [('GET', '/status'), ('POST', '/privacy/erase'), ('POST', '/runtime/health'),
@@ -153,9 +168,8 @@ def test_a_taken_outside_port_is_an_oserror_and_leaves_no_listener_bound(tmp_pat
         leftover = asyncio.run(go())
     finally:
         taken.close()
-    assert len(started) == 1  # The local listener did start first...
-    refused(started[0][2])  # ...and was stopped again,
-    assert leftover == []  # with its server task finished.
+    assert started == []  # The outside listener is the only one, and it never bound,
+    assert leftover == []  # so no server task or client is left running.
 
 
 def free_port():
@@ -187,7 +201,7 @@ def test_the_loop_keeps_turning_while_a_write_waits_on_the_database_lock(tmp_pat
                     ticks.append(time.monotonic() - last)
                     last = time.monotonic()
             heartbeat = asyncio.create_task(beat())
-            write = asyncio.create_task(runtime.Fri.api(fri, 'POST', '/privacy/erase', {'guild_id': 'guild', 'user_id': '20'}))
+            write = asyncio.create_task(fri.api('POST', '/privacy/erase', {'guild_id': 'guild', 'user_id': '20'}))
             await asyncio.sleep(1.5)
             held = not write.done()
             lock.rollback()
@@ -243,8 +257,7 @@ class Runner(runtime.Fri):
     async def keep_watch(self): await asyncio.Event().wait()
     async def start(self, *args, **kwargs):
         await self.setup_hook()  # The real one: controller, agent.
-        record('contract ok: %s local %s outside %s' % (len(self.capabilities) > 0, self.url.rsplit(':', 1)[1],
-                                                        self.controller.outside_port))
+        record('contract ok: %s outside %s' % (len(self.capabilities) > 0, self.controller.outside_port))
         await asyncio.Event().wait()
 runtime.Fri = Runner
 runtime.main()
@@ -275,7 +288,7 @@ def test_the_real_entry_point_reaches_the_contract_check_and_shuts_down_in_order
                 pytest.fail(f'did not reach the contract check: {process.communicate(timeout=1)}')
             time.sleep(0.05)
         line = [row for row in marker.read_text().splitlines() if 'contract ok' in row][0].split()
-        local, outside = int(line[line.index('local') + 1]), int(line[line.index('outside') + 1])
+        outside = int(line[line.index('outside') + 1])
         process.send_signal(signal.SIGTERM)
         try:
             out = process.communicate(timeout=20)
@@ -288,7 +301,6 @@ def test_the_real_entry_point_reaches_the_contract_check_and_shuts_down_in_order
     # The gateway stops before the controller, so no event handler calls a controller that is gone.
     rows = marker.read_text().splitlines()  # `stop` recurses once per listener, so it may appear more than once.
     assert rows[-1] == 'main returned' and rows.index('agent closed') < rows.index('gateway closed') < rows.index('controller stopped')
-    refused(local)
     refused(outside)
 
 
@@ -299,3 +311,18 @@ def test_a_controller_that_will_not_configure_refuses_the_cold_start(tmp_path, m
     out = process.communicate(timeout=30)
     assert process.returncode != 0 and message in out[1], out
     assert not marker.exists() or 'contract ok' not in marker.read_text()
+
+
+def test_local_client_reads_a_live_database_beside_a_running_controller(tmp_path):
+    async def go():
+        async with embedded(tmp_path) as fri:
+            env = environment(tmp_path)
+            async with local_client({'Authorization': 'Bearer ' + fri.token}, env=env) as client:
+                status, agent = await client.get('/status'), await client.get('/agent/state')
+            async with local_client({'Authorization': 'Bearer ' + fri.token}, env=env) as client:
+                bad = await client.get('/status', headers={'Authorization': 'Bearer nope'})
+            return status, agent, bad
+    status, agent, bad = asyncio.run(go())
+    assert status.status_code == 200 and 'active_sha' in status.json()
+    assert agent.status_code == 200 and 'config' in agent.json()
+    assert bad.status_code == 401

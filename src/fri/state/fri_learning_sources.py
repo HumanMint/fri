@@ -124,15 +124,21 @@ def expire(db, now):
     db.execute('DELETE FROM agent_reports WHERE delivered=1 AND at<?', (now-KEPT,))
     for row in db.execute('SELECT r.id,r.body,c.body AS card FROM agent_reports r LEFT JOIN agent_report_cards c ON '
                           'c.report_id=r.id WHERE r.delivered=0 AND r.at<?', (now-KEPT,)).fetchall():
-        if row['body'].endswith((TAKEN, EXPIRED)) or row['body'].startswith(INTERRUPTED):
+        if (gone := expired_projection(row)) is None:
             continue
-        card = json.loads(row['card']) if row['card'] else {}
-        db.execute('UPDATE agent_reports SET body=? WHERE id=?',
-                   (breadcrumb(row['id'], channel_of(row['body'], card), EXPIRED), row['id']))
-        if card:
-            db.execute('UPDATE agent_report_cards SET body=? WHERE report_id=?',
-                       (json.dumps({**wordless(card, expired=True), 'summary': EXPIRED}), row['id']))
+        db.execute('UPDATE agent_reports SET body=? WHERE id=?', (gone[0], row['id']))
+        if gone[1]:
+            db.execute('UPDATE agent_report_cards SET body=? WHERE report_id=?', (gone[1], row['id']))
         record(db, 'report', row['id'], [])  # Nothing of it is left to take.
+
+
+def expired_projection(row):
+    """(body, card JSON or None) of a report past its week, as expire stores it; None when it has no words left."""
+    if row['body'].endswith((TAKEN, EXPIRED)) or row['body'].startswith(INTERRUPTED):
+        return None
+    card = json.loads(row['card']) if row['card'] else {}
+    return (breadcrumb(row['id'], channel_of(row['body'], card), EXPIRED),
+            json.dumps({**wordless(card, expired=True), 'summary': EXPIRED}) if card else None)
 
 
 def sent(message):

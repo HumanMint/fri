@@ -32,6 +32,13 @@ class Context(Identity):
     discord_cutoffs: bool = False
 
 
+class Contexts(BaseModel):
+    guild_id: str
+    channel_id: str
+    user_ids: list[str] = Field(max_length=100)
+    discord_cutoffs: bool = False
+
+
 class Author(BaseModel):
     user_id: str = Field(pattern=r'^\d{1,25}$')
     revision: int = Field(ge=0)
@@ -120,6 +127,13 @@ def register(app, store, settings, auth, actor):
             return {key: profile[key] for key in keys}
         return agent.context(body.channel_id, body.user_id, body.guild_id)
 
+    @app.post('/agent/contexts', dependencies=[auth('fri')])
+    def contexts(body: Contexts):
+        wide = context_scope(settings, body)
+        profiles = agent.contexts(body.channel_id, body.user_ids, body.guild_id)
+        keys = ('enabled', 'revision', 'removed_at', *(('removed_at_discord',) if body.discord_cutoffs else ()))
+        return {'profiles': profiles if wide else {u: {k: p[k] for k in keys} for u, p in profiles.items()}}
+
     @app.post('/agent/authors/check', dependencies=[auth('fri')])
     def authors_check(body: AuthorCheck):
         """One call for the per-author profile reads attention used to recheck with (fri #84), in their channels."""
@@ -159,6 +173,11 @@ def register(app, store, settings, auth, actor):
         """Of the messages a learning pass is about to send, those its finish would refuse as withdrawn, so they're
         left out of its model request too (HumanMint/fri#335)."""
         return {'withdrawn': agent.withdrawn(batch_id, [message.model_dump() for message in body.messages])}
+
+    @app.post('/agent/prune', dependencies=[auth('fri')])
+    def prune():
+        store.prune_expired()
+        return {'ok': True}
 
     @app.get('/agent/reports', dependencies=[auth('fri')])
     def reports():

@@ -141,6 +141,13 @@ class Controls:
         """Small dated receipts, scoped like the original command and erased with chats."""
         return [receipt for _, receipt in self.recent_rows(user, guild, conversation)]
 
+    def recent_state(self, user, guild, conversation):
+        """The receipts and whether a correction would find a play, in one connection (none to ask when no receipt)."""
+        with self.store.connection() as db:
+            rows = self.recent_rows(user, guild, conversation, db)
+            return {'receipts': [receipt for _, receipt in rows],
+                    'correctable': bool(rows) and correctable(db, user, guild, conversation) is not None}
+
     def enqueue(self, body):
         source = ChatSource.model_validate(body['source']).check(body['guild_id'], body['conversation_id'], body['user_id'])
         if source.kind != 'discord_message' or not -5 <= time.time()-source.timestamp().timestamp() <= 300:

@@ -280,6 +280,7 @@ class Agent:
         self.stages = {}
         self.heartbeat_current = None  # The tick's step now, {'stage', 'since'} by the wall clock; None between ticks.
         self.heartbeat_ticking = None  # time.monotonic() as the running tick began; None between ticks.
+        self.last_prune = time.monotonic()  # The controller's expiry runs at its start, then every five minutes.
         # time.monotonic() at the tick's last step forward (a new stage, another channel's attention): the watch
         # calls a tick stuck only when this stops moving, not merely when the tick is long (see Watch.stalled).
         self.heartbeat_progress = None
@@ -332,6 +333,7 @@ class Agent:
 
     async def start(self, *, background=True):
         self.state = await self.fri.api('GET', '/agent/state')
+        self.drop_catalog()
         if background:
             self.saved_turns.retry()  # Withdrawals the controller hadn't taken before a restart (fri #215).
             self.heartbeat.start()
@@ -436,6 +438,29 @@ class Agent:
         return await self.fri.api('POST', '/agent/context', {
             **self.identity(user, self.fri.guild_id), 'channel_id': str(channel), 'discord_cutoffs': True})
 
+    def drop_catalog(self):
+        """Gene's command catalog is read again after each state read (fakes without a cache have none to drop)."""
+        if hasattr(self.fri, 'invalidate_controls_catalog'):
+            self.fri.invalidate_controls_catalog()
+
+    async def profiles(self, channel, users):
+        """Many members' profiles in one controller call; one by one where profile is replaced or the controller lacks it."""
+        users = list(dict.fromkeys(map(str, users)))
+        one_by_one = 'profile' in self.__dict__ or type(self).profile is not Agent.profile
+        found = {}
+        try:
+            for start in range(0, 0 if one_by_one else len(users), 100):  # The controller takes at most 100 ids a call.
+                got = await self.fri.api('POST', '/agent/contexts', {
+                    'guild_id': str(self.fri.guild_id), 'channel_id': str(channel), 'user_ids': users[start:start+100],
+                    'discord_cutoffs': True})
+                if not isinstance(got, dict) or not isinstance(got.get('profiles'), dict):
+                    break  # An older controller (or a stand-in) that doesn't know the path.
+                found.update(got['profiles'])
+        except ControllerRejected as exc:
+            if exc.status not in (404, 405):
+                raise
+        return {**found, **{user: await self.profile(channel, user) for user in users if user not in found}}
+
     async def member(self, user, fresh=False, guild_id=None):
         guild_id = guild_id or self.fri.guild_id
         now = time.time()
@@ -460,18 +485,25 @@ class Agent:
         self.recent[channel] = deque((r for r in self.recent[channel] if r['at'] > now-900), maxlen=30)
         return list(self.recent[channel])
 
-    async def context_messages(self, channel, raw_errors=False, recheck=True):
+    @staticmethod
+    def participants(rows):
+        """Everyone a live view's rows draw on: their authors, and what Fri's replies drew on."""
+        return {str(who['user_id']) for row in rows if not row['gene_error'] for who in
+                (row['provenance'] if row.get('fri') else [row])}
+
+    async def context_messages(self, channel, raw_errors=False, recheck=True, prefetched=None):
         """The channel's live view, as far as everyone it drew on still allows. recheck=False: the caller rechecks Fri's
         summary-derived replies itself right before its request (a turn's, see Fri.chat_once), so they aren't asked
         about twice."""
         rows = self.messages(channel)
         source = self.fri.get_channel(channel)
         parent = getattr(source, 'parent_id', None) or channel
-        profiles, accepted, stale = {}, [], set()
-        async def current(user, revision):
-            if user not in profiles:
-                profiles[user] = await self.profile(parent, user)
-            return profiles[user]['enabled'] and profiles[user]['revision'] == revision
+        accepted, stale = [], set()
+        profiles = dict(prefetched or {})
+        profiles.update(await self.profiles(parent, self.participants(rows)-profiles.keys()))
+
+        def current(user, revision):
+            return profiles[str(user)]['enabled'] and profiles[str(user)]['revision'] == revision
 
         for row in rows:
             if row['gene_error']:
@@ -480,15 +512,13 @@ class Agent:
                 accepted.append(row if raw_errors else {**row, 'text': GENE_ERROR})
                 continue
             if row.get('fri'):  # Fri's reply stays only while everyone it drew on still allows it.
-                if all([await current(item['user_id'], item['revision']) for item in row['provenance']]):
+                if all(current(item['user_id'], item['revision']) for item in row['provenance']):
                     accepted.append(row)
                 else:
                     stale.add(row['id'])
                 continue
             user = row['user_id']
-            if user not in profiles:
-                profiles[user] = await self.profile(parent, user)
-            profile = profiles[user]
+            profile = profiles[str(user)]
             if profile['enabled'] and profile['revision'] == row.get('revision', 0):
                 accepted.append(row)
             else:
@@ -786,8 +816,10 @@ class Agent:
         if public:
             parent = self.fri.get_channel(channel)
             scope = getattr(parent, 'parent_id', None) or channel
-            profile = await self.profile(scope, user)
-            data.update(recent=await self.context_messages(channel, recheck=False), summary=profile['summary'],
+            fetched = await self.profiles(scope, self.participants(self.messages(channel)) | {str(user)})
+            profile = fetched[str(user)]
+            data.update(recent=await self.context_messages(channel, recheck=False, prefetched=fetched),
+                        summary=profile['summary'],
                         summary_provenance=profile.get('summary_provenance', []))
             data['historical_topics'] = profile.get('historical_topics', [])
         return data
@@ -2776,11 +2808,19 @@ class Agent:
         # Set in the tick's own context, so a member's message, say, handled meanwhile has no mark to make.
         marking = PROGRESS.set(lambda tick=self.heartbeat_ticking: self.mark(tick))
         try:
-            self.state = await self.fri.api('GET', '/agent/state')
+            previous, self.state = self.state, await self.fri.api('GET', '/agent/state')
+            if previous != self.state:
+                self.drop_catalog()
         except Exception as exc:  # A bad tick never ends the loop; the next one retries.
             self.heartbeat_status = 'deferred'
             LOG.warning('Fri heartbeat deferred: %s; no authority or approval inferred', type(exc).__name__)
         else:
+            if time.monotonic()-self.last_prune >= 300:
+                try:
+                    await self.fri.api('POST', '/agent/prune')
+                    self.last_prune = time.monotonic()
+                except Exception as exc:  # Housekeeping never costs the tick; the next one retries.
+                    LOG.warning('Controller expiry deferred: %s', type(exc).__name__)
             from .fri_fixes import check as check_fixes
             from .fri_member_summary import build as build_summary
             from .fri_member_summary import recheck as recheck_summaries

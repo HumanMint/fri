@@ -134,11 +134,6 @@ class AgentStore:
 
     def state(self):
         with self.store.connection() as db:
-            db.execute('DELETE FROM agent_summaries WHERE at<?', (time.time()-2*86400,))
-            db.execute('DELETE FROM agent_sessions WHERE started<? AND until<?',
-                       (time.time()-86400, time.time()))
-            from .fri_learning_sources import expire
-            expire(db, time.time())  # A report's week, delivered or not (gene #250).
             # Provider settings sit beside config, not in it: Fri's owner-settings model reads config whole.
             return {'config': {key: value for key, value in self.config(db).items()
                                if key not in ('exploration_enabled', 'exploration_days')}, 'version': self.get(db, 'version', 0), **self.store._providers(db),
@@ -539,33 +534,39 @@ class AgentStore:
                     'scope': 'Text history learning only. Occasional meme checks are a separate capability.'}
 
     def context(self, channel, user, guild=None):
+        return self.contexts(channel, [user], guild)[user]
+
+    def contexts(self, channel, users, guild=None):
+        """Each user's profile in the channel, on one connection and one read of the channel's summary."""
         guild = guild or self.settings.guild_id
         with self.store.connection() as db:
             from .fri_learning_sources import SHOWN_SUMMARY
             row = db.execute(f'SELECT body,authors,revisions FROM agent_summaries WHERE channel_id=? AND at>? '
                              f'AND {SHOWN_SUMMARY}', (channel, time.time()-2*86400)).fetchone()  # Not one held back.
             if row and not self._summary_current(db, row):
-                db.execute('DELETE FROM agent_summaries WHERE channel_id=?', (channel,))
-                row = None
-            profile = self.store._personal_context(db, guild, 'public:'+channel, user)
-            rev = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
-            summary = row[0] if row and profile['enabled'] and guild == self.settings.guild_id else ''
-            revisions = json.loads(row['revisions']) if summary else {}
-            return {'summary': summary,
-                    # Replies built from the summary inherit its authors at the revisions it was made from.
-                    'summary_provenance': [{'user_id': author, 'revision': revision}
-                                           for author, revision in sorted(revisions.items()) if author != str(user)],
-                    'historical_topics': historical_notes(db, channel, user) if profile['enabled'] and guild == self.settings.guild_id else [],
-                    'enabled': profile['enabled'], 'revision': rev[0] if rev else 0,
-                    'removed_at': last_removal(db, guild, user),
-                    # When memory was last turned off, on its own: Fri leaves a queued message from before it
-                    # unanswered, but still answers one from before a removal (HumanMint/fri#331).
-                    'erased_at': erased(db, user) or 0,
-                    # Both again on Discord's clock, which a message's snowflake is on: dated by the Discord message or
-                    # interaction that asked, where one did. A Fri that knows these compares with them; an older one
-                    # reads the two above, on Gene's clock, as before (HumanMint/fri#337).
-                    'removed_at_discord': last_removal(db, guild, user, on_discord=True),
-                    'erased_at_discord': erased_on_discord(db, user) or 0}
+                row = None  # Left for prune_expired: a read writes nothing.
+            return {user: self._profile(db, channel, user, guild, row) for user in dict.fromkeys(users)}
+
+    def _profile(self, db, channel, user, guild, row):
+        profile = self.store._personal_context(db, guild, 'public:'+channel, user)
+        rev = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
+        summary = row[0] if row and profile['enabled'] and guild == self.settings.guild_id else ''
+        revisions = json.loads(row['revisions']) if summary else {}
+        return {'summary': summary,
+                # Replies built from the summary inherit its authors at the revisions it was made from.
+                'summary_provenance': [{'user_id': author, 'revision': revision}
+                                       for author, revision in sorted(revisions.items()) if author != str(user)],
+                'historical_topics': historical_notes(db, channel, user) if profile['enabled'] and guild == self.settings.guild_id else [],
+                'enabled': profile['enabled'], 'revision': rev[0] if rev else 0,
+                'removed_at': last_removal(db, guild, user),
+                # When memory was last turned off, on its own: Fri leaves a queued message from before it
+                # unanswered, but still answers one from before a removal (HumanMint/fri#331).
+                'erased_at': erased(db, user) or 0,
+                # Both again on Discord's clock, which a message's snowflake is on: dated by the Discord message or
+                # interaction that asked, where one did. A Fri that knows these compares with them; an older one
+                # reads the two above, on Gene's clock, as before (HumanMint/fri#337).
+                'removed_at_discord': last_removal(db, guild, user, on_discord=True),
+                'erased_at_discord': erased_on_discord(db, user) or 0}
 
     def _summary_current(self, db, row):
         """A summary is shown only while every author still has the revision it was made from."""
@@ -575,7 +576,7 @@ class AgentStore:
         return all(self.store._privacy_state(db, author) == (revision, True) for author, revision in revisions.items())
 
     # A report with its card, and whether it's held back (gene #244).
-    REPORT = ("SELECT r.id,r.body,c.body AS card,coalesce(s.held,0) AS held FROM agent_reports r LEFT JOIN "
+    REPORT = ("SELECT r.id,r.at,r.body,c.body AS card,coalesce(s.held,0) AS held FROM agent_reports r LEFT JOIN "
               "agent_report_cards c ON c.report_id=r.id LEFT JOIN fri_learning_sources s ON s.kind='report' AND "
               "s.item=r.id ")
 
@@ -583,12 +584,14 @@ class AgentStore:
         """The outbox Fri delivers after each pass: one report a read, as it is then, since Fri sends what a read handed
         it (Sol round 1 of #256, B1). The oldest still in its week first, so a newer report is never a read behind one
         past its week (gene #250): learning waits on it. Those past it go with the next pass's report (see finish)."""
-        from .fri_learning_sources import KEPT, expire
+        from . import fri_learning_sources as ls
         now = time.time()
         with self.store.connection() as db:
-            expire(db, now)
-            return [self.report_row(r) for r in db.execute(
-                self.REPORT+'WHERE r.delivered=0 ORDER BY r.at<?, r.at LIMIT 1', (now-KEPT,))]
+            rows = [dict(r) for r in db.execute(self.REPORT+'WHERE r.delivered=0 ORDER BY r.at<?, r.at LIMIT 1', (now-ls.KEPT,))]
+        for r in rows:  # Past its week: its wordless breadcrumb now, whether or not prune_expired has run (a read writes nothing).
+            if r['at'] < now-ls.KEPT and (gone := ls.expired_projection(r)):
+                r['body'], r['card'], r['held'] = *gone, 0  # Wordless, and shown as it is, not as held.
+        return [self.report_row(r) for r in rows]
 
     @staticmethod
     def report_row(row):
