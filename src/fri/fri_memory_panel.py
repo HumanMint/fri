@@ -153,7 +153,9 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     if tasks:  # Scheduled tasks and check-ins: Fri's, for this member, with a way to cancel each.
         lines.append('**Scheduled tasks & check-ins**')
         for task in tasks:
-            line = (f"• {task['kind'].replace('_', ' ')} · {'this DM' if task.get('conversation_id', scope['conversation_id']).startswith('private:') else 'this channel'}: "
+            where = task.get('conversation_id', scope['conversation_id'])
+            site = 'this DM' if where.startswith('private:') else 'a server channel' if scope['conversation_id'].startswith('private:') else 'this channel'
+            line = (f"• {task['kind'].replace('_', ' ')} · {site}: "
                     f"{discord.utils.escape_markdown(discord.utils.escape_mentions(clip(task['body'], 100)))} (<t:{int(task['due'])}:f>)")
             if units('\n\n'.join(lines+[line])) > 3700:
                 break
@@ -450,8 +452,10 @@ class EditMemory(discord.ui.Modal):
     def __init__(self, view):
         super().__init__(title='Edit saved preference', custom_id='fri:memory:edit:'+uuid.uuid4().hex, timeout=600)
         self.view = view
-        self.preference = discord.ui.TextInput(label='What you’re doing, e.g. I’m working on a mod' if
-            view.selected['category'] == 'projects' else 'A first-person preference, e.g. I like chess',
+        self.preference = discord.ui.TextInput(label={
+            'projects': 'What you’re doing, e.g. I’m working on a mod', 'avoid': 'What not to bring up, e.g. no spoilers',
+            'preferences': 'A preference, e.g. call me Dan or I’m EST'}.get(view.selected['category'],
+                                                                             'A first-person preference, e.g. I like chess'),
             default=view.selected['evidence'], min_length=5, max_length=180)
         self.add_item(self.preference)
 

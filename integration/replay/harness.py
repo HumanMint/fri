@@ -639,7 +639,7 @@ class Replay:
                             fri_token=TOKEN, agent_channels=f'{CONFIGURED},{GAMING}', web_search_enabled=True)
         self.client = TestClient(create_app(settings), raise_server_exceptions=False)
         self.store = self.client.app.state.store
-        AgentStore(self.store, settings).update({'enabled': True}, 0, str(OWNER))
+        AgentStore(self.store, settings).update({'enabled': True, 'learning_enabled': False}, 0, str(OWNER))
         self.fri = fri = Fri()
         fri._connection.user = SimpleNamespace(id=FRI, display_name='Fri', bot=True, name='fri')
         fri.session = ControllerSession(self.client, self.steps)

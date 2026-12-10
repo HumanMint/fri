@@ -71,7 +71,9 @@
           "music",
           "hobbies",
           "conversation",
-          "projects"
+          "projects",
+          "preferences",
+          "avoid"
          ]
         },
         "evidence": {

@@ -7,7 +7,7 @@ import discord
 
 from .fri_scope import everyone_can_read
 
-CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects')  # Gene keeps projects where said.
+CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects', 'preferences', 'avoid')  # Gene keeps projects where said.
 MAX_NOTES = 10
 PER_CATEGORY = 3
 TTL = 90 * 86400
@@ -159,6 +159,12 @@ def memory_intent(text):
 def units(text):
     """Discord counts message and embed lengths in UTF-16 code units, so an emoji counts twice."""
     return len(text.encode('utf-16-le'))//2
+
+
+def rank_memory(rows, query, limit=5):
+    """The rows sharing most words with the query; newest first among ties, as the controller sends them."""
+    words = set(re.findall(r'\w+', query.casefold()))
+    return sorted(rows, key=lambda r: -len(words & set(re.findall(r'\w+', f"{r['topic']} {r['body']}".casefold()))))[:limit]
 
 
 def clip(text, limit):

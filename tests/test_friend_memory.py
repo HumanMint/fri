@@ -1,0 +1,555 @@
+"""Friend memory at runtime (Wave 2B, area 3): the search, remember and forget tools, the reflection after a public reply,
+server lore and the self-model in the prompt, and the owner's inspect and clear. On the real embedded controller, with Discord
+and the model stubbed (the harness of test_turn_latency)."""
+import asyncio
+import contextlib
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from test_turn_latency import (
+    CHANNEL,
+    GUILD,
+    SPEAKER,
+    World,
+    discord_side,
+    message,
+    prepared,
+    snowflake,
+)
+
+from fri import fri_chat, fri_memory_tools
+from fri.feedback import UserFeedbackCheckFailure
+from fri.fri import PRIVATE_READS, carried, private_read, turn_provenance
+from fri.fri_chat import Chat, ChatResult
+from fri.fri_memory import CATEGORIES, rank_memory
+from fri.persona import rules
+from fri.persona.assemble import system_parts
+from fri.persona.core import CORE, HASHES, VOICE
+from fri.persona.core import PIECES as PERSONA_PIECES
+
+OWNER = SPEAKER + 1
+OTHER = SPEAKER + 5
+
+
+@contextlib.asynccontextmanager
+async def turn_env(tmp_path, monkeypatch, text='fri remember that I prefer short answers'):
+    """A public turn on the real controller; `talk(work)` runs it with `work(actions, context)` standing in for the model."""
+    world = World()
+    monkeypatch.setattr(fri_memory_tools, 'SETTLE', 0)  # A reflection runs at once here, not after its few seconds.
+    ready, fri, agent = await prepared(tmp_path, monkeypatch, world)
+    post = message(SPEAKER, text, 0)
+    post.channel, post.guild = discord_side(fri, world, post)
+    post.channel.nsfw, post.channel.name, post.channel.overwrites = False, 'chat', {}
+    agent.member = AsyncMock(return_value=SimpleNamespace(id=SPEAKER))
+    agent.arrived[post.id] = time.time()
+
+    async def talk(work):
+        async def respond(self, text, context, *, ready=None):
+            await ready()
+            await work(context['fence']['actions'], context['fence']['actions'].turn_context)
+            return ChatResult(status='completed', reply='ok', response_kind='reply')
+        monkeypatch.setattr(Chat, 'respond', respond)
+
+        async def typing(stage):
+            return True
+        return await fri.talk(GUILD, CHANNEL, SPEAKER, post.content, 'public', event=post, typing=typing)
+    try:
+        yield SimpleNamespace(fri=fri, agent=agent, post=post, talk=talk, world=world)
+    finally:
+        await ready.__aexit__(None, None, None)
+
+
+def run(tmp_path, monkeypatch, scenario, **kwargs):
+    async def go():
+        async with turn_env(tmp_path, monkeypatch, **kwargs) as env:
+            return await scenario(env)
+    return asyncio.run(go())
+
+
+def notes(context):
+    return {(n['category'], n['evidence']) for n in context['personal_memory']['notes']}
+
+
+async def saved_notes(env):
+    return notes(await env.fri.api('POST', '/chat/context', {
+        'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}',
+        'profiles': True}))
+
+
+def test_the_tools_are_registered_with_their_policy_flags():
+    from fri.agent.tools import TOOLS
+    assert [(n, TOOLS[n].terminal, TOOLS[n].persistent_write, TOOLS[n].revoked_after_private_read,
+             TOOLS[n].read_only_after_history) for n in ('search_memory', 'remember', 'forget')] == [
+        ('search_memory', False, False, False, True), ('remember', True, True, True, False), ('forget', True, False, True, False)]
+    assert TOOLS['search_memory'].required_fields == ('query',) and TOOLS['forget'].required_fields == ('note',)
+    assert TOOLS['remember'].parameters['category']['enum'] == list(CATEGORIES) and 'avoid' in CATEGORIES
+    assert 'search_memory' in PRIVATE_READS and private_read([{'kind': 'search_memory'}])
+
+
+def test_remember_keeps_a_preference_and_an_avoid_note_with_a_receipt(tmp_path, monkeypatch):
+    async def scenario(env):
+        receipts = []
+
+        async def work(actions, context):
+            assert {'remember', 'forget', 'search_memory'} <= set(await actions.available())
+            receipts.append(await actions.execute({'kind': 'remember', 'category': 'preferences',
+                                                   'note': 'I prefer short answers'}))
+            await env.fri.api('POST', '/chat/context', actions.scope)
+        await env.talk(work)
+        assert receipts[0]['saved'] is True and receipts[0]['kind'] == 'remember' and receipts[0]['category'] == 'preferences'
+        assert ('preferences', 'I prefer short answers') in await saved_notes(env)
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_remember_refuses_words_the_member_did_not_say_and_unknown_categories(tmp_path, monkeypatch):
+    async def scenario(env):
+        async def work(actions, context):
+            assert 'blocked' in await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I hate your rivals'})
+            assert 'blocked' in await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I dislike http://x.example'})
+        await env.talk(work)
+        assert not {c for c, _ in await saved_notes(env) if c in ('avoid', 'preferences')}
+    run(tmp_path, monkeypatch, scenario, text='fri please remember I want no spoilers')
+
+
+def test_remember_and_forget_are_withheld_once_something_private_was_read_or_a_reply_is_quoted(tmp_path, monkeypatch):
+    async def scenario(env):
+        async def work(actions, context):
+            actions.private_evidence = True
+            assert set(await actions.available()) & {'remember', 'forget'} == set()
+            assert 'blocked' in await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
+            actions.private_evidence = False
+            actions.conversation = {'reply_target': [{'text': 'a post'}]}
+            assert set(await actions.available()) & {'remember', 'forget'} == set()
+            actions.conversation = {}
+            env.post.reference = SimpleNamespace(message_id=1)
+            assert set(await actions.available()) & {'remember', 'forget'} == set()
+            env.post.reference = None
+            context['personal_memory']['enabled'] = False  # Memory off: no memory tool at all.
+            assert not {'search_memory', 'remember', 'forget'} & set(await actions.available())
+            assert 'blocked' in await actions.execute({'kind': 'forget', 'note': 'anything'})
+        await env.talk(work)
+        assert not {c for c, _ in await saved_notes(env) if c == 'avoid'}
+    run(tmp_path, monkeypatch, scenario, text='fri remember I want no spoilers')
+
+
+def test_forget_removes_one_note_and_hands_the_turn_its_own_erasure_only(tmp_path, monkeypatch):
+    async def scenario(env):
+        seen = {}
+
+        async def work(actions, context):
+            await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
+            await env.fri.api('POST', '/chat/context', actions.scope)
+            before, revision = env.agent.forgotten.get(SPEAKER, 0), actions.revision
+            context['personal_memory']['notes'].append({'category': 'avoid', 'evidence': 'I want no spoilers'})
+            seen['receipt'] = await actions.execute({'kind': 'forget', 'note': 'no spoilers', 'category': 'avoid'})
+            fence = context['fence']
+            assert actions.revision == context['revision'] == fence['turn']['revision'] == revision + 1
+            assert env.agent.forgotten[SPEAKER] == before + 1
+            assert not fence['erased_now']() and await fence['erased']() is None and context['turns'] == []
+            assert ('avoid', 'I want no spoilers') not in notes(context)
+            seen['external'] = (fence, actions)
+        result = await env.talk(work)
+        assert result.status == 'completed' and seen['receipt']['kind'] == 'forget'
+        assert seen['receipt']['removed']['evidence'] == 'I want no spoilers'
+        assert ('avoid', 'I want no spoilers') not in await saved_notes(env)
+        fence, actions = seen['external']  # Another erasure, or another change of the revision, fails the same fences closed.
+        assert await fence['erased'](True) is None
+        env.agent.revision = AsyncMock(return_value=actions.revision + 1)
+        assert await fence['erased'](True) == 'author privacy changed'
+        env.agent.forget(SPEAKER)
+        assert fence['erased_now']() and await fence['erased']() == 'author privacy changed'
+    run(tmp_path, monkeypatch, scenario, text='fri forget that I want no spoilers')
+
+
+def test_an_erasure_or_edit_during_forget_still_fails_the_turn(tmp_path, monkeypatch):
+    async def scenario(env):
+        async def stale(actions, context):
+            await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
+            await env.fri.api('POST', '/chat/context', actions.scope)
+            actions.revision += 1  # Not the revision the controller has: refused, nothing removed.
+            assert 'blocked' in await actions.execute({'kind': 'forget', 'note': 'no spoilers'})
+        await env.talk(stale)
+        assert ('avoid', 'I want no spoilers') in await saved_notes(env)
+        async def during(actions, context):
+            await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
+            await env.fri.api('POST', '/chat/context', actions.scope)
+            real = env.fri.api
+
+            async def api(method, path, payload=None):
+                answer = await real(method, path, payload)
+                if path == '/chat/memory/forget':
+                    env.agent.forget(SPEAKER)  # "forget me" lands at the same moment.
+                return answer
+            env.fri.api = api
+            await actions.execute({'kind': 'forget', 'note': 'no spoilers'})
+            env.fri.api = real
+        with pytest.raises(UserFeedbackCheckFailure):
+            await env.talk(during)
+
+    run(tmp_path, monkeypatch, scenario, text='fri forget that I want no spoilers')
+
+
+def test_loops_view_lists_tasks_with_their_due_times_when_there_are_any():
+    task = {'id': 'a', 'text': 'x'*400, 'due': 1_800_000_000}
+    seen = fri_chat.loops_view({'tasks': [task]})
+    assert len(seen['tasks'][0]['text']) == 300 and seen['tasks'][0]['due'] == fri_chat.iso(1_800_000_000)
+    assert 'tasks' not in fri_chat.loops_view({'reminders': []}) and 'tasks' not in fri_chat.loops_view({'tasks': None})
+
+
+def hit(**fields):
+    return {'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}', 'user_id': str(OTHER), 'at': time.time(),
+            'author_revision': 0, 'provenance': [{'user_id': str(OTHER+1), 'revision': 0}], 'message_ids': [str(snowflake(60))],
+            'input': 'we watched alien', 'reply': 'good pick', **fields}
+
+
+def canned(env, found):
+    """The controller's search, answered with these hits; every other call goes through."""
+    real, asked = env.fri.api, []
+
+    async def api(method, path, payload=None):
+        if path != '/chat/memory/search':
+            return await real(method, path, payload)
+        asked.append(payload)
+        return {'turns': [], 'notes': [], 'summary': [], **found}
+    env.fri.api = api
+    return asked
+
+
+def test_search_memory_taints_the_turn_and_observes_every_author_it_rests_on(tmp_path, monkeypatch):
+    async def scenario(env):
+        env.agent.summaries_rechecked = True
+        kept = hit(summaries=[{'user_id': str(OTHER), 'generation': 3}])
+        asked = canned(env, {'turns': [kept]})
+        seen = {}
+
+        async def work(actions, context):
+            seen['receipt'] = await actions.execute({'kind': 'search_memory', 'query': 'alien', 'scope': 'turns'})
+            seen.update(actions=actions, fence=context['fence'], later=set(await actions.available()),
+                        depends=set(context['fence']['summary_dependencies']))
+        with pytest.raises(UserFeedbackCheckFailure, match='earlier changed'):  # The save names a summary the controller lacks.
+            await env.talk(work)
+        actions, fence = seen['actions'], seen['fence']
+        assert asked[0]['query'] == 'alien' and asked[0]['scope'] == 'turns' and asked[0]['public_channel_ids'] == [str(CHANNEL)]
+        assert seen['receipt'] == {'kind': 'search_memory', 'turns': [{k: kept[k] for k in ('channel_id', 'input', 'reply', 'at')}],
+                                   'notes': [], 'summary': []}  # Nothing internal reaches the model.
+        assert actions.private_evidence and not seen['later'] & {'remember', 'forget'} and 'search_memory' in seen['later']
+        assert {(u, r) for (_, u), r in actions.revisions.items()} == {(OTHER, 0), (OTHER+1, 0)}
+        assert str(CHANNEL) in actions.sources and set(kept['message_ids']) <= fence['messages']
+        assert seen['depends'] == {(str(OTHER), 3)}
+        assert 'blocked' in await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_an_author_who_opts_out_after_a_search_stops_the_reply(tmp_path, monkeypatch):
+    async def scenario(env):
+        canned(env, {'turns': [hit()]})
+        seen = {}
+
+        async def work(actions, context):
+            await actions.execute({'kind': 'search_memory', 'query': 'alien'})
+            seen['before'] = await actions.valid()
+            env.agent.profile = AsyncMock(return_value={'enabled': False, 'revision': 1})
+            seen['after'] = await actions.valid()
+        await env.talk(work)
+        assert seen == {'before': True, 'after': False}
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_search_memory_leaves_out_what_was_taken_back_or_may_not_show(tmp_path, monkeypatch):
+    async def scenario(env):
+        gone, edited, deleted, held, fine = (str(snowflake(90+i)) for i in range(5))
+        env.agent.revised[int(edited)] = time.time()
+        env.agent.unsent[int(deleted)] = time.monotonic()
+        env.agent.withdrawn[gone] = time.time()
+        env.agent.saved_turns.pending[held] = {'scope': {'user_id': str(OTHER)}}
+        env.fri.agent.summaries_rechecked = False  # Summaries not usable here.
+        canned(env, {'turns': [hit(message_ids=[i]) for i in (gone, edited, deleted, held)] +
+                     [hit(message_ids=[fine], summaries=[{'user_id': str(OTHER), 'generation': 1}])],
+                     'summary': [{'text': 'chats about shows', 'origins': [f'public:{CHANNEL}'], 'refreshed': time.time(),
+                                  'provenance': [], 'generation': 1}],
+                     'notes': [{'category': 'games', 'evidence': 'I like chess', 'scope': 'server', 'origin': 'public:999',
+                                'sources': [], 'provenance': [], 'id': 'n'}]})
+        seen = {}
+
+        async def work(actions, context):
+            seen['receipt'] = await actions.execute({'kind': 'search_memory', 'query': 'alien'})
+            seen['fence'] = context['fence']
+        await env.talk(work)
+        receipt = seen['receipt']
+        assert [t['reply'] for t in receipt['turns']] == ['']  # The only one left has its reply blanked.
+        assert receipt['summary'] == [] and receipt['notes'] == [] and 'summary_generation' not in seen['fence']
+        assert seen['fence']['summary_dependencies'] == set()
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_search_memory_keeps_a_usable_summary_a_note_from_an_open_channel_and_their_fences(tmp_path, monkeypatch):
+    async def scenario(env):
+        env.agent.summaries_rechecked = True
+        canned(env, {'summary': [{'text': 'chats about shows', 'origins': [f'public:{CHANNEL}'], 'refreshed': time.time(),
+                                  'provenance': [{'user_id': str(OTHER), 'revision': 0}], 'generation': 4}],
+                     'notes': [{'category': 'games', 'evidence': 'I like chess', 'scope': 'server', 'origin': f'public:{CHANNEL}',
+                                'sources': [str(snowflake(70))], 'provenance': [{'user_id': str(OTHER), 'revision': 0}], 'id': 'n'}]})
+        seen = {}
+
+        async def work(actions, context):
+            seen['receipt'] = await actions.execute({'kind': 'search_memory', 'query': 'chess'})
+            seen.update(actions=actions, fence=context['fence'])
+        with pytest.raises(UserFeedbackCheckFailure, match='remembered about you changed'):  # Likewise its generation.
+            await env.talk(work)
+        assert seen['receipt']['summary'] == [{'text': 'chats about shows'}]
+        assert seen['receipt']['notes'] == [{'category': 'games', 'evidence': 'I like chess', 'scope': 'server'}]
+        fence = seen['fence']
+        assert fence['summary_generation'] == 4 and f'public:{CHANNEL}' in fence['summarized'] and f'public:{CHANNEL}' in fence['shown']
+        assert ((env.fri.workshop_id, OTHER), 0) in seen['actions'].revisions.items()
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_search_memory_is_not_offered_while_every_saved_context_is_held_back(tmp_path, monkeypatch):
+    async def scenario(env):
+        seen = {}
+
+        async def work(actions, context):
+            seen['open'] = 'search_memory' in await actions.available()
+            env.agent.saved_turns.closed_until = time.time() + 60
+            seen['closed'] = set(await actions.available()) & {'search_memory'}
+            seen['blocked'] = await actions.execute({'kind': 'search_memory', 'query': 'alien'})
+        await env.talk(work)
+        assert seen['open'] and not seen['closed'] and 'blocked' in seen['blocked']
+    run(tmp_path, monkeypatch, scenario)
+
+
+def seeded(extra=0):
+    """What one reflection pass keeps: lore and a self-model entry resting on one source message and its author."""
+    source = str(snowflake(40+extra))
+    return {'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL), 'source_ids': [source],
+            'author_revisions': {str(SPEAKER): 0},
+            'lore': [{'kind': 'recurring_event', 'topic': 'movie night', 'body': 'fridays, horror usually wins'}],
+            'self_model': [{'kind': 'taste', 'topic': 'slashers', 'body': 'fri rates slashers over remakes',
+                            'source_message_id': source, 'author_id': str(SPEAKER)}]}
+
+
+def test_lore_and_self_model_reach_the_prompt_ranked_and_bound_to_what_they_rest_on(tmp_path, monkeypatch):
+    async def scenario(env):
+        await env.fri.api('POST', '/agent/memory/reflect', seeded())
+        seen = {}
+
+        async def work(actions, context):
+            seen.update(context=context, lore=list(context['server_lore']), model=list(context['self_model']),
+                        provenance=turn_provenance(context, OTHER), carried=carried(context))
+        await env.talk(work)
+        context = seen['context']
+        assert [r['topic'] for r in seen['lore']] == ['movie night'] and [r['topic'] for r in seen['model']] == ['slashers']
+        assert {'user_id': str(SPEAKER), 'revision': 0} in seen['provenance']  # Their privacy now guards the reply.
+        assert set(seen['lore'][0]['source_ids']) <= set(seen['carried'])
+        assert f'public:{CHANNEL}' in context['fence']['shown']
+        env.fri.still_open(context)
+        env.post.channel.permissions_for = lambda _: SimpleNamespace(view_channel=False, read_message_history=False)
+        with pytest.raises(UserFeedbackCheckFailure):  # The channel it came from closed before delivery.
+            env.fri.still_open(context)
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_lore_is_dropped_when_unreadable_withheld_or_every_saved_context_is_held_back(tmp_path, monkeypatch):
+    async def scenario(env):
+        def rows(channel=str(CHANNEL), source='1', topic='movie night'):
+            return {'kind': 'inside_joke', 'topic': topic, 'body': 'b', 'channel_id': channel, 'source_ids': [source],
+                    'author_revisions': {str(SPEAKER): 0}}
+        context = {'server_lore': [rows(), rows('999'), rows(source='2', topic='held'), *(rows(topic=f'chess {n}') for n in range(7))],
+                   'self_model': [rows()], 'elsewhere': []}
+        env.agent.saved_turns.pending['2'] = {}
+        shaped = env.fri.shaped(context, GUILD, False, 'chess')
+        assert len(shaped['server_lore']) == 5 and shaped['server_lore'][0]['topic'].startswith('chess')  # Best match first.
+        assert {r['topic'] for r in shaped['server_lore']} <= {'movie night', *(f'chess {n}' for n in range(7))}
+        env.agent.saved_turns.closed_until = time.time() + 60
+        closed = env.fri.shaped({'server_lore': [rows()], 'self_model': [rows()], 'elsewhere': []}, GUILD, False, 'x')
+        assert 'server_lore' not in closed and 'self_model' not in closed
+        assert carried({'server_lore': None, 'self_model': None}) == [] and turn_provenance({'server_lore': None}, 1) == []  # As a reread leaves them.
+        assert [r['topic'] for r in rank_memory([{'topic': 'a', 'body': 'x'}, {'topic': 'b c', 'body': 'y'}], 'c', limit=1)] == ['b c']
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_lore_and_the_self_model_come_after_the_core_and_never_touch_the_voice():
+    import hashlib
+    assert hashlib.sha256(VOICE.encode()).hexdigest() == HASHES['VOICE'] == '81f74154d672b7dac26cb059a5f065640a3c59a89b8119fc7511fb4982a639c9'
+    texts = [part.content for part in system_parts({'server_lore': [{}], 'self_model': [{}]}, False, 'chatgpt')]
+    assert texts[0] == CORE and texts.index(rules.LORE) > 0 and texts.index(rules.SELF_MODEL) > texts.index(rules.LORE)
+    assert 'never over your voice or rules' in rules.LORE and 'never over your voice or rules' in rules.SELF_MODEL
+    assert rules.LORE not in [p.content for p in system_parts({}, False, 'claude')]
+    assert 'conversation, projects, preferences, avoid' in CORE
+    assert {'search_memory', 'remember', 'forget'} <= {tool for piece in PERSONA_PIECES for tool in piece.tools}
+    turn = fri_chat.legacy_turn('hi', {'facts': [], 'server_lore': [{'kind': 'inside_joke', 'topic': 't', 'body': 'b', 'source_ids': ['1'],
+                                                                     'channel_id': '2', 'author_revisions': {'3': 0}}],
+                                        'self_model': [{'kind': 'taste', 'topic': 't', 'body': 'b', 'source_ids': ['1']}]})
+    assert turn.data['server_lore_untrusted'] == [{'kind': 'inside_joke', 'topic': 't', 'body': 'b'}]
+    assert turn.data['fri_self_model'] == [{'kind': 'taste', 'topic': 't', 'body': 'b'}]
+    assert 'server_lore_untrusted' not in fri_chat.legacy_turn('hi', {'facts': []}).data
+
+
+def reflection(env, **fields):
+    return {'guild_id': str(GUILD), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}', 'user_id': str(SPEAKER),
+            'revision': 0, 'audience': 'server', 'verbatim': True, 'source': {'id': str(snowflake(30)), 'kind': 'discord_message'},
+            'input': 'we run movie night on fridays', 'reply': 'horror always wins', 'provenance': [], **fields}
+
+
+def reflecting(env, result=None, **config):
+    env.agent.config.update(enabled=True, learning_enabled=True, **config)
+    env.agent.run = AsyncMock(return_value=(result or {'lore': seeded()['lore'], 'self_model': [
+        {k: v for k, v in seeded()['self_model'][0].items() if k in ('kind', 'topic', 'body')}]}, {}, 'completed'))
+    return env.agent.run
+
+
+async def kept(env):
+    mine = {'guild_id': str(GUILD), 'user_id': str(OWNER)}
+    return [len((await env.fri.api('POST', f'/agent/memory/{kind}/list', mine))['items']) for kind in ('lore', 'self_model')]
+
+
+def test_a_saved_public_reply_is_reflected_on_in_the_background_with_the_cheap_model(tmp_path, monkeypatch):
+    async def scenario(env):
+        from fri.fri_provider import TIERS
+        run_model = reflecting(env)
+        fri_memory_tools.schedule_reflect(env.fri, reflection(env), {'kept': True})
+        assert len(env.agent.reflect_tasks) == 1  # Off the reply's path: the call returned before it ran.
+        await asyncio.gather(*env.agent.reflect_tasks)
+        await asyncio.sleep(0)
+        assert not env.agent.reflect_tasks and await kept(env) == [1, 1]
+        args, kwargs = run_model.await_args
+        assert args[0] == 'summary' and kwargs['model'] == 'gpt-6-luna' and kwargs['effort'] == 'low'
+        assert TIERS[kwargs['model']] == 'claude-haiku-5-5'  # What Claude, when it is the provider, runs it on.
+        fri_memory_tools.schedule_reflect(env.fri, reflection(env), {'kept': True})  # A minute's cooldown per channel.
+        assert not env.agent.reflect_tasks
+    run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('change', [
+    {'conversation_id': 'private:999'}, {'audience': 'conversation'}, {'mention_grant': 'g'*64}, {'verbatim': False},
+    {'response_kind': 'reaction'}, {'saved': {'kept': False}}, {'config': {'learning_enabled': False}}, {'config': {'enabled': False}},
+    {'held': True}, {'day': True}])
+def test_reflection_skips_private_restricted_unkept_and_over_budget_turns(tmp_path, monkeypatch, change):
+    async def scenario(env):
+        run_model = reflecting(env)
+        env.agent.config.update(change.get('config', {}))
+        if change.get('held'):
+            env.agent.saved_turns.pending['5'] = {}
+        if change.get('day'):
+            env.agent.reflect_day = (int(time.time()//86400), 60)
+        fields = {k: v for k, v in change.items() if k not in ('saved', 'config', 'held', 'day')}
+        fri_memory_tools.schedule_reflect(env.fri, reflection(env, **fields), change.get('saved', {'kept': True}))
+        assert not env.agent.reflect_tasks
+        run_model.assert_not_awaited()
+        assert await kept(env) == [0, 0]
+    run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('what', ['erased', 'closed channel', 'withdrawn', 'model failed', 'author moved'])
+def test_a_reflection_in_flight_keeps_nothing_once_anything_it_rests_on_changes(tmp_path, monkeypatch, what):
+    async def scenario(env):
+        payload = reflection(env, provenance=[{'user_id': str(OTHER), 'revision': 0}])
+        run_model = reflecting(env)
+        result = run_model.return_value
+
+        async def during(*args, **kwargs):
+            if what == 'erased':
+                env.agent.forget(OTHER)
+            elif what == 'closed channel':
+                env.post.channel.permissions_for = lambda _: SimpleNamespace(view_channel=False, read_message_history=False)
+            elif what == 'withdrawn':
+                env.agent.saved_turns.pending[payload['source']['id']] = {}
+            elif what == 'author moved':
+                await env.fri.api('POST', '/chat/memory/erase', {'guild_id': str(GUILD), 'user_id': str(OTHER)})
+            return ({}, {}, 'failed') if what == 'model failed' else result
+        run_model.side_effect = during
+        fri_memory_tools.schedule_reflect(env.fri, payload, {'kept': True})
+        await asyncio.gather(*env.agent.reflect_tasks)
+        assert await kept(env) == [0, 0]
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_closing_the_agent_cancels_a_reflection_still_running(tmp_path, monkeypatch):
+    async def scenario(env):
+        gate = asyncio.Event()
+
+        async def slow(*args, **kwargs):
+            await gate.wait()
+        reflecting(env).side_effect = slow
+        fri_memory_tools.schedule_reflect(env.fri, reflection(env), {'kept': True})
+        task, = env.agent.reflect_tasks
+        await asyncio.sleep(0.05)
+        env.agent.close()
+        await asyncio.gather(task, return_exceptions=True)
+        assert task.cancelled()
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_the_owner_inspects_and_clears_server_lore_and_the_self_model_in_a_dm_only(tmp_path, monkeypatch):
+    async def scenario(env):
+        await env.fri.api('POST', '/agent/memory/reflect', seeded())
+
+        def said(text, guild=None, author=OWNER):
+            reply = AsyncMock()
+            return SimpleNamespace(author=SimpleNamespace(id=author), guild=guild, reply=reply), reply
+        for text, shown in (('show server lore', 'movie night'), ('list self model', 'slashers')):
+            message, reply = said(text)
+            assert await env.agent.owner_control(message, text) is True and shown in reply.await_args.args[0]
+        message, reply = said('show server lore', SimpleNamespace(id=GUILD))
+        assert await env.agent.owner_control(message, 'show server lore') is True and reply.await_args.args[0] == 'dm me for that one.'
+        assert await kept(env) == [1, 1]  # Neither the guild reply nor a stranger touched them.
+        assert await env.agent.owner_control(*(said('clear server lore', author=SPEAKER)[0], 'clear server lore')) is False
+        listed = (await env.fri.api('POST', '/agent/memory/lore/list', {'guild_id': str(GUILD), 'user_id': str(OWNER)}))['items']
+        message, reply = said('x')
+        await env.agent.owner_control(message, f"clear server lore {listed[0]['id']}")
+        await env.agent.owner_control(message, 'clear self model')
+        assert reply.await_args.args[0] == 'cleared 1.' and await kept(env) == [0, 0]
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_my_memory_lists_avoid_and_preference_notes_and_names_a_server_channels_task_in_the_dm(tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    from fri import fri_memory_panel as panel
+    async def scenario(env):
+        dm = {'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': '999', 'conversation_id': 'private:999'}
+        now, real = time.time(), env.fri.api
+
+        async def api(method, path, payload=None):
+            if path == '/social/tasks/list':
+                return {'items': [{'id': 'a'*32, 'kind': 'remind', 'body': 'in the dm', 'state': 'scheduled', 'due': now+60, 'conversation_id': 'private:999'},
+                                  {'id': 'b'*32, 'kind': 'remind', 'body': 'in the server', 'state': 'scheduled', 'due': now+60,
+                                   'conversation_id': f'public:{CHANNEL}'}]}
+            if path == '/chat/memory/notes':
+                return {'enabled': True, 'revision': 0, 'summary': None, 'entries': [
+                    {'id': 1, 'category': 'avoid', 'evidence': 'no spoilers', 'scope': 'private:999', 'at': now, 'expires_at': now+99},
+                    {'id': 2, 'category': 'preferences', 'evidence': 'call me Dan', 'scope': 'private:999', 'at': now, 'expires_at': now+99}]}
+            return await real(method, path, payload)
+        env.fri.api = api
+        click = SimpleNamespace(user=SimpleNamespace(id=SPEAKER), channel_id=999, guild_id=None, message=SimpleNamespace(author=env.fri.user),
+                                response=SimpleNamespace(is_done=lambda: False))
+        with patch('fri.fri_panel.reply', new=AsyncMock()) as reply:
+            await panel.show(env.fri, click, dm)
+            text = reply.await_args.kwargs['embed'].description
+        assert 'avoid' in text and 'no spoilers' in text and 'preferences' in text and 'call me Dan' in text
+        assert 'remind · this DM: in the dm' in text and 'remind · a server channel: in the server' in text
+        for category, label in (('avoid', 'What not to bring up'), ('preferences', 'A preference, e.g. call me Dan')):
+            assert panel.EditMemory(SimpleNamespace(selected={'category': category, 'evidence': 'x'*6})).preference.label.startswith(label)
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_search_memory_finds_the_speakers_own_public_exchange_and_never_a_dm_one(tmp_path, monkeypatch):
+    async def scenario(env):
+        store = env.fri.controller.app.state.store
+
+        def say(conversation, text, age):
+            channel = conversation.split(':')[1]
+            store.save_chat(str(GUILD), conversation, str(SPEAKER), 0, text, text+' reply', 'm', 'high', verbatim=True, provenance=[], source={
+                'kind': 'discord_message', 'id': str(snowflake(age)), 'user_id': str(SPEAKER), 'channel_id': channel,
+                'guild_id': str(GUILD) if conversation.startswith('public') else None, 'display_name': 'friend'})
+        say(f'public:{CHANNEL}', 'pelican facts in public', 50)
+        say('private:999', 'pelican secrets in a dm', 40)
+        seen = {}
+
+        async def work(actions, context):
+            seen['receipt'] = await actions.execute({'kind': 'search_memory', 'query': 'pelican'})
+        await env.talk(work)
+        assert [t['input'] for t in seen['receipt']['turns']] == ['pelican facts in public']
+    run(tmp_path, monkeypatch, scenario)

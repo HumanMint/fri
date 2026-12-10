@@ -136,9 +136,11 @@ def loops_view(loops, source=None):
         value = loops.get(kind) if isinstance(loops, dict) else None
         return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else None
     dm = (source or {}).get('kind') == 'discord_message' and (source or {}).get('guild_id') is None
-    reminders, saved_work, game_nights = rows('reminders'), rows('saved_work'), rows('game_nights')
+    reminders, saved_work, game_nights, tasks = rows('reminders'), rows('saved_work'), rows('game_nights'), rows('tasks')
     return {'reminders': None if reminders is None or not dm else
                 [{**row, 'text': str(row.get('text', ''))[:300], 'due': iso(row.get('due'))} for row in reminders],
+            **({} if tasks is None else {'tasks': [{**row, 'text': str(row.get('text', ''))[:300], 'due': iso(row.get('due'))}
+                                                   for row in tasks]}),
             'saved_work': None if saved_work is None else
                 [{**row, 'updated': iso(row.get('updated'))} for row in saved_work],
             'game_nights': None if game_nights is None else
@@ -440,6 +442,8 @@ def legacy_turn(text, context):
                                                 for note in memory.get('notes', [])]},
         **({'your_summary_of_speaker_untrusted': context['member_summary']['text']}
            if context.get('member_summary') else {}),
+        **{key: [{k: row[k] for k in ('kind', 'topic', 'body')} for row in context[name]]
+           for key, name in (('server_lore_untrusted', 'server_lore'), ('fri_self_model', 'self_model')) if context.get(name)},
         'recent_channel_context': [recent_view(row) for row in context.get('recent', [])],
         'message_burst': [posted_view(row) for row in context.get('message_burst', [])],
         'reply_target': [posted_view(carded(row, context.get('target_cards'), context.get('target_reactions'))) for row in context.get('reply_target', [])],

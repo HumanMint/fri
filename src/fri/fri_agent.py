@@ -241,6 +241,7 @@ class Agent:
         self.delivered = {}  # Discord message ID -> when it first arrived, oldest first.
         self.recording = {}  # (channel, member): set once a delivered reply is recorded.
         self.forgotten = {}  # member: how many times forget() ran, so waiting messages notice.
+        self.reflect_tasks, self.reflect_cooldowns, self.reflect_day = set(), {}, (0, 0)  # See fri_memory_tools.schedule_reflect.
         self.erased = {}  # member: how many of those erased their chats ("forget me"), not just a cache reset.
         self.privacy_controls = 0  # How many went through here, of anyone (see privacy_control_taken).
         self.privacy_pending = 0  # How many are on their way to the controller now (see privacy_change).
@@ -340,6 +341,8 @@ class Agent:
 
     def close(self):
         self.heartbeat.cancel()
+        for task in self.reflect_tasks:
+            task.cancel()
 
     def queue_usage(self, role, model, effort, counters, status, purpose=None, *, provider='chatgpt',
                     cost_micros=None, failover=None):
@@ -880,6 +883,20 @@ class Agent:
                 await message.reply(('i couldn’t load reply checks right now.'), allowed_mentions=NO_MENTIONS)
                 return True
             await message.reply(describe(overview), allowed_mentions=NO_MENTIONS, suppress_embeds=True)
+            return True
+        if kept := re.fullmatch(r'\W*(show|list|clear)\s+(server lore|self[- ]?model)(?:\s+([0-9a-f]{32}))?\W*', lower):
+            verb, name, item = kept.groups()  # What Fri keeps of the server's chats: the owner's eyes only, in a DM.
+            path, identity = '/agent/memory/'+('lore' if name == 'server lore' else 'self_model')+'/', self.identity(message.author.id)
+            try:
+                if message.guild:
+                    text = 'dm me for that one.'
+                elif verb == 'clear':
+                    text = f"cleared {(await self.fri.api('POST', path+'clear', {**identity, 'id': item or ''}))['removed']}."
+                else:
+                    text = '\n'.join(f"{r['id']} · {r['kind']} · {r['topic']}: {r['body']}" for r in (await self.fri.api('POST', path+'list', identity))['items'])[:1800] or 'nothing kept.'
+            except commands.UserFeedbackCheckFailure:
+                text = 'i couldn’t reach that right now.'
+            await message.reply(text, allowed_mentions=NO_MENTIONS, suppress_embeds=True)
             return True
         if re.search(r'\b(refresh|update)\b.*\bmodels?\b', lower):
             catalog = await self.fri.chat.models()

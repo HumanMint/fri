@@ -8,8 +8,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...fri_image_request import MAX_REQUEST
+from ...fri_memory import CATEGORIES
 from ...surface.tools import specs as surface
 from . import specs as agent
+from . import text
 from .schema import within
 
 
@@ -61,8 +63,8 @@ def method(name):
 def module(name):
     """A tool run by the execute() of fri_social or fri_workspace."""
     async def run(actions, action):
-        from ... import fri_social, fri_workspace
-        return await (fri_workspace if name == 'work' else fri_social).execute(actions, action)
+        from ... import fri_memory_tools, fri_social, fri_workspace
+        return await {'work': fri_workspace, 'memory': fri_memory_tools}.get(name, fri_social).execute(actions, action)
     return run
 
 
@@ -136,5 +138,11 @@ for _spec in (
                                         'topic': STRING}, agent.clarify, method('clarify'), validate=agent.valid_clarify,
              terminal=True, revoked_after_private_read=True, prose_fields=('question',)),
     ToolSpec('web_refine', agent.WEB_REFINE, QUERY, agent.web_refine, method('web_refine'), validate=within(query=240)),
+    ToolSpec('search_memory', text.SEARCH_MEMORY, {**QUERY, 'scope': {'type': 'string', 'enum': ['all', 'turns', 'notes', 'summary']}},
+             surface.of('memory', 'search_memory'), module('memory'), required=('query',), validate=within(query=120), read_only_after_history=True),
+    ToolSpec('remember', text.REMEMBER, {'category': {'type': 'string', 'enum': list(CATEGORIES)}, 'note': STRING}, surface.of('memory', 'remember'),
+             module('memory'), validate=within(note=180), terminal=True, persistent_write=True, revoked_after_private_read=True),
+    ToolSpec('forget', text.FORGET, {'note': STRING, 'category': {'type': 'string', 'enum': ['', *CATEGORIES]}}, surface.of('memory', 'forget'),
+             module('memory'), required=('note',), validate=within(note=180), terminal=True, revoked_after_private_read=True),
 ):
     register(_spec)

@@ -22,7 +22,7 @@ from fri.persona.core import HASHES, VOICE
 ORDER = ['read_recent', 'history_search', 'preview_voice', 'learning_overview', 'run_learning', 'web_search',
          'image_search', 'web_sources', 'gene_diagnose', 'gene_command', 'work_list', 'work_read', 'work_save',
          'channel_capabilities', 'prepare_post', 'schedule_task', 'list_tasks', 'cancel_task',
-         'plan_prepare', 'clarify', 'web_refine']
+         'plan_prepare', 'clarify', 'web_refine', 'search_memory', 'remember', 'forget']
 STRING = {'type': 'string'}
 
 

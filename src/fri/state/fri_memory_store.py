@@ -570,18 +570,17 @@ def checked(store, db, guild, conversation, user, revision, source):
     """A memory tool call's start, as edit's: a fresh message of the member's own, memory on, nothing changed since."""
     source = fresh(source, guild, conversation, user)
     db.execute('BEGIN IMMEDIATE')
-    state = store._privacy_state(db, user)
-    if revision != state[0] or not state[1]:
+    revised, on = store._privacy_state(db, user)
+    if revision != revised or not on:
         raise ValueError('Memory changed or is off. Start again.')
     if store.someone_elses_in(db, source.id, user):
         raise ValueError('Discord source does not match the conversation author or channel')
     return source
 
 
-def remember_direct(store, guild, conversation, user, revision, source, category, note, request_text, *,
-                    audience='conversation', summary_generation=None, summary_dependencies=()):
-    """A note the member asked Fri to keep, in their own words (the request must say them): preferences and things
-    to avoid. Kept where it was said, or in their profile when that was a public channel and they asked for it."""
+def remember_direct(store, guild, conversation, user, revision, source, category, note, request_text, *, audience='conversation', summary_generation=None,
+                    summary_dependencies=()):
+    """A note the member asked Fri to keep, in their own words (the request must say them): kept where said, or in their profile if they asked."""
     with store.connection() as db:
         source = checked(store, db, guild, conversation, user, revision, source)
         valid = fri_memory.explicit_note(category, note)
@@ -597,13 +596,12 @@ def remember_direct(store, guild, conversation, user, revision, source, category
         target = SERVER if shared else conversation
         if not save(db, guild, target, user, valid, time.time(), conversation if shared else None, (), [source.id], fenced=False):
             raise ValueError('That note can’t be kept now')
-        return {'id': db.execute('SELECT id FROM personal_notes WHERE guild_id=? AND channel_id=? AND user_id=? AND '
-                                 'category=? AND evidence=?', (guild, target, user, *valid)).fetchone()[0],
-                'category': valid[0], 'evidence': valid[1], 'scope': 'server' if shared else 'here'}
+        return {'id': db.execute('SELECT id FROM personal_notes WHERE guild_id=? AND channel_id=? AND user_id=? AND category=? AND evidence=?',
+                                 (guild, target, user, *valid)).fetchone()[0], 'category': valid[0], 'evidence': valid[1], 'scope': 'server' if shared else 'here'}
 
 
 def forget_direct(store, guild, conversation, user, revision, source, query, category=''):
-    """The one note the member named, removed as My memory's Remove does; none or several found changes nothing."""
+    """The one note the member named, removed as My memory's Remove does; none or several changes nothing."""
     if category not in ('', *CATEGORIES):
         raise ValueError('Unknown note category')
     with store.connection() as db:
@@ -616,8 +614,8 @@ def forget_direct(store, guild, conversation, user, revision, source, query, cat
     if not hits:
         return {'blocked': 'No matching saved note was found here.'}
     if len(hits) > 1:
-        return {'blocked': 'More than one saved note matched. Name the exact one or remove it in My memory.',
-                'matches': [r['evidence'] for r in hits[:5]]}
-    edit(store, guild, conversation, user, hits[0]['id'], revision, source.model_dump(), 'remove')  # As the press does.
-    return {'removed': {'id': hits[0]['id'], 'category': hits[0]['category'], 'evidence': hits[0]['evidence'],
-                        'scope': 'server' if hits[0]['channel_id'] == SERVER else 'here'}, 'new_revision': revision+1}
+        return {'blocked': 'More than one saved note matched. Name the exact one or remove it in My memory.', 'matches': [r['evidence'] for r in hits[:5]]}
+    hit = hits[0]
+    edit(store, guild, conversation, user, hit['id'], revision, source.model_dump(), 'remove')  # As the press does.
+    return {'removed': {'id': hit['id'], 'category': hit['category'], 'evidence': hit['evidence'], 'scope': 'server' if hit['channel_id'] == SERVER else 'here'},
+            'new_revision': revision+1}
