@@ -91,7 +91,7 @@ for _spec in (
     ToolSpec('history_search', agent.HISTORY_SEARCH, dict.fromkeys(agent.HISTORY_FIELDS, STRING), agent.history_search,
              history, validate=agent.valid_history, read_only_after_history=True),
     ToolSpec('preview_voice', agent.PREVIEW_VOICE, {'voice_notes': STRING}, agent.preview_voice, method('preview_voice'),
-             validate=within(voice_notes=1500), terminal=True, persistent_write=True),
+             validate=within(voice_notes=1500), terminal=True, persistent_write=True, revoked_after_private_read=True),
     ToolSpec('learning_overview', agent.LEARNING_OVERVIEW, CHANNEL, agent.learning_overview, method('learning'),
              validate=within(channel_id=25), read_only_after_history=True),
     ToolSpec('run_learning', agent.RUN_LEARNING, CHANNEL, agent.run_learning, method('learning'),

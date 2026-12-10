@@ -16,9 +16,6 @@ from .state.fri_conversation import (
     MAX_TEXT as MAX_TEXT,
 )
 from .state.fri_conversation import (
-    PERSISTENT_MODEL_WRITES as PERSISTENT_MODEL_WRITES,
-)
-from .state.fri_conversation import (
     REPLY_SECONDS as REPLY_SECONDS,
 )
 from .state.fri_conversation import (

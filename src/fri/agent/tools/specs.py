@@ -6,6 +6,7 @@ from ...fri_history_search import FIELDS as HISTORY_FIELDS  # noqa: F401
 from ...fri_history_search import valid_action
 from .text import (
     CLARIFY,
+    HISTORY_SEARCH_DM,
     LEARNING_OVERVIEW,
     PREVIEW_VOICE,
     RUN_LEARNING,
@@ -30,13 +31,16 @@ STRING = {'type': 'string'}
 
 
 async def history_search(actions, offering):
-    if actions.history.dm_candidate():
-        return {'channels': [], 'default_channel_id': '', 'remaining_searches': 1, 'max_age_days': 30,
-                'description': 'Search this DM for text. Leave channel_id, author, has and cursor blank.'}
+    history = actions.history
+    if history.dm_candidate() and not history.pages and await history.dm_offer():
+        if not offering.channels:
+            return {'channels': [], 'default_channel_id': '', 'remaining_searches': 1, 'max_age_days': 30,
+                    'description': 'Search this DM for text. Leave channel_id, author, has and cursor blank.'}
+        return {**history.descriptor(offering.channels), 'description': HISTORY_SEARCH + HISTORY_SEARCH_DM}
     if isinstance(actions.event, discord.Message) and (
         str(actions.channel) in offering.channels if actions.public else bool(offering.channels)
     ):
-        return actions.history.descriptor(offering.channels)
+        return history.descriptor(offering.channels)
 
 
 async def web_search(actions, offering):

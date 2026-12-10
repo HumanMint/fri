@@ -73,7 +73,6 @@ class Actions:
         self.search_count = 0
         self.image_context = {}
         self.music_receipts = []  # This member's Gene receipts here, as the controller has them.
-        self.music_correctable = None  # The controller: whether a play of theirs is still recent enough to put right.
         self.media_allowed = False
         self.invitation = None
         self.turn_context = None
@@ -289,14 +288,12 @@ class Actions:
                 return {}
             order, channels = [name for name, spec in TOOLS.items() if spec.outside_allowed], {}
         else:
-            if self.history.dm_candidate():
-                if not await self.history.dm_offer() or self.history.pages:
+            channels = await self.channels()
+            if not channels:
+                if not self.history.dm_candidate() or self.history.pages or not await self.history.dm_offer():
                     return {}
                 offer = await TOOLS['history_search'].offer(self, Offering({}, {}, {}))
                 return {'history_search': offer} if offer else {}
-            channels = await self.channels()
-            if not channels:
-                return {}
             order = list(TOOLS)
         offering = Offering({}, channels, {})
         for name in order:
@@ -327,9 +324,12 @@ class Actions:
             'history_channels': [c for c in overview['history_channels'] if c in channels]}
 
     async def execute(self, action):
-        dm = self.history.dm_candidate() or self.history.dm_request is not None
+        kind = action.get('kind')
+        # A DM search is the model's own pick (a blank channel); every other DM tool stays as on any turn.
+        dm = self.history.dm_request is not None or (
+            kind == 'history_search' and not action.get('channel_id') and self.history.dm_candidate())
         if dm:
-            if action.get('kind') != 'history_search' or self.history.dm_request is not None:
+            if kind != 'history_search' or self.history.dm_request is not None:
                 return {'blocked': 'This private history request permits one search only.'}
             self.history.dm_reserve()
         if self.invitation:
@@ -345,7 +345,6 @@ class Actions:
                 return {'blocked': 'The conversation evidence changed. Send a fresh request.'}
         from .fri_images import require_current
         await require_current(self.image_context, self.event)  # Fresh: the conversation check above awaited.
-        kind = action.get('kind')
         channels = {} if dm else await self.channels(fresh=True, around=kind == 'read_recent')
         if not channels and not dm:
             return {'blocked': 'No approved channels are currently readable.'}

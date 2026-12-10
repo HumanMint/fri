@@ -110,12 +110,13 @@ async def _run(fri, actions, text, context, result, progress):
         offered.pop(kind, None)
         offered.update(offer_after)
         if kind == 'history_search':
-            offered = {key: value for key, value in offered.items() if TOOLS[key].read_only_after_history}
+            offered = {key: value for key, value in offered.items() if getattr(TOOLS.get(key), 'read_only_after_history', False)}
         if (spec and spec.terminal) or receipt['outcome'] != Outcome.COMPLETED:
             offered = {}
         # Reading private member evidence cannot become a persistent draft or a public post.
         if actions.private_evidence:
-            offered = {key: value for key, value in offered.items() if not TOOLS[key].revoked_after_private_read}
+            offered = {key: value for key, value in offered.items()
+                       if not (spec := TOOLS.get(key)) or not (spec.revoked_after_private_read or spec.persistent_write)}
         if len(steps) == MAX_STEPS:
             offered = {}
         trace.append({'call_id': result.tool_call_id, 'name': kind, 'args': {k: v for k, v in action.items() if k != 'kind'},

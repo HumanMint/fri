@@ -336,11 +336,12 @@ def tool_names(context):
     """The tools a request carries and how the model may use them. Every tool call in the turn so far keeps its
     definition (the APIs require it); with nothing offered any more the turn's first tools stay too, only barred
     from use, so the tools, system text and history ahead of the turn's own steps are the cache's bytes again."""
-    offered, trace = set(context.get('actions') or ()), context.get('tool_trace') or ()
-    used = {step['name'] for step in trace}
+    offered, trace = set(context.get('actions') or ()) & set(TOOLS), context.get('tool_trace') or ()
+    used = {step['name'] for step in trace} & set(TOOLS)
     if offered:
         return offered | used, 'auto'
-    return (set(context.get('initial_tools') or ()) | used, 'none') if trace else (set(), None)
+    initial = (set(context.get('initial_tools') or ()) & set(TOOLS)) | used
+    return (initial, 'none') if trace and initial else (set(), None)
 
 
 def tool_id(step, index):
@@ -636,10 +637,10 @@ class Chat:
                         elif kind in ('response.output_item.added', 'response.output_item.done') and (
                                 (event.get('item') or {}).get('type') == 'function_call'):
                             call = calls.setdefault(key[0], {})
-                            call.update({k: v for k, v in event['item'].items() if k in ('call_id', 'name') or (k == 'arguments' and v)})
+                            call.update({k: v for k, v in event['item'].items() if k in ('call_id', 'name', 'arguments') and v})
                         elif kind == 'response.function_call_arguments.delta':
                             call = calls.setdefault(key[0], {})
-                            call['arguments'] = call.get('arguments', '') + event.get('delta', '')
+                            call['arguments'] = call.get('arguments', '') + (event.get('delta') or '')
                         elif kind == 'response.function_call_arguments.done':
                             calls.setdefault(key[0], {})['arguments'] = event.get('arguments', calls.get(key[0], {}).get('arguments', ''))
                         if event.get('type') not in ('response.completed', 'response.failed', 'response.incomplete'):

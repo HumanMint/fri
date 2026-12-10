@@ -243,7 +243,7 @@ def test_search_after_disable_and_reenable_excludes_pre_removal_posts(monkeypatc
     asyncio.run(scenario())
 
 
-def dm_setup(monkeypatch, tmp_path):
+def dm_setup(monkeypatch, tmp_path, *, keep_channels=False):
     from unittest.mock import Mock
 
     import discord
@@ -273,5 +273,38 @@ def dm_setup(monkeypatch, tmp_path):
             yield row
     monkeypatch.setattr(discord.DMChannel, 'fetch_message', fetch)
     monkeypatch.setattr(discord.DMChannel, 'history', history)
-    fri.get_channel = lambda _: None
+    if not keep_channels:
+        fri.get_channel = lambda _: None
     return fri, agent, actions, rows, fetched, calls
+
+
+def test_a_dm_with_no_server_channels_offers_and_runs_one_own_dm_search(monkeypatch, tmp_path):
+    async def scenario():
+        fri, _, actions, rows, _, calls = dm_setup(monkeypatch, tmp_path)
+        try:
+            offer = await actions.available()
+            assert set(offer) == {'history_search'} and offer['history_search']['channels'] == []
+            result = await actions.execute(query(channel_id=''))
+            assert result['shown'] and not result['channel_id'] and len(calls) == 1
+            assert 'one search only' in (await actions.execute(query(channel_id='')))['blocked']
+            assert 'one search only' in (await actions.execute({'kind': 'web_search', 'query': 'x'}))['blocked']
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
+def test_the_dm_history_switch_leaves_a_dms_other_tools_alone(monkeypatch, tmp_path):
+    async def scenario():
+        fri, agent, actions, _, _, _ = dm_setup(monkeypatch, tmp_path, keep_channels=True)
+        agent.state['web_search_enabled'] = True
+        actions.web_search = AsyncMock(return_value={'kind': 'web_search', 'answer': 'sunny'})
+        try:
+            offer = await actions.available()
+            assert {'history_search', 'web_search'} <= set(offer) and offer['history_search']['channels']
+            assert 'sunny' in str(await actions.execute({'kind': 'web_search', 'query': 'weather in tokyo'}))
+            assert 'blocked' not in await actions.execute({'kind': 'web_search', 'query': 'weather in tokyo'})
+            assert 'messages' in await actions.execute(query(channel_id=''))  # Still the one own-DM search...
+            assert 'one search only' in (await actions.execute({'kind': 'web_search', 'query': 'x'}))['blocked']  # ...and then DM-only.
+        finally:
+            await fri.close()
+    asyncio.run(scenario())

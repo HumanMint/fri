@@ -13,7 +13,7 @@ from fri import fri_chat, fri_runner
 from fri.agent import tools
 from fri.agent.tools import TOOLS, ToolSpec, register
 from fri.agent.tools.executor import Executor
-from fri.agent.tools.schema import claude_tools, openai_tools, validate_args
+from fri.agent.tools.schema import claude_tools, openai_tools, strict_fits, validate_args, within
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 from fri.gene_controls import own_words
@@ -214,3 +214,25 @@ def test_a_reply_keeps_only_links_the_lookup_verified():
     assert '[the post](<https://example.com/a>)' in kept and 'evil.example' not in kept and 'source 1' not in kept
     assert 'example.com' not in cite_reply(reply, receipt, allow_inline_links=False)  # An image search shows no links.
     assert 'example.com/a' in cite_reply('ok', receipt, include_sources=True)
+
+
+def test_within_skips_arguments_the_call_left_out_or_nulled():
+    check = within(timezone=40, context_note=10, count=(1, 5))
+    check({}, {})
+    check({'timezone': None, 'context_note': None, 'count': None}, {})
+    check({'timezone': 'UTC', 'context_note': 'short', 'count': 4}, {})
+    with pytest.raises(ValueError):
+        check({'context_note': 'x'*11}, {})
+
+
+def test_strict_mode_only_for_tools_it_can_express_at_every_depth():
+    nested = {'a': {'type': 'object', 'properties': {'b': {'type': 'string', 'maxLength': 3}}}}
+    closed = {'a': {'type': 'object', 'properties': {'b': STRING}, 'additionalProperties': False}}
+    assert strict_fits(closed) and not strict_fits(nested)
+    assert not strict_fits({'a': {'type': 'object', 'properties': {'b': STRING}}})
+
+
+def test_a_name_the_registry_lacks_never_makes_an_empty_tool_list():
+    assert fri_chat.tool_names({'actions': {'ghost': {}}}) == (set(), None)
+    assert fri_chat.tool_names({'actions': {}, 'initial_tools': ('ghost',), 'tool_trace': [{'name': 'ghost'}]}) == (set(), None)
+    assert fri_chat.tool_names({'actions': {'web_search': {}, 'ghost': {}}}) == ({'web_search'}, 'auto')

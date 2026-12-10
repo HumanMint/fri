@@ -165,8 +165,8 @@ class Controls:
                 if not burst or (pending and pending['source']['id'] != burst['source']['id']):
                     raise ValueError('That split request is no longer valid. Send a complete request.')
                 pending = burst
-            body = {k: v for k, v in body.items() if k != 'continuation'}
-            if body.get('continuation_id'):  # An answer to Fri's question, or the rest of a split request.
+            body = {k: v for k, v in body.items() if k not in ('continuation', 'correction_of')}
+            if body.get('continuation_id') or body.get('burst_origin'):  # An answer to Fri's question, or the rest of a split request.
                 if (not pending or body['continuation_id'] != pending['source']['id'] or
                         not completion(pending, body['request_text'], body['action'], body['argument'],
                                        body['source'], body['guild_id'], body['conversation_id'],
@@ -175,6 +175,8 @@ class Controls:
                 if source_used(db, body['guild_id'], pending['source']['id']):
                     raise ValueError('This request was already handled')
                 body['continuation'] = continuation_fields(pending)
+            elif body['action'] == 'play' and (prior := correctable(db, body['user_id'], body['guild_id'], body['conversation_id'])):
+                body['correction_of'] = prior  # Pinned Gene still needs this marker to run a correction.
             if db.execute('SELECT 1 FROM gene_controls WHERE user_id=? AND created>?', (body['user_id'], time.time()-3)).fetchone():
                 raise ValueError('Give Gene a moment before another action')
             db.execute('INSERT INTO gene_controls(id,user_id,created,state,payload) VALUES (?,?,?,?,?)',
@@ -182,6 +184,9 @@ class Controls:
             if body.get('continuation'):
                 db.execute('INSERT INTO gene_control_origins VALUES (?,?)',
                            (source_key(body['guild_id'], pending['source']['id']), time.time()))
+            if body.get('correction_of'):
+                db.execute('INSERT INTO gene_control_origins VALUES (?,?)',
+                           (source_key(body['guild_id'], 'correction:'+body['correction_of']), time.time()))
             clear(db, body['guild_id'], body['conversation_id'], body['user_id'])
         return {'id': identifier}
 

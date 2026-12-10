@@ -43,9 +43,20 @@ def openai_tools(names: Iterable[str]) -> list[dict]:
     return [{'type': 'function', 'name': spec.name, 'description': spec.description,
              'parameters': {'type': 'object', 'properties': spec.parameters, 'required': list(spec.required_fields),
                             'additionalProperties': False},
-             'strict': set(spec.required_fields) == set(spec.parameters)
-             and not any(key in prop for prop in spec.parameters.values() for key in STRICT_UNSUPPORTED)}
+             'strict': set(spec.required_fields) == set(spec.parameters) and all(strict_fits(p) for p in spec.parameters.values())}
             for spec in ordered(names)]
+
+
+def strict_fits(value) -> bool:
+    """Whether strict mode can express this schema at every depth: no unsupported keyword, and every nested object
+    closed (additionalProperties false)."""
+    if isinstance(value, dict):
+        if any(key in value for key in STRICT_UNSUPPORTED):
+            return False
+        if value.get('type') == 'object' and value.get('additionalProperties') is not False:
+            return False
+        return all(strict_fits(item) for item in value.values())
+    return all(strict_fits(item) for item in value) if isinstance(value, list) else True
 
 
 def check(schema: dict, value: Any, key: str) -> None:
@@ -82,6 +93,8 @@ def within(**rules):
     match, a (low, high) pair a range of integers, high excluded."""
     def run(args, context):
         for key, rule in rules.items():
+            if args.get(key) is None:  # Required-ness and nullability are validate_args' job.
+                continue
             value = args[key]
             if isinstance(rule, int) and len(value) > rule:
                 raise ValueError(f'{key} is too long')

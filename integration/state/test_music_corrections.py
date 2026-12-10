@@ -42,6 +42,49 @@ def test_gene_runs_a_correction_the_controller_found_and_nothing_else_without_a_
     asyncio.run(scenario())
 
 
+def correction_claim(store, text, argument):
+    """What Gene's poll hands out for a play request typed as `text`, with its own fresh Discord message id."""
+    controls = Controls(store)
+    with store.connection() as db:
+        db.execute('UPDATE gene_controls SET created=created-5')
+    controls.enqueue(control_body(**{'request_text': text, 'argument': argument, 'source': {**control_body()['source'],
+        'id': str(discord.utils.time_snowflake(dt.datetime.now(dt.timezone.utc)))}}))
+    return controls.poll(['play'])
+
+
+@red
+def test_a_queued_correction_reaches_pinned_gene_marked_once(store):
+    fix, argument = 'not that one, i meant join us for a bite', 'join us for a bite'
+
+    async def scenario():
+        bot, runner, cog, claim, member, channel, calls, message = await runtime()
+        member.voice = SimpleNamespace(channel=SimpleNamespace(id=8))
+        try:
+            prior = played(store)
+            claim = correction_claim(store, fix, argument)
+            assert claim['correction_of'] == prior
+            message.id, message.content = int(claim['source']['id']), fix
+            result = await runner.execute(cog, claim)
+            assert 'Track Enqueued' in result['output'] and len(calls) == 1
+            again = correction_claim(store, fix, argument)  # The same prior play is put right once.
+            assert 'correction_of' not in again
+            message.id = int(again['source']['id'])
+            assert 'blocked' in await runner.execute(cog, again) and len(calls) == 1
+        finally:
+            await bot.close()
+    asyncio.run(scenario())
+
+
+def test_the_controller_alone_decides_a_correction_marker(store):
+    prior = played(store)
+    controls = Controls(store)
+    forged = control_body(correction_of=prior)  # A client-supplied marker is dropped; no prior play, no marker.
+    with store.connection() as db:
+        db.execute('DELETE FROM gene_controls')
+    controls.enqueue(forged)
+    assert 'correction_of' not in controls.poll(['play'])
+
+
 def test_fri_hears_whether_a_correction_would_find_a_play_even_past_three_reads(store, monkeypatch):
     controls = Controls(store)
     assert not controls.correctable('20', '123', 'public:1')
