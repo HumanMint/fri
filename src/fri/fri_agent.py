@@ -435,9 +435,8 @@ class Agent:
     async def profile(self, channel, user):
         # A history channel's narrower answer says the removal cutoff on Discord's clock to a Fri that asks, where the
         # controller offers it (#368); older Fris check that answer field for field, so it's only on request.
-        asks = {'discord_cutoffs': True} if HISTORY_CUTOFFS in getattr(self.fri, 'capabilities', ()) else {}
         return await self.fri.api('POST', '/agent/context', {
-            **self.identity(user, self.fri.guild_id), 'channel_id': str(channel), **asks})
+            **self.identity(user, self.fri.guild_id), 'channel_id': str(channel), 'discord_cutoffs': True})
 
     async def member(self, user, fresh=False, guild_id=None):
         guild_id = guild_id or self.fri.guild_id
@@ -2404,7 +2403,7 @@ class Agent:
             if verify is not None and records:  # What Fri may never have seen withdrawn goes first (fri #335).
                 gone = await verify([dict(record) for record in records])
                 keep(lambda record, baseline: str(record['id']) not in gone)
-            if 'author-fence' in getattr(self.fri, 'capabilities', ()) and len({author for author, _ in held}) <= 200:
+            if len({author for author, _ in held}) <= 200:
                 # The last word before the request is one atomic check, so no erasure lands between two authors'
                 # reads. Refused, who moved is found and dropped, and the rest checked again; refused throughout, the
                 # pass stops, as any failed read does, and the batch is read again.
@@ -2414,8 +2413,8 @@ class Agent:
                     await reread()
                 else:
                     raise ControllerRejected('An author in this batch changed their privacy settings.')
-            else:  # A controller without it: each author read, as before.
-                await reread()
+            else:  # The atomic check accepts at most 200 authors.
+                raise ControllerRejected('Too many authors to check safely.')
             keep(lambda record, baseline: self.forgotten.get(baseline[0], 0) == baseline[1])  # Then, with no wait.
             if window is not None:  # Nor any after this: what was taken back since the pass began goes (fri #325).
                 gone = self.retracted(window, [record['id'] for record in records])
@@ -2550,27 +2549,20 @@ class Agent:
                 authors.add((row['user_id'], row.get('revision', 0)))
         if await self.retired(records, channel=parent):  # A reply of Fri's whose summary went (fri #187).
             return False
-        if 'author-fence' in getattr(self.fri, 'capabilities', ()):
-            # One check of every author under the controller's lock (fri #84): no erasure through Gene lands
-            # between two authors' reads. Any refusal names nobody and sends nothing; nor do more authors than
-            # the controller checks at once (200), rather than reading them one by one.
-            if len(authors) > 200:
+        # One check of every author under the controller's lock (fri #84): no erasure through Gene lands
+        # between two authors' reads. Any refusal names nobody and sends nothing; nor do more authors than
+        # the controller checks at once (200), rather than reading them one by one.
+        if len(authors) > 200:
+            return False
+        if authors:
+            try:
+                checked = await self.fri.api('POST', '/agent/authors/check', {
+                    'guild_id': str(self.fri.guild_id), 'channel_id': str(parent),
+                    'authors': [{'user_id': str(user), 'revision': revision} for user, revision in sorted(authors)]})
+            except ControllerRejected:
                 return False
-            if authors:
-                try:
-                    checked = await self.fri.api('POST', '/agent/authors/check', {
-                        'guild_id': str(self.fri.guild_id), 'channel_id': str(parent),
-                        'authors': [{'user_id': str(user), 'revision': revision} for user, revision in sorted(authors)]})
-                except ControllerRejected:
-                    return False
-                if not isinstance(checked, dict) or checked.get('ok') is not True:
-                    return False  # Only Gene's explicit yes lets the batch go; anything else stays quiet.
-        else:
-            # Read together, so one author's answer doesn't age while another's is awaited.
-            users = sorted({user for user, _ in authors})
-            profiles = dict(zip(users, await asyncio.gather(*(self.profile(parent, user) for user in users))))
-            if any(not profiles[user]['enabled'] or profiles[user]['revision'] != revision for user, revision in authors):
-                return False
+            if not isinstance(checked, dict) or checked.get('ok') is not True:
+                return False  # Only Gene's explicit yes lets the batch go; anything else stays quiet.
         # Again after those reads: a row withdrawn or forgotten during them must not go out either.
         live = self.versions(channel)
         return all(self.current(row, live) for row in records)
@@ -2808,11 +2800,8 @@ class Agent:
         else:
             from .fri_fixes import check as check_fixes
             from .fri_fixes import settle as settle_notices
-            from .fri_member_summary import CAPABILITY as SUMMARIES
-            from .fri_member_summary import RECHECKS
             from .fri_member_summary import build as build_summary
             from .fri_member_summary import recheck as recheck_summaries
-            from .fri_reply_checks import CAPABILITY
             from .fri_reply_checks import check as check_replies
             # An undeliverable owner report or a broken meme check must not silence attention.
             self.running('meme_notes')
@@ -2845,13 +2834,10 @@ class Agent:
                 ('fixes', lambda: check_fixes(self), ('enabled',), None),
                 ('notices', lambda: settle_notices(self), (), None),
                 ('memes', self.check_memes, ('enabled', 'meme_enabled'), None),
-                ('reply_checks', lambda: check_replies(self), ('enabled', 'reply_check_enabled'),
-                 lambda: CAPABILITY in self.fri.capabilities),
-                ('member_summaries', lambda: build_summary(self), ('enabled', 'learning_enabled'),
-                 lambda: SUMMARIES in getattr(self.fri, 'capabilities', ())),
+                ('reply_checks', lambda: check_replies(self), ('enabled', 'reply_check_enabled'), None),
+                ('member_summaries', lambda: build_summary(self), ('enabled', 'learning_enabled'), None),
                 # Kept summaries are rechecked even with learning off (fri #349); no model call.
-                ('summary_rechecks', lambda: recheck_summaries(self), (),
-                 lambda: {SUMMARIES, RECHECKS} <= set(getattr(self.fri, 'capabilities', ())))):
+                ('summary_rechecks', lambda: recheck_summaries(self), (), None)):
                 await checkpoint()
                 results.append(await self.stage(name, step, *switches, when=when))
             # Also drain after the last stage, rather than waiting for the next tick.

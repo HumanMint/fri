@@ -32,11 +32,6 @@ from .fri_images import unchanged as images_unchanged
 from .fri_links import link_posts
 from .fri_member_summary import usable as summaries_usable
 from .fri_memory import (
-    DEPENDENCIES,
-    GENERATIONS,
-    PROFILES,
-    SOURCES,
-    SUMMARIES,
     before_erasure,
     before_removal,
     describe_memory,
@@ -51,7 +46,6 @@ from .fri_memory import (
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_panel import DraftView, HomeView, authorized, card, reply, sessions
 from .fri_protocol import PROTOCOL, contract
-from .fri_provider import CAPABILITY as MODEL_PROVIDER
 from .fri_provider import SPOOL, metadata_stored, save_receipt
 from .fri_reports import ReportButton
 from .fri_responses import quick_closure
@@ -310,11 +304,11 @@ class Fri(discord.Client):
 
     @property
     def profiles(self):
-        return PROFILES in self.capabilities
+        return True
 
     @property
     def summaries(self):
-        return SUMMARIES in self.capabilities and self.profiles
+        return True
 
     def hear(self, message):
         """Whether everyone could read this message where it was sent, decided once, when Fri first sees it.
@@ -691,9 +685,6 @@ class Fri(discord.Client):
         # (fri #332). See SavedTurns.dependencies and taken_since. Each model call of a turn adds to it.
         depends = (context['fence'].setdefault('dependencies', {'messages': set(), 'unknown': False, 'summary': None})
                    if context.get('fence') else {'messages': set(), 'unknown': False, 'summary': None})
-        if MODEL_PROVIDER not in self.capabilities:  # An older controller: the plan first, as before.
-            context.pop('provider', None)
-
         recorded = []
 
         def record(provider, model, effort, attempt, failover):
@@ -726,8 +717,7 @@ class Fri(discord.Client):
                     origins = summary.get('origins', [])
                     fence['shown'].update([*origins, *([here] if here.startswith('public:') else [])])
                     fence.setdefault('summarized', set()).update(origins)
-                    if GENERATIONS in self.capabilities:
-                        fence.setdefault('summary_generation', summary.get('generation'))
+                    fence.setdefault('summary_generation', summary.get('generation'))
             self.depend(context)
         if getattr(self, 'agent', None):  # As the request carried it: `ready` withholds what it may not, right before it.
             found, unknown = self.agent.saved_turns.dependencies(context)
@@ -881,14 +871,13 @@ class Fri(discord.Client):
                         label, windowless = None, True  # The controller didn't apply it, so these are all-time.
                     report = describe_usage(usage, by_model='by model' in ' '.join(text.casefold().split()),
                                             window=label, windowless=windowless)
-                    if MODEL_PROVIDER in self.capabilities:
-                        month = dt.datetime.now(dt.timezone.utc).replace(
-                            day=1, hour=0, minute=0, second=0, microsecond=0)
-                        monthly = {'since': month.timestamp()}
-                        rows = await self.api('POST', '/agent/usage',
-                                              {'guild_id': str(guild_id), 'user_id': str(user_id), **monthly})
-                        if window_applied(rows, monthly):
-                            report += '\n' + claude_month_to_date(rows)
+                    month = dt.datetime.now(dt.timezone.utc).replace(
+                        day=1, hour=0, minute=0, second=0, microsecond=0)
+                    monthly = {'since': month.timestamp()}
+                    rows = await self.api('POST', '/agent/usage',
+                                          {'guild_id': str(guild_id), 'user_id': str(user_id), **monthly})
+                    if window_applied(rows, monthly):
+                        report += '\n' + claude_month_to_date(rows)
                     result = self.stage_turn(scope, source, text, context, ChatResult(reply=report, status='completed'),
                                              model='local-usage-report', derived=False)
                     await self.api('POST', '/chat/turn/check', result.turn)  # An erasure mid-turn stops it.
@@ -1269,7 +1258,7 @@ class Fri(discord.Client):
             return None
         if not summary or not shown or not all(self.readable(origin, guild_id) for origin in summary.get('origins', [])):
             return None
-        if GENERATIONS in self.capabilities and not (type(summary.get('generation')) is int and summary['generation'] >= 0):
+        if not (type(summary.get('generation')) is int and summary['generation'] >= 0):
             return None
         return summary
 
@@ -1279,13 +1268,11 @@ class Fri(discord.Client):
         so the controller refuses the turn and its reply is withheld. The first one a request carried (see chat_once),
         else the summary the next request is about to carry, for the check right before it. Nothing when no summary
         reached the model, or from a controller without summary generations."""
-        if GENERATIONS not in self.capabilities:
-            return {}
         fence = context.get('fence') or {}
         generation = fence.get('summary_generation', (context.get('member_summary') or {}).get('generation'))
         carried = {'summary_generation': generation} if type(generation) is int else {}
         depends = set(fence.get('summary_dependencies', ())) | set(also)  # `also`: a check's prospective ones.
-        if DEPENDENCIES in self.capabilities and depends:  # See depend.
+        if depends:  # See depend.
             carried['summary_dependencies'] = [{'user_id': user, 'generation': number} for user, number in sorted(depends)]
         return carried
 
@@ -1295,7 +1282,7 @@ class Fri(discord.Client):
         exchanges, as a controller offering saved-dependencies names them (fri #216), as (user, generation) pairs.
         Nothing from a controller without summary dependencies, or for an ordinary turn."""
         fence = context.get('fence')
-        if fence is None or DEPENDENCIES not in self.capabilities:
+        if fence is None:
             return set()
         known = getattr(fence.get('rechecks'), 'summaries', {})
         carried = [item for row in context.get('recent', []) for item in known.get(row.get('id'), ())]
@@ -1324,7 +1311,7 @@ class Fri(discord.Client):
         carries drew on, from here to its save, so Gene refuses it once one goes, and retires its saved reply then, and
         its echo is rechecked like theirs (fri #193). One that dropped out before the request (deleted meanwhile, say)
         doesn't count. Kept with the fence, which tool steps share: an earlier request's still count."""
-        if 'saved-answer-ids' in self.capabilities and context.get('fence'):
+        if context.get('fence'):
             # Tool follow-ups share the fence.
             answers = context['fence'].setdefault('carried_answers', set())
             for turn in context.get('turns', []):
@@ -1341,9 +1328,7 @@ class Fri(discord.Client):
         is: said, so this Fri knows the reply drew on nothing (see SavedTurns.kept; fri #382's round 1, S1). Never
         dropped to fit: too many refuse it, as too many people do. Nothing for an older controller."""
         answers = ({'carried_answers': sorted((context.get('fence') or {}).get('carried_answers', ()))
-                    if derived else []} if 'saved-answer-ids' in self.capabilities else {})
-        if SOURCES not in self.capabilities:
-            return answers
+                    if derived else []})
         if not derived:
             return {**answers, 'drew_on': []}
         if not context.get('fence'):
@@ -1367,7 +1352,7 @@ class Fri(discord.Client):
             # Again once read: a withdrawal may have started, or failed, meanwhile (fri #224 r2). Then nothing waits
             # between the screen and the reply it shapes.
             if turns is not None and turns.withholding():
-                if not screening and SOURCES in self.capabilities:
+                if not screening:
                     state = await self.api('POST', '/chat/memory/notes', profiled(self, scope, True))
                 state = turns.screen(context, state, scope['user_id'])
             enabled, rows = state['enabled'], state['entries']

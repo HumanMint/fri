@@ -142,23 +142,6 @@ def test_current_replies_stay_in_view(monkeypatch, tmp_path):
     run(scenario)
 
 
-def test_an_older_controller_runs_as_before(monkeypatch, tmp_path):
-    """Without summary generations Fri can't tell which replies drew on the summary: it rechecks none, as before."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        w.fri.capabilities -= {'summary-generations'}
-        try:
-            await summarized_from(monkeypatch, w)
-            model(w, recalls)
-            before = len(w.calls)
-            assert await echoed(w) == [CONTINUATION]
-            carried = later(w)
-            await w.say(GENERAL, 'fri what is going on', user=30)
-            assert CONTINUATION in str(carried)
-            assert SOURCES not in [path for path, _ in w.calls[before:]]
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def lookups(w, since=0):

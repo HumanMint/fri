@@ -56,7 +56,6 @@ def test_a_named_rolling_window_is_read_exactly(text, window):
 def test_a_window_goes_only_to_a_controller_that_applies_it():
     assert usage_query('usage last 24h', {'usage-window'}, 100_000.0) == ({'since': 13_600.0}, 'the last 24 hours', False)
     assert usage_query('usage last 999 months', {'usage-window'}, 100.0)[0] == {'since': 0.0}
-    assert usage_query('usage last 24h', set(), 100_000.0) == ({}, None, True)
     assert usage_query('show usage', {'usage-window'}, 100_000.0) == ({}, None, False)
     assert usage_query("usage is climbing today so let's chat", {'usage-window'}, 1.0) == ({}, None, False)
 
@@ -196,7 +195,7 @@ def test_report_is_attributed_retained_and_seen_by_followup_without_extra_model_
         report = await fri.talk(123, 999, 10, message.content, 'private', event=message)
         await fri.record_turn(report)
         fri.chat.respond.assert_not_awaited()
-        assert len([p for p, _ in calls if p == '/agent/usage']) == 1
+        assert len([p for p, _ in calls if p == '/agent/usage']) == 2
         assert not any(path == '/chat/usage/report' for path, _ in calls)
         saved = store.chat_context('123', 'private:999', '10')['turns'][0]
         assert saved['reply'] == report.reply and saved['source']['display_name'] == 'owner nickname'
@@ -295,7 +294,7 @@ def test_a_windowed_report_names_its_window(tmp_path):
     assert "can't cut usage by time yet, and nothing's recorded" in describe_usage([], windowless=True)
 
 
-@pytest.mark.parametrize('capable', [True, False, 'downgraded'])
+@pytest.mark.parametrize('capable', [True, 'downgraded'])
 def test_the_owners_windowed_ask_reaches_the_real_controller(monkeypatch, tmp_path, capable):
     from pathlib import Path
 
@@ -332,15 +331,13 @@ def test_the_owners_windowed_ask_reaches_the_real_controller(monkeypatch, tmp_pa
         with patch('fri.fri.time.time', return_value=90_100.0):
             report = await fri.talk(123, 999, 10, 'fri token usage last 24h', 'private',
                                     event=event(channel=999, guild=None, content='fri token usage last 24h'))
-        [(_, payload)] = [call for call in calls if call[0] == '/agent/usage']
+        [(_, payload), (_, monthly)] = [call for call in calls if call[0] == '/agent/usage']
+        assert 'since' in monthly
         if capable is True:
             assert payload['since'] == 90_100.0 - 86400 and 'across **1 calls** in the last 24 hours:' in report.reply
         elif capable == 'downgraded':  # It asked for the window, but these rows are all-time: never label them so.
             assert payload['since'] == 90_100.0 - 86400 and 'in the last 24 hours' not in report.reply
             assert "can't cut usage by time yet" in report.reply and 'across **2 calls** so far:' in report.reply
-        else:
-            assert 'since' not in payload and "can't cut usage by time yet" in report.reply
-            assert 'across **2 calls** so far:' in report.reply
         await fri.close()
     asyncio.run(scenario())
 

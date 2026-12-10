@@ -1105,3 +1105,15 @@ def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_pa
             w.fri.controller = None
             await w.fri.close()
     run(scenario)
+
+
+@pytest.mark.parametrize('answer', [None, {}, {'ok': True, 'messages': None}])
+def test_invalid_channel_withdrawal_ack_keeps_the_queue(answer):
+    from fri.fri_channel_withdrawal import ChannelWithdrawals
+    async def scenario():
+        agent = SimpleNamespace(fri=SimpleNamespace(api=AsyncMock(return_value=answer)))
+        channels = ChannelWithdrawals(agent)
+        channels.loaded = {'1': {'guild_id': '123', 'threads': [], 'queued_at': time.time()}}
+        await channels.send()
+        assert '1' in channels.pending
+    run(scenario)

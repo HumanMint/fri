@@ -8,7 +8,7 @@ import discord
 from . import feedback as commands
 from .fri_context import discord_source
 from .fri_member_summary import usable as summaries_usable
-from .fri_memory import MOVES, SOURCES, clip, note_place, profiled, units
+from .fri_memory import clip, note_place, profiled, units
 from .fri_reports import privacy_change
 
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -208,7 +208,7 @@ async def screened(cog, scope, state):
     turns = getattr(getattr(cog, 'agent', None), 'saved_turns', None)
     if turns is not None and turns.closed():  # A withdrawals record couldn't be read: nothing saved shows (round 4).
         return turns.screen(None, state)
-    if turns is None or not turns.withholding() or SOURCES not in getattr(cog, 'capabilities', ()):
+    if turns is None or not turns.withholding():
         return state
     asked = {**scope, 'sources': True}
     if any('sources' not in entry for entry in state['entries']):
@@ -220,8 +220,7 @@ async def screened(cog, scope, state):
 
 def movable(cog, scope):
     """A note moves only from a private chat, where the member sees all of it, and only if the controller can."""
-    return (getattr(cog, 'profiles', False) and MOVES in getattr(cog, 'capabilities', ()) and
-            scope.get('profiles') and scope['conversation_id'].startswith('private:'))
+    return scope.get('profiles') and scope['conversation_id'].startswith('private:')
 
 
 def place(cog, scope, entry):

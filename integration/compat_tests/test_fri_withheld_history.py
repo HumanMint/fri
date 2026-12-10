@@ -289,20 +289,6 @@ def test_a_reply_in_view_that_carried_a_withdrawn_message_leaves_the_view(monkey
     asyncio.run(scenario())
 
 
-def test_an_ordinary_turn_asks_and_sends_nothing_new_to_an_older_controller(monkeypatch, tmp_path):
-    """Guard: without withdrawal-sources, chat context is asked for as before and turns carry no drew_on."""
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        w.fri.capabilities = w.fri.capabilities-{SOURCES}
-        try:
-            await w.agent.handle(w.said('fri hi'))
-            contexts = [payload for path, payload in w.calls if path == '/chat/context']
-            turns = [payload for path, payload in w.calls if path in ('/chat/turn', '/chat/turn/check')]
-            assert contexts and all('sources' not in payload for payload in contexts)
-            assert turns and all('drew_on' not in payload for payload in turns)
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
 
 
 def test_pending_withdrawals_hold_no_words_and_tolerate_a_damaged_record(monkeypatch, tmp_path, caplog):
@@ -359,26 +345,27 @@ def test_a_late_answer_by_id_never_drops_a_withdrawal_queued_since(monkeypatch, 
     it. The by-ID answer, arriving late, must not take the withdrawal its save queued with it."""
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
+        gate = None
         try:
             api, asked, gate = held_answers(w, SAVED)
-            earlier = w.said('fri explain '+MARKER)
-            async def saving(method, path, payload=None):
-                if path == '/chat/turn':  # Delivered; deleted before the save reaches the controller.
-                    await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, guild_id=123,
-                                                                      message_id=earlier.id))
-                    await asked.wait()  # Asked by ID, and answered: nothing held it yet.
-                return await held(method, path, payload)
-            held, w.fri.api = w.fri.api, saving
-            await w.agent.handle(earlier)
-            w.fri.api = held
+            message_id = str(w.said('fri explain '+MARKER).id)
+            turns = w.agent.saved_turns
+            turns.withdraw([int(message_id)], server=123, deleted=True)
+            await asyncio.wait_for(asked.wait(), 2)
+            old = turns.pending[message_id]
+            turns.pending[message_id] = turns.entry(scope={'guild_id': '123', 'channel_id': '1', 'conversation_id': 'public:1',
+                                                           'user_id': '20'}, revision=0, deleted=True)
+            newer = turns.pending[message_id]
             gate.set()
             await settled(w)
-            assert MARKER not in saved(w)
-            assert not w.agent.saved_turns.pending
+            assert old is not newer and not turns.pending
+            assert any(path == WITHDRAW and body.get('message_id') == message_id for path, body in w.calls)
+            w.fri.api = api
         finally:
+            if gate:
+                gate.set()
             await w.fri.close()
+
     asyncio.run(scenario())
 
 

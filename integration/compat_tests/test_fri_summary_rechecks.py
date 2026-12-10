@@ -257,11 +257,11 @@ def test_rechecks_run_as_their_own_stage_whether_or_not_learning_is_on(monkeypat
     agent = Agent(fri)
     agent.learn, agent.attend, agent.check_memes = AsyncMock(), AsyncMock(), AsyncMock()
     asyncio.run(agent.heartbeat.coro(agent))
-    passes.assert_not_awaited()
+    passes.assert_awaited_once_with(agent)
     fri.capabilities = frozenset({'member-summaries', RECHECKS})
     monkeypatch.setitem(STATE, 'config', {**STATE['config'], 'learning_enabled': False})
     asyncio.run(agent.heartbeat.coro(agent))
-    passes.assert_awaited_once_with(agent)
+    assert passes.await_count == 2
     assert agent.stages['summary_rechecks']['error'] is None
 
 

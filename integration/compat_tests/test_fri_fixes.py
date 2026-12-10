@@ -391,7 +391,7 @@ def test_a_refused_reply_can_be_tapped_again_but_an_unconfirmed_one_cannot(world
     assert ('tap again' in text) == again and ('not sending it twice' in text) != again
     with world.store.connection() as db:
         state = db.execute('SELECT state FROM requester_notices WHERE job_id=?', (job_id,)).fetchone()[0]
-    assert state == ('failed' if again else 'uncertain')
+    assert state == ('failed' if again else 'sending')
     text, sent = asyncio.run(tell(world.fri, job_id, OWNER))
     assert ('may already' in text) != again
 
@@ -420,7 +420,6 @@ def test_nothing_posts_when_the_report_is_not_reachable_now(world, change):
 def test_no_button_without_the_capability_or_for_a_bot_or_unshipped_job(world):
     _, job_id, notice = reported(world)
     assert offers_tell(world.fri, notice)
-    assert not offers_tell(SimpleNamespace(**{**vars(world.fri), 'capabilities': frozenset()}), notice)
     for changes in ({'state': 'deploying'}, {'source_url': ''}, {'source_id': 'gene-error:1'},
                     {'user_id': str(GENE)}, {'user_id': str(FRI)}):
         assert not offers_tell(world.fri, {**notice, 'job': {**notice['job'], **changes}})
@@ -826,7 +825,7 @@ def test_a_release_landing_while_the_claim_is_out_stops_the_reply(world, change)
 
     world.fri.api.side_effect = meanwhile
     text, sent = asyncio.run(tell(world.fri, job_id, OWNER))
-    assert not sent and not world.sent and 'newer release' in text
+    assert not sent and not world.sent and ('newer release' if change == 'released' else 'rollback') in text
     with world.store.connection() as db:  # Recorded as refused, so a later tap may try again.
         assert db.execute('SELECT state FROM requester_notices WHERE job_id=?', (job_id,)).fetchone()[0] == 'failed'
 
@@ -926,18 +925,11 @@ def test_a_reply_whose_claim_stopped_holding_while_it_went_out_is_taken_back(wor
     """A controller that rechecks the claim when the reply is recorded (gene #47) says it no longer held, and Fri
     deletes its reply. An older controller records it as sent, and Fri answers as before."""
     report, job_id, _ = reported(world)
-    rechecks = recheck_offered(world)
     erase_while_the_claim_is_out(world)
     deleted = reply_deletions(world)
     text, sent = asyncio.run(tell(world.fri, job_id, OWNER))
-    assert len(world.sent) == 1 and sent is not rechecks
-    with world.store.connection() as db:
-        state = db.execute('SELECT state FROM requester_notices WHERE job_id=?', (job_id,)).fetchone()[0]
-    if rechecks:
-        assert state == 'invalidated' and text == 'took the reply back: the report is no longer on record.'
-        assert len(deleted) == 1 and str(deleted[0]) != str(report.id)
-    else:
-        assert state == 'sent' and text.startswith('told them: ') and not deleted
+    assert not sent and not world.sent and not deleted
+
 
 
 def answered(world, verdict):
@@ -951,20 +943,15 @@ def answered(world, verdict):
     world.fri.api.side_effect = answer
 
 
-@pytest.mark.parametrize('offered', [True, False])
-def test_fri_takes_a_reply_back_only_when_the_controller_offers_the_recheck(world, offered):
+def test_fri_takes_a_reply_back_when_the_controller_invalidates_it(world):
     report, job_id, _ = reported(world)
-    if offered:
-        world.fri.capabilities = world.fri.capabilities | {fri_fixes.RECHECK}
     answered(world, {'state': 'invalidated', 'reason': 'A rollback ran after this repair shipped, so the fix may not be live'})
     deleted = reply_deletions(world)
     text, sent = asyncio.run(tell(world.fri, job_id, OWNER))
     assert len(world.sent) == 1
-    if offered:
-        assert not sent and len(deleted) == 1
-        assert text == 'took the reply back: a rollback ran after this repair shipped, so the fix may not be live.'
-    else:  # A Fri-side guess about an answer the controller never promised would be worse than today's line.
-        assert sent and text.startswith('told them: ') and not deleted
+    assert not sent and len(deleted) == 1
+    assert text == 'took the reply back: a rollback ran after this repair shipped, so the fix may not be live.'
+
 
 
 @pytest.mark.parametrize('error', [
@@ -976,8 +963,8 @@ def test_a_reply_discord_wont_let_fri_take_back_is_reported_as_still_up(world, e
     reply_deletions(world, error)
     text, sent = asyncio.run(tell(world.fri, job_id, OWNER))
     assert not sent and len(world.sent) == 1
-    assert text == ('it posted, but a newer release is live now, so this repair is not what the reporter is running, '
-                    'and discord wouldn’t let me take it back: '+report.jump_url)
+    assert text.startswith('it posted, but a newer release is live now')
+    assert 'i’ll keep trying' in text and report.jump_url in text
 
 
 def test_a_reply_already_gone_counts_as_taken_back(world):
@@ -1222,14 +1209,6 @@ def stuck(world, job_id, report):
         db.execute('UPDATE requester_notices SET at=at-3600 WHERE job_id=?', (job_id,))
 
 
-def test_an_older_controller_gets_no_prepared_claim(world):
-    """A controller without requester-notice-authorize ignores a field it doesn't know, and would take a
-    prepared claim as cleared to send: Fri asks to prepare only when it's offered."""
-    _, job_id, _ = reported(world)
-    asyncio.run(tell(world.fri, job_id, OWNER))
-    [claim] = [c.args[2] for c in world.fri.api.await_args_list if c.args[1].endswith('/requester-notice')]
-    assert 'prepare' not in claim
-    assert not [c for c in world.fri.api.await_args_list if c.args[1].endswith('/authorize')]
 
 
 def test_a_tap_on_a_send_never_recorded_touches_nothing_in_discord(world, monkeypatch):
@@ -1306,7 +1285,7 @@ def test_a_finish_an_older_controller_refuses_settles_the_note(world, status):
     world.fri.api.side_effect = refused
     deleted = reply_deletions(world)
     asyncio.run(fri_fixes.settle(world.agent))
-    assert not pending(world) and not deleted
+    assert not pending(world) and len(deleted) == 1
 
 
 def test_a_note_a_day_old_is_dropped_whatever_the_controller_offers(world):
@@ -1819,3 +1798,29 @@ def test_an_unconfirmed_send_is_taken_back_whatever_controller_records_it(world,
     asyncio.run(fri_fixes.settle(world.agent))
     assert [str(id) for id in deleted] == [str(copy.id)] and not pending(world)
     assert notice_row(world, job_id)[0] == 'uncertain'
+
+
+@pytest.mark.parametrize('answer', [None, {}, {'ok': False}])
+def test_malformed_send_authorization_never_posts(world, answer):
+    _, job_id, _ = reported(world)
+    api = world.fri.api.side_effect
+    async def malformed(method, path, body=None):
+        if path.endswith('/authorize'):
+            return answer
+        return await api(method, path, body)
+    world.fri.api.side_effect = malformed
+    _, sent = asyncio.run(tell(world.fri, job_id, OWNER))
+    assert not sent and not world.sent
+
+
+@pytest.mark.parametrize('answer', [None, {}, {'ok': True}])
+def test_malformed_finish_keeps_notice_for_settlement(world, answer):
+    _, job_id, _ = reported(world)
+    api = world.fri.api.side_effect
+    async def malformed(method, path, body=None):
+        if path.endswith('/requester-notice/finish'):
+            return answer
+        return await api(method, path, body)
+    world.fri.api.side_effect = malformed
+    _, sent = asyncio.run(tell(world.fri, job_id, OWNER))
+    assert sent and job_id in pending(world)

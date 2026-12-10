@@ -123,9 +123,8 @@ class Actions:
     def depends(self):
         """The summaries the turn's requests carried through Fri's earlier replies (see Fri.depend), for its steps and
         writes: only once they reached the model, and only from a controller that takes them (fri #216)."""
-        from .fri_memory import DEPENDENCIES
         fence = (self.turn_context or {}).get('fence') or {}
-        if 'turn' not in fence or DEPENDENCIES not in self.fri.capabilities:
+        if 'turn' not in fence:
             return []
         return [{'user_id': user, 'generation': number}
                 for user, number in sorted(fence.get('summary_dependencies', ()))]
@@ -147,11 +146,10 @@ class Actions:
         """For a write of the model's words: that generation, which the controller refuses inside the write once it has
         moved (fri #171), and the summaries the turn depends on, refused the same way and kept with what's written, so
         it goes when one does (fri #216). Each only to a controller that takes it on writes; an older one rejects it."""
-        from .fri_memory import GENERATION_WRITES, SAVED
         generation, depends = self.summarized(), self.depends()
-        written = {} if generation is None or GENERATION_WRITES not in self.fri.capabilities else {
+        written = {} if generation is None else {
             'summary_generation': generation}
-        return {**written, **({'summary_dependencies': depends} if depends and SAVED in self.fri.capabilities else {})}
+        return {**written, **({'summary_dependencies': depends} if depends else {})}
 
     def derived(self):
         """Other members' words are in this turn's context, so they could reach a write."""
@@ -183,7 +181,7 @@ class Actions:
             exchange(turn))), None)
 
     def looks_again(self):
-        return OWN_TURNS in self.fri.capabilities and not self.invitation
+        return not self.invitation
 
     def taken_back(self, ids):
         """Whether Fri knows one of these messages edited or deleted, its withdrawal not yet taken by the controller

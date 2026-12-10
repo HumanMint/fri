@@ -31,6 +31,8 @@ def heartbeat(monkeypatch, tmp_path):
     monkeypatch.setattr('fri.fri_workspace.deliver_one', AsyncMock())
     monkeypatch.setattr('fri.fri_social.deliver_one', AsyncMock())
     monkeypatch.setattr('fri.fri_fixes.check', AsyncMock())
+    monkeypatch.setattr('fri.fri_member_summary.build', AsyncMock())
+    monkeypatch.setattr('fri.fri_member_summary.recheck', AsyncMock())
     owner = dm_owner()
     reports = []
 
@@ -40,6 +42,7 @@ def heartbeat(monkeypatch, tmp_path):
     fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=AsyncMock(side_effect=api),
                           get_user=lambda _: owner, wait_until_ready=AsyncMock(), data=tmp_path)
     agent = Agent(fri)
+    agent.channel_withdrawals.settle = AsyncMock()
     agent.learn, agent.attend, agent.check_memes = AsyncMock(), AsyncMock(), AsyncMock()
     return SimpleNamespace(agent=agent, fri=fri, owner=owner, reports=reports)
 
@@ -127,7 +130,7 @@ def test_reply_checks_run_as_their_own_stage(heartbeat, monkeypatch):
     assert agent.heartbeat_status == 'ok' and agent.stages['reply_checks']['error'] is None
     heartbeat.fri.capabilities = frozenset()  # The controller refused reply checks or predates them.
     asyncio.run(agent.heartbeat.coro(agent))
-    assert check.await_count == 2 and 'reply_checks' not in agent.stages
+    assert check.await_count == 3 and 'reply_checks' in agent.stages
 
 
 def test_a_controller_without_a_setting_treats_it_as_off(heartbeat, monkeypatch):

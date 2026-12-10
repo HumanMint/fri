@@ -408,17 +408,6 @@ class Watch:
             if not state['offered']:
                 parts.append("the controller doesn't take channels yet, so it stays until one that does is back")
             lines.append('- saved context: held back for deleted channels: ' + '; '.join(parts))
-        if getattr(agent, 'summaries_wait_for_gene', False):  # A build skipped for it (fri #333, #348 r1, #349).
-            from .fri_member_summary import HOLDS, RECHECKS, SOURCES
-            needs = {SOURCES: "name a summary's messages", RECHECKS: 'recheck kept ones',
-                     HOLDS: "hold back what was made from one while it's checked"}
-            # Only what the controller lacks, as its contract says now (fri #381).
-            missing = [name for name in needs if name not in getattr(fri, 'capabilities', ())]
-            lines.append("- member summaries: paused and none used, the controller doesn't "
-                         + ' or '.join(needs[name] for name in missing)
-                         + f" ({', '.join(missing)}), so none can be checked; they resume once it does" if missing else
-                         '- member summaries: paused and none used until the next build, now that the controller '
-                         'offers what checking them needs')
         if agent:
             from .fri_ledger import describe, describe_forwards
             outcomes = agent.ledger.snapshot()

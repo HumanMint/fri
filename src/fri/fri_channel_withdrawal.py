@@ -198,9 +198,6 @@ class ChannelWithdrawals:
             except RuntimeError:  # No loop running: the heartbeat sends it.
                 self.sending = None
 
-    def offered(self):
-        return CAPABILITY in getattr(self.agent.fri, 'capabilities', ())
-
     async def send(self):
         """Each queued channel, with its threads, to the controller; what it took leaves the queue, and the messages it
         says it took are taken back here too (see taken). Nothing without a controller that takes them. A failure
@@ -216,7 +213,10 @@ class ChannelWithdrawals:
                     OSError) as exc:
                 LOG.warning('A channel withdrawal was not sent: %s; it stays queued', type(exc).__name__)
                 return
-            self.taken((answer or {}).get('messages') or (), channels=[channel, *entry['threads']])
+            if not isinstance(answer, dict) or answer.get('ok') is not True or not isinstance(answer.get('messages'), list):
+                LOG.warning('A channel withdrawal was not confirmed; it stays queued')
+                return
+            self.taken(answer['messages'], channels=[channel, *entry['threads']])
             if self.pending.get(channel) is entry:
                 del self.pending[channel]
                 self.persist()
@@ -317,7 +317,7 @@ class ChannelWithdrawals:
         controller takes channels, and when the last sweep ran. No IDs."""
         return {'pending': len(self.pending), 'holding': self.holding(), 'recovering': self.recovering,
                 'answered': len(self.held & self.resolved) if self.recovering else None,
-                'held': len(self.held) if self.swept else None, 'offered': self.offered(),
+                'held': len(self.held) if self.swept else None, 'offered': True,
                 'swept_at': self.swept or None}
 
     def moved(self, since):

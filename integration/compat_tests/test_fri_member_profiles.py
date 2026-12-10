@@ -18,7 +18,7 @@ from compat_tests.shared_helpers import CONTEXT, headers
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_runtime import configured
 from fri import feedback as commands
-from fri.fri import FIRST_HERE, FIRST_MEMORY, FIRST_PROFILE, NO_MENTIONS, Fri
+from fri.fri import FIRST_HERE, FIRST_PROFILE, NO_MENTIONS, Fri
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_context import discord_source
@@ -532,25 +532,6 @@ def test_memory_overview_lists_everything_in_dms_and_only_whats_visible_in_publi
     run(scenario)
 
 
-def test_an_older_controller_or_fri_keeps_todays_per_conversation_memory(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        await w.say(GAMING, 'fri I like Terraria', 'ok', note('I like Terraria'))  # A profile note, before.
-        w.fri.capabilities = w.fri.capabilities - {'member-profiles'}
-        try:
-            _, saved, sent = await w.say(GENERAL, 'fri I like Minecraft', 'ok', note('I like Minecraft'))
-            assert 'audience' not in turns(w)[-1]
-            assert saved['memory_scope'] == 'conversation'
-            sent.edit.assert_awaited_once_with(content='ok'+FIRST_MEMORY)  # The notice the older controller allows.
-            await w.say(GAMING, 'fri hi')
-            # Without asking for profiles, only this conversation's notes come back, as before.
-            assert model_context(w)['personal_memory']['notes'] == [] and model_context(w)['elsewhere'] == []
-            overview, _, _ = await w.say(GENERAL, 'what do you remember about me')
-            assert overview.reply.startswith('Memory is on.') and 'Terraria' not in overview.reply
-            assert not any('profiles' in body for path, body in w.calls[-3:] if path == '/chat/context')
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_server_wide_needs_everyone_to_read_a_safe_for_work_channel():
@@ -918,12 +899,10 @@ def test_a_dm_note_is_shared_and_pulled_back_only_on_the_members_press(monkeypat
     run(scenario)
 
 
-@pytest.mark.parametrize('where,capable', [(DM, False), (GENERAL, True)])
-def test_no_move_buttons_in_public_or_against_an_older_controller(monkeypatch, tmp_path, where, capable):
+def test_no_move_buttons_in_public(monkeypatch, tmp_path):
+    where = GENERAL
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        if not capable:
-            w.fri.capabilities = w.fri.capabilities - {'memory-moves'}
         try:
             await w.say(GENERAL, 'fri I like chess', 'noted', note('I like chess'))
             scope = profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '456' if where == DM else '1',

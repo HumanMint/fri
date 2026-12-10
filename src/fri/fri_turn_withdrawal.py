@@ -101,12 +101,6 @@ class SavedTurns:
         # What the reader let go held back, but not yet written down: no queue write replaces the record (see persist).
         self.unwritten = False
 
-    def offered(self):
-        return CAPABILITY in getattr(self.agent.fri, 'capabilities', ())
-
-    def capable(self, name):
-        return name in getattr(self.agent.fri, 'capabilities', ())
-
     def entry(self, restored=False, queued_at=None, since=None, **what):
         """A queued withdrawal, with its own number and its member's erasure count now (see current). restored: loaded
         from what an earlier process left on disk, or rebuilt from one that was, which every entry rebuilt for that
@@ -131,7 +125,7 @@ class SavedTurns:
     def horizon(self):
         """How long the controller, as it last said, keeps what a withdrawal names: a week, or a note's 90 days from one
         offering SOURCES."""
-        return NOTED_SECONDS if self.capable(SOURCES) else KEPT_SECONDS
+        return NOTED_SECONDS
 
     def lasts(self, i, entry):
         """Until when what a queued withdrawal names can be kept: a horizon (see horizon) from the later of its message's
@@ -207,7 +201,7 @@ class SavedTurns:
         that says no time it was queued counts from now (Sol round 1 of #339)."""
         now = math.ceil(time.time())
         latest = max(overflow['latest'] or 0, now if overflow['unknown'] or overflow['latest'] is None else 0)
-        kept = NOTED_SECONDS if self.capable(SOURCES) else KEPT_SECONDS
+        kept = NOTED_SECONDS
         self.closed_until = max(self.closed_until, latest+kept)
         self.closed_for.add(CAPACITY_CAUSE)
         self.unwritten = not self.mark_closed(self.closed_until)
@@ -399,7 +393,7 @@ class SavedTurns:
         sent; once they've said "forget me" since, the controller erased it, so nothing of it is recorded here.
         unknown: the saved context its requests carried drew on what this can't tell (see dependencies), so what it
         drew on can't be told either, wherever it's read again (fri #383 item 1)."""
-        if not self.offered() or payload.get('mention_grant'):  # A mention keeps only a placeholder.
+        if payload.get('mention_grant'):  # A mention keeps only a placeholder.
             return
         if erasure is not None and self.erasure(payload.get('user_id')) != erasure:
             return
@@ -451,7 +445,7 @@ class SavedTurns:
 
     def immediate(self, i, entry):
         controller = getattr(self.agent.fri, 'controller', None)
-        if controller is None or not self.capable(SOURCES):
+        if controller is None:
             return False
         from .state.api import SavedWithdrawal, TurnWithdrawal
         path, body = self.request([(str(i), entry)])
@@ -482,7 +476,7 @@ class SavedTurns:
         now on (see withhold). A change to a queued one is a new entry (see drain)."""
         authors = {int(i): str(user) for i, user in (authors or {}).items() if str(user).isdigit()}
         ids = [int(i) for i in ids]
-        horizon = NOTED_SECONDS if self.capable(SOURCES) else KEPT_SECONDS
+        horizon = NOTED_SECONDS
         queued, now = False, time.time()
         just_edited = fresh(edited_at, now)
         for i in ids:
@@ -502,28 +496,27 @@ class SavedTurns:
                         restored=known.get('restored'), deleted=deleted or known.get('deleted') is True,
                         since=known.get('queued_at'))
                     queued = True
-                if self.offered() and not known:
+                if not known:
                     self.pending[str(i)] = self.entry(scope=entry[1], revision=entry[2], restored=known.get('restored'),
                                                       deleted=deleted or known.get('deleted') is True,
                                                       since=known.get('queued_at'))
                     queued = True
             elif server is not None and (deleted or just_edited or sent_at(i) > now-horizon):
-                if self.offered() and self.capable(SAVED_CAPABILITY):
-                    if known.get('hold'):  # Held from disk: it stays held, and on disk, whatever comes by ID.
-                        pass
-                    elif 'scope' in known:  # Fri knows where it was saved: that one stands, deleted or not.
-                        if deleted and not known.get('deleted'):
-                            self.pending[str(i)] = self.entry(**{key: known[key] for key in ('scope', 'revision')},
-                                                              deleted=True, restored=known.get('restored'),
-                                                              since=known.get('queued_at'))
-                            queued = True
-                    elif not known or (deleted and not known.get('deleted')) or (i in authors and 'user_id' not in known):
-                        author = authors.get(i, known.get('user_id'))
-                        self.pending[str(i)] = self.entry(server=str(server), deleted=deleted or known.get('deleted')
-                                                          is True, restored=known.get('restored'),
-                                                          since=known.get('queued_at'),
-                                                          **({'user_id': author} if author else {}))
+                if known.get('hold'):  # Held from disk: it stays held, and on disk, whatever comes by ID.
+                    pass
+                elif 'scope' in known:  # Fri knows where it was saved: that one stands, deleted or not.
+                    if deleted and not known.get('deleted'):
+                        self.pending[str(i)] = self.entry(**{key: known[key] for key in ('scope', 'revision')},
+                                                          deleted=True, restored=known.get('restored'),
+                                                          since=known.get('queued_at'))
                         queued = True
+                elif not known or (deleted and not known.get('deleted')) or (i in authors and 'user_id' not in known):
+                    author = authors.get(i, known.get('user_id'))
+                    self.pending[str(i)] = self.entry(server=str(server), deleted=deleted or known.get('deleted')
+                                                      is True, restored=known.get('restored'),
+                                                      since=known.get('queued_at'),
+                                                      **({'user_id': author} if author else {}))
+                    queued = True
             else:
                 continue  # Nothing Fri saves could hold it.
             candidate = self.pending.get(str(i))
@@ -628,6 +621,9 @@ class SavedTurns:
         it was saved under, which the erasure moved, so the controller writes nothing for it (gene #141)."""
         user = str(user)
         self.erasures[user] = self.erasures.get(user, 0)+1
+        for token, (_, scope, _) in list(self.inflight.items()):
+            if scope.get('user_id') == user:
+                del self.inflight[token]
         for i in [i for i, entry in self.saved.items() if entry[1].get('user_id') == user]:
             del self.saved[i]
         for i in [i for i, entry in self.drawn.items() if entry[1] == user]:
@@ -892,8 +888,6 @@ class SavedTurns:
 
     def extra(self, entry):
         """What a controller offering SOURCES also takes: a deletion, and the revision the exchange was saved under."""
-        if not self.capable(SOURCES):
-            return {}
         return {**({'deleted': True} if entry.get('deleted') else {}),
                 **({'revision': entry['revision']} if entry.get('revision') is not None else {})}
 
@@ -915,7 +909,9 @@ class SavedTurns:
         message = (f'Withdrawn message{"s" if len(live) > 1 else ""} %s '
                    f'{"were" if len(live) > 1 else "was"} not dropped from saved turns: %s')
         try:
-            await self.agent.fri.api('POST', path, payload)
+            answer = await self.agent.fri.api('POST', path, payload)
+            if not isinstance(answer, dict) or answer.get('ok') is not True:
+                return set()
             return {(i, entry['gen']) for i, entry in live}
         except Exception as exc:
             failed(message, ids, exc)

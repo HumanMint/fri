@@ -180,24 +180,6 @@ def test_a_bulk_delete_asks_ten_at_a_time(monkeypatch, tmp_path):
     asyncio.run(scenario())
 
 
-def test_an_older_controller_is_asked_nothing_by_id(monkeypatch, tmp_path):
-    async def scenario():
-        w = await world(monkeypatch, tmp_path, capable=False)
-        try:
-            earlier, later = w.said('fri explain '+MARKER), w.said('fri more on the '+MARKER+' thing')
-            await w.agent.handle(earlier)
-            await w.agent.handle(later)
-            long_after(w)
-            await edit(w, edited(later))  # Saved this run: withdrawn as a delete of it already was.
-            assert len(asked(w, WITHDRAW)) == 1
-            restarted(w)
-            await edit(w, edited(earlier))
-            await delete(w, earlier.id)
-            assert not asked(w) and len(asked(w, WITHDRAW)) == 1
-            assert 'fri explain '+MARKER in saved(w)  # What a restart forgot stays, as before.
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
 
 
 def test_a_failed_ask_is_logged_without_words(monkeypatch, tmp_path, caplog):

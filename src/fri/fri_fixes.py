@@ -287,7 +287,7 @@ def offers_tell(fri, notice):
     job = notice.get('job') or {}
     bots = {str(getattr(getattr(fri, 'user', None), 'id', '')), str(getattr(getattr(fri, 'agent', None), 'gene_id', ''))}
     return bool(notice.get('phase') == 'status' and job.get('state') == 'deployed' and
-                CAPABILITY in getattr(fri, 'capabilities', ()) and str(job.get('source_id', '')).startswith('repair:') and
+                str(job.get('source_id', '')).startswith('repair:') and
                 SOURCE.fullmatch(job.get('source_url') or '') and job.get('approved_sha') and
                 str(job.get('user_id', '')).isdigit() and str(job['user_id']) not in bots)
 
@@ -400,15 +400,13 @@ async def tell(fri, job_id, actor):
 async def tell_once(fri, job_id, actor):
     from .fri_workspace import send_once
     scope = {'guild_id': str(fri.guild_id), 'user_id': str(actor)}
-    # An older controller ignores a field it doesn't know, and would take a prepared claim as cleared to send.
-    authorizes = AUTHORIZE in getattr(fri, 'capabilities', ())
     try:
         job = await fri.api('GET', '/requests/'+job_id)
         channel, message, fetched = await report(fri, job)
         await live(fri, job)
         postable(fri, channel)
         claimed = await fri.api('POST', f'/requests/{job_id}/requester-notice',
-                                {**scope, 'prepare': True} if authorizes else scope)
+                                {**scope, 'prepare': True})
     except Unreachable as exc:
         return f'didn’t send it: {exc}.', False
     except commands.UserFeedbackCheckFailure as exc:
@@ -424,20 +422,17 @@ async def tell_once(fri, job_id, actor):
         if not isinstance(claimed.get('job'), dict) or any(
                 str(claimed['job'].get(key)) != str(job.get(key)) for key in ('user_id', 'source_url', 'approved_sha')):
             raise Unreachable('their report changed while i looked. tap again')
-        if not authorizes:
-            await live(fri, job)
         if fetched:
             channel = await fri.fetch_channel(channel.id)
         postable(fri, channel)  # Config or the channel may have changed while the claim was out.
-        if authorizes:
-            # Noted before the send is asked for: a shutdown from here on leaves the next pass something to settle.
-            entry = {'lease': lease, 'actor': str(actor), 'channel_id': str(channel.id), 'since': time.time(),
-                     'at': time.time()}
-            note(fri, job_id, entry)
-            await cleared(fri, job_id, scope, lease)
-            entry = {**entry, 'cleared': True}  # From here a shutdown may leave a reply up: unconfirmed, not failed.
-            note(fri, job_id, entry)  # Raises if it can't be noted, and then nothing is sent.
-            postable(fri, channel)  # Again, after the controller's answer: nothing is awaited from here to the send.
+        # Noted before the send is asked for: a shutdown from here on leaves the next pass something to settle.
+        entry = {'lease': lease, 'actor': str(actor), 'channel_id': str(channel.id), 'since': time.time(),
+                 'at': time.time()}
+        note(fri, job_id, entry)
+        await cleared(fri, job_id, scope, lease)
+        entry = {**entry, 'cleared': True}  # From here a shutdown may leave a reply up: unconfirmed, not failed.
+        note(fri, job_id, entry)  # Raises if it can't be noted, and then nothing is sent.
+        postable(fri, channel)  # Again, after the controller's answer: nothing is awaited from here to the send.
         sending = True
         result = await send_once(fri, {'id': notice_id(job_id, lease), 'target_id': str(channel.id),
                                        'body': told_line(job['approved_sha'])}, reply_to=message.id)
@@ -467,11 +462,11 @@ async def tell_once(fri, job_id, actor):
     try:
         recorded = await fri.api('POST', f'/requests/{job_id}/requester-notice/finish',
                                  {**scope, 'lease': lease, 'state': state, 'message_id': message_id})
-        answered = True
-    except (commands.UserFeedbackCheckFailure, *TAP_FAILURES) as exc:  # An answer Fri can't read is still unconfirmed.
-        answered = isinstance(exc, ControllerRejected)  # Refused: the same again would be too.
+        answered = (isinstance(recorded, dict) and recorded.get('ok') is True
+                    and recorded.get('state') in ('sent', 'failed', 'uncertain', 'invalidated'))
+    except (commands.UserFeedbackCheckFailure, *TAP_FAILURES):  # An answer Fri can't read is still unconfirmed.
         LOG.warning('Requester notice outcome for %s not recorded; it stays unretried', job_id)
-    if (state == 'sent' and RECHECK in getattr(fri, 'capabilities', ()) and isinstance(recorded, dict) and
+    if (state == 'sent' and isinstance(recorded, dict) and
             recorded.get('state') == 'invalidated'):
         if entry:
             entry = keep(fri, job_id, {**entry, 'take_back': True})
@@ -493,7 +488,9 @@ async def tell_once(fri, job_id, actor):
 async def cleared(fri, job_id, scope, lease):
     """The controller's go for the send, which checks the claim, the reporter's privacy and the release again."""
     try:
-        await fri.api('POST', f'/requests/{job_id}/requester-notice/authorize', {**scope, 'lease': lease})
+        answer = await fri.api('POST', f'/requests/{job_id}/requester-notice/authorize', {**scope, 'lease': lease})
+        if not isinstance(answer, dict) or answer.get('ok') is not True:
+            raise Unreachable('gene did not confirm the send')
     except ControllerRejected as exc:
         raise Unreachable(notice_text(str(exc)).strip().rstrip('.')[:300] or 'gene said no') from None
 
@@ -732,16 +729,20 @@ async def settle_one(fri, job_id, entry):
                                      {'guild_id': str(fri.guild_id), 'user_id': str(entry['actor']),
                                       'lease': entry['lease'], 'state': state, 'message_id': message_id})
         except ControllerRejected:
-            if state != 'uncertain':
-                return True  # No claim of this lease (another tap's, or recorded), or no such route: an older controller.
-            recorded = None  # Refused (a rollback, say), it may still be up, and nothing will check it (fri #245).
+            if state == 'failed':
+                return True  # Nothing was sent.
+            recorded = {'ok': True, 'state': 'invalidated'} if state == 'sent' else None
+        if recorded is None and state != 'uncertain':
+            return False
+        if recorded is not None and (not isinstance(recorded, dict) or recorded.get('ok') is not True
+                                     or recorded.get('state') not in ('sent', 'failed', 'uncertain', 'invalidated')):
+            return False
         current = noted(fri).get(job_id)  # Read again: its copy may have come while the finish was out (see seen).
         if (not message_id and isinstance(current, dict) and current.get('lease') == entry['lease'] and
                 current.get('message_id')):
             entry, message_id = current, str(current['message_id'])
         held = recorded.get('state') if isinstance(recorded, dict) else None
-        # Up, and either no longer holding or unconfirmed, recorded so or refused, which nothing checks again. A sent
-        # one the controller says nothing of was recorded as sent: an older controller.
+        # Up and no longer holding, or unconfirmed: take it back.
         if not (message_id and (held in ('uncertain', 'invalidated') or state == 'uncertain' and held != 'sent')):
             if state != 'uncertain' or message_id:
                 return True

@@ -31,7 +31,7 @@ from fri.fri_chat import INSTRUCTIONS, SUMMARY_RULE, Chat, ChatResult
 from fri.fri_errors import ControllerRejected
 from fri.fri_member_summary import SCHEMA, build
 from fri.fri_memory import profiled
-from fri.fri_memory_panel import EditSummary, MemoryView, show
+from fri.fri_memory_panel import EditSummary, show
 
 ASH = {'user_id': '30', 'revision': 0}
 SUMMARY = 'they keep planning a raid and asking about builds'
@@ -295,26 +295,10 @@ def test_my_memory_shows_edits_and_clears_it(monkeypatch, tmp_path):
     run(scenario)
 
 
-def test_an_older_controller_means_no_builder_and_no_field(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await summarize(monkeypatch, w)
-            w.fri.capabilities = w.fri.capabilities - {'member-summaries'}
-            await w.say(GAMING, 'fri what were we on about')
-            assert 'member_summary' not in model_context(w)
-            assert not any('summaries' in (body or {}) for path, body in w.calls[-4:] if path == '/chat/context')
-            dm, _, _ = await w.say(DM, 'what do you remember about me')
-            assert SUMMARY not in dm.reply
-            assert MemoryView(w.fri, profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '456',
-                                                      'conversation_id': 'private:900'}),
-                              {'enabled': True, 'revision': 0, 'entries': []}).children == []
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_the_builder_runs_as_its_own_stage_only_against_a_capable_controller(monkeypatch, tmp_path):
+    monkeypatch.setattr('fri.fri_member_summary.recheck', AsyncMock())
     built = AsyncMock()
     monkeypatch.setattr('fri.fri_member_summary.build', built)
     for name in ('fri.fri_workspace.deliver_one', 'fri.fri_social.deliver_one', 'fri.fri_fixes.check'):
@@ -326,17 +310,18 @@ def test_the_builder_runs_as_its_own_stage_only_against_a_capable_controller(mon
                           get_user=lambda _: None, wait_until_ready=AsyncMock(), capabilities=frozenset(),
                           data=tmp_path)
     agent = Agent(fri)
+    agent.channel_withdrawals.settle = AsyncMock()
     agent.learn, agent.attend, agent.check_memes = AsyncMock(), AsyncMock(), AsyncMock()
     asyncio.run(agent.heartbeat.coro(agent))
-    built.assert_not_awaited()
-    assert 'member_summaries' not in agent.stages and agent.heartbeat_status == 'ok'
+    built.assert_awaited_once_with(agent)
+    assert agent.heartbeat_status == 'ok'
     fri.capabilities = frozenset({'member-summaries'})
     asyncio.run(agent.heartbeat.coro(agent))
-    built.assert_awaited_once_with(agent)
+    assert built.await_count == 2
     assert agent.stages['member_summaries']['error'] is None
     monkeypatch.setitem(STATE, 'config', {**STATE['config'], 'learning_enabled': False})
     asyncio.run(agent.heartbeat.coro(agent))
-    assert built.await_count == 1 and 'member_summaries' not in agent.stages
+    assert built.await_count == 2 and 'member_summaries' not in agent.stages
 
 
 def test_a_controller_rolled_back_past_summaries_stops_the_builder(monkeypatch, tmp_path):
