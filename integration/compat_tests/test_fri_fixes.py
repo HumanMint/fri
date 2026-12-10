@@ -912,15 +912,6 @@ def reply_deletions(world, error=None):
     return deleted
 
 
-def recheck_offered(world):
-    from fri.fri_protocol import contract
-    offered = world.client.get('/fri/contract', headers=headers('fri')).json()['capabilities']
-    assert fri_fixes.RECHECK in contract()['capabilities']
-    # A controller that rechecks the finish but isn't asked for the send (gene #136): with that, see below.
-    world.fri.capabilities = frozenset(offered)-{'requester-notice-authorize'}
-    return fri_fixes.RECHECK in offered
-
-
 def test_a_reply_whose_claim_stopped_holding_while_it_went_out_is_taken_back(world):
     """A controller that rechecks the claim when the reply is recorded (gene #47) says it no longer held, and Fri
     deletes its reply. An older controller records it as sent, and Fri answers as before."""
@@ -929,7 +920,6 @@ def test_a_reply_whose_claim_stopped_holding_while_it_went_out_is_taken_back(wor
     deleted = reply_deletions(world)
     text, sent = asyncio.run(tell(world.fri, job_id, OWNER))
     assert not sent and not world.sent and not deleted
-
 
 
 def answered(world, verdict):
@@ -1210,7 +1200,6 @@ def stuck(world, job_id, report):
 
 
 
-
 def test_a_tap_on_a_send_never_recorded_touches_nothing_in_discord(world, monkeypatch):
     """A cleared send whose outcome never came back may have posted, and another reply of Fri's to the same report
     looks just like it in Discord. The tap is refused before any of that: nothing is read, sent or deleted, even
@@ -1343,12 +1332,6 @@ def test_a_take_back_held_up_by_a_global_rate_limit_never_stalls_discord(monkeyp
         await asyncio.wait_for(http.request(discord.http.Route('GET', '/gateway')), 2)  # Not stuck at the gate.
         assert calls == ['DELETE', 'DELETE', 'GET']  # The 429, then the delete itself once: never a second one.
     asyncio.run(scenario())
-
-
-def claim_nonce(world, job_id):
-    """The nonce Fri's notice for this claim carries, as send_once derives it from the post's id."""
-    [entry] = pending(world).values()
-    return str(int(fri_fixes.notice_id(job_id, entry['lease'])[:20], 16))
 
 
 def lose_the_answer(world, monkeypatch, *, seen=None, erase=True):

@@ -70,34 +70,6 @@ def test_fri_health_says_learning_waits_while_the_queue_is_closed(learning, monk
     asyncio.run(scenario())
 
 
-def without_learning_withdrawals(agent):
-    """A controller that doesn't say which messages it knows were withdrawn (before learning-withdrawals), as Fri
-    learned at its start and as its contract says when read again. Returns the paths Fri asks for."""
-    agent.fri.capabilities = agent.fri.capabilities - {'learning-withdrawals'}
-    api, paths = agent.fri.api, []
-
-    async def older(method, path, payload=None):
-        paths.append(path)
-        result = await api(method, path, payload)
-        if path == '/fri/contract':
-            return {**result, 'capabilities': [c for c in result['capabilities'] if c != 'learning-withdrawals']}
-        return result
-
-    agent.fri.api = older
-    return paths
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 def test_a_learning_pass_cancelled_while_reading_leaves_no_watch(learning, monkeypatch):  # noqa: F811
     """fri #335: a pass stopped by anything but its own failures (a cancellation here) skipped its watch's removal, and

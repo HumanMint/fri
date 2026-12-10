@@ -186,8 +186,6 @@ def test_a_pending_withdrawal_survives_a_restart(monkeypatch, tmp_path):
 def test_a_failed_withdrawal_by_id_is_sent_again(monkeypatch, tmp_path):
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         try:
             earlier = await earlier_exchange(w)
             restarted(w)
@@ -207,8 +205,6 @@ def test_a_failed_withdrawal_by_id_is_sent_again(monkeypatch, tmp_path):
 def test_withdrawals_by_id_go_one_call_at_a_time_ten_ids_a_call_each_once(monkeypatch, tmp_path):
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         api, gate, calls, flying = w.fri.api, asyncio.Event(), [], [0, 0]
         async def slow(method, path, payload=None):
             if path == SAVED:
@@ -312,8 +308,6 @@ def test_a_message_old_enough_only_for_a_note_is_asked_about_by_a_capable_contro
     async def scenario():
         import datetime as dt
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         try:
             old = discord.utils.time_snowflake(discord.utils.utcnow()-dt.timedelta(days=30))
             await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, guild_id=123, message_id=old))
@@ -449,8 +443,6 @@ def test_the_queue_drops_what_no_longer_matters_and_stays_bounded(monkeypatch, t
 
         import fri.fri_turn_withdrawal as withdrawal
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         failing(w, SAVED)
         monkeypatch.setattr(withdrawal, 'MOST', 5)
         try:
@@ -481,8 +473,6 @@ def test_memory_views_hold_back_what_a_pending_withdrawal_holds(monkeypatch, tmp
         from fri.fri_memory import profiled
         from fri.fri_memory_panel import show
         w = profiles(monkeypatch, tmp_path)
-        if SOURCES not in w.fri.capabilities:
-            pytest.skip('needs a controller offering '+SOURCES)
         shown = AsyncMock()
         monkeypatch.setattr('fri.fri_panel.reply', shown)
         monkeypatch.setattr('fri.fri_memory_panel.allowed', AsyncMock(return_value=True))
@@ -538,8 +528,6 @@ def test_a_by_id_withdrawal_whose_author_is_unknown_reaches_disk_only_as_a_hold(
     only a hold, its message's ID and nothing else, never sent from there (fri #252: a restart mustn't release it)."""
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         try:
             earlier = await earlier_exchange(w)
             restarted(w)
@@ -557,8 +545,6 @@ def test_a_by_id_withdrawal_whose_author_is_unknown_reaches_disk_only_as_a_hold(
 def test_a_by_id_withdrawal_whose_author_fri_knows_goes_with_their_forget_me(monkeypatch, tmp_path):
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         try:
             nearby = w.said('just chatting')
             w.agent.recent[1].append({'id': str(nearby.id), 'user_id': '20', 'name': 'member', 'text': nearby.content,
@@ -612,8 +598,6 @@ def test_the_private_overview_screens_after_its_own_read(monkeypatch, tmp_path):
         from compat_tests.test_fri_member_profiles import DM, GENERAL, note
         from compat_tests.test_fri_member_profiles import world as profiles
         w = profiles(monkeypatch, tmp_path)
-        if SOURCES not in w.fri.capabilities:
-            pytest.skip('needs a controller offering '+SOURCES)
         try:
             said = w.message(GENERAL, 'fri '+LIKE)
             await w.say(GENERAL, 'fri '+LIKE, 'noted', note(LIKE, 'hobbies'), event=said)
@@ -643,8 +627,6 @@ def test_an_edit_after_forget_me_and_a_restart_writes_nothing_of_them_to_disk(mo
     async def scenario():
         from fri.fri_turn_withdrawal import SavedTurns
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         try:
             before = w.said('said before they erased')
             await w.agent.handle(w.said('fri forget me'))
