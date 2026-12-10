@@ -28,7 +28,11 @@ import json.decoder
 import logging
 import math
 import re
+import sqlite3
 import time
+
+from fastapi import HTTPException
+from pydantic import ValidationError
 
 from .fri_errors import ControllerRejected
 from .fri_protocol import compatible
@@ -78,6 +82,7 @@ class SavedTurns:
         # the messages its reply drew on, as strings), oldest first: what saved context drew on, which no model reads
         # (see dependencies; fri #332). Bounded as `saved` is. Nothing for one saved before this started.
         self.drawn = {}
+        self.inflight = {}  # Saves awaiting the controller: token -> (source IDs, scope, revision).
         self.tasks = set()  # The worker sending withdrawals, while it runs.
         self.marked = {}  # Message ID (str) -> when it was taken back, oldest first.
         # Message ID (str) -> its author (str; FRI for one of Fri's own replies), where known, as long as it's marked,
@@ -447,6 +452,23 @@ class SavedTurns:
         self.withdraw(i for i in ids if i not in deleted and (agent.withdrawn.get(str(i), 0) >= wall or
                                                               agent.revised.get(i, 0) >= wall))
 
+    def immediate(self, i, entry):
+        controller = getattr(self.agent.fri, 'controller', None)
+        if controller is None or not self.capable(SOURCES):
+            return False
+        from .state.api import SavedWithdrawal, TurnWithdrawal
+        path, body = self.request([(str(i), entry)])
+        try:
+            if path == '/chat/turn/withdraw':
+                controller.app.state.withdraw_turn(TurnWithdrawal(**body))
+            else:
+                controller.app.state.withdraw_saved(SavedWithdrawal(**body))
+        except (sqlite3.Error, OSError, HTTPException, ValidationError) as exc:
+            LOG.warning('Message withdrawal failed: %s; it stays queued', type(exc).__name__)
+            return False
+        self.settlements += 1
+        return True
+
     def withdraw(self, ids, server=None, deleted=False, authors=None, edited_at=None):
         """Messages taken back: each exchange Fri saved with one goes, asked for once. server: the one Fri saves
         exchanges said where they were taken back under (see Agent.saved_in); any other one is then asked about by
@@ -468,9 +490,22 @@ class SavedTurns:
         just_edited = fresh(edited_at, now)
         for i in ids:
             known = self.pending.get(str(i), {})
-            entry = self.saved.pop(i, None)
+            queued_before = queued
+            if known and deleted and not known.get('deleted') and not known.get('hold'):
+                self.generation += 1
+                self.pending[str(i)] = {**known, 'deleted': True, 'gen': self.generation}
+                queued = True
+            active = max(((now, scope, revision) for sources, scope, revision in self.inflight.values()
+                          if i in sources), key=lambda row: row[2] if type(row[2]) is int else -1, default=None)
+            entry = active or self.saved.pop(i, None)
             if entry is not None:
-                if self.offered():
+                if known and active and not self.immediate(
+                        i, {'scope': active[1], 'revision': active[2], 'deleted': deleted}) and not known.get('hold'):
+                    self.pending[str(i)] = self.entry(scope=active[1], revision=active[2],
+                        restored=known.get('restored'), deleted=deleted or known.get('deleted') is True,
+                        since=known.get('queued_at'))
+                    queued = True
+                if self.offered() and not known:
                     self.pending[str(i)] = self.entry(scope=entry[1], revision=entry[2], restored=known.get('restored'),
                                                       deleted=deleted or known.get('deleted') is True,
                                                       since=known.get('queued_at'))
@@ -494,6 +529,10 @@ class SavedTurns:
                         queued = True
             else:
                 continue  # Nothing Fri saves could hold it.
+            candidate = self.pending.get(str(i))
+            if not known and candidate and self.immediate(i, candidate):
+                del self.pending[str(i)]
+                queued = queued_before
             self.marked.pop(str(i), None)
             self.marked[str(i)] = now
             # Its author, where known: named, the member whose exchange it was, or as it was queued before.
@@ -592,6 +631,9 @@ class SavedTurns:
         it was saved under, which the erasure moved, so the controller writes nothing for it (gene #141)."""
         user = str(user)
         self.erasures[user] = self.erasures.get(user, 0)+1
+        for token, (_, scope, _) in list(self.inflight.items()):
+            if scope.get('user_id') == user:
+                del self.inflight[token]
         for i in [i for i, entry in self.saved.items() if entry[1].get('user_id') == user]:
             del self.saved[i]
         for i in [i for i, entry in self.drawn.items() if entry[1] == user]:

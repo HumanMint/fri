@@ -33,11 +33,10 @@ from .fri_agent_model import (
 )
 from .fri_agent_settings import DEFAULTS, RANGES
 from .fri_context import addressed_content
-from .fri_conversation import CONTINUATION_TEXT, Bursts, Continuations, links
+from .fri_conversation import Bursts
 from .fri_errors import (
     UNREACHABLE_FIXED,
     AuthorErased,
-    Continued,
     ControllerRejected,
     ControllerUnavailable,
     GateClosed,
@@ -63,8 +62,6 @@ LOG = logging.getLogger('fri.agent')
 NO_MENTIONS = discord.AllowedMentions.none()
 GENE_ERROR = '[gene posted an error. its text is withheld here because it can quote members]'
 REDELIVERY_SECONDS, MAX_DELIVERED = 3600, 10000  # How long, and how many, delivered IDs are remembered.
-MAX_REANSWERS = 1  # Times one message is answered again after its edit; a further edit gets the notice.
-REFETCH_BACKOFF = (1, 2, 4)  # Seconds before each try again to read a message to be answered again (see rerun).
 
 
 def gene_command(text):
@@ -260,21 +257,11 @@ class Agent:
         self.misses = {}  # Pings to Fri still unanswered: message ID -> the first reason, if any yet.
         self.watched = {}  # Pings already watched, oldest first, kept apart from delivered events.
         self.bursts = Bursts(dropped=self.unanswered)
-        self.continuations = Continuations()  # Explicit turns a short line from their author may still join.
-        self.riders = set()  # Message IDs a turn answers for a line let in that way: they wait without a notice.
         self.seen = {}
         self.withdrawn = {}  # Message IDs edited or deleted while handled, newest last (see withdraw).
         self.revised = {}  # Message ID -> when a member edited it after a model request carried it (see edit).
         self.arrived = {}  # Discord message ID -> time.time() as handle() took it (see taken_back).
         self.edits = {}  # Discord message ID -> its edited_at as handle() took it, if edited by then (see rerun).
-        self.reanswer = {}  # Message ID -> channel: refused for its own edit, answered again once handled.
-        self.reanswered = {}  # Message ID -> times it was answered again, oldest first (see reply_once).
-        self.acted = {}  # Discord message ID -> when a turn for it ran a tool that may change something.
-        self.reruns = set()  # Those answers again still going (see answer_edits).
-        self.rerunning = {}  # Message ID -> the newest edited_at seen while it waits to be answered again.
-        self.requeued = {}  # Message ID -> its author, from being queued to be answered again until that ends.
-        self.fences = {}  # Message ID -> its author's privacy baseline from its first handling, as long (see rerun).
-        self.edit_seen = {}  # Message ID -> the newest edited_at seen while it was handled (see saw_edit).
         self.last_attention = {}
         self.last_spoke = {}
         self.acknowledged = {}
@@ -336,30 +323,6 @@ class Agent:
             return False
         return str(getattr(channel, 'parent_id', None) or channel.id) in {
             str(self.fri.workshop_id), *self.state['channels']}
-
-    async def followup_current(self, message, row, standing):
-        from .fri_memory import server_wide
-        channel, user, mid = message.channel, message.author.id, int(row['source_id'])
-        epoch = getattr(self, 'followup_epochs', {}).get(str(user), 0)
-        forgotten, channels = self.forgotten.get(user, 0), self.channel_withdrawals.generation
-        marks = (self.withdrawn.get(str(mid)), self.revised.get(mid), mid in self.unsent)
-        scope = {'guild_id': str(message.guild.id), 'channel_id': str(getattr(channel, 'parent_id', None) or channel.id),
-                 'conversation_id': f'public:{channel.id}', 'user_id': str(user), 'claim': row['claim']}
-        try:
-            source = await channel.fetch_message(mid)
-            member = await self.member(user, fresh=True, guild_id=message.guild.id)
-            fetched = await self.can_read(source, member) if member else None
-            valid = (source.author.id == user and source.channel.id == channel.id and source.guild.id == message.guild.id
-                     and str(source.edited_at or source.created_at) == row['source_version'] and fetched
-                     and server_wide(channel, fetched))
-            current = await self.fri.api('POST', '/chat/memory/followups/claim', scope)
-        except (discord.HTTPException, commands.UserFeedbackCheckFailure, ControllerUnavailable, ValueError, KeyError):
-            return False
-        return bool(valid and current and current['claim'] == row['claim'] and not any(marks) and
-                    marks == (self.withdrawn.get(str(mid)), self.revised.get(mid), mid in self.unsent) and
-                    forgotten == self.forgotten.get(user, 0) and channels == self.channel_withdrawals.generation and
-                    epoch == getattr(self, 'followup_epochs', {}).get(str(user), 0) and self.allowed(channel) and
-                    not self.calling(channel.id) and standing())
 
     def call_posts(self, message):
         """A running phone call's own posts (brief, transcript, questions, report), which `message` replying to one
@@ -692,7 +655,6 @@ class Agent:
                     del self.active[key]
                 else:
                     self.active[key] = replaced
-        self.unjoin(ids, deleted=True)  # Before the bursts below: a question that gave way answers alone.
         self.bursts.unsend(channel, ids)
         # Their saved exchanges too, so their words don't come back as history, and what carried them (gene #141). Who
         # wrote one the live view held is known, so its withdrawal goes with their "forget me" (fri #224 r2).
@@ -765,8 +727,7 @@ class Agent:
                 window.taken([message.id])
         if edited and message.id in self.looked:
             self.revise(message.id)
-        if (self.handling[message.id] or message.id in self.rerunning) and edited:
-            self.saw_edit(message.id, message.edited_at)
+        if self.handling[message.id] and edited:
             return self.withdraw(SimpleNamespace(id=message.id, channel=SimpleNamespace(id=channel)))
         rows = self.recent.get(channel)
         author = getattr(getattr(message, 'author', None), 'id', None)
@@ -807,7 +768,6 @@ class Agent:
             self.erased[user] = self.erased.get(user, 0)+1
             self.saved_turns.forget(user)  # Their queued withdrawals name nothing kept now (fri #215).
         self.bursts.forget(user)
-        self.continuations.forget(user)
         for key in list(self.pending):
             if key[1] == user:
                 del self.pending[key]
@@ -1038,22 +998,14 @@ class Agent:
             del self.responded[next(iter(self.responded))]
 
     def settle(self, event, reason=None):
-        if event.id in self.reanswer:  # Answered again as it reads now (see rerun): that handling counts it.
-            self.ledger.park(event.id)
-        else:
-            self.ledger.settle(event.id, reason)
+        self.ledger.settle(event.id, reason)
         if event.id in self.misses:  # IDs and a gate or exception name only, never content or names.
             LOG.info('Mention %s/%s not answered: %s', event.channel.id, event.id,
                      self.misses.pop(event.id) or reason or 'no reply')
 
     def unanswered(self, events, reason):
-        """A dropped burst's messages, which nothing answers now (see Bursts). Not a question a short line reopened
-        a burst from (see Continuation): its own turn, still going, counts it, as does its recovery once that burst
-        is voided (see unjoin). One that gave way to that burst ends with it."""
         for event in events:
-            token = self.continuations.get(event)
-            if token is None or token.gave_way and not getattr(token.joined, 'voided', False):
-                self.settle(event, reason)
+            self.settle(event, reason)
 
     def explained(self, events, reason):
         self.ledger.explained([event.id for event in events], reason)
@@ -1111,17 +1063,6 @@ class Agent:
             return 'author privacy changed'
         return failed
 
-    def erased_since(self, message, revision=None):
-        """Whether the author of a message being answered again as edited (see rerun) erased since its first
-        handling took their baseline as it came in: here, or through the panel, Gene or Red by `revision`, theirs
-        as read just now (revisions only go up). Without a known baseline, as if they had. Never for another
-        message."""
-        if message.id not in self.rerunning:
-            return False
-        since = self.fences.get(message.id)
-        return (since is None or since[1] is None or self.forgotten.get(message.author.id, 0) != since[0] or
-                revision is not None and revision != since[1])
-
     async def dropped(self, message, events, reason, invitation=None, since=None, burst=()):
         """Drop a message whose author may have erased: quietly, unless all that's known is that the
         controller can't be reached to check, which gets the outage notice."""
@@ -1156,7 +1097,6 @@ class Agent:
                 continue
             if (current is None or getattr(current, 'edited_at', None) != self.edits.get(event.id) or
                     (event is not message and current.content != arrived)):
-                self.saw_edit(event.id, getattr(current, 'edited_at', None))
                 self.withdraw(event)
                 changed = changed or event is not message
                 continue
@@ -1253,7 +1193,7 @@ class Agent:
         while True:
             if not self.turns.ready(user, message.id):
                 # Not for a line they added without Fri's name (see Continuation): the turn before it is theirs.
-                if not noticed and user in self.fri.busy and message.id not in self.riders:
+                if not noticed and user in self.fri.busy:
                     noticed, refusal, erasure, exclusion = True, None, None, None  # Why not, if the checks before the notice fail.
                     async def eligible():  # Run just before the notice posts.
                         nonlocal refusal, erasure, exclusion
@@ -1278,27 +1218,20 @@ class Agent:
                 try:
                     async with asyncio.timeout(until-time.time()):
                         # Or until it gave way (see unjoin): a question answered alone may be queued ahead of it.
-                        while not self.turns.ready(user, message.id) and not self.gave_way(message):
+                        while not self.turns.ready(user, message.id):
                             await self.turns.changed(user)
                 except TimeoutError:
                     pass  # Told below, unless they erased meanwhile.
                 recheck = True
             if recheck:
-                if self.gave_way(message):  # A short line joined it while it waited: the reopened burst answers.
-                    return
                 if reason := await self.erasure(user, *since):
                     return await self.dropped(message, events, reason, invitation, since, burst)
                 # Each message as Discord has it now: one edited or deleted while it waited, maybe to take
                 # it back, is neither answered nor saved. A ping's invitation checks its own message.
                 if not invitation and not await self.unedited(events):
-                    if (alone and message.id not in self.unsent and  # Edited, not deleted, as reply_once has it.
-                            self.taken_back(message.id, self.arrival([message.id])) and self.answer_again(message, since)):
-                        return self.missed(events, 'message edited')
                     return self.missed(events, 'message changed')
                 if reason := await self.excluded(message, dm, invitation, privacy, text):
                     return self.missed(events, reason)
-                if self.gave_way(message):  # During those checks: it's told nothing, its burst is answered.
-                    return
                 if time.time() >= until:
                     return await self.withheld(message, events, 'stale event', self.pings(events, since, invitation),
                                                logged='earlier reply still running')
@@ -1358,7 +1291,6 @@ class Agent:
                 unchanged = False
                 continue
             if getattr(current, 'edited_at', None) != self.edits.get(event.id) or current.content != event.content:
-                self.saw_edit(event.id, getattr(current, 'edited_at', None))
                 self.withdraw(event)  # Edited since Fri got it, maybe to take it back.
                 unchanged = False
         return unchanged
@@ -1378,128 +1310,6 @@ class Agent:
         # And from its author's saved exchange (fri #129); a deletion takes what carried it too (gene #141).
         self.saved_turns.withdraw([message.id], deleted=message.id in self.unsent)
         self.receipts.withdraw([message.id])
-        self.unjoin([message.id])  # As if a line never joined, before its turn committed (see Continuation).
-
-    def unjoin(self, ids, deleted=False):
-        """Messages taken back (`deleted`: known to be) void a burst a line reopened, before it committed (see
-        Continuations.withdraw). A question that gave way to it is answered alone after all if the line went, or
-        again as edited if it was edited (see answer_again), as if it had never given way. Answered alone, it
-        keeps its place in their queue from now, so a newer message waits behind it. Its count in the ledger,
-        which giving way handed to that burst (see receive), comes back with it, to whatever answers it now."""
-        alone, again, gone, voided = self.continuations.withdraw(ids, self.bursts, deleted)
-        for token in alone:
-            user = token.message.author.id
-            self.turns.arrive(user, token.message.id)
-            token.started = False  # Until answer_alone's first step (see alone_cancelled).
-            try:
-                task = asyncio.get_running_loop().create_task(self.answer_alone(token))
-            except RuntimeError:  # No loop: nothing here can be answered.
-                self.turns.leave(user, token.message.id)
-                self.settle(token.message, 'RuntimeError')
-                LOG.warning('Message %s was not answered alone: no event loop', token.message.id)
-                continue
-            self.reruns.add(task)
-            task.add_done_callback(lambda task, token=token: self.alone_cancelled(task, token))
-            task.add_done_callback(self.reruns.discard)
-        answering = [self.answer_again(token.message, token.since) for token in again]
-        for token in again + gone:  # Kept for its re-run (see settle), or settled: nothing answers it now.
-            self.settle(token.message, 'message deleted' if token in gone else 'message changed')
-        if any(answering):
-            try:
-                self.answer_edits()  # Now, or once whatever holds it lets go (see handle).
-            except RuntimeError:
-                LOG.warning('Edited messages were not answered again: no event loop')
-        for token in voided:
-            self.turns.wake(token.key[1])  # A turn waiting for theirs, given way, stops waiting.
-
-    def answer_again(self, message, since):
-        """Answer an edited message again, once, as it reads now, after nothing handles it any more (see rerun).
-        Not after a tool that may change something ran for it, for a privacy control or after a second edit.
-        `since`: its author's (local erasures, privacy revision) as it came in, which that rerun is held to."""
-        if (message.id in self.acted or self.memory_control(message) or
-                self.reanswered.get(message.id, 0) >= MAX_REANSWERS):
-            return False
-        self.reanswered[message.id] = self.reanswered.pop(message.id, 0)+1
-        while len(self.reanswered) > MAX_DELIVERED:
-            del self.reanswered[next(iter(self.reanswered))]
-        self.reanswer[message.id] = message.channel.id
-        self.requeued[message.id] = message.author.id  # Attention waits for it meanwhile (see ambient_ready).
-        self.fences[message.id] = since
-        return True
-
-    async def answer_alone(self, token):
-        """A question that gave way to a line taken back before anything answered: it gets the reply it would have,
-        once, as it stands now. It holds its place in their queue (see unjoin) and goes once the turns that held
-        it are done with it; its own checks then run again, as for any message that waited, so past its deadline
-        it hears the usual "took too long" (see take_turn). Nothing more joins it, and the exchange spends no
-        second allowance."""
-        token.started = True
-        message, user = token.message, token.message.author.id
-        until = discord.utils.snowflake_time(message.id).timestamp()+QUEUE_SECONDS
-        try:
-            try:
-                async with asyncio.timeout(max(0, until-time.time())):
-                    while message.id in self.replying or self.handling[message.id]:
-                        try:
-                            await asyncio.wait_for(self.turns.changed(user), 1)
-                        except TimeoutError:
-                            pass  # Checked again: a change can land just before the wait begins.
-            except TimeoutError:
-                pass  # Its deadline passed: its turn says so, after the usual checks.
-            if message.id in self.replying:  # The turn that gave way, somehow still going: it answers for it.
-                return self.missed([message], 'earlier reply still running')
-            self.ledger.restart(message.id)
-            alone = self.continuations.open(message, token.text, token.rows, token.since, addressed=token.addressed,
-                                            origin=token)
-            alone.closed = True
-            self.handling[message.id] += 1
-            try:
-                await self.respond(message, token.text, False, waited=True, forgotten=token.since[0],
-                                   revision=token.since[1], addressed=token.addressed, alone=True)
-            finally:
-                self.handling -= Counter([message.id])
-                self.continuations.close(alone)
-        except Exception:
-            LOG.exception('Answering a message alone after its added line was taken back failed')
-        finally:
-            self.turns.leave(user, message.id)
-            self.settle(message)
-            self.answer_edits()
-
-    def alone_cancelled(self, task, token):
-        """A recovery cancelled before its first step never reaches its own cleanup (answer_alone's finally), so its
-        place in their queue and its count in the ledger go here, as when it can't start at all (see unjoin; fri
-        #210). One that started cleans up itself, and this does nothing."""
-        if task.cancelled() and not token.started:
-            self.turns.leave(token.message.author.id, token.message.id)
-            self.settle(token.message, 'CancelledError')
-
-    def commit(self, message):
-        """Whether the turn answering `message` goes on: False once a short line from its author joined it first,
-        so the burst that reopened answers instead. From now on a line is answered on its own (see Continuation)."""
-        token = self.continuations.get(message)
-        if token is None:
-            return True
-        if not token.commit(self.bursts):
-            return False
-        if token.origin is not None:
-            self.continuations.close(token.origin)  # Answered with this turn now: nothing goes back to it.
-        return True
-
-    def gave_way(self, message):
-        """Whether a short line already joined the turn answering `message`, without committing it."""
-        token = self.continuations.get(message)
-        return token is not None and token.yields(self.bursts)
-
-    def readmitted(self, message):
-        """The member's allowance, already spent on this exchange by the turn a short line joined (see Fri.talk)."""
-        token = self.continuations.get(message)
-        return {'allowed': True} if token and token.spent[0] else None
-
-    def admitted(self, message):
-        """The turn answering `message` spent the member's allowance, for the whole exchange (see Continuation)."""
-        if token := self.continuations.get(message):
-            token.spent[0] = True
 
     def taken_back(self, i, since):
         """Whether message `i` was edited or deleted at or after `since`, the time.time() its words were read.
@@ -1511,120 +1321,6 @@ class Agent:
         """When the earliest of these messages was taken in (time.time()); 0 if any wasn't, so every mark counts."""
         times = [self.arrived.get(int(i)) if str(i).isdigit() else None for i in ids]
         return 0 if not times or None in times else min(times)
-
-    def act(self, i):
-        """A turn for message `i` ran a tool that may change something, so it isn't answered again after an edit."""
-        now = time.time()
-        self.acted.pop(i, None)
-        self.acted[i] = now
-        while self.acted and next(iter(self.acted.values())) < now-REDELIVERY_SECONDS:
-            del self.acted[next(iter(self.acted))]
-
-    def answer_edits(self):
-        """Answer, once more and as they read now, the messages whose turns their own edit refused, once
-        nothing is handling them any more (see reply_once)."""
-        for i in [i for i in self.reanswer if not self.handling[i]]:
-            self.rerunning[i] = self.edit_seen.get(i)  # From now, an edit to it is marked as if handled (see edit).
-            task = asyncio.get_running_loop().create_task(self.rerun(self.reanswer.pop(i), i))
-            self.reruns.add(task)
-            task.add_done_callback(self.reruns.discard)
-            task.add_done_callback(lambda task, i=i, parked=self.ledger.parked(i): self.rerun_cancelled(task, i, parked))
-
-    def rerun_cancelled(self, task, i, parked=None):
-        """A re-run cancelled before its first step never reaches its own cleanup (rerun's finally), so its marks go
-        here (fri #132). Only teardown cancels one; one that ran has already cleaned up, and this finds nothing."""
-        if task.cancelled():
-            self.rerunning.pop(i, None)
-            self.edit_seen.pop(i, None)
-            self.requeued.pop(i, None)
-            self.fences.pop(i, None)
-            self.ledger.abandon(i, parked, 'CancelledError')
-
-    async def rerun(self, channel_id, message_id):
-        """A message edited while Fri answered it, fetched again and handled as if it just came in, so every
-        gate runs on what it says now: an edit that drops Fri's name or takes it back gets nothing. The fetch
-        counts only if no edit came during it and it shows the newest edit seen (Discord's copy can lag the
-        edit event); it's tried a few times, then dropped. Only Discord saying the message isn't there counts as
-        deleted, and only its saying Fri can't read it there as a closed gate. A fetch that fails otherwise, a
-        server error, a timeout or a dropped connection, is tried again after a short backoff while its turn's
-        deadline allows (fri #243, #249), each try again ending there too (fri #259), then dropped quietly: unread,
-        Fri can't tell the message still stands, or that its author hasn't erased since. It's then taken in as of
-        when that fetch began, so an edit after is withdrawn like any other, and alone, so it never joins a burst
-        sent after it. Its author is held to the privacy baseline its first handling took as it came in (see
-        answer_again), never one read now: their erasure since, during the fetch too, ends it quietly, as one would
-        have ended that handling (fri #248). Without that baseline, it isn't taken in again at all. If it ends
-        before handling it again, its count from the first handling settles here, for why (see Ledger.park)."""
-        parked, reason = self.ledger.parked(message_id), 'no reply'
-        until = discord.utils.snowflake_time(message_id).timestamp()+QUEUE_SECONDS
-        since = self.fences.get(message_id)
-        try:
-            changing = failed = 0
-            while True:
-                began = time.time()
-                try:
-                    # A try again ends at the turn's deadline: Discord can hold a fetch open (fri #259).
-                    async with asyncio.timeout(until-time.time() if failed else None):
-                        message = await self.fri.get_channel(channel_id).fetch_message(message_id)
-                except AttributeError:
-                    reason = 'channel gone'
-                    return  # Nowhere left to answer it.
-                except (discord.HTTPException, aiohttp.ClientError, OSError) as exc:  # OSError: timeouts, resets.
-                    status = getattr(exc, 'status', None)
-                    if isinstance(exc, discord.NotFound) or status == 404:
-                        reason = 'message deleted'
-                        return  # Deleted meanwhile: nothing left to answer.
-                    if isinstance(exc, discord.Forbidden) or status == 403:
-                        reason = 'missing permissions'
-                        return  # Fri can't read it there now: a closed gate.
-                    reason = 'fetch failed: '+type(exc).__name__
-                    if failed < len(REFETCH_BACKOFF) and time.time()+REFETCH_BACKOFF[failed] < until:
-                        await asyncio.sleep(REFETCH_BACKOFF[failed])
-                        failed += 1
-                        if time.time() < until:  # Again after it, since a backoff can wake late.
-                            continue
-                    return  # Still unreadable past its tries.
-                newest = self.rerunning.get(message_id)
-                if not self.taken_back(message_id, began) and (
-                        newest is None or (message.edited_at is not None and message.edited_at >= newest)):
-                    break
-                changing += 1
-                if changing == 3:
-                    reason = 'message changed'
-                    return  # Still changing, or Discord's copy lags: they can ask again.
-            if self.memory_control(message):
-                reason = 'edited into a privacy control'
-                return  # Not a privacy control: it was refused for the edit (see Fri.chat_once), and they send it again.
-            if since is None or since[1] is None:
-                reason = 'no privacy baseline'
-                return  # Nothing to hold its author to: one read now could already hold their erasure.
-            self.delivered.pop(message.id, None)
-            self.watched.pop(message.id, None)
-            await self.handle(message, read=began)
-        except asyncio.CancelledError:
-            reason = 'CancelledError'
-            raise
-        except Exception as exc:
-            reason = type(exc).__name__
-            LOG.exception('Answering an edited message again failed')
-        finally:
-            self.rerunning.pop(message_id, None)
-            self.edit_seen.pop(message_id, None)
-            self.requeued.pop(message_id, None)
-            self.fences.pop(message_id, None)
-            self.ledger.abandon(message_id, parked, reason)
-
-    def saw_edit(self, i, edited):
-        """The newest edit seen, by its event or a check's fetch, of a message being handled or answered again:
-        answering it again waits until Discord's copy shows that edit (see rerun)."""
-        if not isinstance(edited, dt.datetime):
-            return
-        if self.edit_seen.get(i) is None or edited > self.edit_seen[i]:
-            self.edit_seen.pop(i, None)
-            self.edit_seen[i] = edited
-            while len(self.edit_seen) > MAX_DELIVERED:
-                del self.edit_seen[next(iter(self.edit_seen))]
-        if i in self.rerunning and (self.rerunning[i] is None or edited > self.rerunning[i]):
-            self.rerunning[i] = edited
 
     async def excluded(self, message, dm, invitation=None, privacy=None, text=''):
         """Why a message that waited (its turn, or another control) is no longer one Fri answers, by
@@ -1717,7 +1413,6 @@ class Agent:
             self.handling -= Counter([message.id])
             self.turns.leave(message.author.id, message.id)
             self.memory_controls.leave(message.author.id, message.id)
-            self.answer_edits()
 
     async def unreachable(self, message, *, answering=False, standing=None):
         """A message Fri would answer, read while the controller is down: say so instead of going silent.
@@ -1793,7 +1488,6 @@ class Agent:
         except discord.HTTPException:
             return False
         if getattr(current, 'edited_at', None) != self.edits.get(message.id) or current.content != message.content:
-            self.saw_edit(message.id, getattr(current, 'edited_at', None))
             self.withdraw(message)  # Edited since Fri got it, maybe to take it back.
             return False
         return (answering or message.guild is None or
@@ -1848,8 +1542,6 @@ class Agent:
         if getattr(message, 'webhook_id', None) or message.author.id == self.fri.user.id:
             return
         bot = message.author.bot
-        if message.id in self.rerunning and self.erased_since(message):  # Answered again as edited (see rerun).
-            return self.miss(message, 'author privacy changed')
         dm = message.guild is None
         if dm:
             if bot:
@@ -1883,8 +1575,6 @@ class Agent:
         # Fri's own channel answers every line, except while a call posts there: the group's talk is about the call.
         # A privacy control there keeps its usual path.
         dedicated = channel == self.dedicated and (not self.calling(channel) or self.memory_control(message, None))
-        if not dm and not bot:
-            self.continuations.heard(message)  # Someone else's line here ends another's continuation window.
         if started_a_thread(message):  # Its text is the thread's name, not their words: not for the live view,
             return self.miss(message, 'thread notice')  # attention or a reply (fri #179).
         raw = message.content
@@ -1901,8 +1591,7 @@ class Agent:
                 profile = await self.profile(parent, message.author.id)
                 # Deleted or edited while the profile read waited: like a text post, it stays out.
                 if (profile['enabled'] and not before_removal(message.id, profile) and message.id not in self.unsent and
-                        not self.taken_back(message.id, self.arrived.get(message.id, sent)) and
-                        not self.erased_since(message, profile.get('revision', 0))):
+                        not self.taken_back(message.id, self.arrived.get(message.id, sent))):
                     self.recent[channel].append({'id': str(message.id), 'user_id': str(message.author.id),
                         'name': clean(message.author.display_name, 60), 'text': '', 'attachments': media(message),
                         'at': time.time(), 'revision': profile.get('revision', 0), 'gene_error': False})
@@ -1971,7 +1660,7 @@ class Agent:
             self.recent[channel].append({'id': str(message.id), 'user_id': str(message.author.id),
                 'name': 'Gene', 'text': text[:1800], 'at': time.time(), 'gene_error': True})
             return
-        elif not privacy or message.id in self.rerunning:
+        elif not privacy:
             # A DM's too, as it comes in, so an erasure during any wait below counts. A rerun's always, a privacy
             # control's too: it's compared with its first handling's (see rerun).
             try:
@@ -1982,7 +1671,7 @@ class Agent:
                 raise  # Its notice is the outage notice (see listen).
             except (commands.UserFeedbackCheckFailure, KeyError, TypeError) as exc:
                 return await self.unreadable(message, [message], exc, invitation, forgotten)
-            if self.forgotten.get(message.author.id, 0) != forgotten or self.erased_since(message, observed):
+            if self.forgotten.get(message.author.id, 0) != forgotten:
                 return self.miss(message, 'author privacy changed')
             if not privacy and before_erasure(message.id, getattr(observed, 'erased_at', 0)):
                 return self.miss(message, PREDATES)
@@ -2011,7 +1700,7 @@ class Agent:
         gathering = self.bursts.gathering(channel, message.author.id)
         active = (self.active.get((channel, message.author.id), 0) > sent or
                   # One a line they added began takes another without Fri's name only on the same terms.
-                  gathering is not None and (not gathering.continued or directed is not None or self.line(message, text)))
+                  gathering is not None)
         if not active and directed is None and not dm and not bot:
             pending = await self.fri.api('POST', '/chat/pending', {
                 'guild_id': str(message.guild.id), 'user_id': str(message.author.id),
@@ -2021,29 +1710,20 @@ class Agent:
             active = False
         if message.reference and directed is None:
             active = False
-        continuing = None  # The explicit turn of theirs this line adds to, without Fri's name (see continuing).
-        if directed is None and not active and not dm and not dedicated:
-            continuing = await self.continuing(message, text, arrived, (forgotten, observed))
-        if directed is None and not active and not continuing and not dedicated:
+        if directed is None and not active and not dedicated:
             return self.miss(message, 'not a visible user mention')
         if privacy in ('disable', 'enable') and not early:  # Admitted only now, e.g. a follow-up in a conversation.
             self.forget(message.author.id, erased=privacy == 'disable')
             forgotten = self.forgotten.get(message.author.id, 0)
         if message.id in self.unsent:  # Deleted while it waited, e.g. for a reply to be saved; a privacy
             return self.miss(message, 'message deleted')  # control too, as its recheck before running finds.
-        # With nothing awaited since: the turn it adds to may have committed, or given way, during the reads above.
-        joining = continuing.admit(self.bursts, message, arrived) if continuing else 'add'
-        if joining is None:
-            return self.miss(message, 'not a visible user mention')
         # Short bursts share context and produce one response to the newest message.
         key = (channel, message.author.id)
         self.answer_directly(message)
         try:
-            if joining == 'add' and not self.bursts.add(message, arrived, None if privacy else (forgotten, observed),
-                                                        alone=bool(privacy) or message.id in self.rerunning):
+            if not self.bursts.add(message, arrived, None if privacy else (forgotten, observed),
+                                                        alone=bool(privacy)):
                 return DEFERRED  # Dropped, and said why, as from before an erasure.
-            if continuing and (group := self.bursts.group(message)) is not None:
-                group.continued = True  # Answered after the turn it followed: a line joins it on the same terms.
         except ValueError as exc:
             self.pending.pop(key, None)
             await message.reply(notice_text(str(exc)), allowed_mentions=NO_MENTIONS, mention_author=False)
@@ -2080,23 +1760,8 @@ class Agent:
             self.bursts.drop(message, 'rest came separately')
             return DEFERRED
         burst = self.bursts.take(message)
-        if burst:
-            burst.taken = True
         earlier = [event for _, event, _ in burst if event is not message]
         addressed = any(self.called.pop(event.id, None) is not None for _, event, _ in burst)
-        origin = getattr(burst, 'origin', None)  # The turn whose burst a short line reopened.
-        addressed = addressed or bool(origin and origin.addressed)
-        token = None
-        eligible = self.continuable(message, burst, directed or text, dm, privacy, invitation, addressed)
-        if eligible or origin is not None:
-            self.continuations.prune(self.bursts)
-            token = self.continuations.open(message, directed or text, burst, (forgotten, observed),
-                                            addressed=addressed, origin=origin)
-            # A burst a line reopened takes no more lines, however it ended up, but its turn still owns the
-            # exchange: its allowance, and giving way if that line is taken back (see unjoin).
-            token.closed = not eligible
-        if origin or continuing:
-            self.riders.add(message.id)  # A line they added: it waits for the turn before it without a notice.
         self.handling.update(event.id for event in earlier)  # Until this reply answers for them too.
         try:
             if len(burst) > 1:
@@ -2111,74 +1776,8 @@ class Agent:
             raise
         finally:
             self.handling -= Counter(event.id for event in earlier)
-            for event in earlier:  # Not a voided burst's question: it went back to its own turn (see unjoin).
-                if not (getattr(burst, 'voided', False) and event.id in burst.anchors):
-                    self.settle(event)
-            # One that gave way stays until the burst it gave way to is answered or voided (see unjoin).
-            if token and not (token.gave_way and token.joined is not None and self.bursts.held(token.joined)):
-                self.continuations.close(token)
-            if origin is not None and origin.gave_way:
-                self.continuations.close(origin)  # This turn had its messages; done, however it ended.
-            self.riders.discard(message.id)
-        if token and token.gave_way and token.joined is not None:
-            return DEFERRED  # The burst a short line reopened from it counts it, as any burst's earlier message.
-
-    async def continuing(self, message, text, arrived, since):
-        """The explicit turn of theirs, still being answered, that this undirected line adds to, or None: a short
-        plain line (see line), soon after it, with no one else speaking in between (see Continuation). Not one
-        alongside a photo, or after a turn that paired one (see select_source)."""
-        from .fri_images import select_source
-        if not self.line(message, text):
-            return None
-        token = self.continuations.find(message, arrived, since, self.bursts)
-        if token is None:
-            return None
-        try:  # The turn it joins stays about a photo it paired: a reopened burst would answer from the line.
-            if await select_source(token.message) is not None or await select_source(message) is not None:
-                return None
-        except (discord.HTTPException, aiohttp.ClientError, TimeoutError):
-            return None
-        return token
-
-    def continuable(self, message, rows, text, dm, privacy, invitation, addressed):
-        """Whether a short line may still join this turn (see Continuation): one message on its own, spoken to Fri
-        by name in a configured channel, not their DM or Fri's own channel, which already let every line in, and
-        not a ping, which stays one event. Plain (see plain), as a line it takes must be. Not a burst of several,
-        a line's reopened one included: with anything else in play, the member gets the usual behavior."""
-        return bool(addressed and not dm and not privacy and not invitation and message.channel.id != self.dedicated and
-                    message.id not in self.rerunning and len(rows) == 1 and self.plain(message, text))
-
-    def line(self, message, text):
-        """A short plain line to nobody else, which may join their turn without Fri's name (see Continuation)."""
-        return (not message.mentions and len(text) <= CONTINUATION_TEXT and message.id not in self.rerunning and
-                self.plain(message, text))
-
-    def plain(self, event, text):
-        """Just words (see Continuation): no media, reply, message link or ping, and not a privacy control, a cancel,
-        a usage report, or anything Gene's request grammar reads as asking for a control or a song correction
-        (see Actions.command_requested), which keep their own paths. A turn taking a line and the line both are."""
-        from .fri_pending import cancelled
-        from .gene_controls import (
-            COMMANDS,
-            FILLER,
-            LINK,
-            MARKER,
-            correction_text,
-            quick_control,
-            requested,
-        )
-
-        # The whole-line grammar a song correction had before fri #157: "i meant to say ..." is just words,
-        # while "wrong song, it's To The Moon" keeps the correction's own path.
-        def song_correction(text):
-            return re.match(
-                rf"^{FILLER}(?:{MARKER}(?:\s+(?:lol|lmao|bro))?\s*(?:[,:;.!—–-]+\s*(?:{LINK}\s+)?|\s+{LINK}\s+)|i meant\s+)"
-                r"(?!(?:i meant\s+)?to\b|don'?t\b|do not\b)\S.*?(?:\s+(?:lol|lmao|pls|please|thx))*[\s.!?]*$",
-                correction_text(text))
-        return not (media(event) or getattr(event, 'reference', None) or links(event) or
-                    explicit_mention(event, self.fri.user.id) or memory_intent(text) or cancelled(text) or
-                    usage_requested(text) or quick_control(text, music_context=True) or
-                    any(requested(text, action) for action in COMMANDS) or song_correction(text))
+            for event in earlier:
+                self.settle(event)
 
     def summoning(self, message, directed, privacy):
         """Just Fri's name or a hello, on its own: what they want usually comes in the next message."""
@@ -2215,7 +1814,6 @@ class Agent:
         answered (see unreadable for a privacy `control`), or the author erased during the read (one
         answered again as edited: since its first handling, whatever it says now, see rerun); other
         messages raise as before."""
-        control = control and message.id not in self.rerunning
         if invitation:
             invitation.forgotten = forgotten
         try:
@@ -2229,9 +1827,6 @@ class Agent:
             if not invitation:
                 raise
             await self.unreadable(message, [message], exc, invitation, forgotten, control)
-            return None
-        if self.erased_since(message, profile.get('revision', 0)):
-            self.miss(message, 'author privacy changed')
             return None
         if invitation:
             invitation.revision = profile.get('revision', 0)
@@ -2279,7 +1874,7 @@ class Agent:
         it's in no queue (fri #228). And Fri hasn't spoken here for a while."""
         return (user not in self.fri.busy and (channel, user) not in self.pending and
                 not any(str(i) in self.direct for i in self.turns.arrived.get(user, ())) and
-                user not in self.requeued.values() and time.time()-self.last_spoke.get(channel, 0) >= 600)
+                time.time()-self.last_spoke.get(channel, 0) >= 600)
 
     async def respond(self, message, text, dm=False, **options):
         # The turn, and an invitation's grant, are consumed only by the save after delivery, so a
@@ -2328,15 +1923,6 @@ class Agent:
             return (not any(event.id in self.unsent for event in events) and
                     any(self.taken_back(event.id, arrival) for event in events))
 
-        def again():
-            """Its one message edited, not deleted, since it came in, and no tool that may change something ran
-            for it: nothing goes out, and once this turn is done it's answered again as it reads now (see rerun).
-            Not an unprompted reply, a ping (its invitation says why), a burst, a privacy control or a second edit."""
-            if ambient or invitation or burst or not edited() or not self.answer_again(message, since or baseline):
-                return False
-            missed('message edited')
-            return True
-
         def missed(reason):
             for event in events:
                 self.miss(event, reason)
@@ -2360,11 +1946,6 @@ class Agent:
                                 logged=f'reply withheld: {invitation.refusal}')
             return True
 
-        def continued():
-            """A short line from them joined this turn before it committed: the burst it reopened answers for all of
-            it instead, so nothing goes out here and nothing is missed (see Continuation). Commits it otherwise."""
-            return not ambient and not self.commit(message)
-
         async def room(result):  # An ambient reply's last look, before talk's last privacy checks.
             if result.response_kind not in ('react', 'quiet') and await self.moved_on(message):
                 raise GateClosed('room moved on')  # Nothing posted or saved: as if it had stayed quiet.
@@ -2377,10 +1958,7 @@ class Agent:
                     text, 'private' if dm else 'public', message.author.display_name, event=message,
                     burst=burst, inspect_images=not ambient, typing=typing, **({'invitation': invitation} if invitation else {}),
                     **({'revision': since[1], 'forgotten': since[0]} if since else {}),
-                    **({'addressed': True} if getattr(self.fri, 'followups_enabled', False) and addressed and not ambient else {}),
                     **({'last_look': room} if ambient else {}))
-        except Continued:
-            return
         except AuthorErased:
             return missed('author privacy changed')
         except GateClosed as exc:
@@ -2397,11 +1975,6 @@ class Agent:
             self.ledger.notice([event.id for event in events], notice_reason(exc))  # If its text goes out below.
             if ambient:  # Nobody asked: an unprompted reply that can't go out just stays quiet.
                 return missed('reply withheld: '+type(exc).__name__)
-            if continued():  # The reopened burst is answered, or told why, instead.
-                return
-            if again():  # Refused because they edited it: the edit is what gets answered.
-                await self.fri.waiting_notices.clear(message.author.id)
-                return
             if invitation and await refused():
                 return
             if isinstance(exc, ControllerRejected) and (pings := self.pings(events, since, invitation)):
@@ -2412,17 +1985,9 @@ class Agent:
             if since:  # Said only if they haven't erased since, checked last.
                 if erased := await self.erasure(message.author.id, *since):
                     return await self.dropped(message, events, erased, invitation, since, burst)
-            # A line a member added, then deleted (see Continuation): said on the question it was added to.
-            told = message
-            if getattr(burst, 'origin', None) is not None and message.id in self.unsent:
-                told = next((event for _, event, _ in reversed(burst) if not taken(event)), None)
-                if told is None:
-                    return missed('message deleted')
-            await told.reply(notice_text(str(exc))[:1800], allowed_mentions=NO_MENTIONS, mention_author=False)
+            await message.reply(notice_text(str(exc))[:1800], allowed_mentions=NO_MENTIONS, mention_author=False)
             self.answered(events)
             await self.fri.waiting_notices.clear(message.author.id)
-            return
-        if continued():  # E.g. a closing reaction or a cooldown, which make no model request.
             return
         if invitation:
             if await refused():
@@ -2434,8 +1999,7 @@ class Agent:
         # Last before sending. Talk ended on Gene's fence, but a ping's reads above came after it, and so did a DM's
         # membership lookup (fri #266): Gene is asked again for those. A rerun edited into a memory listing is held
         # to its first handling's baseline (see rerun), Gene's too, after talk's read of it (fri #264).
-        fence = since or (self.fences.get(message.id) if message.id in self.rerunning and
-                          memory_intent(text) not in MEMORY_CONTROLS else None)
+        fence = since
         if fence and (reason := await self.erasure(message.author.id, fence[0],
                                                    fence[1] if invitation or dm or not since else None)):
             return await self.dropped(message, events, reason, invitation, fence, burst)
@@ -2473,9 +2037,7 @@ class Agent:
             """Handled, and True, once something was taken back here: while Fri composed, or while the whole turn's
             fence waited below (fri #375's round 1). Nothing goes out then. It reads nothing before it decides."""
             if any(taken(event) for event in events):  # Taken back while Fri composed.
-                if again():
-                    pass
-                elif edited() and not ambient:
+                if edited() and not ambient:
                     # Edited, so maybe taken back, and not answered again: say so rather than go quiet.
                     from .fri import (
                         WITHDRAWN_FIXED,  # Already lowercase: notice_text leaves it as it is.
@@ -2525,54 +2087,35 @@ class Agent:
             # Neither outcome renews active attention or the ambient reply timer.
             await self.fri.waiting_notices.clear(message.author.id)
             return
-        # A DM's reply drawing on someone else's words, or on a summary, after its membership lookup, a read awaited
-        # past talk's fence: held to the turn's whole fence too, as a preview's later pages and Apply are (fri #324
-        # item 1). That's a settings preview's first page, a post's or a reminder's card, or any reply. Their erasures
-        # here since the turn began, then Gene's check of the whole turn (a summary's generation included: fri #375's
-        # round 1, S1), then those erasures again, here, after the last awaited read. Then what was taken back here
-        # while Gene answered: from there to the send, nothing is awaited (round 1, B1). What was delivered is held to
-        # the local part again before it's recorded, and the save's own validation to the rest (see below). A public
-        # reply awaits nothing past talk's fence.
-        #
-        # A DM drawing on saved messages, even only its requester's, or a ping in a chat channel drawing on a summary
-        # or on saved messages, is held to it too (fri #379 items 2 and 3): Gene withdrawing one of those (deleted, or
-        # a summary's source) moves no revision, and the DM's lookup or the ping's own reads came after talk's fence.
-        # A ping's own reads fence only the posts it read. An outside ping's turn names neither (see invited_talk): its
-        # grant, which Gene's check doesn't take, and its reads fence it. A DM drawing on nothing saved, nor anyone
-        # else's words, nor a summary, keeps its hot path: their erasure, or a note of theirs removed, moves their
-        # revision, which the read above (erasure) takes after the lookup.
         from .fri import PANEL_SKIPPED_FIXED, draws_on_summary
         author, turn = str(message.author.id), result.turn or {}
         drew = {str(row.get('user_id')) for row in turn.get('provenance') or []}
         saved = draws_on_summary(turn) or bool(turn.get('drew_on'))
-        fenced = turn_fence(self, result.turn, message.author.id, counts)  # Kept apart: saving clears result.turn.
+        fenced = turn_fence(self, None if invitation and invitation.outside else result.turn, message.author.id, counts)  # Kept apart: saving clears result.turn.
         held = (dm and (drew - {author} or saved)) or (invitation and saved)
         whole = fenced if held else None
-        if whole:
-            still = await whole()
-            if dms_off():  # Turned off while Gene answered: nothing goes out, quietly.
+        async def failed_fence():
+            if dms_off():
                 return missed('dms off')
-            if not still and fenced.unavailable:
-                # The controller didn't answer: an outage, as at talk's fence, not a change. Nothing of the reply
-                # goes out, since nothing checked it (fri #379's round 1, S2).
+            if fenced.unavailable:
                 return await outage()
-            if not still:
-                # Their own erasure, here or through Gene (round 1, S2): nothing goes out, quietly. A failed read
-                # of it counts as one.
-                if (self.forgotten.get(message.author.id, 0) != counts.get(author, 0) or
-                        (fence and fence[1] is not None and await self.erasure(message.author.id, *fence))):
-                    return missed('author privacy changed')
-                if invitation:  # A ping hears it as for a nearby post that changed, while it still stands.
-                    return await self.withheld(message, events, 'nearby privacy changed', invitation,
-                                               fenced=since is not None, control=since is None)
-                if dms_off():  # Turned off during that read (fri #379's round 1, S1).
-                    return missed('dms off')
-                await out('message.reply', message, event=message.id, content=PANEL_SKIPPED_FIXED,
-                          allowed_mentions=MENTIONS_OFF, mention_author=False)
-                self.explained(events, 'source privacy changed')  # Nothing of what changed, or whose, is said.
-                await self.fri.waiting_notices.clear(message.author.id)
-                return
-            if await gone():  # Taken back here while Gene answered.
+            if (self.forgotten.get(message.author.id, 0) != counts.get(author, 0) or
+                    (fence and fence[1] is not None and await self.erasure(message.author.id, *fence))):
+                return missed('author privacy changed')
+            if invitation:
+                return await self.withheld(message, events, 'nearby privacy changed', invitation,
+                                           fenced=since is not None, control=since is None)
+            if dms_off():
+                return missed('dms off')
+            await out('message.reply', message, event=message.id, content=PANEL_SKIPPED_FIXED,
+                      allowed_mentions=MENTIONS_OFF, mention_author=False)
+            self.explained(events, 'source privacy changed')
+            await self.fri.waiting_notices.clear(message.author.id)
+
+        if whole and (result.post_preview or result.social_preview):
+            if not await whole():
+                return await failed_fence()
+            if await gone():
                 return
 
         async def standing():
@@ -2580,7 +2123,7 @@ class Agent:
             out, after its own check reads (round 1, B3), or goes again after a refused upload, and before the
             first-memory notice sends the reply's words again in an edit (B2). A DM's, while DMs are still on (fri
             #379 item 1). A settings preview's later pages and Apply are held to it too (item 4)."""
-            return await fenced() and taken_back() is None and not dms_off()
+            return (since is None or await fenced()) and taken_back() is None and not dms_off()
 
         async def delivered():  # A preview is answered once posted, even if binding it fails next.
             self.answered(events)
@@ -2628,9 +2171,6 @@ class Agent:
             if actions and actions.sources and not actions.sources <= set(await actions.channels(fresh=True, around=True)):
                 missed('source access changed')
                 return False
-            if getattr(result, 'followup', None) and not await self.followup_current(
-                    message, result.followup, lambda: not taken_back() and not dms_off()):
-                return False
             if actions and not await actions.history.dm_valid():
                 missed('read changed')
                 return False
@@ -2641,19 +2181,32 @@ class Agent:
                 missed(taken_back() or 'dms off')
                 return False
             return True
+        fence_failed = media_fence_failed = False
+        async def handoff():
+            nonlocal fence_failed, media_fence_failed
+            if not await read_guard():
+                return False
+            fence_failed = not await standing()
+            media_fence_failed = fence_failed and result.media is not None
+            return not fence_failed
+
         # Discord can show the reply before its send call returns, so the member may answer from
         # then on. Their next message waits through delivery and recording.
         recorded = self.recording[key] = asyncio.Event()
         sent = None
         try:
             sent = await send_reply(message, result, view=view, mention_author=False, allowed_mentions=NO_MENTIONS,
-                                    suppress_embeds=True, still=standing,
-                                    read_guard=read_guard if (getattr(result, 'read_actions', None) or
-                                                              getattr(result, 'followup', None)) else None)
+                                    suppress_embeds=True, still=handoff)
             if invitation:
                 invitation.delivered()  # An outside answer's receipt lasts from here (see Invitation.answered).
             if sent is None:  # Nothing was delivered, so nothing is recorded as said.
-                missed(taken_back() or 'image share withdrawn')
+                if fence_failed and not media_fence_failed:
+                    if dms_off() or fenced.unavailable:
+                        return await failed_fence()
+                    if await gone():
+                        return
+                    return await failed_fence()
+                missed(taken_back() or ('dms off' if dms_off() else 'image share withdrawn'))
                 await self.fri.waiting_notices.clear(message.author.id)
                 return
             if view is not None:

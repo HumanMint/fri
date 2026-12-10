@@ -124,7 +124,7 @@ def test_an_image_reply_is_held_to_the_dm_switch_after_its_own_check(monkeypatch
         if retry:
             rejecting(dm)
         if off:
-            dms_off_at(monkeypatch, agent, 3 if retry else 2)
+            dms_off_at(monkeypatch, agent, 2 if retry else 1)
         try:
             await agent.handle(dm)
             calls = len(dm.reply.await_args_list)
@@ -237,10 +237,8 @@ def test_a_ping_carrying_the_requesters_summary_is_held_to_the_whole_turn(monkey
     asyncio.run(scenario())
 
 
-def test_an_ordinary_channel_reply_keeps_its_hot_path(monkeypatch, tmp_path):
-    """Not a ping: a member's message to Fri in a chat channel, reading a saved exchange of theirs. Nothing is awaited
-    past talk's own fence, which holds the reply to Gene's check, so it asks Gene nothing more before it sends: one
-    check after the model answered, talk's, not a second for the whole turn."""
+def test_an_ordinary_channel_reply_has_one_final_send_check(monkeypatch, tmp_path):
+    """An ordinary reply checks once at the final handoff after talk's own check."""
     async def scenario():
         fri, agent, store, _, _, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1)
         fri.capabilities = frozenset((await fri.api('GET', '/fri/contract'))['capabilities'])
@@ -261,7 +259,7 @@ def test_an_ordinary_channel_reply_keeps_its_hot_path(monkeypatch, tmp_path):
             assert MARKER in said(asked)
             saved = [body for path, body in calls if path == '/chat/turn']
             assert saved and saved[-1].get('drew_on')  # It drew on saved messages, as a held DM's or ping's does.
-            assert [path for path, _ in calls[answered[0]:] if path == '/chat/turn/check'] == ['/chat/turn/check']
+            assert [path for path, _ in calls[answered[0]:] if path == '/chat/turn/check'] == ['/chat/turn/check', '/chat/turn/check']
         finally:
             await fri.close()
     asyncio.run(scenario())

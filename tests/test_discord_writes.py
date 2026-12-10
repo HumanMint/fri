@@ -48,7 +48,7 @@ DEFERRED = {
     ("fri_agent.py", "receive",
      "message.reply(notice_text(str(exc)), allowed_mentions=NO_MENTIONS, mention_author=False)"): NOTICE_TEXT,
     ("fri_agent.py", "reply_once",
-     "told.reply(notice_text(str(exc))[:1800], allowed_mentions=NO_MENTIONS, mention_author=False)"): NOTICE_TEXT,
+     "message.reply(notice_text(str(exc))[:1800], allowed_mentions=NO_MENTIONS, mention_author=False)"): NOTICE_TEXT,
     ("fri_agent.py", "acknowledge", "current.add_reaction(emoji)"):
         CONTENT + ": the model-chosen acknowledgment reaction",
     ("fri_agent.py", "_send_reports",

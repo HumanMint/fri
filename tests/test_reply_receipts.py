@@ -87,10 +87,9 @@ def turn_fence(**extra):
 
 @pytest.mark.parametrize('fence', [
     {'erased': AsyncMock(side_effect=[False, True])},
-    {'dms': iter([True, False]).__next__},
-    {'commit': iter([True, False]).__next__}])
+    {'dms': iter([True, False]).__next__}])
 def test_the_full_checks_before_a_second_provider_refuse_what_changed(bot, fence):
-    """fri #418: an erasure, the DM switch or a continuation during the first attempt stops the second one, and the
+    """fri #418: an erasure or the DM switch during the first attempt stops the second one, and the
     first attempt's receipt is still kept."""
     bot.capabilities = frozenset({CAPABILITY})
     fake_respond(bot, {})
@@ -101,7 +100,7 @@ def test_the_full_checks_before_a_second_provider_refuse_what_changed(bot, fence
             await bot.chat_once('hi', context(fence=turn_fence(**fence)))
         finally:
             await asyncio.gather(*bot.usage_deliveries)
-    with pytest.raises((runtime.AuthorErased, runtime.GateClosed, runtime.Continued)):
+    with pytest.raises((runtime.AuthorErased, runtime.GateClosed)):
         asyncio.run(run())
     assert [report['status'] for report in receipts(bot)] == ['failed']
 

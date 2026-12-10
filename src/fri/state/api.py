@@ -654,6 +654,9 @@ def create_app(settings: Settings | None = None):
             raise HTTPException(403, 'Use Fri in a configured server')
         return store.withdraw_saved(body.guild_id, body.message_ids, deleted=body.deleted)
 
+    app.state.withdraw_turn = chat_turn_withdraw
+    app.state.withdraw_saved = chat_turn_withdraw_saved
+
     def fri_server(guild_id):
         if guild_id != settings.guild_id and not (settings.test_guild_id and guild_id == settings.test_guild_id):
             raise HTTPException(403, 'Use Fri in a configured server')

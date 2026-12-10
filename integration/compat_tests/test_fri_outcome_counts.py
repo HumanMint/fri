@@ -6,11 +6,9 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import discord
 import pytest
 
 from compat_tests.mention_helpers import environment
-from compat_tests.panel_helpers import edit
 from compat_tests.test_fri_unsend import delete, heard, model, no_debounce
 from fri import feedback as commands
 from fri.fri import CONVERSATION_CHANGED
@@ -207,96 +205,6 @@ def test_a_reply_to_fri_found_only_by_fetching_its_reference_counts_from_its_arr
             assert outcomes['addressed'] == {'name': 1} and outcomes['in_flight'] == 0
             assert settled(outcomes) == {'answered': 1, **EMPTY}
             assert outcomes['latency'] == {'p50': 30.0, 'p90': 30.0, 'samples': 1}
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('case', ['name dropped', 'gone before the rerun'])
-def test_an_edit_while_fri_composes_still_settles_its_message_once(monkeypatch, tmp_path, case):
-    async def scenario():
-        fri, agent, _, _, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
-        no_debounce(monkeypatch)
-        trigger = message('fri whats teh best album')
-        edited = []
-        async def respond(context, ready):
-            await ready()
-            if not edited:  # Edited while the model wrote its answer: it's answered again as it reads now.
-                edited.append(await edit(fri, rows, trigger, 'whats the best album' if case == 'name dropped'
-                                         else 'fri whats the best album'))
-            return ChatResult(status='completed', reply='that one')
-        model(fri, tmp_path, respond)
-        try:
-            await agent.handle(trigger)
-            if case == 'gone before the rerun':
-                channel.fetch_message.side_effect = discord.NotFound(SimpleNamespace(status=404, reason='Not Found'),
-                                                                     'gone')
-            await asyncio.gather(*agent.reruns)
-            assert not trigger.reply.await_count and not edited[0].reply.await_count
-            outcomes = agent.ledger.snapshot()
-            assert outcomes['addressed'] == {'name': 1} and outcomes['in_flight'] == 0
-            reason = 'not a visible user mention' if case == 'name dropped' else 'message deleted'
-            assert settled(outcomes) == {'answered': 0, **EMPTY, 'quiet': {reason: 1}}
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_rerun_cancelled_while_it_fetches_counts_as_cancelled_once(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
-        no_debounce(monkeypatch)
-        trigger = message('fri whats teh best album')
-        edited, fetching = [], asyncio.Event()
-        async def respond(context, ready):
-            await ready()
-            if not edited:
-                edited.append(await edit(fri, rows, trigger, 'fri whats the best album'))
-            return ChatResult(status='completed', reply='that one')
-        model(fri, tmp_path, respond)
-
-        async def hang(*_):  # The rerun's fetch of the edited message never returns.
-            fetching.set()
-            await asyncio.Event().wait()
-        try:
-            await agent.handle(trigger)
-            channel.fetch_message.side_effect = hang
-            await asyncio.wait_for(fetching.wait(), 5)
-            for task in list(agent.reruns):
-                task.cancel()
-            await asyncio.gather(*agent.reruns, return_exceptions=True)
-            outcomes = agent.ledger.snapshot()
-            assert outcomes['in_flight'] == 0
-            assert settled(outcomes) == {'answered': 0, **EMPTY, 'quiet': {'CancelledError': 1}}
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_an_edit_answered_again_counts_its_latency_from_the_first_arrival(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, _, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
-        no_debounce(monkeypatch)
-        clock = [5000.0]
-        monkeypatch.setattr('fri.fri_ledger.time', SimpleNamespace(time=time.time, monotonic=lambda: clock[0]))
-        trigger = message('fri whats teh best album')
-        edited = []
-        async def respond(context, ready):
-            await ready()
-            if not edited:  # A 100 s first try, refused for the edit, then a 10 s answer to the edit.
-                clock[0] += 100
-                edited.append(await edit(fri, rows, trigger, 'fri whats the best album'))
-            else:
-                clock[0] += 10
-            return ChatResult(status='completed', reply='that one')
-        model(fri, tmp_path, respond)
-        try:
-            await agent.handle(trigger)
-            await asyncio.gather(*agent.reruns)
-            assert edited[0].reply.await_count == 1
-            outcomes = agent.ledger.snapshot()
-            assert outcomes['addressed'] == {'name': 1} and settled(outcomes) == {'answered': 1, **EMPTY}
-            assert outcomes['latency'] == {'p50': 110.0, 'p90': 110.0, 'samples': 1}
         finally:
             await fri.close()
     asyncio.run(scenario())
