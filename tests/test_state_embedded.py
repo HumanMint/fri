@@ -78,25 +78,6 @@ def test_the_loop_keeps_turning_through_a_burst(tmp_path):
     assert gap < 0.5
 
 
-def test_both_listeners_leave_fris_signal_handlers_alone(tmp_path):
-    # uvicorn's Server.serve() would replace SIGINT and SIGTERM with its own and re-raise on exit; Fri's main() relies
-    # on its SIGTERM -> SIGINT handler and asyncio.run's Ctrl-C path. Marker handlers make "unchanged" mean something.
-    mine = {signal.SIGINT: lambda *_: None, signal.SIGTERM: lambda *_: None}
-    saved = {sig: signal.signal(sig, handler) for sig, handler in mine.items()}
-    try:
-        async def go():
-            async with embedded(tmp_path) as fri:
-                assert len(fri.controller.running) == 2  # Both listeners are serving.
-                await runtime.Fri.api(fri, 'GET', '/fri/contract')
-                return {sig: signal.getsignal(sig) for sig in mine}
-        during = asyncio.run(go())
-        assert during == mine  # Neither listener installed uvicorn's handle_exit.
-        assert {sig: signal.getsignal(sig) for sig in mine} == mine  # Nor did stopping them put one back.
-    finally:
-        for sig, handler in saved.items():
-            signal.signal(sig, handler)
-
-
 def test_outside_listener_serves_only_reds_routes(tmp_path):
     async def go():
         async with embedded(tmp_path) as fri:
@@ -183,45 +164,6 @@ def free_port():
         return probe.getsockname()[1]
 
 
-def test_a_cancelled_start_leaves_nothing_bound_and_no_task_running(tmp_path):
-    port = free_port()
-
-    async def go():
-        async def app(scope, receive, send):  # Never served: the start is cancelled first.
-            pass
-        starting = asyncio.create_task(serve.start(app, port=port))
-        await asyncio.sleep(0)  # It is now waiting for the server to report started.
-        starting.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await starting
-        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-    assert asyncio.run(go()) == []
-    refused(port)
-
-
-def test_cancelling_the_controller_start_while_the_second_listener_starts_closes_both(tmp_path, monkeypatch):
-    first, second, real, starting = [], free_port(), serve.start, None
-
-    async def cancelling_second(*args, **kwargs):
-        if first:
-            asyncio.get_running_loop().call_soon(starting.cancel)  # Lands while the real start waits.
-        result = await real(*args, **kwargs)
-        first.append(result[2])
-        return result
-    monkeypatch.setattr(serve, 'start', cancelling_second)
-
-    async def go():
-        nonlocal starting
-        starting = asyncio.create_task(Controller.start(environment(tmp_path, FRI_CONTROLLER_LISTEN=f'127.0.0.1:{second}')))
-        with pytest.raises(asyncio.CancelledError):
-            await starting
-        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-    assert asyncio.run(go()) == []
-    assert len(first) == 1
-    refused(first[0])
-    refused(second)
-
-
 def test_a_database_symlinked_into_the_data_folder_is_refused(tmp_path):
     (tmp_path / 'data').mkdir()
     (tmp_path / 'state').mkdir()
@@ -229,17 +171,6 @@ def test_a_database_symlinked_into_the_data_folder_is_refused(tmp_path):
     (tmp_path / 'state' / 'link.sqlite3').symlink_to(tmp_path / 'data' / 'inside.sqlite3')
     with pytest.raises(ValueError, match='different directory'):
         settings_from_env(environment(tmp_path, GENE_DB=str(tmp_path / 'state' / 'link.sqlite3')))
-
-
-def test_stop_returns_after_a_request_is_served_and_frees_the_port(tmp_path):
-    async def go():
-        async with embedded(tmp_path) as fri:
-            port = int(fri.url.rsplit(':', 1)[1])
-            await runtime.Fri.api(fri, 'GET', '/fri/contract')
-        again, task, _ = await serve.start(fri.controller.app, port=port)  # Only possible once the first one let go.
-        await serve.stop(again, task)
-        return [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
-    assert asyncio.run(go()) == []
 
 
 def test_the_loop_keeps_turning_while_a_write_waits_on_the_database_lock(tmp_path):

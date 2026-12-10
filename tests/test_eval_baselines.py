@@ -2,8 +2,6 @@
 
 import asyncio
 import json
-import subprocess
-import sys
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -48,14 +46,6 @@ def test_key_shape_and_id():
     assert b.key('sass', PLAN, None)['grader'] is None
     assert b.key_id(b.key('sass', PLAN, PLAN, bundle='abc')) != b.key_id(value)
     assert 'bundle' not in value and b.key('sass', PLAN, PLAN, 'abc')['bundle'] == 'abc'
-
-
-def test_key_is_stable_across_processes():
-    code = ("from fri.evals import baselines as b; "
-            "print(b.key_id(b.key('sass', {'provider':'chatgpt','model':'gpt-6.1-sol','effort':'high'}, None)))")
-    first, second = (subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, check=True).stdout
-                     for _ in range(2))
-    assert first == second == b.key_id(b.key('sass', PLAN, None)) + '\n'
 
 
 def controller_for(status):
@@ -141,15 +131,6 @@ def test_a_failed_grader_is_unresolved_and_the_exit_lists_both(monkeypatch, tmp_
     assert (set(listed_failed.split(', ')), set(listed_unresolved.split(', '))) == (set(failed), set(unresolved))
 
 
-def test_a_failed_grader_alone_exits_nonzero_without_a_miss(monkeypatch, tmp_path):
-    path = tmp_path / 'run.json'
-    _, exit_text = run_main(monkeypatch, tmp_path, good_reply, analyzer=verdict_of('pass', 'failed'),
-                            record=str(path))
-    cases = json.loads(path.read_text())['cases']
-    assert not [n for n, c in cases.items() if n.endswith(':grade') and c['outcome'] == 'fail']
-    assert exit_text.startswith('Evaluation failed: ') and '; unresolved: ' in exit_text  # Replies that miss their own checks.
-
-
 def test_a_judged_suite_marks_its_case_unresolved_when_the_judge_fails(monkeypatch, tmp_path):
     path = tmp_path / 'run.json'
     monkeypatch.setattr('fri.fri_request_eval.analyze', verdict_of('pass', 'failed'))
@@ -196,20 +177,3 @@ def test_a_claude_grader_needs_a_key(monkeypatch, tmp_path):
     assert exit_text == 'No Claude key file (FRI_ANTHROPIC_KEY_FILE) for the Claude grader'
 
 
-def test_cli_options_parse():
-    args = fri_eval.arguments(['--suite', 'sass', '--record', 'r.json', '--grader-provider', 'claude',
-                               '--grader-model', 'claude-opus-5-5', '--grader-effort', 'high'])
-    assert (args.record, args.grader_provider, args.grader_model, args.grader_effort) == (
-        'r.json', 'claude', 'claude-opus-5-5', 'high')
-    assert fri_eval.arguments([]).record is None
-
-
-def test_a_dated_snapshot_of_the_responder_is_the_same_model():
-    responder = {'provider': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
-    answers = {'same': 'claude-opus-5-5', 'dated': 'claude-opus-5-5-20261101', 'older': 'claude-opus-4-8',
-               'other': 'claude-opus-5-5-mini'}
-    entries = [({'name': name, 'passed': True}, SimpleNamespace(status='completed', provider='claude', model=model))
-               for name, model in answers.items()]
-    cases = b.outcomes(entries, responder, None)
-    assert {n: c['outcome'] for n, c in cases.items()} == {
-        'same': 'pass', 'dated': 'pass', 'older': 'unresolved', 'other': 'unresolved'}

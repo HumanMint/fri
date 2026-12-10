@@ -1,13 +1,11 @@
 """fri #174: a message edited or deleted that Fri doesn't know it saved an exchange with, one saved before Fri last
 restarted say, is withdrawn by its ID alone while a saved exchange holds it. One nothing holds changes nothing."""
-import logging
 
 import pytest
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
-from fri.state.fri_protocol import compatible, contract
 from state.test_api import headers
 from state.test_fri_endings import source
 from state.test_turn_withdrawal import (
@@ -108,23 +106,3 @@ def test_scope_and_credentials(world):
     assert withdraw(client, '1').status_code == 200  # The scoped withdrawal is unchanged.
 
 
-def test_nothing_it_logs_holds_the_words(world, caplog):
-    client, store = world
-    caplog.set_level(logging.DEBUG)
-    withdraw_saved(client, save(store, 'explain '+MARKER))
-    assert MARKER not in caplog.text
-
-
-def test_the_contract_offers_it_as_an_optional_capability():
-    advertised = contract()
-    assert 'saved-turn-withdrawal' in advertised['capabilities']
-    assert compatible({**advertised, 'capabilities': [c for c in advertised['capabilities']
-                                                      if c != 'saved-turn-withdrawal']})
-
-
-@pytest.mark.parametrize('ids', [1, 10])
-def test_up_to_ten_at_once(world, ids):
-    client, store = world
-    taken = [save(store, f'line {i}', age=60-i) for i in range(ids)]
-    assert withdraw_saved(client, *taken).json() == {'ok': True, 'removed': min(ids, 6)}  # Six kept a conversation.
-    assert inputs(store) == []

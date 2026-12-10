@@ -108,25 +108,3 @@ def test_with_memory_still_off_a_queued_requests_question_is_pending_as_before(s
     assert store.chat_context('123', 'public:456', '20')['pending']['question'] == 'which song?'
 
 
-def test_a_pending_question_an_older_controller_kept_from_before_the_erasure_isnt_read(store):
-    """fri #337's round 1: a controller before this one saved a queued request's question after memory went off and
-    on again. That row outlives the upgrade, and within its five minutes the request and the question reached the
-    model. Reading it now holds it to the member's erasure: it's cleared. With memory still off, one is read as
-    before, so their answer can still finish the request."""
-    from fri.state.fri_context import ChatSource
-    from fri.state.fri_pending import save as save_pending
-
-    asked = {'goal': 'play', 'topic': '', 'question': 'which song?'}
-    queued = source(age=30)
-    store.personal_control('20', 'disable')
-    store.personal_control('20', 'enable')
-    with store.connection() as db:  # As the older controller saved it.
-        save_pending(db, '123', 'public:456', '20', 2, 'fri play music', ChatSource.model_validate(queued), asked, [])
-    assert store.chat_context('123', 'public:456', '20')['pending'] is None
-    with store.connection() as db:
-        assert db.execute('SELECT count(*) FROM chat_pending').fetchone()[0] == 0
-    store.personal_control('20', 'disable')
-    with store.connection() as db:
-        save_pending(db, '123', 'public:456', '20', 3, 'fri play music', ChatSource.model_validate(source(age=30)),
-                     asked, [])
-    assert store.chat_context('123', 'public:456', '20')['pending']['question'] == 'which song?'

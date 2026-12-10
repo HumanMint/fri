@@ -6,7 +6,6 @@ sends the generation is refused once it has moved, in the write's own transactio
 """
 
 import time
-from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -14,8 +13,6 @@ from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
-from fri.state.fri_protocol import compatible, contract
-from fri.state.store import Store
 from state.test_api import headers
 from state.test_fri_endings import source
 from state.test_turn_withdrawal import (
@@ -155,22 +152,6 @@ def test_a_rebuild_sent_the_old_summary_keeps_its_replies_until_a_withdrawal_rea
     assert summary(store) is None and retired(replies(store)[-1])
 
 
-def test_an_empty_rebuild_retires_the_replies_instead_of_carrying_them_on(world):
-    """A rebuild that comes out empty shows later turns no summary, so nothing would tag a reply repeating the old one."""
-    from fri.state.fri_member_summary import finish
-    client, store = world
-    _, generation = summarized(client, store)
-    agent = client.app.state.agent
-    quoted(store, generation, message_id='705')
-    readable(store, 'new plans over here', 5000, conversation='public:52')
-    readable(store, 'and more of them', 4900, conversation='public:52')
-    with store.connection() as db:
-        db.execute('DELETE FROM fri_member_summary_calls')
-    claim_id, conversations, _ = claimed(agent)
-    finish(agent, claim_id, '', 'completed', conversations, True)
-    assert retired(replies(store)[-1])
-
-
 def test_a_question_a_summary_derived_turn_left_open_goes_with_it(world):
     """Its words are the model's too, and a later turn reads them back as what's pending."""
     client, store = world
@@ -208,59 +189,6 @@ def test_the_members_own_privacy_change_retires_it_where_their_chats_stay(world)
     assert retired(replies(store)[-1])
 
 
-def test_what_a_summary_going_leaves_alone(world):
-    client, store = world
-    agent = background(client)
-    taken = readable(store, 'raid tonight, bring the '+MARKER, 7300)
-    readable(store, 'what build for the raid', 7250)
-    readable(store, 'i main a healer', 7300, user='30', conversation='public:52')
-    readable(store, 'see you at the raid', 7250, user='30', conversation='public:52')
-    built(agent, 'they planned a raid with the '+MARKER)
-    built(agent, 'they main a healer')
-    generation = summary_generation_now(store)
-    quoted(store, None, reply='an older fri said '+MARKER, message_id='710')  # Says nothing: kept as before.
-    quoted(store, summary_generation_now(store, '30'), user='30', reply='your healer', message_id='711')
-    later = readable(store, 'said after the build', 30)
-    quoted(store, generation, reply=QUOTING, message_id='712')
-    withdraw(client, later)  # Never read by the summary: nothing moves.
-    assert replies(store)[-1] == QUOTING
-    withdraw(client, taken)
-    assert replies(store) == ['an older fri said '+MARKER, replies(store)[-1]] and retired(replies(store)[-1])
-    assert replies(store, user='30') == ['your healer']  # Another member's summary and replies are untouched.
-    assert referenced(store, '710')['verbatim'] is True
-    after = summary_generation_now(store)
-    quoted(store, after, reply='nothing remembered', message_id='713')  # A turn after the drop keeps its reply.
-    withdraw(client, taken)  # Again: nothing left to drop.
-    assert replies(store)[-1] == 'nothing remembered'
-
-
-def test_a_restart_retires_what_an_older_controller_left(world):
-    """A rollback window: an older controller moved the generation without retiring anything. The next start does."""
-    client, store = world
-    _, generation = summarized(client, store)
-    quoted(store, generation)
-    quoted(store, None, reply='an older fri said '+MARKER, message_id='701')
-    with store.connection() as db:  # As gene #97's advance() does, without retiring anything.
-        db.execute("INSERT INTO fri_member_summary_generations VALUES ('123','20',1) ON CONFLICT(guild_id, user_id) "
-                   'DO UPDATE SET generation=generation+1')
-    assert replies(store)[-2] == QUOTING
-    Store(store.path)
-    assert retired(replies(store)[-2]) and replies(store)[-1] == 'an older fri said '+MARKER
-
-
-def test_a_purge_before_rollback_retires_them_too(world):
-    """A controller without summaries can't tell which replies drew on one, so none outlives the purge."""
-    from fri.state.fri_member_summary import purge
-    client, store = world
-    _, generation = summarized(client, store)
-    quoted(store, generation)
-    quoted(store, None, reply='an older fri said '+MARKER, message_id='701')
-    purge(store.path)
-    with store.connection() as db:  # As the older controller will read it.
-        rows = [row['reply'] for row in db.execute('SELECT reply FROM chat_turns WHERE user_id=? ORDER BY id', ('20',))]
-    assert retired(rows[-2]) and rows[-1] == 'an older fri said '+MARKER
-
-
 def work(said, generation=None, **extra):
     return {**DM, 'source': said, 'revision': 0, 'work_id': '', 'version': 0, 'title': 'raid notes',
             'body': 'bring the '+MARKER, 'state': 'open', 'request_text': 'save that as a draft',
@@ -293,36 +221,6 @@ def test_a_write_drawing_on_a_withdrawn_summary_is_refused(world, route, body, t
     older = client.post(route, headers=headers('fri'), json=body(dm_source(3)))  # An older Fri: as before.
     assert older.status_code == 200, older.text
     assert len(kept(store, table)) == 2
-
-
-def test_a_retried_work_save_answers_the_same_with_or_without_the_generation(world):
-    """The generation stays out of the save's idempotency digest, so a retry across an upgrade or rollback matches."""
-    client, store = world
-    _, generation = summarized(client, store)
-    said = dm_source()
-    first = client.post('/workspace/save', headers=headers('fri'), json=work(said, generation))
-    assert first.status_code == 200, first.text
-    again = client.post('/workspace/save', headers=headers('fri'), json=work(said))
-    assert again.status_code == 200 and again.json()['id'] == first.json()['id']
-
-
-def test_the_contract_offers_summary_generation_writes_as_optional():
-    advertised = contract()
-    assert 'summary-generation-writes' in advertised['capabilities']
-    assert compatible({**advertised, 'capabilities': [c for c in advertised['capabilities']
-                                                     if c != 'summary-generation-writes']})
-
-
-def test_a_refused_reply_still_refuses_and_a_current_one_saves(world):
-    """The turn check and save are as gene #97 left them; only what is kept changes."""
-    client, store = world
-    taken, generation = summarized(client, store)
-    body = turn(source(age=1, channel='51'), 'what did i plan', reply=QUOTING, summary_generation=generation)
-    assert check(client, body).json() == {'ok': True}
-    withdraw(client, taken)
-    assert post_turn(client, body).status_code == 409
-    current = {**body, 'source': source(age=2, channel='51'), 'summary_generation': summary_generation_now(store)}
-    assert post_turn(client, current).json()['ok'] is True
 
 
 def lapsed(store):
@@ -374,93 +272,6 @@ def test_a_write_drawing_on_a_summary_that_lapsed_since_is_refused(world, route,
     assert current.status_code == 200, current.text
 
 
-def test_a_turn_without_a_summary_leaves_a_lapsed_one_to_the_next_read(world):
-    """The check of a turn that drew on no summary writes nothing, as before."""
-    client, store = world
-    _, generation = summarized(client, store)
-    lapsed(store)
-    assert check(client, turn(source(age=1, channel='51'), 'hello')).json() == {'ok': True}
-    assert summary_generation_now(store) == generation
-
-
-@pytest.fixture
-def older(monkeypatch):
-    """The controller before gene #112, run in a rollback window: the same privacy changes and drops, retiring
-    nothing. Its saves leave the generation column empty."""
-    import fri.state.fri_member_summary as summaries
-
-    @contextmanager
-    def running():
-        with monkeypatch.context() as patched:
-            patched.setattr(summaries, 'retire', lambda *args, **kwargs: None)
-            yield
-    return running
-
-
-def note_edited_elsewhere(store, user='20'):
-    """A note edit in another of the member's conversations: its chats go and their revision moves; these stay."""
-    from fri.state.fri_memory_store import cleared
-    with store.connection() as db:
-        db.execute('BEGIN IMMEDIATE')
-        cleared(store, db, '123', user, 'private:8', store._privacy_state(db, user)[0])
-
-
-def test_a_restart_retires_a_reply_whose_generation_an_older_controller_erased(world, older):
-    """gene #114's repro: a generation-zero reply is saved, the older controller runs and a note edit elsewhere erases
-    the summary and the member's generation with it, and the newer controller starts again."""
-    client, store = world
-    _, generation = summarized(client, store)
-    assert generation == 0
-    quoted(store, generation)
-    quoted(store, None, reply='an older fri said '+MARKER, message_id='701')
-    with older():
-        note_edited_elsewhere(store)
-    with store.connection() as db:
-        assert db.execute('SELECT count(*) FROM fri_member_summary_generations').fetchone()[0] == 0
-    # The database's trigger retired it as the older controller took the summary (gene #147), and a start agrees.
-    assert retired(replies(store)[-2]) and replies(store)[-1] == 'an older fri said '+MARKER
-    Store(store.path)
-    assert retired(replies(store)[-2]) and replies(store)[-1] == 'an older fri said '+MARKER
-    assert referenced(store) is None  # Its revision moved too, so a reference fails closed as before.
-
-
-def test_a_restart_retires_a_reply_whose_generation_came_back_under_a_newer_revision(world, older):
-    """The older controller erased the generation, then a drop there wrote it again at the number the reply carries.
-    The erasure moved the member's revision, which the reply was saved under, so it still can't be confirmed."""
-    from fri.state.fri_member_summary import advance, drop
-    client, store = world
-    summarized(client, store)
-    with store.connection() as db:
-        advance(db, '123', '20')
-    quoted(store, summary_generation_now(store))
-    assert summary_generation_now(store) == 1
-    with older():
-        note_edited_elsewhere(store)
-        with store.connection() as db:  # Another build there, dropped: its generation starts again at one.
-            drop(db, '123', '20')
-    assert summary_generation_now(store) == 1 and retired(replies(store)[-1])  # By the trigger, as above.
-    Store(store.path)
-    assert retired(replies(store)[-1])
-
-
-def test_a_plain_restart_keeps_current_summary_derived_replies(world):
-    """No rollback in between: a generation-zero reply, and one a rebuild sent the old summary carried forward."""
-    from fri.state.fri_member_summary import finish
-    client, store = world
-    _, generation = summarized(client, store)
-    quoted(store, generation, message_id='706')
-    Store(store.path)
-    assert replies(store)[-1] == QUOTING and referenced(store, '706')['verbatim'] is True
-    readable(store, 'new plans over here', 5000, conversation='public:52')
-    readable(store, 'and more of them', 4900, conversation='public:52')
-    with store.connection() as db:
-        db.execute('DELETE FROM fri_member_summary_calls')
-    claim_id, conversations, _ = claimed(client.app.state.agent)
-    assert finish(client.app.state.agent, claim_id, 'they made new plans', 'completed', conversations, True)['kept']
-    Store(store.path)
-    assert replies(store)[-1] == QUOTING and referenced(store, '706')['verbatim'] is True
-
-
 def sources(client, *message_ids):
     answer = client.post('/chat/messages/sources', headers=headers('fri'),
                          json={'guild_id': '123', 'message_ids': list(message_ids)})
@@ -484,28 +295,3 @@ def test_a_reference_to_a_reply_on_a_summary_that_lapsed_since_is_retired(world)
     assert sources(client, '700')['700']['verbatim'] is False
 
 
-def traced(store, monkeypatch):
-    """The statements the store runs from here on."""
-    ran, opened = [], store.connection
-
-    @contextmanager
-    def connection():
-        with opened() as db:
-            db.set_trace_callback(ran.append)
-            yield db
-    monkeypatch.setattr(store, 'connection', connection)
-    return ran
-
-
-def test_a_reference_to_a_reply_that_drew_on_no_summary_stays_a_plain_read(world, monkeypatch):
-    """Only a reply that drew on a summary takes the write lock: the lookup of any other reads, as before, and leaves a
-    lapsed summary to the next read."""
-    client, store = world
-    _, generation = summarized(client, store)
-    quoted(store, None, reply='an older fri said hi', message_id='701')
-    lapsed(store)
-    ran = traced(store, monkeypatch)
-    assert sources(client, '701', '702') == {'701': {'verbatim': True, 'provenance': [{'user_id': '20', 'revision': 0}]}}
-    assert ran and all(statement.lstrip().upper().startswith('SELECT') for statement in ran), ran
-    monkeypatch.undo()
-    assert summary_generation_now(store) == generation

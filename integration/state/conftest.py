@@ -13,11 +13,6 @@ from fri.state.reviews import request_reference
 from fri.state.store import Store
 
 
-def owed(sha=''):
-    """The skip reason of a historical Gene rollback test: it needs old Gene source, which Fri's checkout never has."""
-    return f'historical Gene rollback test: owed before cutover (M4 entry condition), against Gene source{f" at {sha}" if sha else ""}'
-
-
 def pytest_configure(config):
     config.addinivalue_line('markers', 'red: needs a real Red bot; runs in the red leg (Gene venv)')
 

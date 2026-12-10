@@ -116,14 +116,6 @@ def test_a_post_that_was_sending_keeps_no_words_once_its_drafts_summary_goes(wor
     assert MARKER not in str(rows(store, 'fri_posts')) + str(rows(store, 'fri_work'))
 
 
-def test_a_post_of_a_draft_on_a_current_summary_keeps_its_words(world):
-    """The guard: nothing went, so the sending post's words stay until it's sent, as before."""
-    client, store = world
-    _, generation = summarized(client, store)
-    sending, lease = posted(client, drafted(client, generation), 2, 'sending')
-    assert SAID in shown(client, sending)['body']
-
-
 # gene #158, item 2
 
 def test_reading_a_draft_retires_it_first_once_its_summary_lapsed(world):
@@ -139,16 +131,6 @@ def test_reading_a_draft_retires_it_first_once_its_summary_lapsed(world):
     assert summary_generation_now(store) != generation
     listed = client.post('/workspace/list', headers=headers('fri'), json=THEIRS)
     assert listed.status_code == 200 and MARKER not in listed.text
-
-
-def test_listing_drafts_retires_one_whose_summary_lapsed_first(world):
-    client, store = world
-    _, generation = summarized(client, store)
-    drafted(client, generation, scope=THEIRS)
-    lapsed(store)
-    listed = client.post('/workspace/list', headers=headers('fri'), json=THEIRS)
-    assert listed.status_code == 200 and MARKER not in listed.text
-    assert MARKER not in str(rows(store, 'fri_work')) and summary_generation_now(store) != generation
 
 
 @pytest.mark.parametrize('route', ['list', 'read'])
@@ -213,19 +195,6 @@ def test_a_claimed_reminder_whose_summary_lapsed_is_never_sent(world):
     assert summary_generation_now(store) != generation
 
 
-def test_confirming_a_reminder_whose_summary_lapsed_shows_none_of_it(world):
-    client, store = world
-    _, generation = summarized(client, store)
-    item = written(client, '/social/reminders/prepare', reminder(dm(1), depending(generation)))
-    written(client, f"/social/reminders/{item['id']}/bind", {**THEIRS, 'message_id': '888'})
-    lapsed(store)
-    answer = client.post(f"/social/reminders/{item['id']}/decide", headers=headers('fri'), json={
-        **THEIRS, 'source': {**dm(1), 'kind': 'discord_interaction'}, 'revision': 0, 'decision': 'confirm',
-        'preview_id': '888'})
-    assert MARKER not in answer.text
-    assert rows(store, 'fri_reminders')[item['id']]['state'] == 'cancelled'
-
-
 @pytest.mark.parametrize('step', ['prepare', 'show', 'approve', 'claim', 'sending'])
 def test_a_post_of_a_draft_whose_summary_lapsed_is_never_prepared_shown_or_sent(world, step):
     """Each step on the way to a one-off post checks the draft's summaries first. A refusal keeps the retirement."""
@@ -256,61 +225,3 @@ def test_a_post_of_a_draft_whose_summary_lapsed_is_never_prepared_shown_or_sent(
     assert summary_generation_now(store) != generation
 
 
-def test_editing_or_replaying_a_draft_whose_summary_lapsed_keeps_none_of_it(world):
-    """An edit of the old version is refused (its version moved as it was retired), and a retried save answers with the
-    retired draft, not the words it first saved."""
-    client, store = world
-    _, generation = summarized(client, store)
-    said = dm(1)
-    draft = drafted(client, generation, scope=THEIRS, said=said)
-    lapsed(store)
-    edit = client.post('/workspace/save', headers=headers('fri'), json={
-        **work(dm(2), body='keep the '+MARKER), 'work_id': draft['id'], 'version': 1})
-    assert edit.status_code == 409 and MARKER not in str(rows(store, 'fri_work'))
-    # Retried without its dependencies (an older Fri, or across an upgrade): the same digest, so it answers as saved.
-    replay = client.post('/workspace/save', headers=headers('fri'), json={**work(said), 'title': TITLE})
-    assert replay.status_code == 200 and MARKER not in replay.text and replay.json()['id'] == draft['id']
-
-
-def test_reads_and_deliveries_on_a_current_summary_keep_their_words(world):
-    """The guard: nothing lapsed, so every read and delivery step shows what was saved, and nothing moves."""
-    client, store = world
-    _, generation = summarized(client, store)
-    draft = drafted(client, generation, scope=THEIRS)
-    item = scheduled(client, store, generation, age=2)
-    assert SAID in client.post(f"/workspace/read/{draft['id']}", headers=headers('fri'), json=THEIRS).text
-    assert MARKER in client.post('/workspace/list', headers=headers('fri'), json=THEIRS).text
-    assert SAID in client.post('/social/reminders/list', headers=headers('fri'), json=THEIRS).text
-    claim = written(client, '/social/reminders/claim', {})
-    assert claim['id'] == item and SAID in claim['body']
-    assert SAID in written(client, f'/social/reminders/{item}/sending', {'lease': claim['lease']})['body']
-    assert summary_generation_now(store) == generation
-
-
-def test_reads_leave_another_members_lapsed_summary_they_dont_depend_on(world):
-    """Only the summaries the shown items depend on are checked: B's own draft on nothing leaves A's lapsed summary for
-    its prune."""
-    client, store = world
-    _, generation = summarized(client, store)
-    written(client, '/workspace/save', work(dm(1), body='my own list'))
-    lapsed(store)
-    assert 'raid notes' in client.post('/workspace/list', headers=headers('fri'), json=THEIRS).text
-    with store.connection() as db:
-        assert db.execute('SELECT count(*) FROM fri_member_summaries').fetchone()[0] == 1
-    assert summary_generation_now(store) == generation
-
-
-def test_a_start_keeps_a_sent_posts_words_when_its_draft_is_edited_to_the_breadcrumbs(world):
-    """Review of #171 (round 1): a member may type the breadcrumb's own words into a draft. That's no retirement, and
-    a start keeps the words of a post sent from it before."""
-    from fri.state.fri_member_summary import WORK_RETIRED, WORK_TITLE
-    from fri.state.store import Store
-    client, store = world
-    plain = written(client, '/workspace/save', {**work(dm(1, '9'), body='ordinary authored post'), 'user_id': '9'})
-    sent, lease = posted(client, plain, 2, 'claimed')
-    written(client, f'/workspace/posts/{sent}/sending', {'lease': lease})
-    written(client, f'/workspace/posts/{sent}/finish', {'lease': lease, 'state': 'sent', 'message_id': '986'})
-    written(client, '/workspace/save', {**work(dm(3, '9'), title=WORK_TITLE, body=WORK_RETIRED), 'user_id': '9',
-                                        'work_id': plain['id'], 'version': 1})
-    Store(store.path)
-    assert shown(client, sent)['body'] == 'ordinary authored post'

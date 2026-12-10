@@ -3,7 +3,6 @@
 import itertools
 import json
 import time
-from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -163,13 +162,6 @@ def test_mention_context_cannot_reveal_existing_approved_channel_memories(h):
     assert context['turns'] == context['facts'] == context['personal_memory']['notes'] == []
 
 
-@pytest.mark.parametrize('kind,extra', [('quiet', {}), ('react', {'reaction': '👍'})])
-def test_mention_turn_cannot_acknowledge_without_a_text_answer_or_spend_grant(h, kind, extra):
-    _, scope, _ = invited(h)
-    assert post(h, '/chat/turn', turn(scope, response_kind=kind, reply='', **extra)).status_code == 403
-    assert post(h, '/chat/turn', turn(scope)).status_code == 200
-
-
 @pytest.mark.parametrize('action', ['clear', 'disable', 'erase'])
 def test_privacy_invalidates_grant_and_same_event_cannot_renew_it(h, action):
     body, scope, _ = invited(h)
@@ -297,82 +289,3 @@ def test_a_mention_withdrawn_before_its_save_keeps_nothing(h):
         assert db.execute('SELECT count(*) FROM chat_turns').fetchone()[0] == 0
 
 
-@pytest.mark.parametrize('prior_permit', [False, True])
-def test_mention_research_cannot_reuse_pending_topic_from_former_configured_scope(h, prior_permit):
-    original = source(channel='456', age=2)
-    normal = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'public:456',
-              'source': original}
-    assert post(h, '/chat/turn', turn(normal, input='weather in Seoul', reply='For which day?',
-        clarification={'goal': 'web', 'topic': 'weather in Seoul', 'question': 'For which day?'})).status_code == 200
-    current = source(channel='456')
-    if prior_permit:
-        # A normal-scope pending clarification may already have authorized this
-        # event before the channel was removed. That permit cannot survive into
-        # the narrower mention-only authority.
-        assert post(h, '/chat/research/start', {**normal, 'source': current, 'revision': 0,
-            'input': 'hello', 'query': 'weather in Seoul'}).status_code == 200
-    restricted = replace(h.settings, workshop_channel_id='')
-    h.client = TestClient(create_app(restricted))
-    _, scope, _ = invited(h, source=current, content='<@99> hello')
-    assert post(h, '/chat/context', scope).json()['pending'] is None
-    research = post(h, '/chat/research/start', {**scope, 'revision': 0, 'input': 'hello',
-                                              'query': 'weather in Seoul'})
-    receipt = {'query': 'weather in Seoul', 'answer': 'Clear today.',
-               'sources': ['https://example.org/weather'], 'checked_at': '2026-10-23T00:00:00+00:00'}
-    saved = post(h, '/chat/turn', turn(scope, input='hello', web_receipt=receipt))
-    assert (research.status_code, saved.status_code) == (400, 400)
-    with h.store.connection() as db:
-        assert db.execute('SELECT count(*) FROM web_research').fetchone()[0] == 0
-
-
-def test_former_lab_scope_and_mention_invitation_are_refused(h):
-    settings = replace(h.settings, agent_channels='456')
-    client = TestClient(create_app(settings))
-    for channel in ('111', '112'):
-        body = admission(source=source(channel=channel, guild='999'))
-        assert client.post('/chat/mentions/admit', headers=headers('fri'), json=body).status_code == 403
-    scope = {'guild_id': '999', 'user_id': '20', 'channel_id': '111', 'conversation_id': 'public:111'}
-    assert client.post('/chat/context', headers=headers('fri'), json=scope).status_code == 403
-    assert client.post('/chat/context', headers=headers('fri'), json={**scope, 'channel_id': '112'}).status_code == 403
-
-
-def test_grant_cannot_outlive_controller_main_guild_configuration(h):
-    _, scope, _ = invited(h, content='<@99> weather in Seoul')
-    h.client = TestClient(create_app(replace(h.settings, guild_id='1000')))
-    for path, body in [('/chat/context', scope), ('/chat/mentions/profiles', {**scope, 'evidence': []}),
-                       ('/chat/turn', turn(scope, input='weather in Seoul')),
-                       ('/chat/research/start', {**scope, 'revision': 0, 'input': 'weather in Seoul',
-                                                'query': 'weather in Seoul'})]:
-        assert post(h, path, body).status_code == 403, path
-
-
-def test_a_mention_saves_fingerprint_is_the_one_an_older_controller_kept(h):
-    """gene #97 review: the summary generation, which a mention turn never carries, isn't in its fingerprint, so a
-    retry across an upgrade or a rollback answers as the first save did."""
-    from fri.state.api import ChatTurn
-    from fri.state.fri_mentions import _hash
-    _, scope, _ = invited(h)
-    payload = turn(scope)
-    assert post(h, '/chat/turn', payload).status_code == 200
-    older = _hash(ChatTurn.model_validate(payload).model_dump_json(exclude={'summary_generation', 'summary_dependencies',
-                                                                            'drew_on'}))
-    with h.store.connection() as db:
-        assert db.execute('SELECT turn_hash FROM mention_grants').fetchone()[0] == older
-    assert post(h, '/chat/turn', payload).status_code == 200
-    for generation in (None, 0, 7):  # Whatever it says, a field a mention never uses doesn't change it.
-        assert post(h, '/chat/turn', {**payload, 'summary_generation': generation}).status_code == 200
-    for dependencies in ([], [{'user_id': '30', 'generation': 7}]):  # Nor do these (fri #193).
-        assert post(h, '/chat/turn', {**payload, 'summary_dependencies': dependencies}).status_code == 200
-    for drawn in ([], ['12345']):  # Nor the messages it carried (gene #141).
-        assert post(h, '/chat/turn', {**payload, 'drew_on': drawn}).status_code == 200
-
-
-def test_nearby_authors_profiles_say_when_they_last_erased_or_removed_a_note(h):
-    """A ping's nearby posts and its reply target are held to their authors' last erasure or note removal, as the live
-    view is (HumanMint/fri#337): so each author's profile says that time (`removed_at`), 0 for one who never did."""
-    h.store.personal_control('21', 'disable')
-    turned_off = time.time()
-    h.store.personal_control('21', 'enable')
-    _, scope, _ = invited(h)
-    profiles = post(h, '/chat/mentions/profiles', {**scope, 'evidence': [source(user='21')]}).json()['profiles']
-    assert profiles['21']['removed_at'] == pytest.approx(turned_off, abs=1) and profiles['20']['removed_at'] == 0

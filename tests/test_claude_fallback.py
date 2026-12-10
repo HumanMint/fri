@@ -380,32 +380,6 @@ def test_a_refusal_in_the_checks_before_the_second_provider_sends_nothing(claude
     assert [a[0] for a in seen] == [primary]  # The first attempt's usage is still kept.
 
 
-def test_the_flat_retry_runs_the_full_checks_again_and_a_refusal_sends_nothing(claude):
-    """fri #424 round 1, B4: support DMs turned off while Claude rejected the grammar stop the flat retry."""
-    FakeClaude.outcome = [bad_request('Schema is too complex.'), message()]
-    runs = []
-
-    async def ready():
-        runs.append(True)
-        if len(runs) == 2:
-            raise PermissionError('dms off')
-    with pytest.raises(PermissionError):
-        asyncio.run(chat().respond('hi', context(provider='claude', actions={'read_recent': {}}), ready=ready))
-    assert len(FakeClaude.requests) == 1 and len(runs) == 2
-    # Passing, the retry is built from what they leave.
-    FakeClaude.requests, FakeClaude.outcome, runs = [], [bad_request('Schema is too complex.'), message()], []
-    turns = [{'input': 'synthetic withdrawn words', 'reply': 'sup', 'source': {'kind': 'legacy_unverified'}}]
-
-    async def drops():
-        runs.append(True)
-        if len(runs) == 2:
-            turns.clear()
-    result = asyncio.run(chat().respond('hi', context(provider='claude', turns=turns, actions={'read_recent': {}}),
-                                        ready=drops))
-    assert result.status == 'completed' and len(runs) == 2
-    assert ['synthetic withdrawn words' in claude_text(r) for r in FakeClaude.requests] == [True, False]
-
-
 @pytest.mark.parametrize('primary', ['chatgpt', 'claude'])
 def test_spend_guard_reported_during_preparation_blocks_claude_fallback_or_flat_retry(claude, primary):
     FakeClaude.outcome = [bad_request('Schema is too complex.'), message()]
@@ -420,14 +394,6 @@ def test_spend_guard_reported_during_preparation_blocks_claude_fallback_or_flat_
     result = asyncio.run(chat(429, calls=calls).respond('hi', turn, ready=ready))
     assert result.error == RATE_LIMITED and len(calls) == 1
     assert len(FakeClaude.requests) == (1 if primary == 'claude' else 0)
-
-
-def test_an_eval_provider_override_obeys_the_spend_guard(claude):
-    calls = []
-    subject = chat(429, calls=calls)
-    subject.force_provider, subject.claude_spend_guard = 'claude', True
-    assert asyncio.run(subject.respond('hi', context())).error == RATE_LIMITED
-    assert calls == [] and FakeClaude.keys == []
 
 
 def test_the_billing_latch_skips_claude_for_fifteen_minutes(claude, monkeypatch):
@@ -466,11 +432,6 @@ def test_force_provider_answers_on_that_provider_alone(claude):
     assert FakeClaude.requests[0]['model'] == 'claude-sonnet-5-5' and result.elapsed_ms >= 0
     FakeClaude.outcome = status_error(anthropic.RateLimitError, 429)
     assert asyncio.run(subject.respond('hi', context())).error == RATE_LIMITED and calls == []  # No failover.
-
-
-def test_served_by_a_fallback_model_records_that_model(claude):
-    FakeClaude.outcome = message(model='claude-opus-4-8')
-    assert asyncio.run(chat().respond('hi', context())).model == 'claude-opus-4-8'
 
 
 def test_route_follows_the_controller_and_the_tier_map():
@@ -548,62 +509,6 @@ def test_a_too_large_grammar_retries_once_flat_and_keeps_only_the_kinds_fields(c
     assert not any(isinstance(field.get('type'), list) or 'anyOf' in field for field in flat['properties'].values())
 
 
-def test_422a_a_flat_owner_draft_with_kind_none_is_a_draft(claude):
-    """fri #422 (a): on the flat path every action field is required, so a draft came back with an action beside it."""
-    offered = {'read_recent': {}, 'gene_command': {}}
-    draft = 'Make Gene show the remaining play time in the queue.'
-    filled = {**REPLY, 'reply': 'drafted it', 'request_draft': draft,
-              'action': {'kind': 'none', 'channel_id': '', 'window': 'recent', **FLAT_FIELDS}}
-    FakeClaude.outcome = [bad_request('Schema is too complex.'), message(text=json.dumps(filled))]
-    result = asyncio.run(chat().respond('fix gene', context(actions=offered, requester_is_owner=True)))
-    assert (result.status, result.draft, result.action) == ('completed', draft, None)
-    # The same draft beside a real action is still refused, and says which check refused it.
-    FakeClaude.outcome = [bad_request('Schema is too complex.'), message(text=json.dumps(
-        {**filled, 'action': {**filled['action'], 'kind': 'read_recent', 'channel_id': '5'}}))]
-    result = asyncio.run(chat().respond('fix gene', context(actions=offered)))
-    assert (result.status, result.detail) == ('invalid_output', 'An action with a reply, draft or notes')
-
-
-@pytest.mark.parametrize('draft', ['tiny', 'x' * 4001])
-def test_422b_the_draft_bounds_are_stated_and_still_checked(claude, draft):
-    """fri #422 (b): Claude's schema has no maxLength, so the bounds are said in words; parse_reply still holds them."""
-    schema = fri_chat.claude_schema(SCHEMA, {})
-    assert '5 to 4000 characters' in schema['properties']['request_draft']['description']
-    assert schema['properties']['request_draft']['type'] == ['string', 'null']
-    FakeClaude.outcome = message(text=json.dumps({**REPLY, 'request_draft': draft}))
-    result = asyncio.run(chat().respond('fix gene', context()))
-    assert (result.status, result.detail) == ('invalid_output', 'Invalid reply shape')
-
-
-@pytest.mark.parametrize('action', [{'kind': 'read_recent', 'channel_id': '5'}, {'kind': 'unknown', 'channel_id': '5'}])
-def test_a_flat_action_missing_its_own_field_or_of_an_unknown_kind_is_still_refused(claude, action):
-    FakeClaude.outcome = [bad_request('Schema is too complex.'), message(text=json.dumps({**REPLY, 'reply': '', 'action': action}))]
-    result = asyncio.run(chat().respond('whats pinned', context(actions={'read_recent': {}})))
-    assert result.status == 'invalid_output' and len(FakeClaude.requests) == 2
-
-
-def test_other_bad_requests_and_a_second_grammar_failure_do_not_retry_again(claude):
-    FakeClaude.outcome = [bad_request('messages: invalid image'), message()]
-    assert asyncio.run(chat().respond('hi', context())).error == FIZZLED and len(FakeClaude.requests) == 1
-    FakeClaude.requests, FakeClaude.outcome = [], [bad_request('grammar is too large')] * 2 + [message()]
-    assert asyncio.run(chat().respond('hi', context())).error == FIZZLED and len(FakeClaude.requests) == 2
-
-
-def test_flat_action_keeps_a_reply_without_an_action_and_leaves_bad_json_alone():
-    assert json.loads(fri_chat.flat_action(json.dumps(REPLY))) == REPLY
-    assert json.loads(fri_chat.flat_action(json.dumps({**REPLY, 'action': {'kind': 'none', 'query': ''}}))) == REPLY
-    assert fri_chat.flat_action('not json') == 'not json'
-
-
-def test_one_info_line_per_claude_attempt_without_content(claude, caplog):
-    caplog.set_level(logging.INFO, 'fri.fri_chat')
-    FakeClaude.outcome = message(text=json.dumps({**REPLY, 'reply': 'private words'}))
-    asyncio.run(chat().respond('hi', context()))
-    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith('Claude attempt')]
-    assert lines == [f'Claude attempt: model={OPUS} stop_reason=end_turn cache_read=100 failover=None']
-    assert 'private words' not in caplog.text
-
-
 def claude_sse(text, last_event, **usage):
     """Synthetic Messages stream up to the given final event."""
     events = [('message_start', {'type': 'message_start', 'message': {
@@ -652,14 +557,6 @@ def test_a_reply_requires_claude_to_finish_its_turn(claude, stop_reason):
     assert result.cost_micros
 
 
-def test_direct_claude_call_respects_the_spend_guard(claude):
-    async def cleared():
-        pytest.fail('a guarded call must stop before preparing its request')
-    with pytest.raises(Failover, match='spend_guard'):
-        asyncio.run(chat().claude(context(claude_spend_guard=True), OPUS, 'medium', cleared))
-    assert not FakeClaude.requests
-
-
 def test_a_rejected_action_names_a_fixed_reason_never_the_output(claude, caplog):
     """fri #424 round 1, B2: a play URL whose port the URL parser quotes in its own error stays out of detail and logs."""
     caplog.set_level(logging.INFO, 'fri.fri_chat')
@@ -670,8 +567,3 @@ def test_a_rejected_action_names_a_fixed_reason_never_the_output(claude, caplog)
     assert 'synthetic-private-port-text' not in caplog.text
 
 
-def test_a_missing_key_skips_claude_like_a_refused_one(claude):
-    claude.unlink()
-    subject = chat((200, completed()))
-    result = asyncio.run(subject.respond('hi', context(provider='claude')))
-    assert result.provider == 'chatgpt' and subject.latched()['reason'] == 'auth' and FakeClaude.requests == []

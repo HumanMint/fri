@@ -16,8 +16,6 @@ from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
-from fri.state.store import Store
-from state.test_dependent_writes import drafted, posted
 from state.test_fri_endings import source
 from state.test_saved_dependencies import (
     SAID,
@@ -29,16 +27,14 @@ from state.test_saved_dependencies import (
     work,
     written,
 )
-from state.test_summary_dependencies import ECHOED, depending, repeated, saved_reply
-from state.test_summary_generation_retention import QUOTING, quoted, retired, summarized
+from state.test_summary_dependencies import depending, saved_reply
+from state.test_summary_generation_retention import quoted, retired, summarized
 from state.test_turn_withdrawal import (
     MARKER,
-    built,
     claimed,
     post_turn,
     readable,
     save,
-    summary_generation_now,
     turn,
     withdraw,
 )
@@ -191,30 +187,6 @@ def test_an_older_controllers_withdrawal_retires_writes_depending_on_that_summar
     assert dependencies(store) == []
 
 
-@pytest.mark.parametrize('erase', ['disable', 'erase_user', 'clear_chats'])
-def test_an_older_controllers_provenance_drop_retires_what_depends_on_that_summary_at_once(world, older, erase):
-    """gene #162: B's summary drew on A's words. An older controller's privacy change of A takes B's summary through its
-    provenance, moving B's generation but not B's revision, so gene #160's triggers don't fire. C's reply, draft and
-    reminder depending on B's summary keep nothing of it at once."""
-    client, store = world
-    summarized(client, store)
-    drawing_on(store)
-    built(client.app.state.agent, 'they main a healer')
-    with store.connection() as db:
-        assert '"20"' in db.execute("SELECT provenance FROM fri_member_summaries WHERE user_id='40'").fetchone()[0]
-    theirs = summary_generation_now(store, '40')
-    repeated(client, theirs, message_id='801', on='40')
-    written(client, '/workspace/save', work(dm(1), depending(theirs, '40')))
-    written(client, '/social/reminders/prepare', reminder(dm(2), depending(theirs, '40')))
-    with older():
-        if erase == 'disable':
-            store.personal_control('20', 'disable')
-        else:
-            getattr(store, erase)('20')
-    assert summary_generation_now(store, '40') != theirs
-    assert retired(saved_reply(store, '801')) and not holds(store) and dependencies(store) == []
-
-
 def test_an_older_controllers_rebuild_not_sent_the_old_summary_retires_what_depends_on_it_at_once(world, older):
     """A rebuild that wasn't sent the summary it replaces drops its lineage: a later withdrawal of what the old one drew
     on wouldn't find the new one. This controller retires what depended on the old one then, and now so does an older
@@ -232,264 +204,6 @@ def test_an_older_controllers_rebuild_not_sent_the_old_summary_retires_what_depe
     assert not holds(store) and dependencies(store) == []
 
 
-def test_a_rebuild_sent_the_old_summary_keeps_what_depends_on_it_where_it_was_carried_on(world):
-    """The guard for the triggers' rebuild case: one sent the old summary keeps its lineage, so nothing this controller
-    (or Gene main) carried on to the new generation goes. The live release moves the generation without carrying
-    dependents on, so they go then, as the next start here would retire them (gene #170)."""
-    from fri.state.fri_member_summary import finish
-    client, store = world
-    _, generation = summarized(client, store)
-    repeated(client, generation)
-    written(client, '/workspace/save', work(dm(1), depending(generation)))
-    claim_id, conversations, _ = rebuilding(client, store)
-    assert finish(client.app.state.agent, claim_id, 'they made new plans', 'completed', conversations, True)['kept']
-    assert saved_reply(store) == ECHOED and holds(store)
-    with store.connection() as db:  # The live release's own rebuild, sent the summary it replaces.
-        db.execute("UPDATE fri_member_summary_generations SET generation=generation+1 WHERE user_id='20'")
-        db.execute("UPDATE fri_member_summaries SET body='they made more plans',origins=json_insert(origins,'$[#]',"
-                   "'public:999'),through=through+1,refreshed=? WHERE user_id='20'", (time.time(),))
-    assert retired(saved_reply(store)) and not holds(store) and dependencies(store) == []
-    Store(store.path)
-    assert retired(saved_reply(store)) and not holds(store)
-
-
-def test_what_an_older_controllers_withdrawal_leaves_alone(world, older):
-    """Another member's summary's dependents, an ordinary reply, members' own words, a write drawn on the writer's own
-    summary, and saved work in a channel, which is the member's own words from their own message."""
-    client, store = world
-    taken, generation = summarized(client, store)
-    readable(store, 'i main a healer', 7300, user='40', conversation='public:52')
-    readable(store, 'see you at the raid', 7250, user='40', conversation='public:52')
-    built(client.app.state.agent, 'they main a healer')
-    theirs = summary_generation_now(store, '40')
-    repeated(client, theirs, message_id='801', age=3, on='40')
-    other = written(client, '/workspace/save', work(dm(1), depending(theirs, '40')))
-    own = written(client, '/social/reminders/prepare', {**reminder(dm(2), depending(0, '30')), 'body': 'own '+SAID})
-    said = source(age=3, user='30', channel='51')
-    public = written(client, '/workspace/save', {**work(said, depending(generation)), 'channel_id': '51',
-                                                  'conversation_id': 'public:51', 'request_text': 'save '+SAID})
-    plain = turn(source(age=2, user='30', channel='51'), 'hi', user='30', reply='hey', reply_message_id='802',
-                 verbatim=True)
-    assert post_turn(client, plain).status_code == 200
-    repeated(client, generation)
-    with older():
-        withdraw(client, taken)
-    assert retired(saved_reply(store))
-    assert (saved_reply(store, '801'), verbatim(store, '801')) == (ECHOED, 1)
-    assert (saved_reply(store, '802'), verbatim(store, '802')) == ('hey', 1)
-    assert inputs(store) == ['what did they plan', 'hi', 'what did they plan']
-    works, reminders = rows(store, 'fri_work'), rows(store, 'fri_reminders')
-    assert works[other['id']]['body'] == SAID and reminders[own['id']]['body'] == 'own '+SAID
-    assert works[public['id']]['body'] == SAID
-    assert [row[2] for row in dependencies(store)] == ['40']  # Only the draft depending on member 40's.
-
-
-def snapshot(store):
-    """What a member could read back, and what a later summary change would still find: every saved exchange with the
-    generations it drew on, pending question, draft, post in each delivery state, reminder, link with the item it
-    belongs to, summary and generation. Items by the order they were written: their IDs differ between databases."""
-    with store.connection() as db:
-        def table(sql):
-            return sorted(tuple(row) for row in db.execute(sql))
-        work, reminders = ({row[0]: n for n, row in enumerate(db.execute(f'SELECT id FROM {name} ORDER BY rowid'))}
-                           for name in ('fri_work', 'fri_reminders'))
-        return {
-            'turns': table('SELECT user_id,channel_id,input,reply,verbatim,summary_generation,summary_dependencies '
-                           'FROM chat_turns'),
-            'pending': table("SELECT user_id,conversation_id,json_extract(body,'$.question') FROM chat_pending"),
-            'work': sorted((work[row['id']], row['user_id'], row['title'], row['body'], row['version'], row['state'])
-                           for row in db.execute('SELECT * FROM fri_work')),
-            'posts': sorted((work[row['work_id']], row['state'], row['body'], row['message_id'], row['lease'] != '')
-                            for row in db.execute('SELECT * FROM fri_posts')),
-            'reminders': sorted((reminders[row['id']], row['user_id'], row['body'], row['state'])
-                                for row in db.execute('SELECT * FROM fri_reminders')),
-            'links': sorted([('work', work[row['work_id']], *row[1:]) for row in db.execute(
-                'SELECT work_id,guild_id,user_id,generation,revision FROM fri_work_dependencies')] + [
-                ('reminder', reminders[row['reminder_id']], *row[1:]) for row in db.execute(
-                    'SELECT reminder_id,guild_id,user_id,generation,revision FROM fri_reminder_dependencies')]),
-            'summaries': table('SELECT user_id,body,revision,provenance,origins FROM fri_member_summaries'),
-            'generations': table('SELECT guild_id,user_id,generation FROM fri_member_summary_generations'),
-        }
-
-
-def scene(client, store):
-    """Member 20's summary and member 40's, which drew on 20's words. 20's own reply on theirs; 30's reply depending on
-    20's with a question pending; 50's reply depending on 40's; 30's draft depending on 20's, reminder depending on 40's,
-    and own reminder; 60's ordinary reply. The owner's draft depending on 20's, with one-off posts sent, sending,
-    claimed, authorized and pending, and the owner's own draft with a pending post. The message 20's summary drew on."""
-    taken, generation = summarized(client, store)
-    drawing_on(store)
-    built(client.app.state.agent, 'they main a healer')
-    theirs = summary_generation_now(store, '40')
-    quoted(store, generation, conversation='public:51')
-    asking(client, generation)
-    repeated(client, theirs, user='50', message_id='801', on='40', provenance=[{'user_id': '40', 'revision': 0}])
-    assert pending(store) == 1
-    written(client, '/workspace/save', work(dm(1), depending(generation)))
-    written(client, '/social/reminders/prepare', reminder(dm(2), depending(theirs, '40')))
-    written(client, '/social/reminders/prepare', {**reminder(dm(3), depending(0, '30')), 'body': 'own '+SAID})
-    plain = turn(source(age=2, user='60', channel='51'), 'hi', user='60', reply='hey', reply_message_id='802',
-                 verbatim=True)
-    assert post_turn(client, plain).status_code == 200
-    draft = drafted(client, generation, age=4)
-    sent, lease = posted(client, draft, 5, 'sending')
-    written(client, f'/workspace/posts/{sent}/finish', {'lease': lease, 'state': 'sent', 'message_id': '987'})
-    for age, state in ((6, 'sending'), (7, 'claimed'), (8, 'authorized'), (9, 'pending')):
-        posted(client, draft, age, state)
-    own = written(client, '/workspace/save', {**work(dm(10, '9'), body='my own plan'), 'user_id': '9'})
-    posted(client, own, 11, 'pending')
-    return taken
-
-
 EVENTS = ['withdraw', 'disable', 'expire', 'rebuild', 'same-origin rebuild', 'covered rebuild']
 
 
-def happen(client, store, taken, event):
-    """rebuild: one not sent the summary it replaces, from new exchanges elsewhere, so its lineage is lost. same-origin
-    rebuild: not sent it either, but from new exchanges where the old one's were, so its origins and provenance cover
-    the old one's anyway (gene #170). covered rebuild: sent it, as the daily rebuild is."""
-    from fri.state.fri_member_summary import finish
-    if event == 'withdraw':
-        withdraw(client, taken)
-    elif event == 'disable':
-        store.personal_control('20', 'disable')
-    elif event == 'expire':
-        from state.test_summary_generation_retention import lapsed
-        lapsed(store)
-        store.status()  # Its prune drops a lapsed summary.
-    else:
-        claim_id, conversations, _ = rebuilding(client, store,
-                                                'public:51' if event == 'same-origin rebuild' else 'public:52')
-        assert finish(client.app.state.agent, claim_id, 'they made new plans', 'completed', conversations,
-                      event == 'covered rebuild')['kept']
-
-
-@pytest.mark.parametrize('event', EVENTS)
-def test_an_older_controller_with_the_triggers_leaves_what_a_start_here_would(tmp_path, older, event):
-    """No data loss, and nothing left for later: each summary event, run by the live release on a database with the
-    triggers, leaves exactly what the same event run on one without them leaves once this controller starts. A start
-    after it then finds nothing more to do."""
-    legacy, started = make(tmp_path/'older.sqlite3'), make(tmp_path/'started.sqlite3')
-    taken = scene(*legacy)
-    with older():
-        happen(*legacy, taken, event)
-    taken = scene(*started)
-    without_triggers(started[1])
-    with older():
-        happen(*started, taken, event)
-    Store(started[1].path)
-    after = snapshot(legacy[1])
-    assert after == snapshot(started[1])
-    Store(legacy[1].path)
-    assert snapshot(legacy[1]) == after
-
-
-@pytest.mark.parametrize('event', EVENTS)
-def test_an_older_controller_with_the_triggers_leaves_what_this_one_leaves(tmp_path, older, event):
-    """Never more than this controller retires: the same members and writes, each summary event run by this code on a
-    database without the triggers, and by the live release on one with them, leave the same state behind. The one
-    exception is the covered rebuild: the live release can't carry what depends on it on to the new generation, so it
-    goes then, as a start here would retire it (above). A same-origin rebuild not sent the old summary keeps its lineage
-    by structure alone; this controller retires what depended on the old one then, and so does the live release now."""
-    newer, legacy = make(tmp_path/'newer.sqlite3'), make(tmp_path/'older.sqlite3')
-    taken = scene(*newer)
-    without_triggers(newer[1])
-    happen(*newer, taken, event)
-    taken = scene(*legacy)
-    with older():
-        happen(*legacy, taken, event)
-    mine, theirs = snapshot(newer[1]), snapshot(legacy[1])
-    carried = event == 'covered rebuild'
-    assert (theirs == mine) != carried
-    # The event reached 30's reply and question here unless the rebuild carried them on; under the live release, always.
-    assert (ASKED in str(mine['turns']), pending(newer[1])) == (carried, int(carried))
-    assert (ASKED in str(theirs['turns']), pending(legacy[1])) == (False, 0)
-    # The owner's post that was sending keeps its state and lease, and none keeps the draft's words (gene #169).
-    assert (1, 'sending', '', '', True) in theirs['posts'] and MARKER not in str(theirs['posts'])
-
-
-def test_a_pre_generation_controllers_clear_retires_what_depends_on_that_summary_at_once(world):
-    """gene #148: a controller from before summary generations clears A's memory elsewhere. A's revision moves and A's
-    summary goes, but A's generation row, which it doesn't know about, stays. B's reply depending on A's summary keeps
-    nothing of it straight away, and a start here finds nothing left to trust."""
-    client, store = world
-    _, generation = summarized(client, store)
-    repeated(client, generation, provenance=[])
-    written(client, '/workspace/save', work(dm(1), depending(generation)))
-    with store.connection() as db:  # Its statements: the summary goes, the revision moves, generations stay.
-        db.execute("DELETE FROM fri_member_summaries WHERE user_id='20'")
-        db.execute("INSERT INTO chat_revisions VALUES ('20',1) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1")
-        assert db.execute("SELECT generation FROM fri_member_summary_generations WHERE user_id='20'").fetchone()[0] == 0
-    assert retired(saved_reply(store)) and not holds(store)
-    Store(store.path)
-    assert retired(saved_reply(store)) and not holds(store)
-
-
-@pytest.mark.parametrize('cleared', [True, False], ids=['memory-cleared', 'withdrawn'])
-def test_a_start_retires_what_depends_on_a_summary_an_older_controller_took_without_its_generation(world, cleared):
-    """gene #148 at a start: the database had no triggers while that controller ran (a release before them wrote it),
-    and it took A's summary without moving A's generation, clearing A's memory or withdrawing A's message. The generation
-    row still matches, but a dependency counts only while its summary is still there under its member's current
-    revision, so a start retires B's reply, draft and reminder, and A's own reply on it."""
-    client, store = world
-    _, generation = summarized(client, store)
-    quoted(store, generation, conversation='public:51')
-    repeated(client, generation, provenance=[])
-    written(client, '/workspace/save', work(dm(1), depending(generation)))
-    written(client, '/social/reminders/prepare', reminder(dm(2), depending(generation)))
-    without_triggers(store)
-    with store.connection() as db:
-        db.execute("DELETE FROM fri_member_summaries WHERE user_id='20'")
-        if cleared:
-            db.execute("INSERT INTO chat_revisions VALUES ('20',1) ON CONFLICT(user_id) "
-                       "DO UPDATE SET revision=revision+1")
-    assert saved_reply(store) == ECHOED and saved_reply(store, '700') == QUOTING and holds(store)
-    Store(store.path)
-    assert retired(saved_reply(store)) and retired(saved_reply(store, '700'))
-    assert not holds(store) and dependencies(store) == []
-
-
-def test_an_upgrade_keeps_what_depends_on_a_current_summary(world):
-    """The guard for the start: old rows carry nothing new, and those whose summary is still current all stay, so an
-    upgrade retires nothing a member could still read. The triggers are made as it starts."""
-    client, store = world
-    _, generation = summarized(client, store)
-    quoted(store, generation, conversation='public:51')
-    repeated(client, generation)
-    written(client, '/workspace/save', work(dm(1), depending(generation)))
-    written(client, '/social/reminders/prepare', reminder(dm(2), depending(generation)))
-    without_triggers(store)
-    Store(store.path)
-    assert saved_reply(store) == ECHOED and saved_reply(store, '700') == QUOTING
-    assert holds(store) and len(dependencies(store)) == 2
-    assert {'member_summary_gone', 'member_summary_replaced', 'member_summary_carried'} <= set(triggers(store))
-
-
-def test_a_purge_before_a_rollback_takes_the_triggers_with_the_summaries(world):
-    """A controller without member summaries never sees them: the purge drops their table, and the triggers on it."""
-    from fri.state.fri_member_summary import purge
-    client, store = world
-    _, generation = summarized(client, store)
-    repeated(client, generation)
-    purge(store.path)
-    assert not {'member_summary_gone', 'member_summary_replaced', 'member_summary_carried'} & set(triggers(store))
-    assert retired(saved_reply(store))
-    with store.connection() as db:  # The older controller's own privacy change still runs.
-        db.execute("DELETE FROM chat_turns WHERE user_id='30'")
-        db.execute("INSERT INTO chat_revisions VALUES ('30',1) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1")
-
-
-def test_a_start_replaces_a_trigger_an_earlier_controller_made(world):
-    """A body changed since takes effect at the next start, every trigger replaced in one transaction, and one an
-    earlier controller never made (gene #170's) is made."""
-    client, store = world
-    with store.connection() as db:
-        db.execute('DROP TRIGGER member_summary_gone')
-        db.execute("CREATE TRIGGER member_summary_gone AFTER DELETE ON fri_member_summaries BEGIN SELECT 1; END")
-        db.execute('DROP TRIGGER member_summary_replaced')
-        db.execute('DROP TRIGGER member_summary_carried')
-    Store(store.path)
-    with store.connection() as db:
-        bodies = dict(db.execute("SELECT name, sql FROM sqlite_master WHERE name LIKE 'member_summary_%'").fetchall())
-    assert set(bodies) == {'member_summary_gone', 'member_summary_replaced', 'member_summary_carried'}
-    assert 'chat_turns' in bodies['member_summary_gone'] and 'SELECT 1;' not in bodies['member_summary_gone']

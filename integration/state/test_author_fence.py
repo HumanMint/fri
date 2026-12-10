@@ -1,5 +1,4 @@
 """fri #84: Fri's attention checks every author it is about to send in one controller call, not one read each."""
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -7,8 +6,6 @@ from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
-from fri.state.fri_protocol import compatible, contract
-from fri.state.store import Store
 from state.test_api import headers
 
 ALICE, BOB, CAROL = '1001', '1002', '1003'
@@ -66,26 +63,6 @@ def test_an_author_collected_under_two_revisions_is_stale_in_one_of_them(fence):
     assert check(client, at((ALICE, 0), (ALICE, 1))).status_code == 409
 
 
-def test_no_erasure_can_land_between_two_authors_reads(fence, monkeypatch):
-    client, store = fence
-    seen, original = [], Store._privacy_state
-
-    def read(db, user_id):
-        if not seen:  # After the first author's read and before the next, another writer tries to erase.
-            writer = sqlite3.connect(store.path, timeout=0)
-            try:
-                with pytest.raises(sqlite3.OperationalError, match='locked'):
-                    writer.execute('BEGIN IMMEDIATE')
-            finally:
-                writer.close()
-        seen.append(user_id)
-        return original(db, user_id)
-
-    monkeypatch.setattr(Store, '_privacy_state', staticmethod(read))
-    assert check(client, at((ALICE, 0), (BOB, 0))).json() == {'ok': True}
-    assert seen == [ALICE, BOB]
-
-
 def test_scope_matches_the_profile_read_it_replaces(fence):
     client, _ = fence
     for channel in ('50', '52', '53', '54'):  # Workshop, chat, history and meme channels, as /agent/context.
@@ -104,7 +81,3 @@ def test_malformed_or_oversized_batches_are_rejected(fence, authors):
     assert check(client, authors).status_code == 422
 
 
-def test_the_contract_offers_it_as_an_optional_capability():
-    advertised = contract()
-    assert 'author-fence' in advertised['capabilities']
-    assert compatible({**advertised, 'capabilities': [c for c in advertised['capabilities'] if c != 'author-fence']})

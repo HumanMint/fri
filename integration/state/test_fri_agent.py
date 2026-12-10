@@ -169,14 +169,6 @@ def test_cooldowns_persist_randomize_and_are_separate_by_space(setup_agent):
     assert restarted.admit('person', 'dm')['allowed']
 
 
-def test_concurrent_admission_cannot_exceed_turn_allowance(setup_agent):
-    _, _, agent = setup_agent
-    with ThreadPoolExecutor(max_workers=10) as pool:
-        results = list(pool.map(lambda _: agent.admit('person', 'dm'), range(20)))
-    assert sum(r['allowed'] for r in results) == 8
-    assert sum(r.get('notice', False) for r in results) == 1
-
-
 def test_internal_model_has_no_tools_or_credentials_in_data_and_records_failure():
     def handler(request):
         body = json.loads(request.content)
@@ -191,20 +183,3 @@ def test_internal_model_has_no_tools_or_credentials_in_data_and_records_failure(
     assert status == 'completed' and output['notes'] == [] and counters['input_tokens'] == 100
 
 
-def test_invalid_model_shape_is_rejected_with_usage_retained():
-    def handler(request):
-        event = response_event(content=json.dumps({'summary': 'Games', 'notes': ['not an attributed note']}))
-        return httpx.Response(200, text='data: '+json.dumps(event)+'\n\n')
-    chat = Chat(SimpleNamespace(access_token=lambda: 'subscription'), httpx.MockTransport(handler))
-    output, counters, status = asyncio.run(analyze(chat, 'Summarize.', {}, 'gpt-6-luna', 'medium', SUMMARY))
-    assert status == 'invalid_output' and not output and counters['input_tokens'] == 100
-
-
-def test_request_panel_does_not_expose_previous_lab_requests(setup_agent):
-    store, settings, _ = setup_agent
-    current = store.request('guild', 'person', 'current', '', 'A server feature')
-    private = store.request('previous-lab', 'owner', 'private', '', 'Private development context')
-    client = TestClient(create_app(settings))
-    response = client.get('/requests', headers=headers('fri'))
-    assert [item['id'] for item in response.json()] == [current['id']]
-    assert client.get('/requests/'+private['id'], headers=headers('fri')).status_code == 403

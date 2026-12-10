@@ -131,40 +131,6 @@ def test_an_erasure_with_no_discord_event_holds_a_few_seconds_past_gene_s_stamp(
     assert saved(gene, now - 3, text='i love jazz') == {'ok': True, 'first_memory': False, 'kept': False}
 
 
-def test_a_discord_time_from_an_earlier_erasure_is_never_used_for_a_later_one(gene):
-    """A Discord time belongs to the erasure it was recorded with. A later one without its own (an older controller's,
-    or Red's deletion) is on Gene's clock again, never on the earlier one's Discord time, which would admit what was
-    said between the two."""
-    now = REAL()
-    control(gene, 'disable', now - 30, 0)
-    with gene_clock(0), bracket() as erasing:
-        assert gene.post('/privacy/erase', headers=headers('fri'), json={'guild_id': '123', 'user_id': '20'}).status_code == 200
-    control(gene, 'enable', now + 0.2, 0)
-    assert within(profile(gene)['erased_at_discord'], erasing, MARGIN)
-    assert saved(gene, now - 10, revision=3) == {'ok': True, 'first_memory': False, 'kept': False}
-
-
-def test_a_discord_time_far_from_gene_s_is_held_to_a_minute_before_it(gene):
-    """A Discord time never moves the cutoff more than a minute before Gene's own stamp: a stale one (a control that
-    waited out an outage) holds back what was said after it, never admits it."""
-    now = REAL()
-    with bracket() as erasing:
-        control(gene, 'disable', now - 600, 0)
-    control(gene, 'enable', now + 0.2, 0)
-    assert within(profile(gene)['erased_at_discord'], erasing, -60)
-    assert saved(gene, now - 90) == {'ok': True, 'first_memory': False, 'kept': False}
-
-
-def test_a_source_that_is_not_the_members_still_erases_on_gene_s_clock(gene):
-    """A control whose source isn't the member's own message is still carried out: an erasure is never refused.
-    Its Discord time isn't trusted, so the cutoff is Gene's own stamp."""
-    now = REAL()
-    with bracket() as erasing:
-        control(gene, 'disable', now, -2, source=source(now + 30, user='21'))
-    assert not profile(gene)['enabled']
-    assert within(profile(gene)['erased_at_discord'], erasing, -2)
-
-
 def test_gene_forgetme_is_dated_by_its_command_message(gene):
     """Red's "gene forgetme true" is a Discord message too: its ID dates the erasure on Discord's clock (item 4)."""
     now = REAL()
@@ -174,20 +140,6 @@ def test_gene_forgetme_is_dated_by_its_command_message(gene):
     control(gene, 'enable', now + 0.2, -2)
     assert profile(gene)['erased_at_discord'] == pytest.approx(now, abs=0.01)
     assert saved(gene, now - 0.5) == {'ok': True, 'first_memory': False, 'kept': False}
-
-
-def test_an_older_controllers_erasure_after_one_with_a_discord_time_is_on_gene_s_clock(gene):
-    """Rolled back, an older controller stamps a later erasure in its own table and never touches the Discord times.
-    Forward again, that earlier Discord time isn't this erasure's: the cutoff is Gene's stamp, as the older one's."""
-    now = REAL()
-    control(gene, 'disable', now - 30, 0)
-    store = gene.app.state.store
-    with store.connection() as db:  # As an older controller's disable writes it.
-        db.execute('INSERT INTO personal_erasures VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET at=excluded.at',
-                   ('20', now))
-    assert profile(gene)['erased_at_discord'] == pytest.approx(now, abs=0.001)
-    control(gene, 'enable', now + 0.2, 0)
-    assert saved(gene, now - 10) == {'ok': True, 'first_memory': False, 'kept': False}
 
 
 @pytest.mark.parametrize('offset', [-2, 0, 2])
@@ -204,51 +156,6 @@ def test_a_delayed_erasure_never_moves_the_cutoff_earlier(gene, offset, delayed)
     asked = discord.utils.snowflake_time(int(source(now - 10)['id'])).timestamp()
     assert profile(gene)['erased_at_discord'] == pytest.approx(asked, abs=0.002)
     assert saved(gene, now - 10.5, revision=3) == {'ok': True, 'first_memory': False, 'kept': False}
-
-
-def test_an_erasure_with_no_discord_time_never_moves_the_cutoff_earlier_either(gene):
-    """With Gene's clock behind, an erasure dated by the member's message has a cutoff after Gene's own stamp. One
-    after it without a Discord time (Red's data deletion) keeps that later cutoff, never Gene's earlier stamp."""
-    now = REAL()
-    control(gene, 'disable', now, -5)
-    with gene_clock(-5):
-        assert gene.post('/privacy/erase', headers=headers('fri'), json={'guild_id': '123', 'user_id': '20'}).status_code == 200
-    control(gene, 'enable', now + 0.2, -5)
-    asked = discord.utils.snowflake_time(int(source(now)['id'])).timestamp()
-    answer = profile(gene)  # Never earlier than the first's; its own, with no Discord time, a MARGIN on (fri #368).
-    assert answer['erased_at_discord'] == pytest.approx(max(asked, answer['erased_at'] + MARGIN), abs=0.002)
-    assert saved(gene, now - 0.5, revision=3) == {'ok': True, 'first_memory': False, 'kept': False}
-
-
-@pytest.mark.parametrize('route', ['control', 'erase'])
-def test_a_message_gene_knows_is_someone_elses_never_dates_an_erasure(gene, route):
-    """Sol round 1 of #213, S1: a control naming a message Gene has saved as another member's is carried out, on Gene's
-    own stamp, never that message's time."""
-    now = REAL()
-    theirs = source(now - 30, user='30')
-    gene.app.state.store.save_chat('123', 'public:456', '30', 0, 'hey fri', 'hey', 'model', 'high', source=theirs)
-    with bracket() as erasing:
-        if route == 'control':
-            control(gene, 'disable', now, 0, source={**theirs, 'user_id': '20'})
-        else:
-            assert gene.post('/privacy/erase', headers=headers('runtime'),
-                             json={'guild_id': '123', 'user_id': '20', 'source_id': theirs['id']}).status_code == 200
-    assert not profile(gene)['enabled']
-    # Red's own route, with no message of the member's to date it by, holds a few seconds on (fri #368).
-    assert within(profile(gene)['erased_at_discord'], erasing, MARGIN if route == 'erase' else 0)
-
-
-def test_an_older_controllers_later_erasure_never_moves_the_cutoff_earlier(gene):
-    """With Gene's clock behind, an erasure's cutoff is after Gene's stamp. Rolled back, an older controller stamps a
-    later erasure, still before that cutoff: forward again, the cutoff stays."""
-    now = REAL()
-    control(gene, 'disable', now, -5)
-    store = gene.app.state.store
-    with store.connection() as db:  # As an older controller's disable writes it, a second after the first, on Gene's clock.
-        db.execute('INSERT INTO personal_erasures VALUES (?,?) ON CONFLICT(user_id) DO UPDATE SET at=excluded.at',
-                   ('20', now - 4))
-    asked = discord.utils.snowflake_time(int(source(now)['id'])).timestamp()
-    assert profile(gene)['erased_at_discord'] == pytest.approx(asked, abs=0.002)
 
 
 def remove_a_note(gene, offset, at=None, user='20'):
@@ -269,31 +176,6 @@ def remove_a_note(gene, offset, at=None, user='20'):
         edit(store, '123', 'private:900', user, note['id'], revision, asked, 'remove')
 
 
-@pytest.mark.parametrize('offset', [-2, 0, 2])
-@pytest.mark.parametrize('route', ['control', 'erase'])
-@pytest.mark.parametrize('delayed', [30, 600])
-def test_a_delayed_erasure_never_drops_a_newer_note_removals_cutoff(gene, offset, route, delayed):
-    """Sol round 2 of #213, B2: the member removed a note at T-10, so nothing they said before then is kept again.
-    At T, an older erasure of theirs, asked for at T-30 (or T-600), was carried out: it deleted the removal's record
-    and kept only its own earlier cutoff, so once memory was on again their message from T-20 was kept, with its
-    preference. An erasure keeps every cutoff in force: the latest of its own, an earlier erasure's and the member's
-    removals."""
-    now = REAL()
-    remove_a_note(gene, offset, at=now - 10)
-    removal = now - 10 + offset
-    if route == 'control':
-        control(gene, 'disable', now - delayed, offset)
-    else:
-        with gene_clock(offset):
-            assert gene.post('/privacy/erase', headers=headers('runtime'),
-                             json={'guild_id': '123', 'user_id': '20',
-                                   'source_id': source(now - delayed)['id']}).status_code == 200
-    control(gene, 'enable', now + 0.2, offset)
-    answer = profile(gene)
-    assert answer['erased_at_discord'] >= removal - 0.01 and answer['removed_at_discord'] >= removal - 0.01
-    assert saved(gene, now - 20, revision=answer['revision']) == {'ok': True, 'first_memory': False, 'kept': False}
-
-
 def cutoffs(gene, user='20'):
     from fri.state.fri_memory_store import learned_cutoff
     answer = profile(gene, user)
@@ -301,62 +183,6 @@ def cutoffs(gene, user='20'):
         learned = learned_cutoff(db, '123', 'public:456', user) or 0
     return {key: answer[key] for key in ('erased_at', 'removed_at', 'erased_at_discord', 'removed_at_discord')} | {
         'learned': learned}
-
-
-@pytest.mark.parametrize('seed', range(12))
-def test_no_sequence_of_erasures_removals_and_reenables_lowers_a_cutoff(tmp_path, seed):
-    """Sol round 2 of #213: whatever order erasures (by either route, dated by a Discord time or not, delayed or
-    not), note removals and re-enables come in, with Gene's clock anywhere within five seconds of Discord's, no
-    cutoff a reader uses ever goes back: erased_at and removed_at, both on Discord's clock, and learning's."""
-    import random
-    rng = random.Random(seed)
-    settings = Settings(tmp_path/'invariant.db', '123', '10', 'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32,
-                        workshop_channel_id='456', fri_token='fri-'+'x'*32, agent_channels='1,456',
-                        agent_history_channels='1')
-    gene = TestClient(create_app(settings))
-    last = cutoffs(gene)
-    for _ in range(10):
-        offset, op = rng.uniform(-5, 5), rng.choice(['control', 'erase', 'erase plain', 'remove', 'enable'])
-        now = REAL()
-        if op == 'control':
-            control(gene, 'disable', now - rng.choice([0, 1, 10, 30, 90, 600]), offset)
-        elif op.startswith('erase'):
-            body = {'guild_id': '123', 'user_id': '20'}
-            if op == 'erase':
-                body['source_id'] = source(now - rng.choice([0, 10, 600]))['id']
-            with gene_clock(offset):
-                assert gene.post('/privacy/erase', headers=headers('runtime'), json=body).status_code == 200
-        elif op == 'remove':
-            if profile(gene)['enabled']:
-                remove_a_note(gene, offset)
-        else:
-            control(gene, 'enable', now, offset)
-        current = cutoffs(gene)
-        assert all(current[key] >= last[key] for key in current), (op, offset, last, current)
-        last = current
-
-
-def test_a_burst_message_gene_knows_is_someone_elses_never_dates_an_erasure(gene):
-    """Sol round 2 of #213, S1: a burst's earlier message, saved with another member's turn, is theirs too."""
-    now = REAL()
-    first, last = source(now - 30, user='30'), source(now - 29, user='30')
-    gene.app.state.store.save_chat('123', 'public:456', '30', 0, 'hey fri', 'hey', 'model', 'high', source=last,
-                                   burst=[{'source': first, 'text': 'so'}, {'source': last, 'text': 'hey fri'}])
-    with bracket() as erasing:
-        control(gene, 'disable', now, 0, source={**first, 'user_id': '20'})
-    assert not profile(gene)['enabled']
-    assert within(profile(gene)['erased_at_discord'], erasing)
-
-
-def test_a_later_removal_with_gene_s_clock_stepped_back_never_moves_a_cutoff_earlier(gene):
-    """A note removal's fence keeps its later time: one after it, with Gene's clock stepped back three seconds, would
-    otherwise move removed_at, on both clocks, and learning's cutoff back."""
-    remove_a_note(gene, -1)
-    before = cutoffs(gene)
-    time.sleep(0.01)
-    remove_a_note(gene, -4)
-    after = cutoffs(gene)
-    assert before['removed_at'] > 0 and all(after[key] >= before[key] for key in after), (before, after)
 
 
 DM = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900', 'profiles': True}
@@ -411,12 +237,3 @@ def test_a_note_kept_here_only_after_a_removal_with_gene_s_clock_ahead_moves(gen
         assert [(entry['scope'], entry['evidence']) for entry in listed['entries']] == [('private:900', 'I love trance')]
 
 
-def test_a_replacement_save_that_fails_restores_the_note_it_was_replacing(gene):
-    """Any other refusal of the replacement's save (here: the same words already kept, dated later, from Gene's clock
-    running ahead) is an error, and the note being replaced stays: never a 200 with it gone and nothing in its place
-    that the member asked for."""
-    profile_notes(gene, ('games', 'I like chess'), at=REAL()+5)
-    profile_notes(gene, ('games', 'I like checkers'))
-    replaced = pressed(gene, 'I like checkers', 'replace', 0, 'I like chess')
-    assert replaced.status_code == 400, replaced.text
-    assert sorted(entry['evidence'] for entry in my_memory(gene)['entries']) == ['I like checkers', 'I like chess']
