@@ -3,7 +3,7 @@
 import discord
 
 from ...fri_history_search import FIELDS as HISTORY_FIELDS  # noqa: F401
-from ...fri_history_search import requested as history_requested
+from ...fri_history_search import valid_action
 from .text import (
     CLARIFY,
     LEARNING_OVERVIEW,
@@ -34,8 +34,7 @@ async def history_search(actions, offering):
         return {'channels': [], 'default_channel_id': '', 'remaining_searches': 1, 'max_age_days': 30,
                 'description': 'Search this DM for text. Leave channel_id, author, has and cursor blank.'}
     if isinstance(actions.event, discord.Message) and (
-        (actions.public and str(actions.channel) in offering.channels)
-        or (not actions.public and history_requested(actions.message))
+        str(actions.channel) in offering.channels if actions.public else bool(offering.channels)
     ):
         return actions.history.descriptor(offering.channels)
 
@@ -73,14 +72,25 @@ async def run_learning(actions, offering):
 
 
 async def clarify(actions, offering):
-    from ...gene_controls import requested
     if not isinstance(actions.event, discord.Message):
         return None
-    goals = [k for k in ('play', 'volume') if k in offering.offered.get('gene_command', {}).get('commands', {})
-             and requested(actions.message, k)]
+    commands = offering.offered.get('gene_command', {}).get('commands', {})
+    goals = [k for k in ('play', 'volume') if k in commands]
     if 'web_search' in offering.offered and not actions.pending:
         goals.append('web')
     return {'goals': goals, 'description': CLARIFY} if goals else None
+
+
+def valid_history(args, context):
+    if not valid_action({'kind': 'history_search', **args}):
+        raise ValueError('Invalid history search')
+
+
+def valid_clarify(args, context):
+    from ...fri_pending import Clarification
+    Clarification.model_validate(args)
+    if args['goal'] not in context.get('actions', {}).get('clarify', {}).get('goals', []):
+        raise ValueError('Unavailable clarification')
 
 
 # External: it can write a short-lived research permit (POST /chat/research/start) before the lookup.

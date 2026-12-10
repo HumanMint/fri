@@ -16,7 +16,6 @@ from fri.fri_chat import (
     IMAGE_LINK,
     RATE_LIMITED,
     REFUSED,
-    SCHEMA,
     UNREADABLE,
     Chat,
 )
@@ -26,7 +25,7 @@ from fri.subscription import SubscriptionError
 
 IMAGE = 'data:image/png;base64,iVBORw0KGgo='
 REPLY = {'response_kind': 'reply', 'allow_closing': False, 'reaction': None, 'reply': 'eh, works',
-         'request_draft': None, 'notes': [], 'action': None}
+         'request_draft': None, 'notes': []}
 OPUS = 'claude-opus-5-5'
 
 
@@ -167,8 +166,8 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
     assert request['fallbacks'] == 'default' and request['betas'] == ['server-side-fallback-2026-07-01']
     assert 'thinking' not in request and 'temperature' not in request
     schema = request['output_config']['format']['schema']
-    assert 'maxLength' not in json.dumps(schema) and 'maxLength' in json.dumps(SCHEMA)
-    assert schema['properties']['action'] == {'type': 'null'}  # Nothing offered: only null, as parse_reply allows.
+    assert 'maxLength' not in json.dumps(schema) and 'action' not in schema['properties']
+    assert 'tools' not in request and 'tool_choice' not in request  # Nothing offered: a one-call turn, no tools at all.
     assert schema['properties']['reaction'] == {'anyOf': [{'type': 'null'}, {'type': 'string', 'enum': list(REACTIONS)}]}
     user, assistant, last = request['messages']
     assert user == {'role': 'user', 'content': sent['input'][0]['content']}
@@ -380,11 +379,9 @@ def test_a_refusal_in_the_checks_before_the_second_provider_sends_nothing(claude
     assert [a[0] for a in seen] == [primary]  # The first attempt's usage is still kept.
 
 
-@pytest.mark.parametrize('primary', ['chatgpt', 'claude'])
-def test_spend_guard_reported_during_preparation_blocks_claude_fallback_or_flat_retry(claude, primary):
-    FakeClaude.outcome = [bad_request('Schema is too complex.'), message()]
+def test_spend_guard_reported_during_preparation_blocks_the_claude_fallback(claude):
     calls, checks = [], []
-    turn = context(provider=primary)
+    turn = context(provider='chatgpt')
 
     async def ready():
         checks.append(True)
@@ -392,8 +389,7 @@ def test_spend_guard_reported_during_preparation_blocks_claude_fallback_or_flat_
             turn['claude_spend_guard'] = True
 
     result = asyncio.run(chat(429, calls=calls).respond('hi', turn, ready=ready))
-    assert result.error == RATE_LIMITED and len(calls) == 1
-    assert len(FakeClaude.requests) == (1 if primary == 'claude' else 0)
+    assert result.error == RATE_LIMITED and len(calls) == 1 and not FakeClaude.requests
 
 
 def test_the_billing_latch_skips_claude_for_fifteen_minutes(claude, monkeypatch):
@@ -467,46 +463,7 @@ def test_cost_counts_cache_reads_and_writes_at_their_own_price():
     assert set(fri_provider.TIERS.values()) == set(fri_provider.PRICES)
 
 
-def test_claude_schema_lists_only_offered_actions_and_parse_still_refuses_others(claude):
-    offered = {'web_search': {}, 'image_search': {}, 'work_list': {}}
-    action = fri_chat.claude_schema(SCHEMA, offered)['properties']['action']['anyOf']
-    assert action[0] == {'type': 'null'}
-    assert [branch['properties']['kind']['enum'] for branch in action[1:]] == [['web_search'], ['image_search'], ['work_list']]
-    assert 'maxLength' not in action[2]['properties']['query']
-    FakeClaude.outcome = message(text=json.dumps({**REPLY, 'reply': '', 'action': {'kind': 'web_refine', 'query': 'x'}}))
-    result = asyncio.run(chat().respond('hi', context(actions=offered)))
-    assert result.status == 'invalid_output' and result.detail == 'Invalid or unavailable action'
-    FakeClaude.outcome = message(text=json.dumps({**REPLY, 'reply': '', 'action': {'kind': 'web_search', 'query': 'x'}}))
-    result = asyncio.run(chat().respond('hi', context(actions=offered)))
-    assert result.status == 'completed' and result.action == {'kind': 'web_search', 'query': 'x'}
 
-
-def test_same_named_action_fields_agree_so_a_flat_action_can_hold_them():
-    seen = {}
-    for branch in SCHEMA['properties']['action']['anyOf'][1:]:
-        for key, value in branch['properties'].items():
-            if key != 'kind':
-                assert seen.setdefault(key, fri_chat.claude_clean(value)) == fri_chat.claude_clean(value), key
-
-
-FLAT_FIELDS = {'action': '', 'argument': '', 'query': '', 'author': '', 'after': '', 'before': '', 'has': '', 'cursor': ''}
-
-
-def test_a_too_large_grammar_retries_once_flat_and_keeps_only_the_kinds_fields(claude):
-    offered = {'read_recent': {}, 'gene_command': {}, 'history_search': {}}
-    flat_reply = {**REPLY, 'reply': '', 'action': {'kind': 'read_recent', 'channel_id': '5', 'window': 'pins', **FLAT_FIELDS}}
-    FakeClaude.outcome = [bad_request('The compiled grammar is too large, which would cause performance issues.'),
-                          message(text=json.dumps(flat_reply))]
-    result = asyncio.run(chat().respond('whats pinned', context(actions=offered)))
-    assert result.status == 'completed' and result.action == {'kind': 'read_recent', 'channel_id': '5', 'window': 'pins'}
-    first, second = [request['output_config']['format']['schema']['properties']['action'] for request in FakeClaude.requests]
-    assert len(first['anyOf']) == 4
-    null, flat = second['anyOf']
-    assert null == {'type': 'null'} and flat['additionalProperties'] is False
-    assert flat['properties']['kind']['enum'] == ['none', 'read_recent', 'gene_command', 'history_search']
-    assert set(flat['required']) == set(flat['properties']) and 'channel_id' in flat['properties']
-    assert flat['properties']['window'] == {'type': 'string', 'enum': ['recent', 'since_my_last_message', 'pins']}
-    assert not any(isinstance(field.get('type'), list) or 'anyOf' in field for field in flat['properties'].values())
 
 
 def claude_sse(text, last_event, **usage):
@@ -529,41 +486,152 @@ def claude_sse(text, last_event, **usage):
 
 @pytest.mark.parametrize('last_event', ['content_block_stop', 'message_delta', 'message_stop'])
 def test_a_claude_stream_without_its_last_events_is_not_an_answer(monkeypatch, tmp_path, last_event):
-    """fri #424 round 1: valid action JSON in a stream cut before message_delta/message_stop is a failed reply, with no
+    """fri #424 round 1: a valid reply in a stream cut before message_delta/message_stop is a failed reply, with no
     action. The real SDK parses synthetic SSE from a mock transport; nothing leaves the process."""
     key = tmp_path / 'anthropic-key'
     key.write_text('fictional-key\n')
     monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
-    output = json.dumps({**REPLY, 'reply': '', 'action': {'kind': 'read_recent', 'channel_id': '5', 'window': 'pins'}})
+    output = json.dumps(REPLY)
     httpx2 = pytest.importorskip('httpx2')  # The SDK's own HTTP client.
     transport = httpx2.MockTransport(lambda request: httpx2.Response(
         200, headers={'content-type': 'text/event-stream'}, text=claude_sse(output, last_event)))
     client = anthropic.DefaultAsyncHttpxClient
     monkeypatch.setattr(anthropic, 'DefaultAsyncHttpxClient', lambda **options: client(transport=transport, **options))
-    result = asyncio.run(chat().respond('whats pinned', context(provider='claude', actions={'read_recent': {}})))
+    result = asyncio.run(chat().respond('hi', context(provider='claude')))
     if last_event == 'message_stop':
-        assert result.status == 'completed' and result.action['kind'] == 'read_recent'
+        assert result.status == 'completed' and result.reply == REPLY['reply']
     else:
         assert (result.status, result.error, result.action, result.provider) == ('failed', CUT_OFF, None, 'claude')
 
 
 @pytest.mark.parametrize('stop_reason', ['model_context_window_exceeded', 'pause_turn', 'compaction',
-                                         'tool_use', 'stop_sequence', 'max_tokens'])
+                                         'stop_sequence', 'max_tokens'])
 def test_a_reply_requires_claude_to_finish_its_turn(claude, stop_reason):
-    output = json.dumps({**REPLY, 'reply': '', 'action': {'kind': 'read_recent', 'channel_id': '5', 'window': 'pins'}})
-    FakeClaude.outcome = message(output, stop_reason=stop_reason)
-    result = asyncio.run(chat().respond('whats pinned', context(provider='claude', actions={'read_recent': {}})))
+    FakeClaude.outcome = message(stop_reason=stop_reason)
+    result = asyncio.run(chat().respond('hi', context(provider='claude')))
     assert (result.status, result.action, result.provider) == ('failed', None, 'claude')
     assert result.cost_micros
 
 
-def test_a_rejected_action_names_a_fixed_reason_never_the_output(claude, caplog):
+def tool_stream(name, arguments, call_id='call_1', *, final_output=False):
+    """The plan's stream for one tool call: the call's item, its arguments in two deltas, then a bare terminal event."""
+    half = len(arguments) // 2
+    item = {'type': 'function_call', 'call_id': call_id, 'name': name}
+    return sse({'type': 'response.output_item.added', 'output_index': 0, 'item': {**item, 'arguments': ''}},
+               {'type': 'response.function_call_arguments.delta', 'output_index': 0, 'delta': arguments[:half]},
+               {'type': 'response.function_call_arguments.delta', 'output_index': 0, 'delta': arguments[half:]},
+               {'type': 'response.function_call_arguments.done', 'output_index': 0, 'arguments': arguments},
+               {'type': 'response.completed', 'response': {'status': 'completed', 'usage': {}, 'output': [
+                   {**item, 'arguments': arguments}] if final_output else []}})
+
+
+def tool_use(name='read_recent', **args):
+    return SimpleNamespace(type='tool_use', id='toolu_1', name=name, input=args or {'channel_id': '5', 'window': 'pins'})
+
+
+def claude_message(*blocks, stop_reason='tool_use'):
+    done = message(stop_reason=stop_reason)
+    done.content = list(blocks)
+    return done
+
+
+PINS = {'channel_id': '5', 'window': 'pins'}
+OFFER = {'read_recent': {'channels': []}}
+
+
+def step(images=(), **extra):
+    """The context of the turn's second request: what the runner builds after read_recent ran."""
+    trace = [{'call_id': 'toolu_1', 'name': 'read_recent', 'args': PINS, 'receipt': {'kind': 'read_recent', 'messages': []},
+              'remaining_actions': {}, 'new_images': list(images)}]
+    return context(actions={}, initial_tools=('read_recent',), initial_actions=OFFER, tool_trace=trace, **extra)
+
+
+def test_a_one_call_turn_sends_no_tools_on_either_provider(claude):
+    calls = []
+    asyncio.run(chat((200, completed()), calls=calls).respond('hi', context(provider='chatgpt')))
+    asyncio.run(chat().respond('hi', context(provider='claude')))
+    sent, request = calls[0], FakeClaude.requests[0]
+    assert not {'tools', 'tool_choice', 'parallel_tool_calls'} & set(sent) and not {'tools', 'tool_choice'} & set(request)
+    assert 'action' not in sent['text']['format']['schema']['properties']
+    assert len(calls) == len(FakeClaude.requests) == 1
+
+
+def test_claude_calls_a_tool_then_gets_its_result_with_the_same_prefix(claude):
+    FakeClaude.outcome = [claude_message(tool_use()), message()]
+    first = asyncio.run(chat().respond('whats pinned', context(provider='claude', actions=OFFER)))
+    assert (first.status, first.reply, first.tool_call_id) == ('completed', '', 'toolu_1')
+    assert first.action == {'kind': 'read_recent', **PINS}
+    asked = FakeClaude.requests[0]
+    assert [tool['name'] for tool in asked['tools']] == ['read_recent'] and 'strict' not in json.dumps(asked['tools'])
+    assert asked['tool_choice'] == {'type': 'auto', 'disable_parallel_tool_use': True}
+    assert 'action' not in asked['output_config']['format']['schema']['properties']
+    last = asyncio.run(chat().respond('whats pinned', {**step(images=[IMAGE]), 'provider': 'claude', 'images': [IMAGE]}))
+    assert last.status == 'completed' and last.reply == 'eh, works' and not last.action
+    again = FakeClaude.requests[1]
+    # The tools stay (the cache's bytes), barred from use; the call and its result follow the first request's messages.
+    assert again['tools'] == asked['tools'] and again['tool_choice'] == {'type': 'none'}
+    assert again['messages'][:len(asked['messages'])] == asked['messages']
+    called, result = again['messages'][-2:]
+    assert called == {'role': 'assistant', 'content': [{'type': 'tool_use', 'id': 'toolu_1', 'name': 'read_recent', 'input': PINS}]}
+    text, image = result['content'][0]['content']
+    assert result['content'][0]['tool_use_id'] == 'toolu_1' and image['type'] == 'image'
+    assert json.loads(text['text']) == {'receipt': {'kind': 'read_recent', 'messages': []}, 'available_actions': {}}
+
+
+@pytest.mark.parametrize('blocks,stop', [([tool_use(), tool_use()], 'tool_use'), ([tool_use()], 'end_turn'),
+                                         ([tool_use(name='web_refine', query='x')], 'tool_use'),
+                                         ([tool_use(channel_id='5', window='pins', extra=1)], 'tool_use')])
+def test_claude_tool_calls_are_one_available_valid_call_that_stops_the_turn(claude, blocks, stop):
+    FakeClaude.outcome = claude_message(*blocks, stop_reason=stop)
+    result = asyncio.run(chat().respond('hi', context(provider='claude', actions=OFFER)))
+    assert (result.status, result.action) == ('invalid_output', None)
+
+
+def test_a_failover_keeps_the_turns_tool_calls_and_checks_again_first(claude):
+    calls, runs = [], []
+
+    async def ready():
+        runs.append(True)
+    asked = {**step(images=[IMAGE]), 'provider': 'chatgpt', 'images': [IMAGE]}
+    result = asyncio.run(chat(503, calls=calls).respond('whats pinned', asked, ready=ready))
+    sent, request = calls[0], FakeClaude.requests[0]
+    assert result.provider == 'claude' and len(runs) == 2
+    assert [item.get('type') for item in sent['input'][-3:]] == ['function_call', 'function_call_output', None]
+    assert sent['input'][-1]['content'][1]['type'] == 'input_image' and 'parallel_tool_calls' in sent
+    assert request['messages'][-1]['content'][0]['type'] == 'tool_result'
+
+
+@pytest.mark.parametrize('final_output', [False, True])
+def test_the_plan_streams_a_tool_call_and_takes_it_from_either_place(claude, final_output):
+    calls = []
+    answer = (200, tool_stream('read_recent', json.dumps(PINS), final_output=final_output))
+    result = asyncio.run(chat(answer, calls=calls).respond('whats pinned', context(provider='chatgpt', actions=OFFER)))
+    assert (result.status, result.reply, result.tool_call_id) == ('completed', '', 'call_1')
+    assert result.action == {'kind': 'read_recent', **PINS}
+    tool = calls[0]['tools'][0]
+    assert (tool['name'], tool['strict']) == ('read_recent', True) and calls[0]['tool_choice'] == 'auto'
+    assert calls[0]['parallel_tool_calls'] is False and 'action' not in calls[0]['text']['format']['schema']['properties']
+
+
+def test_the_plan_gets_a_tools_result_and_may_not_call_two(claude):
+    calls = []
+    asyncio.run(chat((200, completed()), calls=calls).respond('whats pinned', {**step(), 'provider': 'chatgpt'}))
+    sent = calls[0]
+    assert sent['tool_choice'] == 'none' and [tool['name'] for tool in sent['tools']] == ['read_recent']
+    assert [item['type'] for item in sent['input'][-2:]] == ['function_call', 'function_call_output']
+    assert json.loads(sent['input'][-1]['output'])['receipt'] == {'kind': 'read_recent', 'messages': []}
+    two = sse({'type': 'response.completed', 'response': {'status': 'completed', 'usage': {}, 'output': [
+        {'type': 'function_call', 'call_id': name, 'name': 'read_recent', 'arguments': json.dumps(PINS)}
+        for name in ('a', 'b')]}})
+    result = asyncio.run(chat((200, two)).respond('hi', context(provider='chatgpt', actions=OFFER)))
+    assert (result.status, result.action) == ('invalid_output', None)
+
+
+def test_a_rejected_tool_call_names_a_fixed_reason_never_the_output(claude, caplog):
     """fri #424 round 1, B2: a play URL whose port the URL parser quotes in its own error stays out of detail and logs."""
     caplog.set_level(logging.INFO, 'fri.fri_chat')
-    echoed = {**REPLY, 'reply': '', 'action': {'kind': 'gene_command', 'action': 'play',
-                                               'argument': 'https://youtube.com:synthetic-private-port-text'}}
-    result = asyncio.run(chat((200, completed(echoed))).respond('play it', context(actions={'gene_command': {}})))
-    assert (result.status, result.detail) == ('invalid_output', 'ValueError')
+    arguments = json.dumps({'action': 'play', 'argument': 'https://youtube.com:synthetic-private-port-text'})
+    result = asyncio.run(chat((200, tool_stream('gene_command', arguments))).respond(
+        'play it', context(provider='chatgpt', actions={'gene_command': {}})))
+    assert (result.status, result.detail) == ('invalid_output', 'Invalid or unavailable action')
     assert 'synthetic-private-port-text' not in caplog.text
-
-

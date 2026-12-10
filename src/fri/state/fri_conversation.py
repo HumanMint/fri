@@ -6,7 +6,7 @@ import time
 from pydantic import BaseModel, ConfigDict, Field
 
 from .fri_context import ChatSource, addressed_content
-from .gene_controls import arguments, requested
+from .gene_controls import arguments
 from .privacy import clean
 
 BURST_SECONDS = 5
@@ -59,7 +59,7 @@ def burst_continuation(origin, source, text, action, argument, revision, bot_id=
         verb = r'(?:play|queue|put on|add)' if action == 'play' else r'(?:volume|set (?:the )?volume)'
         prefix = r'(?:(?:hey|yo|bro|ok|okay|fri|please|pls|plz|gene)[\s,:.!]+)*'
         request = r'(?:(?:can|could|would|will) (?:you|u) )?'
-        if not requested(visible, action) or not re.fullmatch(prefix+request+verb+r'[\s?!.]*', visible, re.I):
+        if not re.fullmatch(prefix+request+verb+r'[\s?!.]*', visible, re.I):
             return None
         answer = ' '.join(addressed_content(text, bot_id).split())
         from .fri_pending import cancelled

@@ -10,7 +10,7 @@ from .fri_chat import ChatResult
 from .fri_errors import ControllerRejected
 from .fri_notices import notice_text
 from .fri_outcomes import fallback, receipt, unrecorded
-from .gene_controls import current_music_context, requested
+from .gene_controls import current_music_context
 from .gene_controls import quick_control as command
 
 MENU = ('music controls: `fri pause music`, `fri resume music`, `fri skip track`, `fri stop the music`, `fri volume 35`, '
@@ -40,8 +40,6 @@ async def admit(fri, event, source, scope, text, context):
         recent_music = current_music_context(recent.get('receipts', []))
         if recent_music:
             selected = candidate
-    if not selected and any(requested(text, action) for action in ('play', 'volume')):
-        return Admission()  # A new complete command uses the ordinary conversation path.
     if not selected and not pending:
         return Admission()
     if selected and int(scope['guild_id']) != fri.guild_id:

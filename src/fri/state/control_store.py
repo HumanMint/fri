@@ -6,7 +6,7 @@ import time
 import uuid
 
 from .fri_context import ChatSource
-from .gene_controls import COMMANDS, CORRECTION_SECONDS, arguments, correction, requested
+from .gene_controls import COMMANDS, CORRECTION_SECONDS, arguments
 
 
 def initialize(db):
@@ -64,14 +64,6 @@ def correction_selection(db, user, guild, conversation):
 def correctable(db, user, guild, conversation):
     selected, used = correction_selection(db, user, guild, conversation)
     return None if used else selected
-
-
-def corrected(db, body):
-    """The member's own play that this message puts right ("not that one, X"): the latest one Gene finished in
-    this conversation in the last ten minutes. None if there's none, or it was put right already: one each."""
-    if body['action'] != 'play' or not correction(body['request_text'], body['argument']):
-        return None
-    return correctable(db, body['user_id'], body['guild_id'], body['conversation_id'])
 
 
 class Controls:
@@ -174,18 +166,15 @@ class Controls:
                     raise ValueError('That split request is no longer valid. Send a complete request.')
                 pending = burst
             body = {k: v for k, v in body.items() if k != 'continuation'}
-            if not requested(body['request_text'], body['action']):
-                if not body.get('continuation_id') and (prior := corrected(db, body)):
-                    body['correction_of'] = prior  # Puts right the song Gene just played for them.
-                else:
-                    if (not pending or body.get('continuation_id') != pending['source']['id'] or
-                            not completion(pending, body['request_text'], body['action'], body['argument'],
-                                           body['source'], body['guild_id'], body['conversation_id'],
-                                           body['user_id'], body['revision'], body.get('addressed_bot_id', ''))):
-                        raise ValueError('Ask to play a song, or answer the current song question in this conversation')
-                    if source_used(db, body['guild_id'], pending['source']['id']):
-                        raise ValueError('This request was already handled')
-                    body['continuation'] = continuation_fields(pending)
+            if body.get('continuation_id'):  # An answer to Fri's question, or the rest of a split request.
+                if (not pending or body['continuation_id'] != pending['source']['id'] or
+                        not completion(pending, body['request_text'], body['action'], body['argument'],
+                                       body['source'], body['guild_id'], body['conversation_id'],
+                                       body['user_id'], body['revision'], body.get('addressed_bot_id', ''))):
+                    raise ValueError('Answer the current song question in this conversation, or ask for the song again')
+                if source_used(db, body['guild_id'], pending['source']['id']):
+                    raise ValueError('This request was already handled')
+                body['continuation'] = continuation_fields(pending)
             if db.execute('SELECT 1 FROM gene_controls WHERE user_id=? AND created>?', (body['user_id'], time.time()-3)).fetchone():
                 raise ValueError('Give Gene a moment before another action')
             db.execute('INSERT INTO gene_controls(id,user_id,created,state,payload) VALUES (?,?,?,?,?)',
@@ -193,9 +182,6 @@ class Controls:
             if body.get('continuation'):
                 db.execute('INSERT INTO gene_control_origins VALUES (?,?)',
                            (source_key(body['guild_id'], pending['source']['id']), time.time()))
-            if body.get('correction_of'):
-                db.execute('INSERT INTO gene_control_origins VALUES (?,?)',
-                           (source_key(body['guild_id'], 'correction:'+body['correction_of']), time.time()))
             clear(db, body['guild_id'], body['conversation_id'], body['user_id'])
         return {'id': identifier}
 

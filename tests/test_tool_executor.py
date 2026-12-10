@@ -31,10 +31,7 @@ class Actions:
     channel: str = '77'
     user: int = 101
     ran: list = field(default_factory=list)
-    requested: bool = True
-
-    def command_requested(self, action):
-        return self.requested
+    private_evidence: bool = False
 
     async def execute(self, action):
         self.ran.append(action)
@@ -79,13 +76,6 @@ def test_a_repeated_effect_never_runs_twice():
     assert len(actions.ran) == 1 and result.reply == fallback(receipts)
     with pytest.raises(Exception, match='unavailable or already ran'):  # Nothing before it: the member's feedback.
         loop(Actions([]), Fri(), act('nope'), {'work_save': {}})
-
-
-def test_an_unrequested_music_command_blocks_without_running():
-    actions = Actions([], requested=False)
-    fri = Fri(ChatResult(reply='ask again', status='completed'))
-    result, receipts, _ = loop(actions, fri, act('gene_command', action='play', argument='x'), {'gene_command': {}})
-    assert not actions.ran and receipts[0]['outcome'] == 'rejected' and result.reply == 'ask again'
 
 
 def test_timed_out_write_has_uncertain_receipt():

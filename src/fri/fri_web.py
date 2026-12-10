@@ -265,10 +265,6 @@ def cited_url(citation, fetches):
     if getattr(source, 'type', None) == 'text' and isinstance(data, str) and quoted.strip() in data:
         return getattr(fetches[0], 'url', None)
     return None
-def links_requested(text):
-    if re.search(r"\b(?:no|without|skip|omit)\s+(?:the\s+)?(?:links?|sources?|urls?|citations?)\b", text, re.I):
-        return False
-    return bool(re.search(r'\b(?:links?|urls?|sources?|citations?)\b|where did you (?:find|read|see|hear)', text, re.I))
 
 
 def attributed_reply(result, receipt, actions, *requests):
@@ -286,8 +282,9 @@ def attributed_reply(result, receipt, actions, *requests):
     return cite_reply(f'{answer} [source](<{pair[1]}>)', {'sources': [pair[1]]}, include_sources=True)
 
 
-def cite_reply(reply, receipt, *, include_sources=False):
-    """Keep normal replies uncluttered; source links are opt-in and message-bounded."""
+def cite_reply(reply, receipt, *, include_sources=False, allow_inline_links=True):
+    """Keep normal replies uncluttered: a link the model wrote stays only when it is one of the receipt's verified
+    sources (allow_inline_links); the source-list footer is opt-in and message-bounded."""
     sources = list(dict.fromkeys(url for url in receipt.get('sources', []) if public_url(url)))[:8]
     kept = {}
 
@@ -296,7 +293,7 @@ def cite_reply(reply, receipt, *, include_sources=False):
         if re.fullmatch(r'(?:source|reference)\s*\d+', label, re.I):
             return ''
         url = match.group(2).strip('<>')
-        if include_sources and url in sources:
+        if (include_sources or allow_inline_links) and url in sources:
             token = f'\x00LINK{len(kept)}\x00'
             kept[token] = (url, f'[{label}](<{url}>)')
             return token

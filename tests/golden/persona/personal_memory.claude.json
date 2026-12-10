@@ -67,10 +67,7 @@
        "string",
        "null"
       ],
-      "description": "null, or a self-contained request of 5 to 4000 characters; null whenever action is set."
-     },
-     "action": {
-      "type": "null"
+      "description": "null, or a self-contained request of 5 to 4000 characters."
      },
      "notes": {
       "type": "array",
@@ -106,8 +103,7 @@
      "reaction",
      "reply",
      "request_draft",
-     "notes",
-     "action"
+     "notes"
     ],
     "additionalProperties": false
    }
