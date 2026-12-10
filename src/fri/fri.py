@@ -987,8 +987,9 @@ class Fri(discord.Client):
                 if actions and guild_id == self.guild_id:
                     from .gene_controls import current_music_context, grounded
                     recent = await self.api('POST', '/controls/recent', scope)
-                    readable = await actions.channels(fresh=True)
-                    context['gene_receipts'] = grounded([r for r in recent.get('receipts', []) if r['channel_id'] in readable])
+                    receipts = recent.get('receipts', [])
+                    readable = await actions.channels(fresh=True) if receipts else {}
+                    context['gene_receipts'] = grounded([r for r in receipts if r['channel_id'] in readable])
                     actions.sources.update(r['channel_id'] for r in context['gene_receipts'])
                     actions.music_context = current_music_context(context['gene_receipts'])
                     actions.music_receipts = context['gene_receipts']

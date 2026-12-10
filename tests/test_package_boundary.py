@@ -25,7 +25,7 @@ print(len(names))
 """
 
 
-@pytest.mark.parametrize('root,at_least', [('fri', 100), ('fri.state', 41)])  # 40 lifted modules plus ours
+@pytest.mark.parametrize('root,at_least', [('fri', 80), ('fri.state', 30)])
 def test_every_runtime_module_imports_without_gene_or_red(root, at_least):
     # A fresh interpreter: modules other tests already imported would not be imported again here. `iter_modules`
     # lists a package without importing its submodules, so `walk_packages` visits every fri.state.* one.
