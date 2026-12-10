@@ -16,7 +16,6 @@ from compat_tests.shared_helpers import (
     event,
     headers,
 )
-from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 from fri.fri_runner import run

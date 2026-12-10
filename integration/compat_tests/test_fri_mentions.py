@@ -981,3 +981,26 @@ def test_supported_web_answer_is_the_message_sent(monkeypatch, tmp_path, channel
         finally:
             await fri.close()
     asyncio.run(scenario())
+
+
+def test_gene_commands_are_never_fri_turns(monkeypatch, tmp_path):
+    import time
+
+    async def scenario():
+        fri, agent, store, _, _, message, calls, rows = environment(monkeypatch, tmp_path, channel_id=1)
+        agent.active[(1, 20)] = time.time() + 300
+        try:
+            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
+                for text in ('!play join us for a bite', '!stop', '  !skip'):
+                    command = message(text)
+                    await agent.handle(command)
+                    assert not command.reply.await_count
+                    assert any(r['id'] == str(command.id) for r in agent.recent[1])
+                    assert str(command.id) in agent.direct
+                assert not fri.chat_once.await_count
+                follow_up = message('play join us for a bite')
+                await agent.handle(follow_up)
+                assert fri.chat_once.await_count == 1
+        finally:
+            await fri.close()
+    asyncio.run(scenario())

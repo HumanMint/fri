@@ -15,7 +15,6 @@ from compat_tests.shared_helpers import (
 )
 from compat_tests.test_fri_continuity import arm, origin
 from compat_tests.test_fri_endings import context as closing_context
-from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
 from fri.state.fri_operation_store import command

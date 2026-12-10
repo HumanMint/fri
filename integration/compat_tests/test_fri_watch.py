@@ -18,7 +18,6 @@ from compat_tests.shared_helpers import (
     headers,
 )
 from compat_tests.test_fri_runtime import configured
-from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri import patiently
 from fri.fri_agent import Agent
 from fri.fri_errors import UNREACHABLE, ControllerRejected, ControllerUnavailable

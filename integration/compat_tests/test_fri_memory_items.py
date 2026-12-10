@@ -10,7 +10,6 @@ from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import (
     control_body,  # noqa: F401
     )
-from compat_tests.test_gene_controls import controls_api  # noqa: F401
 from fri.fri_memory_panel import EditMemory, MemoryView, allowed, memory_component
 
 

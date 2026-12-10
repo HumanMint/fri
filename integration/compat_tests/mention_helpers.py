@@ -2,17 +2,20 @@
 
 import asyncio
 import datetime as dt
+import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import discord
+import httpx
 from fastapi.testclient import TestClient
 
 from compat_tests.shared_helpers import headers
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_runtime import configured
 from fri.fri_agent import Agent
-from fri.fri_chat import ChatResult
+from fri.fri_chat import Chat, ChatResult
 from fri.fri_errors import ControllerRejected
 from fri.state.api import create_app
 from fri.state.config import Settings
@@ -84,6 +87,20 @@ def environment(monkeypatch, tmp_path, *, channel_id=8, provider='chatgpt'):
 
 def mention_lines(caplog):
     return [line for line in caplog.messages if line.startswith('Mention ')]
+
+
+def model(fri, requests, *, attention=False, failures=0):
+    def handler(request):
+        requests.append(json.loads(request.content))
+        if len(requests) <= failures:
+            return httpx.Response(503)
+        result = ({'action': 'quiet', 'source_id': '', 'reason': ''} if attention else
+                  {'reply': 'okay', 'request_draft': None})
+        return httpx.Response(200, text='data: ' + json.dumps(response_event(content=json.dumps(result))) + '\n\n')
+
+    fri.api = getattr(fri, 'api', None) or AsyncMock(return_value={'ok': True})
+    fri.chat = Chat(SimpleNamespace(access_token=lambda: 'synthetic-review'), httpx.MockTransport(handler))
+    fri.chat.headers = AsyncMock(return_value={'Authorization': 'Bearer synthetic-review'})
 
 def attachment(channel):
     return SimpleNamespace(url=f'https://cdn.discordapp.com/attachments/{channel}/1/meme.png',
