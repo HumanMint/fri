@@ -5,7 +5,7 @@ import re
 
 import discord
 
-from .kernel.discord_transport import everyone_can_read
+from .fri_scope import everyone_can_read
 
 CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects')  # Gene keeps projects where said.
 MAX_NOTES = 10
@@ -29,7 +29,7 @@ SAVED = 'saved-dependencies'
 
 
 def server_wide(channel, fetched=None):
-    """Everyone in the server can read it and its history, now (see kernel.discord_transport.everyone_can_read)."""
+    """Everyone in the server can read it and its history, now (see fri_scope.everyone_can_read)."""
     return everyone_can_read(channel, fetched)
 
 

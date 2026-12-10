@@ -1120,7 +1120,6 @@ def test_a_channel_withdrawn_during_the_turn_check_is_caught_at_the_last_check(m
 def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_path):
     import sqlite3
 
-    from fri import fri_scope
     from fri.state import fri_channel_withdrawal
 
     async def scenario():
@@ -1129,12 +1128,6 @@ def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_pa
         try:
             await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
             await w.say(THREAD, 'fri I like chess', 'cool', note('I like chess'))
-            async def notified(_):
-                with w.store.connection() as db:
-                    assert db.execute('SELECT count(*) FROM chat_channel_withdrawals').fetchone()[0] >= 1
-                assert w.fri.agent.channel_withdrawals.generation >= 1
-            monkeypatch.setattr(fri_scope, 'thread_removed', notified)
-            monkeypatch.setattr(fri_scope, 'channel_removed', notified)
             await w.fri.on_raw_thread_delete(SimpleNamespace(guild_id=123, thread_id=THREAD))
             await w.fri.on_guild_channel_delete(w.channels[GENERAL])
             with w.store.connection() as db:

@@ -42,7 +42,7 @@ def test_core_hashes_are_the_baseline():
     assert {key: sha(value) for key, value in texts.items()} == HASHES
     pinned = json.loads((GOLDEN / 'SOURCE.json').read_text(encoding='utf-8'))['sha256']
     assert HASHES == {key: pinned[key if key in pinned else f'fri_memes.{key}'] for key in HASHES}
-    assert CORE.text == INSTRUCTIONS
+    assert CORE == INSTRUCTIONS
 
 
 def test_the_old_names_still_import():
@@ -126,7 +126,7 @@ SECTIONS = [piece for piece in PIECES if piece.tools]
 
 
 def test_the_pieces_concatenate_back_to_instructions_exactly():
-    assert VOICE + ''.join(piece.text for piece in PIECES) == INSTRUCTIONS == CORE.text
+    assert VOICE + ''.join(piece.text for piece in PIECES) == INSTRUCTIONS == CORE
     assert sha(INSTRUCTIONS) == HASHES['INSTRUCTIONS'] and sha(VOICE) == HASHES['VOICE']
     assert TOOLS and len({piece.name for piece in PIECES if piece.tools}) == len(SECTIONS)
 

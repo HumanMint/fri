@@ -14,7 +14,6 @@ from .fri_errors import AuthorErased, ControllerUnavailable
 from .fri_images import details, lookable, started_a_thread, stills
 from .fri_meme_media import gif_previews, sources, unsigned
 from .fri_memes import reacted
-from .kernel.evidence import Fixed
 from .privacy import clean
 
 NEARBY_SECONDS = 6 * 3600  # "The memes above" in a slow channel can be hours old; MAX_MESSAGES still bounds it.
@@ -28,16 +27,16 @@ MAX_AUTHORS = 25  # Their authors, besides whoever pings (Gene fences 26 with th
 CHANGED = 'That mention or its context changed while I was replying. Ask again for a fresh reply.'
 # Said instead of a reply that can't go out, while the ping itself is still there to answer. Gates
 # that close access (permissions, thread state, a deleted or un-pinged message) stay quiet.
-CONTEXT_CHANGED_FIXED = Fixed('things changed while i was typing. ping me again and i’ll catch up.')
-CONTEXT_CHANGED = CONTEXT_CHANGED_FIXED.text
-_NOTICES = {'stale event': Fixed('took me too long on that one. ping me again if you still need me.'),
-            'message changed': Fixed('you edited that before i could answer. ping me again with the new version.'),
+CONTEXT_CHANGED_FIXED = ('things changed while i was typing. ping me again and i’ll catch up.')
+CONTEXT_CHANGED = CONTEXT_CHANGED_FIXED
+_NOTICES = {'stale event': ('took me too long on that one. ping me again if you still need me.'),
+            'message changed': ('you edited that before i could answer. ping me again with the new version.'),
             'nearby message changed': CONTEXT_CHANGED_FIXED, 'nearby privacy changed': CONTEXT_CHANGED_FIXED,
             'image changed': CONTEXT_CHANGED_FIXED,
             'check failed: ControllerRejected': CONTEXT_CHANGED_FIXED}
-NOTICES = {reason: notice.text for reason, notice in _NOTICES.items()}
-GLITCH_FIXED = Fixed('that one glitched on my end. ping me again.')
-GLITCH = GLITCH_FIXED.text
+NOTICES = _NOTICES
+GLITCH_FIXED = ('that one glitched on my end. ping me again.')
+GLITCH = GLITCH_FIXED
 
 
 def notice_for(reason):

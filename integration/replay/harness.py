@@ -1261,13 +1261,6 @@ class Replay:
                        # must go through the recorded transport (Fri fails over to it without a key).
                        'FRI_ANTHROPIC_KEY_FILE': str(self.root/'no-claude-key')}
         with contextlib.ExitStack() as stack:
-            from fri import discord_out
-            from fri.kernel import discord_transport, sinks
-            stack.enter_context(patch.object(discord_out, '_client', None))
-            stack.enter_context(patch.object(discord_transport, '_client', None))
-            for cache in (discord_transport._dm_members, discord_transport._thread_parents, discord_transport._thread_guilds):
-                stack.enter_context(patch.dict(cache, {}, clear=True))
-            stack.enter_context(patch.dict(sinks._transport, {'send': None}))
             # No provider or phone credential from the caller's environment reaches Fri (jpcall reads JPCALL_ and
             # TWILIO_ keys at start-up); clear=True restores the full environment afterwards.
             kept = {k: v for k, v in os.environ.items() if not CREDENTIAL_ENV.search(k)}
@@ -1378,8 +1371,6 @@ class Replay:
                            self.scenario.dms)
         self.world.edits_stick = self.scenario.edits_stick
         try:
-            from fri.discord_out import install_transport
-            install_transport(fri)
             contract = await fri.api('GET', '/fri/contract')
             if not compatible(contract):
                 raise RuntimeError('synthetic controller contract is incompatible')

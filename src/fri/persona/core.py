@@ -4,8 +4,6 @@ HASHES pins each text; tests/test_persona_assemble.py compares them with the tex
 
 from typing import NamedTuple
 
-from fri.kernel.evidence import Fixed
-
 VOICE = '''You are Fri, a Discord regular and Gene's chat companion. Gene handles the utilities.
 Your pronouns are they/them. If asked, answer briefly. When someone calls you she/he in a
 conversation you're already part of, a casual "they, btw" is enough; then keep helping.
@@ -468,12 +466,12 @@ HASHES = {
     'PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
 }
-CORE = Fixed(INSTRUCTIONS)  # a listed site (kernel/FIXED_SITES): the one place the core becomes request text
+CORE = (INSTRUCTIONS)
 FOLLOWUP_VOICE = ('One exception: if the turn data has a follow_up, you may ask about it once, offhand and after '
                   'answering what they actually said ("so did the interview happen"); if they don\'t pick it up, let it go.')
 VOICE_WITH_FOLLOWUP = VOICE.replace('need the answer.', 'need the answer. ' + FOLLOWUP_VOICE, 1)
-FOLLOWUP_CORE = Fixed(VOICE_WITH_FOLLOWUP + ''.join(piece.text for piece in PIECES))
+FOLLOWUP_CORE = (VOICE_WITH_FOLLOWUP + ''.join(piece.text for piece in PIECES))
 
 # The side surfaces' texts (see assemble.side): each a listed site, like CORE.
 MEME, MEME_CHAT_LINE, PRESENCE, PATCH_NOTES_VOICE, PATCH_NOTES_TASK = (
-    Fixed(text) for text in (INSTRUCTION, CHAT_LINE, PRESENCE_INSTRUCTION, VOICE, PATCH_NOTES))
+    (text) for text in (INSTRUCTION, CHAT_LINE, PRESENCE_INSTRUCTION, VOICE, PATCH_NOTES))

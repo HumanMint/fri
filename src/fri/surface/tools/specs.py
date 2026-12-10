@@ -3,26 +3,46 @@ Actions.execute. No spec carries a 'ref' mark yet: E-5 adds them with the receip
 
 import discord
 
-from ...agent.tools import Effect, Scope, Verify
-from ...agent.tools import register_legacy as tool
-from ...fri_image_request import MAX_REQUEST
+from ...fri_image_request import MAX_REQUEST as MAX_REQUEST
 from ...privacy import clean
 from .text import (
-    CHANNEL_CAPABILITIES,
+    CHANNEL_CAPABILITIES as CHANNEL_CAPABILITIES,
+)
+from .text import (
     GENE_COMMAND,
     GENE_DIAGNOSE,
-    IMAGE_SEARCH,
-    PLAN_PREPARE,
-    PREPARE_POST,
     READ_RECENT,
     READ_RECENT_INVITED,
-    REMINDER_CANCEL,
-    REMINDER_LIST,
-    REMINDER_PREPARE,
-    WINDOWS,
-    WORK_LIST,
-    WORK_READ,
-    WORK_SAVE,
+)
+from .text import (
+    IMAGE_SEARCH as IMAGE_SEARCH,
+)
+from .text import (
+    PLAN_PREPARE as PLAN_PREPARE,
+)
+from .text import (
+    PREPARE_POST as PREPARE_POST,
+)
+from .text import (
+    REMINDER_CANCEL as REMINDER_CANCEL,
+)
+from .text import (
+    REMINDER_LIST as REMINDER_LIST,
+)
+from .text import (
+    REMINDER_PREPARE as REMINDER_PREPARE,
+)
+from .text import (
+    WINDOWS as WINDOWS,
+)
+from .text import (
+    WORK_LIST as WORK_LIST,
+)
+from .text import (
+    WORK_READ as WORK_READ,
+)
+from .text import (
+    WORK_SAVE as WORK_SAVE,
 )
 
 STRING = {'type': 'string'}
@@ -84,31 +104,3 @@ def of(group, kind):
             offering.memo[group] = (fri_workspace if group == 'work' else fri_social).available(actions)
         return offering.memo[group].get(kind)
     return offer
-
-
-R, S = Effect.READ, Verify.NONE
-tool('read_recent', READ_RECENT, {'channel_id': STRING, 'window': {'type': 'string', 'enum': list(WINDOWS)}},
-     Scope.CHANNEL, R, S, read_recent, reads_private=True)
-tool('image_search', IMAGE_SEARCH, {'query': {'type': 'string', 'maxLength': MAX_REQUEST}}, Scope.WEB,
-     Effect.SEND, Verify.RECEIPT, image_search, terminal=True)
-tool('gene_diagnose', GENE_DIAGNOSE, {'channel_id': STRING}, Scope.GENE, Effect.EXTERNAL, Verify.RECEIPT,
-     gene_diagnose, terminal=True)
-tool('gene_command', GENE_COMMAND, {'action': STRING, 'argument': STRING}, Scope.GENE, Effect.EXTERNAL,
-     Verify.RECEIPT, gene_command, terminal=True)
-tool('work_list', WORK_LIST, {'work_id': STRING}, Scope.OWN, R, S, of('work', 'work_list'))
-tool('work_read', WORK_READ, {'work_id': STRING}, Scope.OWN, R, S, of('work', 'work_read'))
-tool('work_save', WORK_SAVE, {'work_id': STRING, 'version': INTEGER, 'title': STRING, 'body': STRING,
-                                           'state': STRING}, Scope.OWN, Effect.WRITE_OWN, Verify.RECEIPT,
-     of('work', 'work_save'))
-tool('channel_capabilities', CHANNEL_CAPABILITIES, {'channel_id': STRING}, Scope.OWNER, R, S,
-     of('work', 'channel_capabilities'))
-tool('prepare_post', PREPARE_POST, {'work_id': STRING, 'version': INTEGER, 'channel_id': STRING},
-     Scope.OWNER, Effect.PREPARE, Verify.RECEIPT, of('work', 'prepare_post'), terminal=True)
-tool('reminder_prepare', REMINDER_PREPARE, {'body': STRING, 'local_time': STRING, 'timezone': STRING},
-     Scope.OWN, Effect.PREPARE, Verify.RECEIPT, of('social', 'reminder_prepare'), terminal=True)
-tool('reminder_list', REMINDER_LIST, {'reminder_id': STRING}, Scope.OWN, R, S,
-     of('social', 'reminder_list'))
-tool('reminder_cancel', REMINDER_CANCEL, {'reminder_id': STRING}, Scope.OWN, Effect.WRITE_OWN,
-     Verify.RECEIPT, of('social', 'reminder_cancel'))
-tool('plan_prepare', PLAN_PREPARE, {'title': STRING, 'local_times': STRING, 'timezone': STRING},
-     Scope.OWN, Effect.PREPARE, Verify.RECEIPT, of('social', 'plan_prepare'), terminal=True)

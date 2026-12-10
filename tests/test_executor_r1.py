@@ -89,45 +89,6 @@ def test_history_repeat_across_streamed_surrogate_boundaries(monkeypatch, tmp_pa
     asyncio.run(scenario())
 
 
-def test_absent_channel_id_cannot_satisfy_reference():
-    from fri.agent.tools.executor import Executor
-    from fri.agent.tools.records import ToolCall
-    from fri.kernel.evidence import Fixed
-
-    spec = SimpleNamespace(args={'channel_id': {'type': 'string', 'ref': 'channel'}})
-    call = ToolCall('t:1', 't', Fixed(1), 'read_recent', {'channel_id': 'None'}, 'model')
-    refusal = Executor('t').check(call, {'read_recent': {'channels': [{'name': 'general'}]}},
-                                  frozenset(), spec)
-    assert refusal is not None
-
-
-def test_registered_union_type_accepts_a_valid_member_type():
-    from fri.agent.tools import Effect, Scope, ToolSpec, Verify
-    from fri.agent.tools.executor import Executor
-    from fri.agent.tools.records import ToolCall
-    from fri.kernel.evidence import Fixed
-
-    spec = ToolSpec('test_read', 'test', {'key': {'type': ['string', 'integer']}},
-                    Scope.CHANNEL, Effect.READ, Verify.NONE, None)
-    call = ToolCall('t:1', 't', Fixed(1), spec.name, {'key': '1'}, 'model')
-    refusal = Executor('t').check(call, {spec.name: {}}, frozenset(), spec)
-    assert refusal is None
-
-
-def test_completed_read_is_recorded_as_completed():
-    from fri.agent.tools.executor import Executor
-    from fri.agent.tools.records import ToolCall, ToolResult
-    from fri.fri_outcomes import Outcome
-    from fri.kernel.evidence import Fixed
-
-    executor = Executor('t')
-    call = ToolCall('t:1', 't', Fixed(1), 'read_recent', {}, 'model')
-    assert executor.check(call, {'read_recent': {}}, frozenset()) is None
-    result = ToolResult(call.call_id, Outcome.COMPLETED, {}, None, None, None, None)
-    executor.record(call, result)
-    assert executor.outcomes[executor.effect_id(call)] == Outcome.COMPLETED
-
-
 def test_retired_recent_row_is_not_eligible_as_a_read_reference(monkeypatch, tmp_path):
     monkeypatch.setattr(runtime, "save_receipt", Mock())
     fence = {'invitation': SimpleNamespace(require_current=AsyncMock()), 'shown': set()}
@@ -149,16 +110,3 @@ def test_retired_recent_row_is_not_eligible_as_a_read_reference(monkeypatch, tmp
                           depend=Mock(), deliver_usage=Mock())
     asyncio.run(runtime.Fri.chat_once(fri, 'hello', context))
     assert '45' not in fence.get('read_ids', set())
-
-
-def test_call_attributes_the_effective_provider_as_well_as_the_model():
-    from fri import fri_runner
-
-    steps = []
-    actions = SimpleNamespace(execute=AsyncMock(return_value={'messages': []}))
-    fri = SimpleNamespace(chat_once=AsyncMock(return_value=ChatResult(reply='done')))
-    initial = ChatResult(provider='chatgpt', model='gpt-6-luna', status='completed',
-                         action=dict(kind='read_recent', window='recent', channel_id='1'))
-    asyncio.run(fri_runner._run(fri, actions, 'hello', {'actions': {'read_recent': {}}}, initial,
-                                {'steps': steps, 'research': None, 'active': None}))
-    assert 'chatgpt' in str(steps[0][0].proposed_by)

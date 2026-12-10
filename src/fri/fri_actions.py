@@ -232,7 +232,7 @@ class Actions:
         reads that everyone in the server could read anyway (open_to_everyone). This channel's own
         threads and, in a thread, its parent and siblings have this channel's audience."""
         from .fri_memory import open_to_everyone
-        from .kernel.discord_transport import PUBLIC_THREADS
+        from .fri_scope import PUBLIC_THREADS
 
         member = await self.agent.member(self.user, fresh=fresh, guild_id=self.guild)
         if not member or not self.agent.config['enabled']:
@@ -306,9 +306,9 @@ class Actions:
 
     async def available(self):
         """What this turn offers, each tool's offer in today's order (the registry's, fri.agent.tools)."""
-        from .agent.tools import Offering, registry
+        from .agent.tools import TOOLS, Offering
         from .agent.tools.legacy import OFFER
-        specs = {spec.name: spec for spec in registry()}
+        specs = TOOLS
         outside = bool(self.invitation and self.invitation.outside)
         if outside:
             if not await self.invitation.current():
