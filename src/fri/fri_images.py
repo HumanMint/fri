@@ -199,14 +199,22 @@ def has_attachments(event):
     return isinstance(event, discord.Message) and isinstance(attachments, (list, tuple)) and bool(attachments)
 
 
-async def select_source(event):
-    """On demand, pair a caption only with the immediately preceding own photo-only post."""
+async def select_source(event, recent=None):
+    """On demand, pair a caption only with the immediately preceding own photo-only post.
+
+    recent: the channel's live view; with a row before this message, Discord is asked only when that row is the
+    author's own uncaptioned attachment post within a minute (an empty view, as on a cold start, always asks)."""
     if has_attachments(event):
         return event
     if (not isinstance(event, discord.Message) or
             not isinstance(getattr(event, 'attachments', None), (list, tuple)) or
             not callable(getattr(event.channel, 'history', None))):
         return None
+    if prev := max((r for r in recent or () if str(r['id']).isdigit() and int(r['id']) < event.id),
+                   key=lambda r: int(r['id']), default=None):
+        if not (prev.get('user_id') == str(event.author.id) and not str(prev.get('text', '')).strip() and
+                prev.get('attachments') and 0 < (event.id-int(prev['id']))/(1 << 22)/1000 <= 60):
+            return None
     try:
         async for previous in event.channel.history(limit=1, before=event, oldest_first=False):
             gap = (event.id-previous.id)/(1 << 22)/1000

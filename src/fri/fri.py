@@ -296,6 +296,7 @@ class Fri(discord.Client):
         self.sign_in_notice = None
         self.session = None
         self.agent = None
+        self._controls_catalog = None  # (when, Gene's command catalog): kept 60 s, dropped when Fri's state is read.
         self.capabilities = frozenset(contract()['capabilities'])
         from .fri_watch import Watch
         self.watcher = Watch(self)
@@ -387,23 +388,33 @@ class Fri(discord.Client):
     async def is_owner(self, user):
         return user.id == self.owner_id
 
+    def invalidate_controls_catalog(self):
+        self._controls_catalog = None
+
+    async def controls_catalog(self):
+        if self._controls_catalog is None or time.monotonic()-self._controls_catalog[0] > 60:
+            self._controls_catalog = time.monotonic(), await self.api('GET', '/controls/catalog')
+        return self._controls_catalog[1]
+
     async def api(self, method, path, payload=None):
         headers = {'Authorization': 'Bearer ' + self.token, 'X-Fri-Contract': PROTOCOL}
         try:
-            if self.controller is None:  # An external controller URL.
+            controller = getattr(self, 'controller', None)
+            if controller is None:  # An external controller URL.
                 async with self.session.request(method, self.url + path, json=payload, headers=headers) as response:
-                    return await self.answer(method, path, response.status, response.json)
-            response = await self.controller.client.request(method, path, json=payload, headers=headers)
+                    return await Fri.answer(method, path, response.status, response.json)
+            response = await controller.client.request(method, path, json=payload, headers=headers)
 
             async def read():
                 if response.headers.get('content-type', '').split(';')[0] != 'application/json':
                     raise aiohttp.ContentTypeError(None, ())  # The same refusal aiohttp's json() makes.
                 return response.json()
-            return await self.answer(method, path, response.status_code, read)
+            return await Fri.answer(method, path, response.status_code, read)
         except (aiohttp.ClientError, httpx.HTTPError, TimeoutError):
             raise ControllerUnavailable(UNREACHABLE) from None
 
-    async def answer(self, method, path, status, read):
+    @staticmethod
+    async def answer(method, path, status, read):  # No self: a bare test fake calls Fri.api too.
         foreign = False  # A reply that isn't JSON or was cut off may not be the controller's: a proxy's page, say.
         try:
             async with asyncio.timeout(ERROR_BODY if status >= 400 else None):
@@ -482,9 +493,10 @@ class Fri(discord.Client):
     async def chat_once(self, text, context):
         attempt_messages = set()
         prepared = False
+        asked = time.monotonic()  # Moved to the end of ready() once it runs.
 
         async def ready(depth=0):
-            nonlocal prepared
+            nonlocal asked, prepared
             prepared = False
             attempt_messages.clear()
             fence = context.get('fence')
@@ -658,9 +670,9 @@ class Fri(discord.Client):
                     'private:') or (self.readable(here, guild_id) is not None and not (fence or {}).get('restricted')))
             if self.agent:  # Taken back by now: the turn's own message stops it, anyone else's leaves its view.
                 source = context.get('source') or {}
-                asked = [*([source['id']] if source.get('kind') == 'discord_message' else []),
+                turn_ids = [*([source['id']] if source.get('kind') == 'discord_message' else []),
                          *(row['source']['id'] for row in context.get('message_burst', []))]
-                if any(int(mid) in self.agent.unsent for mid in asked):
+                if any(int(mid) in self.agent.unsent for mid in turn_ids):
                     raise GateClosed('message deleted')
                 # A post Fri looked at, deleted during the last waits (the gate, Gene's check): its image stays out.
                 if any(mid in self.agent.unsent for mid in looked):
@@ -686,6 +698,7 @@ class Fri(discord.Client):
             if actions and actions.sources and self.agent and any(mid in self.agent.unsent for mid in read):
                 raise GateClosed('read changed')
             prepared = True
+            asked = time.monotonic()  # The checks above are pre-LLM time; the model call starts here.
         # Successful model calls in a turn share these sets across tool steps.
         seen = context['fence'].setdefault('messages', set()) if context.get('fence') else set()
         # And what the saved context it carried drew on, kept apart: never in a request, nor in the save's own drew_on
@@ -705,12 +718,17 @@ class Fri(discord.Client):
             if context.get('fence') is not None:  # Chat.respond's hooks for each attempt (see fri_provider.call).
                 context['fence'].update(record=record)
             result = await self.chat.respond(text, context, ready=ready)
+            done = time.monotonic()
             if not recorded:  # No attempt told of (none sent, or no fence): one receipt for the result, as before.
                 record(result.provider or 'chatgpt', context['model'], context['effort'], result, None)
         finally:  # Off the reply's path: delivery waits for nothing, and the outbox retries what's left (owner_reviews).
             self.deliver_usage()
         if result.error or result.status != 'completed':
             raise commands.UserFeedbackCheckFailure(result.error or 'that one fizzled on my end. try again in a sec.')
+        total = result.llm_total_ms if result.llm_total_ms is not None else (done-asked)*1000
+        started = (context.get('fence') or {}).get('started', asked)  # Counts only numbers, never what was said.
+        LOG.info('Turn timing: pre_llm=%.1fms llm_ttft=%.1fms llm_total=%.1fms total=%.1fms', (asked-started)*1000,
+                 total if result.llm_ttft_ms is None else result.llm_ttft_ms, total, (time.monotonic()-started)*1000)
         if prepared:
             # The last cleared request produced this reply. Keep its sources along with earlier
             # successful tool steps, so a failed provider or schema retry cannot veto fresh output.
@@ -751,6 +769,7 @@ class Fri(discord.Client):
         # the caller's own last Discord read, run before the turn's last privacy checks so they cover it.
         typing = typing or noop
         began = time.time()  # Every copy this turn reads of a post is taken after this (see chat_once).
+        started = time.monotonic()
         if invitation and invitation.outside:
             return await self.invited_talk(invitation, text, typing, forgotten)
         source = discord_source(event, text, getattr(self.user, 'id', 0)).check(guild_id, f'{visibility}:{channel_id}', user_id)
@@ -852,7 +871,8 @@ class Fri(discord.Client):
                      any(explicit_mention(row[1], getattr(self.user, 'id', 0)) for row in burst)))
                 context['acknowledgments_enabled'] = bool(self.agent and source.kind == 'discord_message' and not context['force_text_reply'])
                 from .fri_images import select_source
-                image_source = ((invitation.image if invitation else None) or await select_source(event)) if inspect_images else None
+                image_source = ((invitation.image if invitation else None) or await select_source(
+                    event, self.agent.messages(channel_id) if self.agent else None)) if inspect_images else None
                 if image_source is not None and image_source is not event and self.agent and (
                         not invitation or image_source is not invitation.image):
                     # Their photo just before, paired with this message: from at or before their last erasure or
@@ -927,19 +947,27 @@ class Fri(discord.Client):
                         await last_look(result)
                         await sources_unchanged()
 
-                async def as_read():
+                async def as_read(after_admit=False):
                     """Everything read from Discord before typing started, as it stands now: typing waited on
-                    Discord, and nothing edited or deleted meanwhile may reach the model or a tool."""
+                    Discord, and nothing edited or deleted meanwhile may reach the model or a tool. after_admit: right
+                    after admission the gateway's own record of the message stands in for its refetch while it is
+                    untouched and under 2 s old; every later check, before a tool and before delivery, refetches."""
                     if invitation:
                         await invitation.require_current()  # The ping, its access and what it collected.
                     elif self.agent and source.kind == 'discord_message':
-                        try:
-                            current = await event.channel.fetch_message(event.id)
-                        except discord.HTTPException:
-                            raise GateClosed('message deleted') from None  # Quiet, as for any taken-back message.
-                        if current.edited_at != self.agent.edits.get(event.id) or current.content != event.content:
-                            self.agent.withdraw(event)  # Marked, so its edit is what gets answered (see Agent.reply_once).
-                            raise commands.UserFeedbackCheckFailure('the conversation changed while i was typing. ask again and i’ll catch up.')
+                        arrived = self.agent.arrived.get(event.id)
+                        if after_admit and event.id in self.agent.unsent:
+                            raise GateClosed('message deleted')
+                        untouched = (after_admit and arrived is not None and
+                                     not self.agent.taken_back(event.id, arrived) and 0 <= time.time()-arrived < 2.0)
+                        if not untouched:
+                            try:
+                                current = await event.channel.fetch_message(event.id)
+                            except discord.HTTPException:
+                                raise GateClosed('message deleted') from None  # Quiet, as for any taken-back message.
+                            if current.edited_at != self.agent.edits.get(event.id) or current.content != event.content:
+                                self.agent.withdraw(event)  # Marked, so its edit is what gets answered (see Agent.reply_once).
+                                raise commands.UserFeedbackCheckFailure('the conversation changed while i was typing. ask again and i’ll catch up.')
                     await sources_unchanged()
                     from .fri_images import CHANGED as IMAGES_CHANGED
                     from .fri_images import still_there
@@ -947,7 +975,7 @@ class Fri(discord.Client):
                         raise commands.UserFeedbackCheckFailure(IMAGES_CHANGED)
 
                 if await typing('admitted'):
-                    await as_read()
+                    await as_read(after_admit=True)
                 if invitation:
                     if invitation.grant and event.reference and event.reference.message_id:
                         await invitation.collect(include_recent=False)
@@ -1009,7 +1037,8 @@ class Fri(discord.Client):
                 context['fence'] = {'turn': {**scope, 'revision': context['revision'], 'source': source.model_dump(),
                                              'input': text, 'reply': '', 'model': context['model'],
                                              'effort': context['effort']},
-                                    'actions': actions, 'shown': set(), 'began': began, 'channels': channels,
+                                    'actions': actions, 'shown': set(), 'began': began, 'started': started,
+                                    'channels': channels,
                                     'settlements': settlements,
                                     'reread': reread if self.agent else None}
                 if self.agent and forgotten is not None:

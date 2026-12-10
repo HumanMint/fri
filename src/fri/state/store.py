@@ -313,6 +313,7 @@ class Store:
 
     def prune_expired(self):
         """What reads used to delete as they went: expired rows, once, at start and every few minutes (reads write nothing)."""
+        from .fri_explore_store import topic_cutoff
         from .fri_learning_sources import expire
         from .fri_member_summary import prune as prune_summaries
         from .fri_memory_store import HORIZON, fences
@@ -338,6 +339,7 @@ class Store:
             db.execute(f'DELETE FROM personal_note_removals WHERE at<? AND (at<? OR digest NOT IN ({",".join("?"*len(wide))}))',
                        (now - TTL, now - HORIZON, *wide))
             db.execute('DELETE FROM agent_sessions WHERE started<? AND until<?', (now - 86400, now))
+            db.execute('DELETE FROM fri_explore_notes WHERE learned_at<?', (topic_cutoff(),))
             expire(db, now)  # A report's week, delivered or not (gene #250).
             prune_reply_checks(db)
             prune_summaries(db)

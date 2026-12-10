@@ -534,6 +534,10 @@ class AgentStore:
                     'scope': 'Text history learning only. Occasional meme checks are a separate capability.'}
 
     def context(self, channel, user, guild=None):
+        return self.contexts(channel, [user], guild)[user]
+
+    def contexts(self, channel, users, guild=None):
+        """Each user's profile in the channel, on one connection and one read of the channel's summary."""
         guild = guild or self.settings.guild_id
         with self.store.connection() as db:
             from .fri_learning_sources import SHOWN_SUMMARY
@@ -541,25 +545,28 @@ class AgentStore:
                              f'AND {SHOWN_SUMMARY}', (channel, time.time()-2*86400)).fetchone()  # Not one held back.
             if row and not self._summary_current(db, row):
                 row = None  # Left for prune_expired: a read writes nothing.
-            profile = self.store._personal_context(db, guild, 'public:'+channel, user)
-            rev = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
-            summary = row[0] if row and profile['enabled'] and guild == self.settings.guild_id else ''
-            revisions = json.loads(row['revisions']) if summary else {}
-            return {'summary': summary,
-                    # Replies built from the summary inherit its authors at the revisions it was made from.
-                    'summary_provenance': [{'user_id': author, 'revision': revision}
-                                           for author, revision in sorted(revisions.items()) if author != str(user)],
-                    'historical_topics': historical_notes(db, channel, user) if profile['enabled'] and guild == self.settings.guild_id else [],
-                    'enabled': profile['enabled'], 'revision': rev[0] if rev else 0,
-                    'removed_at': last_removal(db, guild, user),
-                    # When memory was last turned off, on its own: Fri leaves a queued message from before it
-                    # unanswered, but still answers one from before a removal (HumanMint/fri#331).
-                    'erased_at': erased(db, user) or 0,
-                    # Both again on Discord's clock, which a message's snowflake is on: dated by the Discord message or
-                    # interaction that asked, where one did. A Fri that knows these compares with them; an older one
-                    # reads the two above, on Gene's clock, as before (HumanMint/fri#337).
-                    'removed_at_discord': last_removal(db, guild, user, on_discord=True),
-                    'erased_at_discord': erased_on_discord(db, user) or 0}
+            return {user: self._profile(db, channel, user, guild, row) for user in dict.fromkeys(users)}
+
+    def _profile(self, db, channel, user, guild, row):
+        profile = self.store._personal_context(db, guild, 'public:'+channel, user)
+        rev = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
+        summary = row[0] if row and profile['enabled'] and guild == self.settings.guild_id else ''
+        revisions = json.loads(row['revisions']) if summary else {}
+        return {'summary': summary,
+                # Replies built from the summary inherit its authors at the revisions it was made from.
+                'summary_provenance': [{'user_id': author, 'revision': revision}
+                                       for author, revision in sorted(revisions.items()) if author != str(user)],
+                'historical_topics': historical_notes(db, channel, user) if profile['enabled'] and guild == self.settings.guild_id else [],
+                'enabled': profile['enabled'], 'revision': rev[0] if rev else 0,
+                'removed_at': last_removal(db, guild, user),
+                # When memory was last turned off, on its own: Fri leaves a queued message from before it
+                # unanswered, but still answers one from before a removal (HumanMint/fri#331).
+                'erased_at': erased(db, user) or 0,
+                # Both again on Discord's clock, which a message's snowflake is on: dated by the Discord message or
+                # interaction that asked, where one did. A Fri that knows these compares with them; an older one
+                # reads the two above, on Gene's clock, as before (HumanMint/fri#337).
+                'removed_at_discord': last_removal(db, guild, user, on_discord=True),
+                'erased_at_discord': erased_on_discord(db, user) or 0}
 
     def _summary_current(self, db, row):
         """A summary is shown only while every author still has the revision it was made from."""

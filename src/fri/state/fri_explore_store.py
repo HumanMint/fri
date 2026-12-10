@@ -45,9 +45,7 @@ def topic_rows(db, channel, user, cutoff):
 
 
 def notes(db, channel, user=None):
-    cutoff = topic_cutoff()
-    db.execute('DELETE FROM fri_explore_notes WHERE learned_at<?', (cutoff,))
-    return [topic_projection(row) for row in topic_rows(db, channel, user, cutoff)]
+    return [topic_projection(row) for row in topic_rows(db, channel, user, topic_cutoff())]
 
 
 def erase(db, user):
