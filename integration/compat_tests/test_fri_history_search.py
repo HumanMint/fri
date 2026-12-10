@@ -303,8 +303,88 @@ def test_the_dm_history_switch_leaves_a_dms_other_tools_alone(monkeypatch, tmp_p
             assert {'history_search', 'web_search'} <= set(offer) and offer['history_search']['channels']
             assert 'sunny' in str(await actions.execute({'kind': 'web_search', 'query': 'weather in tokyo'}))
             assert 'blocked' not in await actions.execute({'kind': 'web_search', 'query': 'weather in tokyo'})
-            assert 'messages' in await actions.execute(query(channel_id=''))  # Still the one own-DM search...
-            assert 'one search only' in (await actions.execute({'kind': 'web_search', 'query': 'x'}))['blocked']  # ...and then DM-only.
         finally:
             await fri.close()
+        # On a fresh turn the own-DM search is the only step, and the runner offers nothing after it.
+        fri, _, actions, _, _, _ = dm_setup(monkeypatch, tmp_path, keep_channels=True)
+        try:
+            offered = await actions.available()
+            seen = []
+            async def chat(text, ctx):
+                seen.append(ctx['actions'])
+                return ChatResult(status='completed', reply='found it')
+            fri.chat_once = chat
+            context = {**CONTEXT, 'actions': offered}
+            result, receipts, _ = await run(fri, actions, actions.message, context, ChatResult(action=query(channel_id='')))
+            assert result.reply and len(receipts) == 1 and seen == [{}]
+            assert 'one search only' in (await actions.execute({'kind': 'web_search', 'query': 'x'}))['blocked']
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
+def test_an_own_dm_search_after_a_server_search_or_other_step_is_blocked_and_holds_nothing(monkeypatch, tmp_path):
+    async def scenario():
+        fri, agent, actions, _, _, _ = dm_setup(monkeypatch, tmp_path, keep_channels=True)
+        try:
+            assert 'messages' in await actions.execute(query(channel_id='1'))
+            fri.get_channel = lambda _: None  # Access revoked after the server read.
+            agent.profile.return_value = {'enabled': False, 'revision': 1}  # And the author opted out.
+            assert 'fresh message' in (await actions.execute(query(channel_id='')))['blocked']
+            assert actions.history.dm_request is None and not await actions.valid()
+        finally:
+            await fri.close()
+        fri, agent, actions, _, _, _ = dm_setup(monkeypatch, tmp_path, keep_channels=True)
+        actions.web_search = AsyncMock(return_value={'kind': 'web_search', 'answer': 'sunny'})
+        agent.state['web_search_enabled'] = True
+        try:
+            await actions.execute({'kind': 'web_search', 'query': 'weather in tokyo'})
+            assert 'fresh message' in (await actions.execute(query(channel_id='')))['blocked']
+            assert actions.history.dm_request is None
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
+def test_a_refused_own_dm_search_never_holds_the_turn(monkeypatch, tmp_path):
+    async def scenario():
+        fri, _, actions, _, _, _ = dm_setup(monkeypatch, tmp_path, keep_channels=True)
+        try:
+            assert 'unavailable' in (await actions.execute(query(channel_id='', author='Dipper')))['blocked']
+            actions.history.dm_bound = AsyncMock(return_value=False)
+            assert 'changed or is unavailable' in (await actions.execute(query(channel_id='')))['blocked']
+            assert actions.history.dm_request is None and actions.history.pages == 0 and await actions.valid()
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
+def test_a_held_dm_request_never_skips_the_server_evidence_checks(monkeypatch, tmp_path):
+    async def scenario():
+        fri, agent, actions, _, _, _ = dm_setup(monkeypatch, tmp_path, keep_channels=True)
+        try:
+            assert 'messages' in await actions.execute(query(channel_id=''))
+            assert await actions.valid()
+            actions.sources = {'1'}
+            fri.get_channel = lambda _: None  # The server source is no longer readable.
+            assert not await actions.valid()
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
+def test_the_runner_reoffers_the_server_search_without_the_dm_text(monkeypatch, tmp_path):
+    async def scenario():
+        from fri.agent.tools.text import HISTORY_SEARCH_DM
+        fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path)
+        offered = await actions.available()
+        offered['history_search']['description'] += HISTORY_SEARCH_DM
+        seen = []
+        async def chat(text, ctx):
+            seen.append(ctx['actions'])
+            return ChatResult(status='completed', reply='ok')
+        fri.chat_once = chat
+        await run(fri, actions, actions.message, {**CONTEXT, 'actions': offered}, ChatResult(action=query()))
+        assert seen and HISTORY_SEARCH_DM not in seen[0]['history_search']['description']
+        await fri.close()
     asyncio.run(scenario())

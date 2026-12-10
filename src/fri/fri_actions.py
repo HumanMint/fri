@@ -20,7 +20,7 @@ from .fri_errors import (
     GateClosed,
     TurnUnreachable,
 )
-from .fri_history_search import HistorySearch
+from .fri_history_search import HistorySearch, valid_action
 from .fri_images import details, image_context, look, lookable, media, started_a_thread
 from .fri_memes import carried, reacted
 from .fri_pending import Clarification, completion, research_query
@@ -71,6 +71,7 @@ class Actions:
         self.research = None
         self.earlier = None  # The speaker's earlier exchange a lookup searches (see said_earlier), rechecked at its fence.
         self.search_count = 0
+        self.executed = 0  # Steps this turn has run, to keep an own-DM search a fresh turn's only one.
         self.image_context = {}
         self.music_receipts = []  # This member's Gene receipts here, as the controller has them.
         self.media_allowed = False
@@ -325,13 +326,19 @@ class Actions:
 
     async def execute(self, action):
         kind = action.get('kind')
-        # A DM search is the model's own pick (a blank channel); every other DM tool stays as on any turn.
-        dm = self.history.dm_request is not None or (
-            kind == 'history_search' and not action.get('channel_id') and self.history.dm_candidate())
+        # A DM search is the model's own pick (a blank channel), and only a fresh turn's first step; every other DM tool
+        # stays as on any turn. The turn is reserved last (see below), so a refusal never leaves a request held.
+        if self.history.dm_request is not None:
+            return {'blocked': 'This private history request permits one search only.'}
+        dm = kind == 'history_search' and not action.get('channel_id') and self.history.dm_candidate()
         if dm:
-            if kind != 'history_search' or self.history.dm_request is not None:
-                return {'blocked': 'This private history request permits one search only.'}
-            self.history.dm_reserve()
+            if (self.executed or self.private_evidence or self.sources or self.revisions or self.overview
+                    or self.reads or self.history.pages or self.search_count):
+                return {'blocked': 'Ask for private DM history search in a fresh message.'}
+            if not valid_action(action) or any(action[k] for k in ('channel_id', 'cursor', 'author', 'has')):
+                return {'blocked': 'This private history search is unavailable.'}
+            if not await self.history.dm_bound():
+                return {'blocked': 'This private history request changed or is unavailable.'}
         if self.invitation:
             await self.invitation.require_current()
             if self.invitation.outside:
@@ -360,6 +367,9 @@ class Actions:
         if spec is None or spec.execute is None:
             return {'blocked': 'That action is not available.'}
         self.live, self.dm = channels, dm
+        self.executed += 1
+        if dm:
+            self.history.dm_reserve()
         return await spec.execute(self, action)
 
     async def preview_voice(self, action):
@@ -754,7 +764,10 @@ class Actions:
             if not await self.reads_unchanged():
                 return False
             if self.history.dm_request is not None:
-                return await self.history.dm_valid()
+                if not await self.history.dm_valid():
+                    return False
+                if not (self.sources or self.revisions or self.overview or self.reads or self.history.evidence):
+                    return True
             if self.history.evidence and not await self.history.valid(await self.channels(around=True)):
                 return False
             # Access after those Discord waits, so a channel restricted during the refetches still counts.

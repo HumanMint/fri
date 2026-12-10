@@ -167,7 +167,7 @@ class Controls:
                 pending = burst
             body = {k: v for k, v in body.items() if k not in ('continuation', 'correction_of')}
             if body.get('continuation_id') or body.get('burst_origin'):  # An answer to Fri's question, or the rest of a split request.
-                if (not pending or body['continuation_id'] != pending['source']['id'] or
+                if (not pending or body.get('continuation_id') != pending['source']['id'] or
                         not completion(pending, body['request_text'], body['action'], body['argument'],
                                        body['source'], body['guild_id'], body['conversation_id'],
                                        body['user_id'], body['revision'], body.get('addressed_bot_id', ''))):

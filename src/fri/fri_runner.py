@@ -7,7 +7,7 @@ import discord
 from . import feedback as commands
 from .agent.tools import TOOLS
 from .agent.tools.executor import UNAVAILABLE, Executor
-from .agent.tools.text import WEB_REFINE
+from .agent.tools.text import HISTORY_SEARCH, WEB_REFINE
 from .fri_chat import ChatResult
 from .fri_errors import ControllerRejected, TurnUnreachable
 from .fri_images import require_current as require_current_images
@@ -82,7 +82,7 @@ async def _run(fri, actions, text, context, result, progress):
         looked = list(context.get('images') or ())[images:]
         offer_after = {}
         if kind == 'history_search' and receipt.get('remaining_searches', 0) > 0:
-            offer_after['history_search'] = {**context['actions']['history_search'],
+            offer_after['history_search'] = {**context['actions']['history_search'], 'description': HISTORY_SEARCH,
                 'remaining_searches': receipt['remaining_searches']}
         fresh = None  # This step's research; the turn's own only once the early returns below are past, as before.
         if kind in ('web_search', 'web_refine', 'image_search') and all(receipt.get(k) for k in ('query', 'answer', 'sources', 'checked_at')):
@@ -111,6 +111,8 @@ async def _run(fri, actions, text, context, result, progress):
         offered.update(offer_after)
         if kind == 'history_search':
             offered = {key: value for key, value in offered.items() if getattr(TOOLS.get(key), 'read_only_after_history', False)}
+            if getattr(getattr(actions, 'history', None), 'dm_request', None) is not None:
+                offered = {}  # An own-DM search is the turn's only step.
         if (spec and spec.terminal) or receipt['outcome'] != Outcome.COMPLETED:
             offered = {}
         # Reading private member evidence cannot become a persistent draft or a public post.
