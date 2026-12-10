@@ -33,6 +33,7 @@ def model(fri, requests, *, attention=False, failures=0):
                   {'reply': 'okay', 'request_draft': None})
         return httpx.Response(200, text='data: ' + json.dumps(response_event(content=json.dumps(result))) + '\n\n')
 
+    fri.api = getattr(fri, 'api', None) or AsyncMock(return_value={'ok': True})
     fri.chat = Chat(SimpleNamespace(access_token=lambda: 'synthetic-review'), httpx.MockTransport(handler))
     fri.chat.headers = AsyncMock(return_value={'Authorization': 'Bearer synthetic-review'})
 
@@ -59,13 +60,13 @@ def test_attention_drops_a_row_withdrawn_during_its_last_profile_read(operation)
         async def profile(*_):
             nonlocal count
             count += 1
-            before = {'enabled': True, 'revision': 0}
-            if count == 2:  # Callback: live IDs have already been read, profile response is in flight.
+            before = {'enabled': True, 'revision': 0, 'ok': True}
+            if count == 2:  # Callback: live IDs have already been read, author check response is in flight.
                 waiting.set()
                 await release.wait()
             return before
 
-        agent.profile = profile
+        agent.profile = fri.api = profile
         task = asyncio.create_task(agent.attend())
         await asyncio.wait_for(waiting.wait(), 2)
         if operation == 'withdraw':
@@ -355,7 +356,7 @@ def test_a_queued_message_edited_before_an_outage_leaves_the_live_view(monkeypat
 
 def test_all_changed_burst_rows_leave_while_fri_echo_and_unchanged_rows_stay():
     async def scenario():
-        fri = SimpleNamespace(get_channel=lambda _: None, guild_id=123)
+        fri = SimpleNamespace(get_channel=lambda _: None, guild_id=123, api=AsyncMock(return_value={'ok': True}))
         agent = Agent(fri)
         channel = SimpleNamespace(id=456)
         events = [SimpleNamespace(id=mid, channel=channel, guild=None, content='original',
@@ -374,7 +375,7 @@ def test_all_changed_burst_rows_leave_while_fri_echo_and_unchanged_rows_stay():
         # Channel absent from Discord's cache; Fri echo has no own revision.
         records = await agent.context_messages(456)
         assert await agent.unwithdrawn(456, records)
-        agent.profile.return_value = {'enabled': False, 'revision': 1}
+        fri.api.return_value = {'ok': False}
         assert not await agent.unwithdrawn(456, records)
     asyncio.run(scenario())
 

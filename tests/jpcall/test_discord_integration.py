@@ -102,7 +102,7 @@ def test_fri_lifecycle_registers_before_sync_only_when_enabled(monkeypatch, tmp_
         assert bot.intents.guilds and bot.intents.guild_messages and bot.intents.dm_messages
         assert bot.intents.message_content and not bot.intents.members
         await bot.setup_hook()
-        assert bot.api.await_count == 1  # The pre-existing startup contract read only.
+        bot.api.assert_not_awaited()
         if enabled:
             assert bot.jpcall_calls.limits is cfg.limits
             assert bot.jpcall_calls.engine is engine
@@ -148,7 +148,7 @@ def test_tree_routes_only_narrow_jpcall_interactions(monkeypatch, tmp_path, enab
             if told:
                 text = event.response.send_message.await_args.kwargs['content']
                 assert '<#3>' in text and event.response.send_message.await_args.kwargs['ephemeral'] is True
-        assert bot.api.await_count == 1
+        bot.api.assert_not_awaited()
         await bot.close()
     asyncio.run(run())
 
@@ -176,12 +176,13 @@ def test_voice_command_uses_own_allowlist_and_engine_without_gene_calls(monkeypa
         engine.plan.assert_awaited_once()
         text.send.assert_awaited_once()
         voice.send.assert_not_called()
-        assert bot.api.await_count == 1
+        bot.api.assert_not_awaited()
         event.user.id = 11
         await command.callback(event, '+81300000000', 'dinner')
         event.followup.send.assert_awaited_once()
         assert event.followup.send.call_args.kwargs['ephemeral'] is True
-        assert engine.plan.await_count == bot.api.await_count == 1
+        engine.plan.assert_awaited_once()
+        bot.api.assert_not_awaited()
         await bot.close()
     asyncio.run(run())
 
@@ -332,7 +333,7 @@ def test_jpcall_command_errors_stay_private_and_do_not_open_legacy_panels(
                 'that call did not go through. try again.',)
         else:
             legacy_reply.assert_awaited_once()
-        assert bot.api.await_count == 1
+        bot.api.assert_not_awaited()
         await bot.close()
     asyncio.run(run())
 
@@ -356,7 +357,7 @@ def test_malformed_jpcall_config_keeps_fri_starting(monkeypatch, tmp_path, caplo
         bot.agent.start.assert_awaited_once()
         bot.health.start.assert_called_once()
         bot.owner_reviews.start.assert_called_once()
-        assert bot.api.await_count == 1
+        bot.api.assert_not_awaited()
         assert await bot.tree.interaction_check(interaction(data={'name': 'fri'}, channel=3))
         assert not await bot.tree.interaction_check(interaction())
         engine.open.assert_not_awaited()
@@ -391,7 +392,7 @@ def test_jpcall_open_failure_disables_only_jpcall(monkeypatch, tmp_path, caplog,
         bot.agent.start.assert_awaited_once()
         bot.health.start.assert_called_once()
         bot.owner_reviews.start.assert_called_once()
-        assert bot.api.await_count == 1
+        bot.api.assert_not_awaited()
         assert await bot.tree.interaction_check(interaction(data={'name': 'fri'}, channel=3))
         assert not await bot.tree.interaction_check(interaction())
         expected = ['jpcall disabled: OSError']

@@ -19,7 +19,6 @@ from .fri_chat import (
     events,
     usage,
 )
-from .fri_provider import CAPABILITY as MODEL_PROVIDER
 from .fri_provider import Failover, call, cost_micros, route
 from .privacy import model_json
 from .subscription import RESOURCE, SubscriptionError
@@ -37,8 +36,6 @@ PROGRESS = contextvars.ContextVar('fri_progress', default=None)  # The running h
 
 def routing_enabled(agent):
     """Use staged background routing once Claude is selected, including the plan fallback."""
-    if MODEL_PROVIDER not in getattr(agent.fri, 'capabilities', ()):
-        return False
     state = getattr(agent, 'state', {})
     return state.get('model_provider', state.get('provider')) == 'claude'
 

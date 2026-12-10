@@ -5,7 +5,7 @@ import re
 
 import discord
 
-from .kernel.discord_transport import everyone_can_read
+from .fri_scope import everyone_can_read
 
 CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects')  # Gene keeps projects where said.
 MAX_NOTES = 10
@@ -29,7 +29,7 @@ SAVED = 'saved-dependencies'
 
 
 def server_wide(channel, fetched=None):
-    """Everyone in the server can read it and its history, now (see kernel.discord_transport.everyone_can_read)."""
+    """Everyone in the server can read it and its history, now (see fri_scope.everyone_can_read)."""
     return everyone_can_read(channel, fetched)
 
 
@@ -190,12 +190,8 @@ def profiled(fri, scope, context=False):
     """Ask for the member's profile (and summary) when the controller keeps them; otherwise the request is unchanged.
     context: chat context, which also names where each note came from, and the summaries each saved exchange drew on,
     from a controller that can (fri #215, fri #216)."""
-    if not getattr(fri, 'profiles', False):
-        return scope
-    offered = getattr(fri, 'capabilities', ())
-    return {**scope, 'profiles': True, **({'summaries': True} if getattr(fri, 'summaries', False) else {}),
-            **({'sources': True} if context and SOURCES in offered else {}),
-            **({'dependencies': True} if context and SAVED in offered else {})}
+    return {**scope, 'profiles': True, 'summaries': True,
+            **({'sources': True, 'dependencies': True} if context else {})}
 
 
 def note_place(get_channel, scope, conversation, *, public=False):

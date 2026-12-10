@@ -15,6 +15,7 @@ import aiohttp
 import pytest
 
 from fri import fri as runtime
+from fri.fri_protocol import compatible
 from fri.state import serve
 from fri.state.embed import Controller, settings_from_env
 
@@ -43,7 +44,7 @@ def test_fri_api_reaches_its_own_controller(tmp_path):
     async def go():
         async with embedded(tmp_path) as fri:
             return await runtime.Fri.api(fri, 'GET', '/fri/contract')
-    assert runtime.compatible(asyncio.run(go()))
+    assert compatible(asyncio.run(go()))
 
 
 def test_wrong_token_is_a_rejection(tmp_path):
@@ -272,6 +273,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import aiohttp, discord
 from fri import fri as runtime
+from fri.fri_protocol import compatible
 import fri.fri_agent
 from fri.state.embed import Controller
 
@@ -304,17 +306,15 @@ class Runner(runtime.Fri):
         self.health = self.owner_reviews = SimpleNamespace(cancel=lambda: None, start=lambda: None)
         self.watching = self.sign_in_notice = self.agent = self.session = None
         self.jpcall_calls = self.jpcall_engine = self.jpcall_config = None
-        self.capabilities = frozenset()
+        self.capabilities = frozenset(runtime.contract()['capabilities'])
     def add_view(self, *a, **k): pass
     def add_dynamic_items(self, *a, **k): pass
     async def keep_watch(self): await asyncio.Event().wait()
     async def start(self, *args, **kwargs):
-        await self.setup_hook()  # The real one: controller, contract check, agent.
+        await self.setup_hook()  # The real one: controller, agent.
         record('contract ok: %s local %s outside %s' % (len(self.capabilities) > 0, self.url.rsplit(':', 1)[1],
                                                         self.controller.outside_port))
         await asyncio.Event().wait()
-if os.environ.get('RUNNER_CONTRACT') == 'refused':
-    runtime.compatible = lambda contract: False
 runtime.Fri = Runner
 runtime.main()
 record('main returned')
@@ -368,10 +368,3 @@ def test_a_controller_that_will_not_configure_refuses_the_cold_start(tmp_path, m
     out = process.communicate(timeout=30)
     assert process.returncode != 0 and message in out[1], out
     assert not marker.exists() or 'contract ok' not in marker.read_text()
-
-
-def test_a_refused_contract_ends_the_cold_start_with_no_listener_left(tmp_path):
-    process, marker = run_entry_point(tmp_path, RUNNER_CONTRACT='refused', FRI_CONTROLLER_LISTEN='127.0.0.1:0')
-    out = process.communicate(timeout=30)
-    assert process.returncode != 0 and 'unsupported gene controller contract' in out[1], out
-    assert 'contract ok' not in (marker.read_text() if marker.exists() else '')

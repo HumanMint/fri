@@ -20,11 +20,6 @@ from fri import fri_watch as watch
 from fri.fri_turn_withdrawal import SavedTurns
 
 
-def capable(w):
-    if 'saved-turn-withdrawal' not in w.fri.capabilities:
-        pytest.skip('needs a controller offering saved-turn-withdrawal')
-
-
 async def an_hour_later_asks(monkeypatch, w):
     """The local mark has run out, and the member asks something unrelated: what reaches the model."""
     monkeypatch.setattr(withdrawal, 'MARKED_SECONDS', 0)
@@ -41,7 +36,6 @@ def test_a_failed_withdrawal_by_id_holds_its_message_back_across_a_restart(monke
     sent again from there, and naming no member."""
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        capable(w)
         try:
             earlier = await earlier_exchange(w)
             restarted(w)

@@ -301,21 +301,9 @@ advertises it, so the controller must be released first.
   queued for the same message meanwhile (its save landed and named it, say) stands and goes next. A
   timeout or an outage is logged with the message IDs and error type only, and sent again after 2, 15
   and 60 seconds, then every five minutes; a start sends everything still pending. So is a refusal (a
-  4xx): none is dropped for one, so it stays held back until the controller takes it. A refusal may come
-  from a Gene rolled back alone while Fri runs, which doesn't know a field (`deleted`, `revision`) or the
-  by-ID request Fri learned at its start. Fri reads the controller's contract again then, at most once a
-  minute, and its capabilities follow it everywhere; if the request it would make now differs, it's sent
-  once more right away. One the controller can't take at all now waits, held back, until it can again.
-  One left in `withdrawals.json` by an earlier process (anything read from that file, which every entry
-  rebuilt for that message stays: an edit's turned into a deletion, say; nothing in the file decides it,
-  and one queued in this process never counts, whatever the clock does) is sent only, with its revision,
-  to a controller offering `withdrawal-sources`, which checks the revision it was saved under: a rolled-back Fri may
-  have carried out that member's "forget me" meanwhile, and an unguarded replay would write their IDs
-  back. Against any other it's neither sent nor dropped but kept, held back, and the contract is read
-  again on the retry schedule, so a Gene rolled forward takes it. Right before every request (the first,
-  a resend after a refusal, each retry) Fri checks again that the entry is still queued as it was, that
-  its member hasn't said "forget me" since, and that the controller can safely take it as it now stands;
-  if not, the request isn't made. The file is read in pieces and without recursion, in bounded
+  4xx): none is dropped for one, so it stays held back until the controller takes it. A withdrawal
+  restored from disk is sent only with its original revision, guarding a later "forget me". Before each
+  request Fri checks that the entry is still queued and its member has not erased it. The file is read in pieces and without recursion, in bounded
   memory whatever its size or nesting: every file `json.loads` reads is read, with the same entries, and
   only an entry's message ID, scope, revision and deletion are kept; everything else is checked as JSON
   and passed over. NaN, infinities and over-long numbers read as nothing. Each entry is checked on its
@@ -717,16 +705,14 @@ Fri can't restart anything. It only notices and says so.
   late. If what the DM should say changed while Discord was taking it (Gene recovered while a slow
   send was underway, say), the same delivery edits it to the new text at once instead of leaving
   it for the next pass.
-- **Startup with the controller down.** Fri retries its startup controller reads (`/fri/contract`,
-  then `/agent/state`) every 10 s before it joins the gateway, instead of exiting. Discord's HTTP API already works then, so the same watch reads,
+- **Startup with the controller down.** Fri retries its startup controller read (`/agent/state`) every 10 s before it joins the gateway, instead of exiting. Discord's HTTP API already works then, so the same watch reads,
   once per 2 minutes, still DM the owner. Reads stay about 2 minutes apart across that wait, the
   loop's first pass and restarts, so a restart never shortens the 3-read debounce: the loop's
   first pass waits until an interval after the last read, rather than skipping a read. Across a
   restart only the saved wall time dates the last read, so a last read dated in the future, or a
   clock that went back during the first read itself, starts a fresh streak instead of muting the
   watch or counting toward an alert. Members see Fri offline until the controller answers, and
-  `fri health` waits too. A rejected or incompatible contract still stops Fri at once, and so does
-  a success that isn't JSON (a wrong URL or a proxy's page), since waiting won't fix it.
+  `fri health` waits too.
 - **Quick controls.** Before charging the operations allowance, a quick control checks Gene's
   command catalog, which lists only what Gene polled for in the last 20 s. If the command isn't
   there, the member gets a fixed "gene isn't taking commands right now" at once, plus "owner

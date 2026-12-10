@@ -1,14 +1,9 @@
 import ast
-import sys
 from pathlib import Path
 
 from kernel_astutil import import_map, qualified, resolve_from
 
 SRC = Path(__file__).resolve().parents[2] / "src"
-KERNEL = "fri.kernel"
-# E-4a's Discord module: the one kernel file that may import the third-party discord library.
-KERNEL_THIRD_PARTY = {"src/fri/kernel/discord_transport.py": ("discord",)}
-
 
 def imports(path: Path, src: Path) -> list[tuple[int, str]]:
     """Every module a file imports, as an absolute dotted name (relative imports resolved)."""
@@ -42,20 +37,11 @@ def in_package(module: str, package: str) -> bool:
     return module == package or module.startswith(package + ".")
 
 
-def kernel_allows(module: str, rel: str) -> bool:
-    top = module.split(".")[0]
-    return (
-        top in sys.stdlib_module_names
-        or in_package(module, KERNEL)
-        or top in KERNEL_THIRD_PARTY.get(rel, ())
-    )
-
-
 def state_allows(module: str, rel: str) -> bool:
     if module.startswith(("<", ".")):  # dynamic or out-of-package: not resolvable, so refused
         return False
     return not (module == "fri" or in_package(module, "fri")) or any(
-        in_package(module, p) for p in (KERNEL, "fri.state")
+        in_package(module, p) for p in ("fri.state",)
     )
 
 
@@ -65,10 +51,6 @@ def violations(src: Path, package: str, allows) -> list[str]:
         rel = path.relative_to(src.parent).as_posix()
         bad += [f"{rel}:{n} imports {m}" for n, m in imports(path, src) if not allows(m, rel)]
     return bad
-
-
-def test_kernel_imports_only_the_stdlib_and_itself():
-    assert violations(SRC, "kernel", kernel_allows) == []
 
 
 def test_state_imports_only_kernel_and_state_from_fri():

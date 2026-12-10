@@ -323,6 +323,7 @@ def test_attention_drops_a_caption_withdrawn_while_it_waited_for_a_model_slot(tm
         agent = Agent(fri)
         agent.state['config']['enabled'] = True
         state = {'enabled': True, 'revision': 0}
+        fri.api = AsyncMock(side_effect=lambda *_: {'ok': state['enabled']})
         agent.profile = AsyncMock(side_effect=lambda *_: dict(state))
         agent.recent[456].append({'id': '100', 'at': time.time(), 'gene_error': False, 'revision': 0,
                                   'user_id': '11', 'text': 'my caption lavender-bicycle, help?'})

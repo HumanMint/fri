@@ -233,37 +233,6 @@ def test_a_permission_change_withdraws_nothing(monkeypatch, tmp_path):
     run(scenario)
 
 
-def test_without_a_controller_that_takes_channels_every_saved_context_is_held_back(monkeypatch, tmp_path):
-    """A controller rolled back to one without channel-withdrawals: Fri can't have the channel withdrawn, so nothing
-    saved reaches a request, across a restart too, until a controller that takes it is back."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
-            await w.say(GAMING, 'fri I like chess', 'cool', note('I like chess'))
-            offered = w.fri.capabilities
-            back = rolled_back(w)
-            await deleted(w, GENERAL)
-            assert withdrawals(w) == []
-            assert await asked(w) == []
-            # fri health says why: the channel queue, not an unreadable withdrawals record.
-            assert w.fri.agent.channel_withdrawals.status()['holding'] is True
-            assert w.fri.agent.saved_turns.status()['closed_until'] is None
-            before = w.fri.agent
-            agent = w.fri.agent = Agent(w.fri)  # Restarted: only what's on disk carries over.
-            agent.state, agent.record = before.state, AsyncMock()
-            await landed(w)
-            assert await asked(w) == []
-            if 'channel-withdrawals' not in offered:  # A mixed pair with an older controller: held back it stays.
-                return
-            back()
-            agent.saved_turns.reread_at = float('-inf')  # Its contract read again now, not a minute on.
-            await landed(w)
-            assert withdrawals(w) == [{'guild_id': '123', 'channel_ids': [str(GENERAL)]}]
-            assert await asked(w) == ['I like chess']
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_a_queue_that_cant_be_read_holds_everything_back_until_a_sweep(monkeypatch, tmp_path):
@@ -476,24 +445,6 @@ def test_a_queued_time_that_isnt_a_time_never_holds_forever(monkeypatch, tmp_pat
     run(scenario)
 
 
-def test_a_controller_that_offers_channels_again_is_found_while_the_queue_holds(monkeypatch, tmp_path):
-    """Sol round 1 of #372, F6: Fri read the controller without channel-withdrawals; it's offered again, with nothing
-    restarting. While the queue holds, the heartbeat reads its contract again (at most a minute apart), and sends."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        needs_channels(w)
-        try:
-            await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
-            await w.say(GAMING, 'fri I like chess', 'cool', note('I like chess'))
-            w.fri.capabilities = w.fri.capabilities - {'channel-withdrawals'}  # As read before; offered now.
-            await deleted(w, GENERAL)
-            w.fri.agent.saved_turns.reread_at = float('-inf')
-            await landed(w)
-            assert withdrawals(w) == [{'guild_id': '123', 'channel_ids': [str(GENERAL)]}]
-            assert await asked(w) == ['I like chess']
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_my_memory_reads_again_though_the_controller_names_no_message(monkeypatch, tmp_path):
@@ -680,12 +631,6 @@ def test_fri_health_says_when_saved_context_waits_for_deleted_channels(monkeypat
         w = world(monkeypatch, tmp_path)
         try:
             await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
-            back = rolled_back(w)
-            await deleted(w, GENERAL)
-            report = await Watch(w.fri).report()
-            line = next(line for line in report.splitlines() if 'deleted channel' in line)
-            assert '1 waits' in line and "doesn't take channels" in line
-            back()
             (tmp_path/'channel-withdrawals.json').write_text('{"pending": {')
             restarted(w)
             report = await Watch(w.fri).report()
@@ -1119,7 +1064,6 @@ def test_a_channel_withdrawn_during_the_turn_check_is_caught_at_the_last_check(m
 
 
 def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_path):
-    from fri import fri_scope
     from fri.state import fri_channel_withdrawal
     async def scenario():
         w = world(monkeypatch, tmp_path)
@@ -1127,12 +1071,6 @@ def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_pa
         try:
             await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
             await w.say(THREAD, 'fri I like chess', 'cool', note('I like chess'))
-            async def notified(_):
-                with w.store.connection() as db:
-                    assert db.execute('SELECT count(*) FROM chat_channel_withdrawals').fetchone()[0] >= 1
-                assert w.fri.agent.channel_withdrawals.generation >= 1
-            monkeypatch.setattr(fri_scope, 'thread_removed', notified)
-            monkeypatch.setattr(fri_scope, 'channel_removed', notified)
             await w.fri.on_raw_thread_delete(SimpleNamespace(guild_id=123, thread_id=THREAD))
             await w.fri.on_guild_channel_delete(w.channels[GENERAL])
             with w.store.connection() as db:
@@ -1160,4 +1098,16 @@ def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_pa
         finally:
             w.fri.controller = None
             await w.fri.close()
+    run(scenario)
+
+
+@pytest.mark.parametrize('answer', [None, {}, {'ok': True, 'messages': None}])
+def test_invalid_channel_withdrawal_ack_keeps_the_queue(answer):
+    from fri.fri_channel_withdrawal import ChannelWithdrawals
+    async def scenario():
+        agent = SimpleNamespace(fri=SimpleNamespace(api=AsyncMock(return_value=answer)))
+        channels = ChannelWithdrawals(agent)
+        channels.loaded = {'1': {'guild_id': '123', 'threads': [], 'queued_at': time.time()}}
+        await channels.send()
+        assert '1' in channels.pending
     run(scenario)

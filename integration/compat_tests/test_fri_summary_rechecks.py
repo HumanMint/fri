@@ -240,26 +240,6 @@ def test_a_summary_whose_messages_check_out_reaches_the_model_as_before_and_no_m
     run(scenario)
 
 
-def test_without_rechecks_no_summary_reaches_the_model_and_builds_wait(monkeypatch, tmp_path):
-    """A controller that can't recheck them (an older one): any summary might hold a message deleted unheard, so none is
-    used, and none is built; fri health says so."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await kept(monkeypatch, w)
-            agent = w.fri.agent
-            w.fri.capabilities = w.fri.capabilities - {RECHECKS}
-            assert await asked(w) is None
-            for text in ('fri raid went fine', 'fri next one friday'):
-                await w.say(GENERAL, text)
-            settled(w)
-            with w.store.connection() as db:
-                db.execute('DELETE FROM fri_member_summary_calls')
-            assert await build(agent) is None
-            assert any('summar' in line and RECHECKS in line for line in (await w.fri.watcher.report()).splitlines())
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_rechecks_run_as_their_own_stage_whether_or_not_learning_is_on(monkeypatch, tmp_path):
@@ -277,17 +257,17 @@ def test_rechecks_run_as_their_own_stage_whether_or_not_learning_is_on(monkeypat
     agent = Agent(fri)
     agent.learn, agent.attend, agent.check_memes = AsyncMock(), AsyncMock(), AsyncMock()
     asyncio.run(agent.heartbeat.coro(agent))
-    passes.assert_not_awaited()
+    passes.assert_awaited_once_with(agent)
     fri.capabilities = frozenset({'member-summaries', RECHECKS})
     monkeypatch.setitem(STATE, 'config', {**STATE['config'], 'learning_enabled': False})
     asyncio.run(agent.heartbeat.coro(agent))
-    passes.assert_awaited_once_with(agent)
+    assert passes.await_count == 2
     assert agent.stages['summary_rechecks']['error'] is None
 
 
 # Sol round 1 of #354.
 
-GATES = ['before the first recheck claim', 'without summary-rechecks']
+GATES = ['before the first recheck claim']
 
 
 def gated(w, gate):
@@ -356,7 +336,7 @@ def test_b3_my_memorys_last_check_fails_once_rechecks_go_while_it_waits(monkeypa
             await show(w.fri, interaction, scope)
             assert SAID in shown.await_args.kwargs['embed'].description
             still = shown.await_args.kwargs['still']
-            gated(w, 'without summary-rechecks')
+            gated(w, 'before the first recheck claim')
             assert await still() is False
         finally:
             await w.fri.close()
@@ -469,3 +449,15 @@ def test_360_a_fetch_counted_as_unchecked_is_logged_by_its_class_only(monkeypatc
         finally:
             await w.fri.close()
     run(scenario)
+
+
+def test_recheck_refusal_and_invalid_response_hold_until_success():
+    from fri.fri_errors import ControllerRejected
+    from fri.fri_member_summary import recheck, usable
+    async def scenario():
+        agent = SimpleNamespace(fri=SimpleNamespace(capabilities={RECHECKS}, api=AsyncMock(side_effect=[ControllerRejected('refused', 404), {}, {'summaries': []}])), summaries_rechecked=True)
+        agent.fri.agent = agent
+        for _ in range(2):
+            assert await recheck(agent) is None and not usable(agent.fri)
+        assert await recheck(agent) == [] and usable(agent.fri)
+    asyncio.run(scenario())

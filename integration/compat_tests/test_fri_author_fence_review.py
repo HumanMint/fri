@@ -87,14 +87,9 @@ def test_erasing_a_provenance_only_author_during_the_fence_blocks_the_whole_batc
 def test_runtime_unknown_during_second_live_read_does_not_tell_reporter(world):  # noqa: F811
     _, job_id, _ = reported(world)
     real = world.fri.api.side_effect
-    reads = 0
-
     async def api(method, path, body=None):
-        nonlocal reads
-        if path == '/status':
-            reads += 1
-            if reads == 2:
-                unknown(world.store)
+        if path.endswith('/requester-notice/authorize'):
+            unknown(world.store)
         return await real(method, path, body)
 
     world.fri.api.side_effect = api

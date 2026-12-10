@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import pytest
 
 from fri import fri_memes, fri_patch_notes, fri_presence
-from fri.kernel.evidence import Fixed
 from fri.persona import assemble, joined, side
 from fri.persona.core import CHAT_LINE, INSTRUCTION, PATCH_NOTES, PRESENCE_INSTRUCTION
 
@@ -102,7 +101,7 @@ def run_notes(voice_notes):
 def test_a_replaced_side_reaches_the_model_call(monkeypatch, surface):
     module = {'meme': fri_memes, 'presence': fri_presence, 'patch_notes': fri_patch_notes}[surface]
     # Patch `side` itself and keep the real `joined`, so a call site that bypasses `side` fails here.
-    monkeypatch.setattr(module, 'side', lambda surface, data: (assemble.Part(assemble.Role.system, Fixed(SENTINEL)),))
+    monkeypatch.setattr(module, 'side', lambda surface, data: (assemble.Part(assemble.Role.system, SENTINEL),))
     got = {'meme': lambda: run_meme(False)[1], 'presence': lambda: run_presence()[1],
            'patch_notes': lambda: run_notes('')}[surface]()
     assert got == SENTINEL

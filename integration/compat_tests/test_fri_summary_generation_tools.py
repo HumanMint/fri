@@ -163,32 +163,6 @@ def paths_after_the_model(w, start):
     return paths[first:paths.index('/workspace/save')+1]
 
 
-@pytest.mark.parametrize('offered', ['older', 'no-writes'])
-def test_an_older_controller_runs_as_before(monkeypatch, tmp_path, offered):
-    """Without summary generations, nothing new is checked or sent, and the write saves as before (the gap gene #91
-    left). With them but without generation writes, the step is still checked, but the write sends nothing new."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        dm_channel(w)
-        w.fri.capabilities -= {WRITES} | ({'summary-generations'} if offered == 'older' else set())
-        try:
-            events = await summarized_from(monkeypatch, w)
-            start = len(w.calls)
-
-            async def choose(context):
-                await deleted(w, events[0])
-                return ChatResult(status='completed', action=action('work_save'))
-            await asked(w, ASKS['work_save'], [choose, reply('done')])
-            assert not any('summary_generation' in body for body in bodies(w, '/workspace/save'))
-            if offered == 'older':
-                assert len(kept(w, 'fri_work')) == 1
-                assert CHECK not in paths_after_the_model(w, start)
-                assert not any('summary_generation' in (body or {}) for _, body in w.calls)
-            else:
-                assert kept(w, 'fri_work') == []
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_a_turn_without_the_summary_checks_and_sends_nothing_new(monkeypatch, tmp_path):

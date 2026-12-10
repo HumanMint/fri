@@ -20,7 +20,8 @@ MARKER = 'synthetic-withdrawn-private-126'
 @pytest.mark.parametrize('kind', ['member', 'gene_error', 'fri'])
 def test_row_version_checks_accept_semantic_copies_and_reject_replacement(kind):
     async def scenario():
-        agent = Agent(SimpleNamespace(get_channel=lambda _: SimpleNamespace(parent_id=None)))
+        agent = Agent(SimpleNamespace(guild_id=123, get_channel=lambda _: SimpleNamespace(parent_id=None),
+                                      api=AsyncMock(return_value={'ok': True})))
         agent.profile = AsyncMock(return_value={'enabled': True, 'revision': 0})
         row = {'id': '100', 'user_id': '20', 'name': kind, 'text': MARKER, 'at': time.time(),
                'revision': 0, 'gene_error': kind == 'gene_error'}
@@ -40,15 +41,16 @@ def test_row_version_checks_accept_semantic_copies_and_reject_replacement(kind):
 
 def test_replacement_during_unwithdrawn_profile_reads_is_rejected():
     async def scenario():
-        agent = Agent(SimpleNamespace(get_channel=lambda _: SimpleNamespace(parent_id=None)))
+        agent = Agent(SimpleNamespace(guild_id=123, get_channel=lambda _: SimpleNamespace(parent_id=None),
+                                      api=AsyncMock(return_value={'ok': True})))
         row = {'id': '100', 'user_id': '20', 'text': MARKER, 'at': time.time(),
                'revision': 0, 'gene_error': False}
         agent.recent[1].append(row)
-        async def profile(*_):
+        async def profile(*_, **__):
             agent.recent[1].clear()
             agent.recent[1].append({**row, 'at': row['at']+1, 'text': 'safe'})
-            return {'enabled': True, 'revision': 0}
-        agent.profile = profile
+            return {'ok': True}
+        agent.fri.api = AsyncMock(side_effect=profile)
         assert not await agent.unwithdrawn(1, [dict(row)])
     asyncio.run(scenario())
 

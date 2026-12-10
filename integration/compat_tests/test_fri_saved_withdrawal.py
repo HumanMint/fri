@@ -17,22 +17,10 @@ import discord
 import pytest
 
 from compat_tests.test_fri_turn_withdrawal import MARKER, WITHDRAW, saved, settled
-from compat_tests.test_fri_turn_withdrawal import world as turn_world
+from compat_tests.test_fri_turn_withdrawal import world as world
 
 SAVED = '/chat/turn/withdraw/saved'
 SAVED_CAPABILITY = 'saved-turn-withdrawal'
-
-
-async def world(monkeypatch, tmp_path, capable=True):
-    """capable=False: a controller without saved-turn-withdrawal, a genuinely older one (offline-checks with GENE_SHA
-    set to one) or the paired one with the capability taken away. A case that needs it skips on an older one."""
-    w = await turn_world(monkeypatch, tmp_path)
-    if capable and SAVED_CAPABILITY not in w.fri.capabilities:
-        await w.fri.close()
-        pytest.skip('needs a controller offering '+SAVED_CAPABILITY)
-    if not capable:
-        w.fri.capabilities = w.fri.capabilities-{SAVED_CAPABILITY}
-    return w
 
 
 def asked(w, path=SAVED):
@@ -180,25 +168,6 @@ def test_a_bulk_delete_asks_ten_at_a_time(monkeypatch, tmp_path):
             await w.fri.close()
     asyncio.run(scenario())
 
-
-def test_an_older_controller_is_asked_nothing_by_id(monkeypatch, tmp_path):
-    async def scenario():
-        w = await world(monkeypatch, tmp_path, capable=False)
-        try:
-            earlier, later = w.said('fri explain '+MARKER), w.said('fri more on the '+MARKER+' thing')
-            await w.agent.handle(earlier)
-            await w.agent.handle(later)
-            long_after(w)
-            await edit(w, edited(later))  # Saved this run: withdrawn as a delete of it already was.
-            assert len(asked(w, WITHDRAW)) == 1
-            restarted(w)
-            await edit(w, edited(earlier))
-            await delete(w, earlier.id)
-            assert not asked(w) and len(asked(w, WITHDRAW)) == 1
-            assert 'fri explain '+MARKER in saved(w)  # What a restart forgot stays, as before.
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
 
 
 def test_a_failed_ask_is_logged_without_words(monkeypatch, tmp_path, caplog):

@@ -198,29 +198,25 @@ class ChannelWithdrawals:
             except RuntimeError:  # No loop running: the heartbeat sends it.
                 self.sending = None
 
-    def offered(self):
-        return CAPABILITY in getattr(self.agent.fri, 'capabilities', ())
-
     async def send(self):
         """Each queued channel, with its threads, to the controller; what it took leaves the queue, and the messages it
         says it took are taken back here too (see taken). Nothing without a controller that takes them. A failure
         leaves the rest queued, for the heartbeat to send again."""
         for channel, entry in sorted(self.pending.items()):
-            if not self.offered():
-                return
             try:
                 answer = await self.agent.fri.api('POST', '/chat/channels/withdraw', {
                     'guild_id': entry['guild_id'], 'channel_ids': [channel, *entry['threads']][:MOST]})
-            except ControllerRejected as exc:
-                if exc.status == 404:  # Rolled back past it since Fri started: held back until it's offered again.
-                    self.agent.fri.capabilities = frozenset(self.agent.fri.capabilities) - {CAPABILITY}
+            except ControllerRejected:
                 LOG.warning('A channel withdrawal was refused; it stays queued and saved context stays held back')
                 return
             except (ControllerUnavailable, discord.DiscordException, aiohttp.ClientError, asyncio.TimeoutError,
                     OSError) as exc:
                 LOG.warning('A channel withdrawal was not sent: %s; it stays queued', type(exc).__name__)
                 return
-            self.taken((answer or {}).get('messages') or (), channels=[channel, *entry['threads']])
+            if not isinstance(answer, dict) or answer.get('ok') is not True or not isinstance(answer.get('messages'), list):
+                LOG.warning('A channel withdrawal was not confirmed; it stays queued')
+                return
+            self.taken(answer['messages'], channels=[channel, *entry['threads']])
             if self.pending.get(channel) is entry:
                 del self.pending[channel]
                 self.persist()
@@ -304,11 +300,7 @@ class ChannelWithdrawals:
     async def settle(self):
         """The heartbeat's stage: what's queued is sent, and, first thing after a start and hourly after that, the
         sweep, whose finds are sent too; while recovering, every tick. Recovery ends once a sweep had every held channel
-        answered and the controller took all it found (Sol round 1 of #372, F3). A controller read as not taking
-        channels is read again, at most a minute apart, while the queue holds (Sol round 1 of #372, F6)."""
-        if not self.offered():
-            if not (self.pending or self.recovering) or not await self.agent.saved_turns.reread() or not self.offered():
-                return
+        answered and the controller took all it found (Sol round 1 of #372, F3)."""
         await self.send()
         if self.recovering or not self.swept:
             through = await self.sweep()
@@ -325,7 +317,7 @@ class ChannelWithdrawals:
         controller takes channels, and when the last sweep ran. No IDs."""
         return {'pending': len(self.pending), 'holding': self.holding(), 'recovering': self.recovering,
                 'answered': len(self.held & self.resolved) if self.recovering else None,
-                'held': len(self.held) if self.swept else None, 'offered': self.offered(),
+                'held': len(self.held) if self.swept else None, 'offered': True,
                 'swept_at': self.swept or None}
 
     def moved(self, since):

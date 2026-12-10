@@ -12,6 +12,7 @@ from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import HistoryChannel, dm_owner
 from fri import fri as runtime
 from fri.fri_agent import ERASED, Agent
+from fri.fri_errors import ControllerRejected
 from fri.fri_notices import notice_text
 from fri.panels import PrivatePanels
 from fri.state.api import create_app
@@ -86,7 +87,8 @@ def batch(learning, monkeypatch, older=False):  # noqa: F811 (the fixture's valu
 
     async def api(method, path, payload=None):
         response = client.request(method, path, json=payload, headers=headers('fri'))
-        assert response.status_code == 200, response.text
+        if response.status_code >= 400:
+            raise ControllerRejected(response.text, response.status_code)
         if path.endswith('/finish'):
             finishes.append(payload)
         return response.json()
@@ -95,7 +97,7 @@ def batch(learning, monkeypatch, older=False):  # noqa: F811 (the fixture's valu
                               () if older else offered),
                           get_channel=lambda _: channel, get_user=lambda _: dm_owner(), deliver_usage=Mock())
     agent = Agent(fri)
-    agent.state = scheduler.state()
+    agent.state = {**scheduler.state(), 'model_provider': 'chatgpt'}
     agent.member = AsyncMock(return_value=SimpleNamespace(roles=[SimpleNamespace(id=90)]))
     agent.profile = AsyncMock(side_effect=lambda channel, user: scheduler.context(str(channel), str(user)))
     agent.record = AsyncMock()

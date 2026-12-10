@@ -1,11 +1,6 @@
-"""Shared by the kernel's AST guards: resolve imports to absolute dotted names."""
+"""State boundary AST helper: resolve imports to absolute dotted names."""
 
 import ast
-
-
-def package_of(rel: str) -> list[str]:
-    """`src/fri/kernel/x.py` -> ['fri', 'kernel']."""
-    return rel.split("/")[1:-1]
 
 
 def resolve_from(package: list[str], level: int, module: str | None) -> str | None:
@@ -45,10 +40,3 @@ def qualified(node: ast.AST, imap: dict[str, str]) -> str | None:
         base = qualified(node.value, imap)
         return f"{base}.{node.attr}" if base else None
     return None
-
-
-def in_kernel(dotted: str | None, name: str | None = None) -> bool:
-    """Is it `fri.kernel…` (not `fri.kernel_tools`), optionally ending in `.name`?"""
-    if not dotted or not (dotted == "fri.kernel" or dotted.startswith("fri.kernel.")):
-        return False
-    return name is None or dotted.endswith("." + name)

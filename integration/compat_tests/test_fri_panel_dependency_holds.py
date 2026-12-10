@@ -460,17 +460,14 @@ def test_382_r1_s1_a_turn_that_carried_nothing_else_names_an_empty_list(monkeypa
     nothing, as before."""
     from compat_tests.test_fri_runtime import configured
     from fri.fri_context import ChatSource
-    from fri.fri_turn_withdrawal import SOURCES
     fri = configured(monkeypatch)
     said = source(age=60)
     scope = {'guild_id': '123', 'channel_id': '456', 'conversation_id': 'private:456', 'user_id': '20'}
     context = {'revision': 0, 'model': 'gpt-6.1-sol', 'effort': 'high', 'turns': [], 'recent': [],
                'fence': {'turn': {'source': said}}}
-    for capabilities, named in ((frozenset({SOURCES}), {'drew_on': []}), (frozenset(), {})):
-        fri.capabilities = capabilities
-        turn = fri.stage_turn(scope, ChatSource(**said), 'hey', context, ChatResult(reply='yo', status='completed'),
-                              **({} if derived else {'model': 'local-control', 'derived': False})).turn
-        assert {key: turn[key] for key in turn if key == 'drew_on'} == named
+    turn = fri.stage_turn(scope, ChatSource(**said), 'hey', context, ChatResult(reply='yo', status='completed'),
+                          **({} if derived else {'model': 'local-control', 'derived': False})).turn
+    assert turn['drew_on'] == []
 
 
 S2 = ["someone else's message", "a reply of Fri's that carried it", "someone else's exchange this Fri saved",

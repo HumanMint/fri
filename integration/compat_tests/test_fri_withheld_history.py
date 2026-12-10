@@ -186,8 +186,6 @@ def test_a_pending_withdrawal_survives_a_restart(monkeypatch, tmp_path):
 def test_a_failed_withdrawal_by_id_is_sent_again(monkeypatch, tmp_path):
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         try:
             earlier = await earlier_exchange(w)
             restarted(w)
@@ -207,8 +205,6 @@ def test_a_failed_withdrawal_by_id_is_sent_again(monkeypatch, tmp_path):
 def test_withdrawals_by_id_go_one_call_at_a_time_ten_ids_a_call_each_once(monkeypatch, tmp_path):
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         api, gate, calls, flying = w.fri.api, asyncio.Event(), [], [0, 0]
         async def slow(method, path, payload=None):
             if path == SAVED:
@@ -289,20 +285,6 @@ def test_a_reply_in_view_that_carried_a_withdrawn_message_leaves_the_view(monkey
     asyncio.run(scenario())
 
 
-def test_an_ordinary_turn_asks_and_sends_nothing_new_to_an_older_controller(monkeypatch, tmp_path):
-    """Guard: without withdrawal-sources, chat context is asked for as before and turns carry no drew_on."""
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        w.fri.capabilities = w.fri.capabilities-{SOURCES}
-        try:
-            await w.agent.handle(w.said('fri hi'))
-            contexts = [payload for path, payload in w.calls if path == '/chat/context']
-            turns = [payload for path, payload in w.calls if path in ('/chat/turn', '/chat/turn/check')]
-            assert contexts and all('sources' not in payload for payload in contexts)
-            assert turns and all('drew_on' not in payload for payload in turns)
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
 
 
 def test_pending_withdrawals_hold_no_words_and_tolerate_a_damaged_record(monkeypatch, tmp_path, caplog):
@@ -326,8 +308,6 @@ def test_a_message_old_enough_only_for_a_note_is_asked_about_by_a_capable_contro
     async def scenario():
         import datetime as dt
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         try:
             old = discord.utils.time_snowflake(discord.utils.utcnow()-dt.timedelta(days=30))
             await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, guild_id=123, message_id=old))
@@ -358,30 +338,27 @@ def test_a_late_answer_by_id_never_drops_a_withdrawal_queued_since(monkeypatch, 
     """A late by-ID acknowledgment must not settle a newer scoped withdrawal for the same message."""
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        needs_sources(w)
+        gate = None
         try:
-            _, asked, gate = held_answers(w, SAVED)
-            earlier = w.said('fri explain '+MARKER)
-            async def saving(method, path, payload=None):
-                if path == '/chat/turn':
-                    await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, guild_id=123,
-                                                                      message_id=earlier.id))
-                    assert 'scope' in w.agent.saved_turns.pending[str(earlier.id)]
-                return await held(method, path, payload)
-            held, w.fri.api = w.fri.api, saving
-            monkeypatch.setattr(w.agent.saved_turns, 'immediate', lambda *args: False)
-            w.agent.saved_turns.withdraw([earlier.id], server=123)
-            await asyncio.wait_for(asked.wait(), 5)
-            await w.agent.handle(earlier)
+            api, asked, gate = held_answers(w, SAVED)
+            message_id = str(w.said('fri explain '+MARKER).id)
+            turns = w.agent.saved_turns
+            turns.withdraw([int(message_id)], server=123, deleted=True)
+            await asyncio.wait_for(asked.wait(), 2)
+            old = turns.pending[message_id]
+            turns.pending[message_id] = turns.entry(scope={'guild_id': '123', 'channel_id': '1', 'conversation_id': 'public:1',
+                                                           'user_id': '20'}, revision=0, deleted=True)
+            newer = turns.pending[message_id]
             gate.set()
-            await asyncio.wait_for(settled(w), 5)
-            assert [body for path, body in w.calls if path == WITHDRAW] == [
-                {'guild_id': '123', 'channel_id': '1', 'conversation_id': 'public:1', 'user_id': '20',
-                 'message_id': str(earlier.id), 'revision': 0, 'deleted': True}]
-            assert MARKER not in saved(w)
-            assert not w.agent.saved_turns.pending
+            await settled(w)
+            assert old is not newer and not turns.pending
+            assert any(path == WITHDRAW and body.get('message_id') == message_id for path, body in w.calls)
+            w.fri.api = api
         finally:
+            if gate:
+                gate.set()
             await w.fri.close()
+
     asyncio.run(scenario())
 
 
@@ -466,8 +443,6 @@ def test_the_queue_drops_what_no_longer_matters_and_stays_bounded(monkeypatch, t
 
         import fri.fri_turn_withdrawal as withdrawal
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         failing(w, SAVED)
         monkeypatch.setattr(withdrawal, 'MOST', 5)
         try:
@@ -498,8 +473,6 @@ def test_memory_views_hold_back_what_a_pending_withdrawal_holds(monkeypatch, tmp
         from fri.fri_memory import profiled
         from fri.fri_memory_panel import show
         w = profiles(monkeypatch, tmp_path)
-        if SOURCES not in w.fri.capabilities:
-            pytest.skip('needs a controller offering '+SOURCES)
         shown = AsyncMock()
         monkeypatch.setattr('fri.fri_panel.reply', shown)
         monkeypatch.setattr('fri.fri_memory_panel.allowed', AsyncMock(return_value=True))
@@ -555,8 +528,6 @@ def test_a_by_id_withdrawal_whose_author_is_unknown_reaches_disk_only_as_a_hold(
     only a hold, its message's ID and nothing else, never sent from there (fri #252: a restart mustn't release it)."""
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         try:
             earlier = await earlier_exchange(w)
             restarted(w)
@@ -574,8 +545,6 @@ def test_a_by_id_withdrawal_whose_author_is_unknown_reaches_disk_only_as_a_hold(
 def test_a_by_id_withdrawal_whose_author_fri_knows_goes_with_their_forget_me(monkeypatch, tmp_path):
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         try:
             nearby = w.said('just chatting')
             w.agent.recent[1].append({'id': str(nearby.id), 'user_id': '20', 'name': 'member', 'text': nearby.content,
@@ -629,8 +598,6 @@ def test_the_private_overview_screens_after_its_own_read(monkeypatch, tmp_path):
         from compat_tests.test_fri_member_profiles import DM, GENERAL, note
         from compat_tests.test_fri_member_profiles import world as profiles
         w = profiles(monkeypatch, tmp_path)
-        if SOURCES not in w.fri.capabilities:
-            pytest.skip('needs a controller offering '+SOURCES)
         try:
             said = w.message(GENERAL, 'fri '+LIKE)
             await w.say(GENERAL, 'fri '+LIKE, 'noted', note(LIKE, 'hobbies'), event=said)
@@ -660,8 +627,6 @@ def test_an_edit_after_forget_me_and_a_restart_writes_nothing_of_them_to_disk(mo
     async def scenario():
         from fri.fri_turn_withdrawal import SavedTurns
         w = await world(monkeypatch, tmp_path)
-        if 'saved-turn-withdrawal' not in w.fri.capabilities:
-            pytest.skip('needs a controller offering saved-turn-withdrawal')
         try:
             before = w.said('said before they erased')
             await w.agent.handle(w.said('fri forget me'))

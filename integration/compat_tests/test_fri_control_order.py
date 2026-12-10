@@ -99,7 +99,7 @@ def test_a_control_that_comes_in_after_a_newer_one_ran_does_not_undo_it(monkeypa
                 assert earlier.reply.await_args.args[0].startswith('done. i erased our saved chats')
             else:
                 assert actions(calls) == [ACTIONS[second]]
-                assert earlier.reply.await_args.args[0] == STALE_CONTROL.text
+                assert earlier.reply.await_args.args[0] == STALE_CONTROL
             assert (await agent.profile(1, 20))['enabled'] == (second == 'fri remember me again')
         finally:
             await fri.close()

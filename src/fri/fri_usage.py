@@ -57,7 +57,7 @@ def usage_window(text):
 def usage_query(text, capabilities, now):
     """The window to ask for, its label, and whether one was asked for that this controller can't apply."""
     window = usage_window(text)
-    if window is None or CAPABILITY not in capabilities:
+    if window is None:
         return {}, None, window is not None
     seconds, label = window
     return {'since': max(0.0, now-seconds)}, label, False

@@ -35,7 +35,6 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 
 from .fri_errors import ControllerRejected
-from .fri_protocol import compatible
 from .private_files import private_json
 
 CAPABILITY = 'turn-withdrawal'
@@ -56,7 +55,6 @@ UNDATED = {'refreshed': None}
 FRESH = 15*60
 BATCH = 10  # As many IDs as /chat/turn/withdraw/saved takes at once.
 RETRY_SECONDS = (2, 15, 60, 300)  # After each failure, then every five minutes while it stays pending.
-REREAD_SECONDS = 60  # At most this often, the controller's contract read again for a refusal (see reread).
 RECORD = 'withdrawals.json'
 CLOSED_RECORD = 'withdrawals.closed.json'  # Until when every saved context is held back (see fail_closed).
 # Why, as the closed record says (see mark_closed): a record that couldn't be read, or more queued than the queue keeps.
@@ -97,18 +95,11 @@ class SavedTurns:
         self.unsaved = False
         self.generation = 0  # Each queued entry's own number: a reply to an older one never settles a newer one.
         self.erasures = {}  # Member (str) -> how many times they said "forget me" (see forget, kept).
-        self.reread_at = 0.0  # time.monotonic() as the contract was last read again (see reread).
         self.closed_until = 0.0  # time.time() until which every saved context is held back (see fail_closed).
         self.closed_for = set()  # Why (UNREADABLE_CAUSE, CAPACITY_CAUSE), as far as it's known (see mark_closed).
         self.blocked = False  # An unreadable record not yet set aside: no queue write replaces it (see persist).
         # What the reader let go held back, but not yet written down: no queue write replaces the record (see persist).
         self.unwritten = False
-
-    def offered(self):
-        return CAPABILITY in getattr(self.agent.fri, 'capabilities', ())
-
-    def capable(self, name):
-        return name in getattr(self.agent.fri, 'capabilities', ())
 
     def entry(self, restored=False, queued_at=None, since=None, **what):
         """A queued withdrawal, with its own number and its member's erasure count now (see current). restored: loaded
@@ -134,7 +125,7 @@ class SavedTurns:
     def horizon(self):
         """How long the controller, as it last said, keeps what a withdrawal names: a week, or a note's 90 days from one
         offering SOURCES."""
-        return NOTED_SECONDS if self.capable(SOURCES) else KEPT_SECONDS
+        return NOTED_SECONDS
 
     def lasts(self, i, entry):
         """Until when what a queued withdrawal names can be kept: a horizon (see horizon) from the later of its message's
@@ -210,7 +201,7 @@ class SavedTurns:
         that says no time it was queued counts from now (Sol round 1 of #339)."""
         now = math.ceil(time.time())
         latest = max(overflow['latest'] or 0, now if overflow['unknown'] or overflow['latest'] is None else 0)
-        kept = NOTED_SECONDS if self.capable(SOURCES) else KEPT_SECONDS
+        kept = NOTED_SECONDS
         self.closed_until = max(self.closed_until, latest+kept)
         self.closed_for.add(CAPACITY_CAUSE)
         self.unwritten = not self.mark_closed(self.closed_until)
@@ -402,7 +393,7 @@ class SavedTurns:
         sent; once they've said "forget me" since, the controller erased it, so nothing of it is recorded here.
         unknown: the saved context its requests carried drew on what this can't tell (see dependencies), so what it
         drew on can't be told either, wherever it's read again (fri #383 item 1)."""
-        if not self.offered() or payload.get('mention_grant'):  # A mention keeps only a placeholder.
+        if payload.get('mention_grant'):  # A mention keeps only a placeholder.
             return
         if erasure is not None and self.erasure(payload.get('user_id')) != erasure:
             return
@@ -454,7 +445,7 @@ class SavedTurns:
 
     def immediate(self, i, entry):
         controller = getattr(self.agent.fri, 'controller', None)
-        if controller is None or not self.capable(SOURCES):
+        if controller is None:
             return False
         from .state.api import SavedWithdrawal, TurnWithdrawal
         path, body = self.request([(str(i), entry)])
@@ -485,7 +476,7 @@ class SavedTurns:
         now on (see withhold). A change to a queued one is a new entry (see drain)."""
         authors = {int(i): str(user) for i, user in (authors or {}).items() if str(user).isdigit()}
         ids = [int(i) for i in ids]
-        horizon = NOTED_SECONDS if self.capable(SOURCES) else KEPT_SECONDS
+        horizon = NOTED_SECONDS
         queued, now = False, time.time()
         just_edited = fresh(edited_at, now)
         for i in ids:
@@ -505,28 +496,27 @@ class SavedTurns:
                         restored=known.get('restored'), deleted=deleted or known.get('deleted') is True,
                         since=known.get('queued_at'))
                     queued = True
-                if self.offered() and not known:
+                if not known:
                     self.pending[str(i)] = self.entry(scope=entry[1], revision=entry[2], restored=known.get('restored'),
                                                       deleted=deleted or known.get('deleted') is True,
                                                       since=known.get('queued_at'))
                     queued = True
             elif server is not None and (deleted or just_edited or sent_at(i) > now-horizon):
-                if self.offered() and self.capable(SAVED_CAPABILITY):
-                    if known.get('hold'):  # Held from disk: it stays held, and on disk, whatever comes by ID.
-                        pass
-                    elif 'scope' in known:  # Fri knows where it was saved: that one stands, deleted or not.
-                        if deleted and not known.get('deleted'):
-                            self.pending[str(i)] = self.entry(**{key: known[key] for key in ('scope', 'revision')},
-                                                              deleted=True, restored=known.get('restored'),
-                                                              since=known.get('queued_at'))
-                            queued = True
-                    elif not known or (deleted and not known.get('deleted')) or (i in authors and 'user_id' not in known):
-                        author = authors.get(i, known.get('user_id'))
-                        self.pending[str(i)] = self.entry(server=str(server), deleted=deleted or known.get('deleted')
-                                                          is True, restored=known.get('restored'),
-                                                          since=known.get('queued_at'),
-                                                          **({'user_id': author} if author else {}))
+                if known.get('hold'):  # Held from disk: it stays held, and on disk, whatever comes by ID.
+                    pass
+                elif 'scope' in known:  # Fri knows where it was saved: that one stands, deleted or not.
+                    if deleted and not known.get('deleted'):
+                        self.pending[str(i)] = self.entry(**{key: known[key] for key in ('scope', 'revision')},
+                                                          deleted=True, restored=known.get('restored'),
+                                                          since=known.get('queued_at'))
                         queued = True
+                elif not known or (deleted and not known.get('deleted')) or (i in authors and 'user_id' not in known):
+                    author = authors.get(i, known.get('user_id'))
+                    self.pending[str(i)] = self.entry(server=str(server), deleted=deleted or known.get('deleted')
+                                                      is True, restored=known.get('restored'),
+                                                      since=known.get('queued_at'),
+                                                      **({'user_id': author} if author else {}))
+                    queued = True
             else:
                 continue  # Nothing Fri saves could hold it.
             candidate = self.pending.get(str(i))
@@ -818,12 +808,8 @@ class SavedTurns:
     async def drain(self):
         """One call at a time: each withdrawal Fri saved an exchange for on its own, those by ID ten a call (edits and
         deletions apart). A failure or a refusal waits (RETRY_SECONDS) and is sent again; none is dropped for one, so it
-        stays held back until the controller takes it (a Gene rolled back alone refuses fields it doesn't know: see
-        post). One the controller can't safely take now waits too, held back: a request it no longer offers since a
-        rollback, or one left on disk by an earlier process, for a controller without the revision guard (SOURCES),
-        which a rolled-back Fri's "forget me" may have outlived. The contract is read again on the retry schedule, so
-        one rolled forward is used. Such an entry goes only once it can no longer matter: older than the controller
-        keeps what it names (prune), or its member erased here (forget). Each answer settles only the entries it was
+        stays held back until the controller takes it. A restored entry without its revision stays held back.
+        Each answer settles only the entries it was
         sent for: one queued for the same message meanwhile is newer, so it stands and goes next. Everything is worked
         out again after each wait, and whatever stays is scheduled however the worker ends."""
         tried = set()
@@ -831,9 +817,7 @@ class SavedTurns:
             while True:
                 if not self.due(tried):
                     break
-                if [i for i in self.due(tried) if not self.sendable(self.pending[i])]:
-                    await self.reread()  # A controller rolled back may have come forward again.
-                due = self.due(tried)  # Again: anything may have changed while it read.
+                due = self.due(tried)
                 for i in [i for i in due if not self.sendable(self.pending[i])]:
                     self.wait(self.pending[i])
                     tried.add(self.pending[i]['gen'])
@@ -882,33 +866,12 @@ class SavedTurns:
         one from an earlier process (read from disk, however it was rebuilt since: see entry) only with the revision
         guard (SOURCES), and only with the revision it was saved under, so a member erased since through another Fri
         gets nothing written."""
-        if entry.get('hold') or not self.offered() or ('scope' not in entry and not self.capable(SAVED_CAPABILITY)):
-            return False
-        return not entry.get('restored') or (self.capable(SOURCES) and entry.get('revision') is not None)
+        return not entry.get('hold') and (not entry.get('restored') or entry.get('revision') is not None)
 
     @staticmethod
     def wait(entry):
         entry['tries'] += 1
         entry['due'] = time.time()+RETRY_SECONDS[min(entry['tries'], len(RETRY_SECONDS))-1]
-
-    async def reread(self):
-        """The controller's contract again, at most every REREAD_SECONDS: one rolled back (or forward) while Fri runs
-        offers what it offers now, and Fri asks in that shape (see send). Fri's capabilities follow it everywhere. True
-        if it was read."""
-        now = time.monotonic()
-        if now-self.reread_at < REREAD_SECONDS:
-            return False
-        self.reread_at = now
-        try:
-            contract = await self.agent.fri.api('GET', '/fri/contract')
-        except Exception as exc:
-            LOG.warning('The controller\'s contract could not be read again: %s', type(exc).__name__)
-            return False
-        if not compatible(contract):
-            LOG.warning('The controller\'s contract read again is not one Fri runs with; keeping what it read before')
-            return False
-        self.agent.fri.capabilities = frozenset(contract['capabilities'])
-        return True
 
     def schedule(self):
         if self.timer is not None:
@@ -925,8 +888,6 @@ class SavedTurns:
 
     def extra(self, entry):
         """What a controller offering SOURCES also takes: a deletion, and the revision the exchange was saved under."""
-        if not self.capable(SOURCES):
-            return {}
         return {**({'deleted': True} if entry.get('deleted') else {}),
                 **({'revision': entry['revision']} if entry.get('revision') is not None else {})}
 
@@ -939,34 +900,22 @@ class SavedTurns:
                                              **self.extra({'deleted': entry.get('deleted')})}
 
     async def post(self, batch):
-        """Sent as the controller takes it. A refusal may come from a controller rolled back alone, which doesn't know a
-        field or a request Fri learned at its start: Fri reads its contract again and, if the request it would make now
-        differs, sends that once more right away. Before each request (the first and that one), only the entries still
-        queued as they were, for members who haven't erased since, and safe to send as the controller now stands, go
-        (see current): any other waits, or was dropped meanwhile. Returns (message ID, generation) of those taken.
-        Logged without the words."""
-        made = None
-        for attempt in (1, 2):
-            live = [(i, entry) for i, entry in batch if self.current(i, entry)]
-            if not live:
+        """Send entries still current; failed requests remain queued for retry."""
+        live = [(i, entry) for i, entry in batch if self.current(i, entry)]
+        if not live:
+            return set()
+        path, payload = self.request(live)
+        ids = ', '.join(i for i, _ in live)
+        message = (f'Withdrawn message{"s" if len(live) > 1 else ""} %s '
+                   f'{"were" if len(live) > 1 else "was"} not dropped from saved turns: %s')
+        try:
+            answer = await self.agent.fri.api('POST', path, payload)
+            if not isinstance(answer, dict) or answer.get('ok') is not True:
                 return set()
-            path, payload = self.request(live)
-            if (path, payload) == made:
-                return set()  # The same request again: nothing changed, so it waits.
-            made, ids = (path, payload), ', '.join(i for i, _ in live)
-            text = (f'Withdrawn message{"s" if len(live) > 1 else ""} %s {"were" if len(live) > 1 else "was"} not '
-                    'dropped from saved turns: %s')
-            try:
-                await self.agent.fri.api('POST', path, payload)
-                return {(i, entry['gen']) for i, entry in live}
-            except ControllerRejected as exc:
-                failed(text, ids, exc)
-                if attempt == 2 or exc.status is None or not await self.reread():
-                    return set()
-            except Exception as exc:
-                failed(text, ids, exc)
-                return set()
-        return set()
+            return {(i, entry['gen']) for i, entry in live}
+        except Exception as exc:
+            failed(message, ids, exc)
+            return set()
 
 
 class Unreadable(ValueError):
@@ -1294,7 +1243,7 @@ def stays(sources, evidence, gone, said):
 
 
 def failed(text, ids, exc):
-    """Kept and sent again later, refused or not: a refusal can come from a controller rolled back alone."""
+    """A refused or failed request stays queued and is sent again later."""
     refused = isinstance(exc, ControllerRejected) and exc.status is not None
     LOG.warning(text+(f' (refused, HTTP {exc.status}; sent again later)' if refused else ' (sent again later)'), ids,
                 type(exc).__name__)

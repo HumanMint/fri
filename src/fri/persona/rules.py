@@ -1,6 +1,5 @@
 """Fri's per-turn rule texts, moved byte for byte from fri_chat: added after the core only when a turn needs them."""
 
-from fri.kernel.evidence import Fixed
 
 # Added only when the speaker's own media went unseen (see fri_images.decline); other turns read as before.
 UNSEEN_RULE = """
@@ -55,18 +54,17 @@ CLAUDE_ONLY = (
     'removed after a privacy change. It tells you nothing about the owner\'s earlier decision.'
 )
 
-# The Fixed texts below are a listed site (kernel/FIXED_SITES): rules and the owner's notes become request text here.
 UNSEEN, BESIDE, SUMMARY, CARDS, IMAGES, CLAUDE = (
-    Fixed(text) for text in (UNSEEN_RULE, BESIDE_RULE, SUMMARY_RULE, CARDS_RULE, IMAGES_RULE, CLAUDE_ONLY))
+    (text) for text in (UNSEEN_RULE, BESIDE_RULE, SUMMARY_RULE, CARDS_RULE, IMAGES_RULE, CLAUDE_ONLY))
 # The patch notes' own header, not VOICE_NOTES_HEADER: the two surfaces never shared bytes.
 PATCH_NOTES_VOICE_HEADER = '\nOwner voice notes:\n'
 
 
 def patch_notes_voice(notes):
     """The same notes under the patch notes' header, for that surface only."""
-    return Fixed(PATCH_NOTES_VOICE_HEADER + notes)
+    return (PATCH_NOTES_VOICE_HEADER + notes)
 
 
 def voice_notes(notes):
-    """The owner's voice notes under their header: configuration, plain from the setting, `Fixed` only here."""
-    return Fixed(VOICE_NOTES_HEADER + notes)
+    """The owner's voice notes under their header: configuration, plain from the setting."""
+    return (VOICE_NOTES_HEADER + notes)

@@ -15,7 +15,6 @@ import discord
 
 from . import feedback as commands
 from .fri_agent_model import (
-    MODEL_CLAIM_READY,
     STRING,
     analyze,
     obj,
@@ -95,17 +94,10 @@ async def changed(agent, messages):
 
 async def build(agent):
     """Build at most one claimed summary. The controller hears how it went either way: the call counts."""
-    # fri health says so while it waits for that (Sol round 1 of #348), for rechecks (fri #349), or for holds (fri #355):
-    # without them none is used, so none is built.
-    capabilities = getattr(agent.fri, 'capabilities', ())
-    agent.summaries_wait_for_gene = not {SOURCES, RECHECKS, HOLDS} <= set(capabilities)
-    if agent.summaries_wait_for_gene:
-        LOG.info('Member summaries wait for a controller that names their sources, rechecks them and holds them back')
-        return None
     # Claimed once the model is free and Fri is signed in, so nothing waits between reading the words
     # and sending them: anything erased before the claim is never sent.
     async with agent.slots:
-        routed = MODEL_CLAIM_READY in capabilities and routing_enabled(agent)
+        routed = routing_enabled(agent)
         headers = None
         if not routed:
             try:
@@ -123,9 +115,7 @@ async def build(agent):
         try:
             claim = await agent.fri.api('POST', '/agent/member-summary/claim')
         except ControllerRejected:
-            # A controller rolled back past summaries; stop asking until Fri restarts against one.
-            agent.fri.capabilities = agent.fri.capabilities - {CAPABILITY}
-            LOG.warning('The controller refused member summaries; they stay off until Fri restarts')
+            LOG.warning('The controller refused member summaries')
             return None
         if not claim:
             return None
@@ -218,14 +208,15 @@ async def recheck(agent):
     claim since Fri started asks the controller to hold every summary back until it's rechecked: deletions Fri never
     heard of happen while it's down. A controller rolled back past rechecks refuses; Fri then uses no summary (see
     RECHECKS). Returns how each went."""
-    if RECHECKS not in getattr(agent.fri, 'capabilities', ()):
-        return None
+    fresh = not getattr(agent, 'summaries_rechecked', False)
+    agent.summaries_rechecked = False
     try:
-        claim = await agent.fri.api('POST', '/agent/member-summary/recheck',
-                                    {'fresh': not getattr(agent, 'summaries_rechecked', False)})
+        claim = await agent.fri.api('POST', '/agent/member-summary/recheck', {'fresh': fresh})
     except ControllerRejected:
-        agent.fri.capabilities = agent.fri.capabilities - {RECHECKS}
-        LOG.warning('The controller refused summary rechecks; no summary is used until Fri restarts')
+        LOG.warning('The controller refused summary rechecks; no summary is used until a recheck succeeds')
+        return None
+    if not isinstance(claim, dict) or not isinstance(claim.get('summaries'), list):
+        LOG.warning('The controller returned an invalid summary recheck')
         return None
     agent.summaries_rechecked = True
     done = []
@@ -298,6 +289,4 @@ def usable(fri):
     recheck claim has gone through, which holds every one back until it's read again (see recheck). A request
     (Fri.member_summary), the DM's "what do you remember" and My memory all ask, My memory again in its last check
     (Sol round 1 of #354)."""
-    capabilities = getattr(fri, 'capabilities', ())
-    return (RECHECKS in capabilities and HOLDS in capabilities and
-            bool(getattr(getattr(fri, 'agent', None), 'summaries_rechecked', False)))
+    return bool(getattr(getattr(fri, 'agent', None), 'summaries_rechecked', False))

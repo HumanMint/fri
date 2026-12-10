@@ -10,8 +10,6 @@ import enum
 from dataclasses import dataclass
 from typing import Callable
 
-from fri.kernel.evidence import Fixed
-
 from . import rules
 from .core import (
     CORE,
@@ -53,7 +51,7 @@ class Role(enum.Enum):
 @dataclass(frozen=True)
 class Part:
     role: Role
-    content: Fixed | str  # shortcut: history and the turn are plain rendered JSON until B's TurnContext (B-6) is one Readable
+    content: str
     cache: bool = False  # a cache breakpoint ends this part
     images: tuple[str, ...] = ()  # data URLs shown with the last user message
 
@@ -62,7 +60,7 @@ Parts = tuple[Part, ...]
 
 
 def plain(part: Part) -> str:
-    return part.content.text if isinstance(part.content, Fixed) else part.content
+    return part.content
 
 
 @dataclass(frozen=True)
@@ -83,7 +81,7 @@ def render(value, encode) -> str:
     return encode(value)
 
 
-def system_parts(context: dict, cards: bool, provider: str, core: Fixed = CORE) -> Parts:
+def system_parts(context: dict, cards: bool, provider: str, core: str = CORE) -> Parts:
     """Items 1-3: the core, the per-turn rules in today's order, the owner's voice notes, then on Claude the paragraph
     that only its requests carry (it follows the voice notes, as it always did)."""
     chosen = [rules.CARDS] if cards else []

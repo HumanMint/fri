@@ -20,7 +20,6 @@ import discord
 from discord.ext import tasks
 
 from . import feedback as commands
-from .discord_out import MENTIONS_OFF, out
 from .fri_addressing import addressed_text, explicit_mention, visible_content
 from .fri_agent_model import (
     ATTENTION,
@@ -53,7 +52,6 @@ from .fri_responses import REACTIONS
 from .fri_turn_withdrawal import SavedTurns
 from .fri_turns import Arrivals, Turns
 from .fri_usage import usage_requested
-from .kernel.evidence import Fixed
 from .previews import PagedPreview, turn_fence
 from .privacy import clean
 from .subscription import SubscriptionError
@@ -87,10 +85,9 @@ ATTENTION_WAIT = 5  # How long attention waits on its own Discord work before mo
 # Just the name, a hello, or both: "fri", "yo fri", "fri?", "hey fri", a bare ping (read as "hey").
 GREETING = r'(?:hey+|hi+|hello|yo+|oi+|ayo?|sup|psst|ok(?:ay)?|bro|um+|uh+)'
 SUMMONS = re.compile(rf'(?i)(?:{GREETING}\b[\s,.!?~-]*)*(?:fri\b[\s,.!?~-]*)?(?:{GREETING}\b[\s,.!?~-]*)*')
-RECHARGING = Fixed('🪫')
+RECHARGING = ('🪫')
 ERASED = 'erased'  # owner_control: the author erased their chats while it waited.
 # Gene says which messages a learning pass holds it knows were withdrawn, as its finish would refuse them (fri #335).
-LEARNING_WITHDRAWALS = 'learning-withdrawals'
 # A controller whose history channels' narrower answer says the removal cutoff on Discord's clock on request (#368).
 HISTORY_CUTOFFS = 'history-cutoffs'
 NO_USAGE = {'input_tokens': 0, 'output_tokens': 0, 'reasoning_output_tokens': 0}  # A learning batch that asked nothing.
@@ -122,7 +119,7 @@ class Watch:
             if len(self.ids) > PASS_WATCH:
                 self.full, self.ids = True, set()
 RECHECK_BUDGET = 6  # And all of one turn's rechecks together: a full wait before its request and one before delivery.
-STALE_CONTROL = Fixed('skipped that one. a newer memory request of yours already went through. send it again if you still mean it.')
+STALE_CONTROL = ('skipped that one. a newer memory request of yours already went through. send it again if you still mean it.')
 
 
 class Revision(int):
@@ -294,7 +291,6 @@ class Agent:
         self.passes = weakref.WeakSet()  # Each running learning or exploration pass's Watch, while it runs (fri #325).
         self.learning_paused = False  # The last scheduled pass asked for no batch: the withdrawal queue is closed.
         # Or the controller doesn't say which messages a pass holds it knows were withdrawn (fri #346).
-        self.learning_waits_for_gene = False
         self.saving = set()  # Fri's delivered replies whose turn is still being saved.
         # Messages a turn's model request carried -> (when (monotonic), whether Fri or Gene wrote it), oldest first:
         # see unsend and edit.
@@ -439,9 +435,8 @@ class Agent:
     async def profile(self, channel, user):
         # A history channel's narrower answer says the removal cutoff on Discord's clock to a Fri that asks, where the
         # controller offers it (#368); older Fris check that answer field for field, so it's only on request.
-        asks = {'discord_cutoffs': True} if HISTORY_CUTOFFS in getattr(self.fri, 'capabilities', ()) else {}
         return await self.fri.api('POST', '/agent/context', {
-            **self.identity(user, self.fri.guild_id), 'channel_id': str(channel), **asks})
+            **self.identity(user, self.fri.guild_id), 'channel_id': str(channel), 'discord_cutoffs': True})
 
     async def member(self, user, fresh=False, guild_id=None):
         guild_id = guild_id or self.fri.guild_id
@@ -846,15 +841,13 @@ class Agent:
         if (re.search(r'\breply checks?\b', lower) and re.search(r'\b(show|list|how|what|any|summary|summari[sz]e)\b', lower)
                 and not re.search(r'\b(enable|disable|turn|pause|resume|set|change|stop|start|adjust)\b', lower)):
             if message.guild:  # Findings are abstract, but they're still about members.
-                await out('message.reply', message, event=message.id, content=Fixed('dm me for that one.'),
-                          allowed_mentions=MENTIONS_OFF)
+                await message.reply(('dm me for that one.'), allowed_mentions=NO_MENTIONS)
                 return True
             from .fri_reply_checks import describe
             try:
                 overview = await self.fri.api('POST', '/agent/reply-checks/overview', self.identity(message.author.id))
             except commands.UserFeedbackCheckFailure:
-                await out('message.reply', message, event=message.id, content=Fixed('i couldn’t load reply checks right now.'),
-                          allowed_mentions=MENTIONS_OFF)
+                await message.reply(('i couldn’t load reply checks right now.'), allowed_mentions=NO_MENTIONS)
                 return True
             await message.reply(describe(overview), allowed_mentions=NO_MENTIONS, suppress_embeds=True)
             return True
@@ -916,8 +909,7 @@ class Agent:
         if message.guild is None and not self.config['support_dms']:  # Gone off during those reads (fri #170).
             return 'dms off'
         if self.control_queue[0] != message.id:  # An earlier request is still deciding or preparing.
-            await out('message.reply', message, event=message.id, content=Fixed('one settings preview at a time, give me a moment.'),
-                          allowed_mentions=MENTIONS_OFF)
+            await message.reply(('one settings preview at a time, give me a moment.'), allowed_mentions=NO_MENTIONS)
             return True
         try:
             async with message.channel.typing():
@@ -941,19 +933,16 @@ class Agent:
                 return 'dms off'
             changes = {r['key']: json.loads(r['json_value']) for r in result.get('changes', [])}
             if status != 'completed' or set(changes)-set(DEFAULTS):
-                await out('message.reply', message, event=message.id, content=Fixed('i couldn’t prepare that settings change. nothing was saved.'),
-                          allowed_mentions=MENTIONS_OFF)
+                await message.reply(('i couldn’t prepare that settings change. nothing was saved.'), allowed_mentions=NO_MENTIONS)
             elif not changes:
                 return False  # Reply through Fri's voice and evidence path, not the settings helper.
             else:
                 # The controller validates limits and version again when Apply is clicked.
                 if len(json.dumps(changes)) > 6000:
-                    await out('message.reply', message, event=message.id, content=Fixed('that change is too large for one preview. please change one behavior at a time.'),
-                          allowed_mentions=MENTIONS_OFF)
+                    await message.reply(('that change is too large for one preview. please change one behavior at a time.'), allowed_mentions=NO_MENTIONS)
                 elif message.guild and any(key.endswith('_notes') for key in changes):
                     # Its preview shows the notes' whole new text, which can name members: only in the owner's DM.
-                    await out('message.reply', message, event=message.id, content=Fixed('dm me for that one.'),
-                          allowed_mentions=MENTIONS_OFF)
+                    await message.reply(('dm me for that one.'), allowed_mentions=NO_MENTIONS)
                 else:
                     view = BehaviorPreview(self, changes, state['version'])
 
@@ -971,8 +960,7 @@ class Agent:
         except (ValueError, KeyError, TypeError):
             if message.guild is None and not self.config['support_dms']:  # It may have raised after they went off.
                 return 'dms off'
-            await out('message.reply', message, event=message.id, content=Fixed('i couldn’t parse that settings preview. nothing was saved.'),
-                          allowed_mentions=MENTIONS_OFF)
+            await message.reply(('i couldn’t parse that settings preview. nothing was saved.'), allowed_mentions=NO_MENTIONS)
         return True
 
     def miss(self, event, reason):
@@ -1028,8 +1016,7 @@ class Agent:
                 break
         if text:
             try:
-                await out('message.reply', message, event=message.id, content=text, mention_author=False,
-                          allowed_mentions=MENTIONS_OFF)
+                await message.reply(text, mention_author=False, allowed_mentions=NO_MENTIONS)
             except discord.HTTPException:
                 text = None
         if not text:
@@ -1133,7 +1120,7 @@ class Agent:
         if not self.config['enabled'] or dm and not self.config['support_dms']:  # Gone off during them.
             return False
         try:
-            await out('reaction.add', message, event=message.id, emoji=RECHARGING)
+            await message.add_reaction(RECHARGING)
             return True
         except discord.HTTPException:
             return False
@@ -1250,8 +1237,7 @@ class Agent:
 
     async def superseded(self, message, events):
         try:
-            await out('message.reply', message, event=message.id, content=STALE_CONTROL, mention_author=False,
-                      allowed_mentions=MENTIONS_OFF)
+            await message.reply(STALE_CONTROL, mention_author=False, allowed_mentions=NO_MENTIONS)
         except discord.HTTPException:
             return self.missed(events, 'superseded control')
         self.answered(events, told='superseded control')
@@ -1441,8 +1427,7 @@ class Agent:
         self.unreachable_notices[message.channel.id] = None  # The five minutes start once members can see it.
         posted = False
         try:
-            await out('message.reply', message, event=message.id, content=UNREACHABLE_FIXED,
-                      allowed_mentions=MENTIONS_OFF, mention_author=False)
+            await message.reply(UNREACHABLE_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
             posted = True
         except discord.HTTPException:
             LOG.info('Controller outage notice was not delivered')
@@ -2042,8 +2027,7 @@ class Agent:
                     from .fri import (
                         WITHDRAWN_FIXED,  # Already lowercase: notice_text leaves it as it is.
                     )
-                    await out('message.reply', message, event=message.id, content=WITHDRAWN_FIXED,
-                              allowed_mentions=MENTIONS_OFF, mention_author=False)
+                    await message.reply(WITHDRAWN_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
                     self.answered(events, told='message withdrawn')
                 else:
                     missed('message deleted')
@@ -2107,8 +2091,7 @@ class Agent:
                                            fenced=since is not None, control=since is None)
             if dms_off():
                 return missed('dms off')
-            await out('message.reply', message, event=message.id, content=PANEL_SKIPPED_FIXED,
-                      allowed_mentions=MENTIONS_OFF, mention_author=False)
+            await message.reply(PANEL_SKIPPED_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
             self.explained(events, 'source privacy changed')
             await self.fri.waiting_notices.clear(message.author.id)
 
@@ -2362,15 +2345,6 @@ class Agent:
         return ({i for i in ids if int(i) in window.ids or int(i) in self.unsent} | (ids & self.withdrawn.keys())
                 | self.saved_turns.withheld(ids))
 
-    async def learning_offered(self):
-        """Whether the controller says which messages a learning pass holds it knows were withdrawn (see gene_withdrawn),
-        which a pass needs before it sends anything. While it doesn't, its contract is read again first, no more often
-        than the withdrawal queue's own reread allows (REREAD_SECONDS), so a controller upgraded since resumes learning
-        (fri #346)."""
-        if LEARNING_WITHDRAWALS not in getattr(self.fri, 'capabilities', ()):
-            await self.saved_turns.reread()
-        return LEARNING_WITHDRAWALS in getattr(self.fri, 'capabilities', ())
-
     async def gene_withdrawn(self, batch, held):
         """Of these (message ID, author) a learning pass is about to send, those Gene knows were withdrawn, as its
         finish would refuse them: a withdrawal only Gene knows about, one Fri never saw (fri #335). A controller that
@@ -2379,18 +2353,8 @@ class Agent:
         held = [(str(i), str(user)) for i, user in held]
         if not held:
             return set()
-        if LEARNING_WITHDRAWALS not in getattr(self.fri, 'capabilities', ()):
-            raise ValueError("Messages Gene knows were taken back can't be told apart; this pass waits")
-        try:
-            answer = await self.fri.api('POST', f'/agent/learning/{batch}/withdrawn',
-                                        {'messages': [{'id': i, 'user_id': user} for i, user in held]})
-        except ControllerRejected as exc:
-            if exc.status == 404:  # Its endpoint's gone: a controller rolled back under Fri since it read its contract.
-                # Not offered any more, so the next pass reads the contract again, through the withdrawal queue's
-                # throttled reader, before it claims (see learning_offered), and waits while it can't say (fri #351).
-                self.fri.capabilities = frozenset(getattr(self.fri, 'capabilities', ())) - {LEARNING_WITHDRAWALS}
-                raise ValueError("Messages Gene knows were taken back can't be told apart; this pass waits") from None
-            raise
+        answer = await self.fri.api('POST', f'/agent/learning/{batch}/withdrawn',
+                                    {'messages': [{'id': i, 'user_id': user} for i, user in held]})
         withdrawn = answer.get('withdrawn') if isinstance(answer, dict) else None
         asked = {i for i, _ in held}
         # Only the IDs it was asked about, as strings: anything else (null, an object, a number, another ID) means the
@@ -2440,7 +2404,7 @@ class Agent:
             if verify is not None and records:  # What Fri may never have seen withdrawn goes first (fri #335).
                 gone = await verify([dict(record) for record in records])
                 keep(lambda record, baseline: str(record['id']) not in gone)
-            if 'author-fence' in getattr(self.fri, 'capabilities', ()) and len({author for author, _ in held}) <= 200:
+            if len({author for author, _ in held}) <= 200:
                 # The last word before the request is one atomic check, so no erasure lands between two authors'
                 # reads. Refused, who moved is found and dropped, and the rest checked again; refused throughout, the
                 # pass stops, as any failed read does, and the batch is read again.
@@ -2450,8 +2414,8 @@ class Agent:
                     await reread()
                 else:
                     raise ControllerRejected('An author in this batch changed their privacy settings.')
-            else:  # A controller without it: each author read, as before.
-                await reread()
+            else:  # The atomic check accepts at most 200 authors.
+                raise ControllerRejected('Too many authors to check safely.')
             keep(lambda record, baseline: self.forgotten.get(baseline[0], 0) == baseline[1])  # Then, with no wait.
             if window is not None:  # Nor any after this: what was taken back since the pass began goes (fri #325).
                 gone = self.retracted(window, [record['id'] for record in records])
@@ -2466,11 +2430,6 @@ class Agent:
             # owner's own run is refused before it asks too (see fri_actions).
             self.learning_paused = self.saved_turns.closed()
             if self.learning_paused:
-                return
-            # Nor while the controller can't say which messages it knows were withdrawn: the pass's request would wait
-            # anyway, and its claim would spend the day's allowance (fri #346). Read again first, it may say now.
-            self.learning_waits_for_gene = not await self.learning_offered()
-            if self.learning_waits_for_gene:
                 return
             claim = await self.fri.api('POST', '/agent/learning/claim')
         if not claim:
@@ -2591,27 +2550,20 @@ class Agent:
                 authors.add((row['user_id'], row.get('revision', 0)))
         if await self.retired(records, channel=parent):  # A reply of Fri's whose summary went (fri #187).
             return False
-        if 'author-fence' in getattr(self.fri, 'capabilities', ()):
-            # One check of every author under the controller's lock (fri #84): no erasure through Gene lands
-            # between two authors' reads. Any refusal names nobody and sends nothing; nor do more authors than
-            # the controller checks at once (200), rather than reading them one by one.
-            if len(authors) > 200:
+        # One check of every author under the controller's lock (fri #84): no erasure through Gene lands
+        # between two authors' reads. Any refusal names nobody and sends nothing; nor do more authors than
+        # the controller checks at once (200), rather than reading them one by one.
+        if len(authors) > 200:
+            return False
+        if authors:
+            try:
+                checked = await self.fri.api('POST', '/agent/authors/check', {
+                    'guild_id': str(self.fri.guild_id), 'channel_id': str(parent),
+                    'authors': [{'user_id': str(user), 'revision': revision} for user, revision in sorted(authors)]})
+            except ControllerRejected:
                 return False
-            if authors:
-                try:
-                    checked = await self.fri.api('POST', '/agent/authors/check', {
-                        'guild_id': str(self.fri.guild_id), 'channel_id': str(parent),
-                        'authors': [{'user_id': str(user), 'revision': revision} for user, revision in sorted(authors)]})
-                except ControllerRejected:
-                    return False
-                if not isinstance(checked, dict) or checked.get('ok') is not True:
-                    return False  # Only Gene's explicit yes lets the batch go; anything else stays quiet.
-        else:
-            # Read together, so one author's answer doesn't age while another's is awaited.
-            users = sorted({user for user, _ in authors})
-            profiles = dict(zip(users, await asyncio.gather(*(self.profile(parent, user) for user in users))))
-            if any(not profiles[user]['enabled'] or profiles[user]['revision'] != revision for user, revision in authors):
-                return False
+            if not isinstance(checked, dict) or checked.get('ok') is not True:
+                return False  # Only Gene's explicit yes lets the batch go; anything else stays quiet.
         # Again after those reads: a row withdrawn or forgotten during them must not go out either.
         live = self.versions(channel)
         return all(self.current(row, live) for row in records)
@@ -2849,11 +2801,8 @@ class Agent:
         else:
             from .fri_fixes import check as check_fixes
             from .fri_fixes import settle as settle_notices
-            from .fri_member_summary import CAPABILITY as SUMMARIES
-            from .fri_member_summary import RECHECKS
             from .fri_member_summary import build as build_summary
             from .fri_member_summary import recheck as recheck_summaries
-            from .fri_reply_checks import CAPABILITY
             from .fri_reply_checks import check as check_replies
             # An undeliverable owner report or a broken meme check must not silence attention.
             self.running('meme_notes')
@@ -2886,13 +2835,10 @@ class Agent:
                 ('fixes', lambda: check_fixes(self), ('enabled',), None),
                 ('notices', lambda: settle_notices(self), (), None),
                 ('memes', self.check_memes, ('enabled', 'meme_enabled'), None),
-                ('reply_checks', lambda: check_replies(self), ('enabled', 'reply_check_enabled'),
-                 lambda: CAPABILITY in self.fri.capabilities),
-                ('member_summaries', lambda: build_summary(self), ('enabled', 'learning_enabled'),
-                 lambda: SUMMARIES in getattr(self.fri, 'capabilities', ())),
+                ('reply_checks', lambda: check_replies(self), ('enabled', 'reply_check_enabled'), None),
+                ('member_summaries', lambda: build_summary(self), ('enabled', 'learning_enabled'), None),
                 # Kept summaries are rechecked even with learning off (fri #349); no model call.
-                ('summary_rechecks', lambda: recheck_summaries(self), (),
-                 lambda: {SUMMARIES, RECHECKS} <= set(getattr(self.fri, 'capabilities', ())))):
+                ('summary_rechecks', lambda: recheck_summaries(self), (), None)):
                 await checkpoint()
                 results.append(await self.stage(name, step, *switches, when=when))
             # Also drain after the last stage, rather than waiting for the next tick.

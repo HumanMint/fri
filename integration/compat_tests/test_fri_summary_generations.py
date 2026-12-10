@@ -186,24 +186,6 @@ def test_the_generation_rides_only_on_turns_whose_request_had_the_summary(monkey
     run(scenario)
 
 
-def test_an_older_controller_runs_as_before(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        w.fri.capabilities -= {'summary-generations'}
-        try:
-            events = await summarized_from(monkeypatch, w)
-
-            async def respond(text, context):
-                await deleted(w, events[0])
-                return ChatResult(status='completed', reply=CONTINUATION)
-            model(w, respond)
-            result, saved, _ = await w.say(GAMING, 'fri what were we on about')
-            assert result.reply == CONTINUATION and saved  # As before gene #91: the controller can't tell.
-            assert not any(generation is not None for generation in generations(w))
-            assert not any('summary_generation' in body for path, body in w.calls if path in (CHECK, '/chat/turn'))
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_the_model_reads_the_summary_but_never_its_generation(monkeypatch, tmp_path):

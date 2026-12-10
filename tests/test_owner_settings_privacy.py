@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, Mock
 
 import discord
 
-from fri import discord_out
 from fri.fri_agent import Agent
 from fri.fri_agent_settings import DEFAULTS
 
@@ -23,7 +22,6 @@ def owner_agent():
              'channels': [str(CHANNEL)], 'history_channels': []}
     fri = SimpleNamespace(owner_id=OWNER, guild_id=GUILD, workshop_id=CHANNEL, user=SimpleNamespace(id=99),
                           api=AsyncMock(return_value=state))
-    discord_out._client.owner_id = OWNER  # the one owner every audience reads: the installed client's
     agent = Agent(fri)
     agent.state = state
     agent.profile = AsyncMock(return_value={'enabled': True, 'revision': 0})

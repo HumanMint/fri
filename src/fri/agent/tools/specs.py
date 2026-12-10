@@ -2,24 +2,28 @@
 
 import discord
 
-from ...fri_history_search import FIELDS as HISTORY_FIELDS
+from ...fri_history_search import FIELDS as HISTORY_FIELDS  # noqa: F401
 from ...fri_history_search import requested as history_requested
-from . import Effect, Scope, Verify
-from . import register_legacy as tool
 from .text import (
     CLARIFY,
-    HISTORY_SEARCH,
     LEARNING_OVERVIEW,
     PREVIEW_VOICE,
     RUN_LEARNING,
-    WEB_REFINE,
-    WEB_SEARCH,
     WEB_SEARCH_AGAIN,
     WEB_SEARCH_HEAD,
     WEB_SEARCH_OUTSIDE,
     WEB_SEARCH_TAIL,
     WEB_SOURCES,
     WEB_SOURCES_OUTSIDE,
+)
+from .text import (
+    HISTORY_SEARCH as HISTORY_SEARCH,
+)
+from .text import (
+    WEB_REFINE as WEB_REFINE,
+)
+from .text import (
+    WEB_SEARCH as WEB_SEARCH,
 )
 
 STRING = {'type': 'string'}
@@ -79,17 +83,4 @@ async def clarify(actions, offering):
     return {'goals': goals, 'description': CLARIFY} if goals else None
 
 
-tool('history_search', HISTORY_SEARCH, dict.fromkeys(HISTORY_FIELDS, STRING), Scope.CHANNEL, Effect.READ,
-     Verify.NONE, history_search, reads_private=True)
-tool('preview_voice', PREVIEW_VOICE, {'voice_notes': STRING}, Scope.OWNER, Effect.PREPARE, Verify.RECEIPT,
-     preview_voice, terminal=True)
-tool('learning_overview', LEARNING_OVERVIEW, {'channel_id': STRING}, Scope.OWNER, Effect.READ, Verify.NONE,
-     learning_overview, reads_private=True)
-tool('run_learning', RUN_LEARNING, {'channel_id': STRING}, Scope.OWNER, Effect.EXTERNAL, Verify.RECEIPT,
-     run_learning, terminal=True, reads_private=True)
 # External: it can write a short-lived research permit (POST /chat/research/start) before the lookup.
-tool('web_search', WEB_SEARCH, {'query': STRING}, Scope.WEB, Effect.EXTERNAL, Verify.RECEIPT, web_search)
-tool('web_sources', WEB_SOURCES, {'query': STRING}, Scope.WEB, Effect.READ, Verify.NONE, web_sources)
-tool('web_refine', WEB_REFINE, {'query': STRING}, Scope.WEB, Effect.READ, Verify.NONE, web_refine)
-tool('clarify', CLARIFY, {'goal': {'type': 'string', 'enum': ['play', 'volume', 'web']}, 'question': STRING,
-                          'topic': STRING}, Scope.OWN, Effect.WRITE_OWN, Verify.RECEIPT, clarify, terminal=True)

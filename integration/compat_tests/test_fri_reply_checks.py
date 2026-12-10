@@ -14,13 +14,12 @@ from compat_tests.mention_helpers import TextChannel
 from compat_tests.reply_helpers import controller as controller
 from compat_tests.reply_helpers import save as save
 from compat_tests.shared_helpers import headers
-from compat_tests.test_split_contract import Session
 from fri import feedback as commands
 from fri.fri import Fri
 from fri.fri_agent import Agent
 from fri.fri_agent_model import MODEL_CLAIM_READY, Analysis
 from fri.fri_errors import ControllerRejected
-from fri.fri_protocol import CAPABILITIES, compatible, contract
+from fri.fri_protocol import contract
 from fri.fri_reply_checks import CATEGORIES, FIXES, SCHEMA, TOPICS, check, describe
 from fri.state import fri_reply_checks as controller_checks
 from fri.state.api import ChatUsage
@@ -201,32 +200,6 @@ def test_a_failed_model_call_is_reported_and_retried(controller, monkeypatch):
             'failed', 'completed']
 
 
-def test_an_older_controller_still_runs_fri_without_reply_checks(client, monkeypatch):
-    older = {**contract(), 'capabilities': list(CAPABILITIES)}
-    assert 'reply-checks' in contract()['capabilities'] and compatible(older)
-
-    async def started():
-        import fri.fri as fri_module
-        import fri.fri_agent as agent_module
-        runtime = SimpleNamespace(session=None)
-        runtime.api = lambda method, path: Fri.api(SimpleNamespace(url='http://controller', token='fri-'+'x'*32,
-                                                                   session=runtime.session), method, path)
-        monkeypatch.setattr(fri_module.aiohttp, 'ClientSession', lambda **kwargs: Session(client, older))
-        monkeypatch.setattr(agent_module, 'Agent', Mock(side_effect=LookupError))
-        with pytest.raises(LookupError):  # Stop right after the handshake.
-            await Fri.setup_hook(runtime)
-        return runtime.capabilities
-    assert 'reply-checks' not in asyncio.run(started())
-
-    calls = []
-
-    async def missing(method, path, payload=None):
-        calls.append(path)
-        raise ControllerRejected('Not Found')
-    agent = Agent(SimpleNamespace(api=missing, chat=SimpleNamespace(headers=AsyncMock(return_value={})),
-                                  capabilities=frozenset(['reply-checks'])))
-    assert asyncio.run(check(agent)) is None  # A controller rolled back under a running Fri.
-    assert 'reply-checks' not in agent.fri.capabilities and calls == ['/agent/reply-checks/claim']
 
 
 def test_reply_check_usage_survives_a_paired_rollback(controller, tmp_path, monkeypatch):

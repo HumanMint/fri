@@ -131,20 +131,6 @@ def test_history_the_model_never_reads_adds_no_dependency(monkeypatch, tmp_path)
     run(scenario)
 
 
-def test_without_saved_dependencies_fri_asks_and_sends_nothing_new(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        w.fri.capabilities -= {SAVED}
-        try:
-            await repeated_then_cleared(monkeypatch, w)
-            model(w, from_history)
-            before = len(w.calls)
-            await echoed(w, 'fri say that again', user=30)
-            assert not [body for body in sent(w, TURN, CHECK, since=before) if 'summary_dependencies' in body]
-            assert not [body for path, body in w.calls if path == '/chat/context' and 'dependencies' in body]
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def dependent_history(w, user=30):
@@ -227,24 +213,6 @@ def test_a_write_kept_while_current_goes_with_the_summary_it_depends_on(monkeypa
     run(scenario)
 
 
-def test_an_older_controller_gets_no_dependencies_on_writes(monkeypatch, tmp_path):
-    """Without saved-dependencies, its write models refuse the field: none is sent, and the write saves as before."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        dm_channel(w)
-        w.fri.capabilities -= {SAVED}
-        try:
-            await summarized_from(monkeypatch, w)
-            dependent_history(w)
-
-            async def choose(context):
-                return ChatResult(status='completed', action=action('work_save'))
-            await asked(w, ASKS['work_save'], [choose, reply('done')], user=30)
-            assert len(kept(w, 'fri_work')) == 1
-            assert 'summary_dependencies' not in bodies(w, '/workspace/save')[-1]
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def raced(w, during):

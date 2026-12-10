@@ -679,15 +679,19 @@ def test_fri_waits_out_a_controller_down_at_startup_and_still_tells_the_owner(mo
         monkeypatch.setattr('fri.fri_watch.time', SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
         async def api(method, path, value=None):
             reads.append(path)
-            if path == '/fri/contract':
+            if path == '/agent/state':
                 clock[0] += 10  # Each startup retry, CONTRACT_RETRY apart.
                 if reads.count(path) > 40:
-                    return {}  # Back, but incompatible: setup stops right after the wait.
+                    return {'config': {}, 'channels': []}
             raise ControllerUnavailable(UNREACHABLE)
         fri.api = api
         try:
-            with patch('fri.fri.CONTRACT_RETRY', 0), pytest.raises(RuntimeError, match='unsupported'):
-                await fri.setup_hook()
+            fri.tree.sync = AsyncMock()
+            for loop in (fri.health, fri.owner_reviews):
+                monkeypatch.setattr(loop, 'start', lambda *args: None)
+            monkeypatch.setattr(fri, 'keep_watch', AsyncMock())
+            with patch('fri.fri.CONTRACT_RETRY', 0), patch('fri.fri_agent.Agent.heartbeat'):
+                await asyncio.wait_for(fri.setup_hook(), 5)
             assert reads.count('/controls/health') == CHECKS+1  # One read per watch interval, not per retry.
             assert len(dm.sends) == 1 and 'haven’t reached gene’s controller' in dm.sends[0]
         finally:
@@ -696,7 +700,6 @@ def test_fri_waits_out_a_controller_down_at_startup_and_still_tells_the_owner(mo
 
 
 def test_reads_stay_an_interval_apart_from_startup_into_the_gateway_loop(monkeypatch, tmp_path):
-    from fri.fri_protocol import contract
     async def scenario():
         fri = configured(monkeypatch)
         fri.data = tmp_path
@@ -705,13 +708,11 @@ def test_reads_stay_an_interval_apart_from_startup_into_the_gateway_loop(monkeyp
         clock, reads = [start], []
         monkeypatch.setattr('fri.fri_watch.time', SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
         async def api(method, path, value=None):
-            if path == '/fri/contract':
+            if path == '/agent/state':
                 clock[0] += 10
                 if clock[0] < start+140:
                     raise ControllerUnavailable(UNREACHABLE)
-                return contract()  # Back ten seconds after startup's second read.
-            if path == '/agent/state':
-                return {'config': {}, 'channels': []}
+                return {'config': {}, 'channels': []}  # Back after startup's second watch read.
             reads.append(round(clock[0]-start))
             if clock[0] < start+150:
                 raise ControllerUnavailable(UNREACHABLE)
@@ -722,8 +723,8 @@ def test_reads_stay_an_interval_apart_from_startup_into_the_gateway_loop(monkeyp
             monkeypatch.setattr(loop, 'start', lambda *args: None)
         monkeypatch.setattr(fri, 'keep_watch', AsyncMock())
         try:
-            with patch('fri.fri.CONTRACT_RETRY', 0), patch('fri.fri_agent.Agent.start', AsyncMock()):
-                await fri.setup_hook()
+            with patch('fri.fri.CONTRACT_RETRY', 0), patch('fri.fri_agent.Agent.heartbeat'):
+                await asyncio.wait_for(fri.setup_hook(), 5)
                 await fri.watch()  # The loop's first pass, right after startup's last read.
                 assert reads == [10, 130] and fri.watcher.state['bad'] == 2
                 clock[0] += 120
@@ -735,7 +736,6 @@ def test_reads_stay_an_interval_apart_from_startup_into_the_gateway_loop(monkeyp
 
 
 def test_startup_waits_out_every_controller_read_it_needs(monkeypatch, tmp_path):
-    from fri.fri_protocol import contract
     async def scenario():
         fri = configured(monkeypatch)
         fri.data = tmp_path
@@ -744,8 +744,6 @@ def test_startup_waits_out_every_controller_read_it_needs(monkeypatch, tmp_path)
         monkeypatch.setattr('fri.fri_watch.time', SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
         async def api(method, path, value=None):
             reads.append(path)
-            if path == '/fri/contract':
-                return contract()  # Up, but its database isn't: the state read fails.
             if path == '/agent/state':
                 clock[0] += 10
                 if reads.count(path) <= 40:
@@ -759,8 +757,8 @@ def test_startup_waits_out_every_controller_read_it_needs(monkeypatch, tmp_path)
         monkeypatch.setattr(fri, 'keep_watch', AsyncMock())
         try:
             with patch('fri.fri.CONTRACT_RETRY', 0), patch('fri.fri_agent.Agent.heartbeat'):
-                await fri.setup_hook()
-            assert reads.count('/fri/contract') == 1 and fri.agent.state == {'config': {}, 'channels': []}
+                await asyncio.wait_for(fri.setup_hook(), 5)
+            assert reads.count('/agent/state') == 41 and fri.agent.state == {'config': {}, 'channels': []}
             assert len(dm.sends) == 1 and 'haven’t reached gene’s controller' in dm.sends[0]
         finally:
             await fri.close()

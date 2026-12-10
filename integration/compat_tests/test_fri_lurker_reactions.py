@@ -66,6 +66,7 @@ def model(h, monkeypatch):
     analyze = AsyncMock(return_value=({'reaction': '💀', 'confidence': 'high', 'observation': 'A joke'}, {}, 'completed'))
     monkeypatch.setattr('fri.fri_agent.analyze', analyze)
     h.fri.chat = SimpleNamespace(headers=AsyncMock(return_value={}))
+    h.agent.state['model_provider'] = 'chatgpt'
     h.agent.record = AsyncMock()
     h.agent.run = Agent.run.__get__(h.agent, Agent)
     return analyze
@@ -464,6 +465,11 @@ def test_every_line_the_model_would_see_is_checked_again_after_the_slot_and_sign
         line = await h.bit()
         await h.say(101, 30, 'lol')
         message = {m.id: m for m in h.rows}
+        api = h.fri.api
+        async def unavailable(method, path, payload=None):
+            if path == '/agent/authors/check':
+                raise ControllerUnavailable('down')
+            return await api(method, path, payload)
 
         def edit(mid):
             message[mid].content = 'nvm'
@@ -477,7 +483,7 @@ def test_every_line_the_model_would_see_is_checked_again_after_the_slot_and_sign
                    'line_edited_past_the_live_view': lambda: (
                        setattr(message[100], 'content', message[100].content + ' and my old address'),
                        setattr(message[100], 'edited_at', dt.datetime.fromtimestamp(h.clock[0], dt.timezone.utc))),
-                   'controller_down': lambda: setattr(h.agent, 'profile', AsyncMock(side_effect=ControllerUnavailable('down')))}
+                   'controller_down': lambda: setattr(h.fri, 'api', unavailable)}
         if change == 'during_fetch':  # After the lines were read, while the line itself is fetched.
             async def fetch(mid):
                 h.store.personal_control('14', 'disable')
@@ -521,6 +527,7 @@ def test_no_model_call_once_the_reactions_are_spent_while_a_check_waits(chat, mo
         h = chat
         analyze = model(h, monkeypatch)
         configure(h, 2, meme_daily_reactions=1)
+        h.agent.state['model_provider'] = 'chatgpt'
         await h.agent.slots.acquire()  # Another model call is running while four lines get their laughs.
         lines = []
         for i in range(4):

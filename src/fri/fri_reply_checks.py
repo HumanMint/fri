@@ -8,7 +8,6 @@ import logging
 
 from . import feedback as commands
 from .fri_agent_model import (
-    MODEL_CLAIM_READY,
     STRING,
     analyze,
     obj,
@@ -50,8 +49,7 @@ async def check(agent):
     # Claim only once the model is free and Fri is signed in, so nothing waits between fetching the
     # chat and sending it: anything erased before the claim is never sent.
     async with agent.slots:
-        capabilities = getattr(agent.fri, 'capabilities', ())
-        routed = MODEL_CLAIM_READY in capabilities and routing_enabled(agent)
+        routed = routing_enabled(agent)
         headers = None
         if not routed:
             try:
@@ -62,9 +60,7 @@ async def check(agent):
         try:
             claim = await agent.fri.api('POST', '/agent/reply-checks/claim')
         except ControllerRejected:
-            # A controller rolled back past reply checks; stop asking until Fri restarts against one.
-            agent.fri.capabilities = agent.fri.capabilities - {CAPABILITY}
-            LOG.warning('The controller refused reply checks; they stay off until Fri restarts')
+            LOG.warning('The controller refused reply checks')
             return None
         if not claim:
             return None

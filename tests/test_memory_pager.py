@@ -98,7 +98,6 @@ def test_pager_components_pass_dm_routing_and_fit_discord_rows():
     async def scenario():
         cog, scope, state, click = fixture()
         cog.profiles = True
-        cog.capabilities = (panel.MOVES,)
         scope['profiles'] = True
         state['summary'] = {'text': 'synthetic summary'}
         state['entries'][25]['scope'] = 'public:1'

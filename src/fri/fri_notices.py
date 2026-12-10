@@ -8,8 +8,6 @@ from collections import defaultdict
 import discord
 
 from . import feedback as commands
-from .discord_out import MENTIONS_OFF, out
-from .kernel.evidence import Fixed
 
 NO_MENTIONS = discord.AllowedMentions.none()
 LITERALS = re.compile(r'(```[\s\S]*?```|`[^`]*`|https?://[^\s<>]+|<[^>]+>)')
@@ -21,12 +19,12 @@ def notice_text(text):
                    for index, part in enumerate(LITERALS.split(text)))
 
 
-REPLY_IN_PROGRESS = Fixed('hold on, still typing your last one.')
+REPLY_IN_PROGRESS = ('hold on, still typing your last one.')
 
 
 class ReplyInProgress(commands.UserFeedbackCheckFailure):
     def __init__(self):
-        super().__init__(REPLY_IN_PROGRESS.text)
+        super().__init__(REPLY_IN_PROGRESS)
 
 
 class Busy(set):
@@ -55,7 +53,7 @@ class WaitingNotices:
 
     async def remove(self, message):
         try:
-            await out('message.delete', message, event=message.id)
+            await message.delete()
         except discord.HTTPException:
             pass  # Also scheduled for deletion when originally sent.
 
@@ -69,8 +67,7 @@ class WaitingNotices:
             now = time.monotonic()
             self.messages = {user: [(at, msg) for at, msg in rows if now-at < 300]
                              for user, rows in self.messages.items() if any(now-at < 300 for at, _ in rows)}
-            message = await out('message.reply', event, event=event.id, content=REPLY_IN_PROGRESS, mention_author=False,
-                                allowed_mentions=MENTIONS_OFF, delete_after=300)
+            message = await event.reply(REPLY_IN_PROGRESS, mention_author=False, allowed_mentions=NO_MENTIONS, delete_after=300)
             if event.author.id not in self.busy:
                 await self.remove(message)
                 return

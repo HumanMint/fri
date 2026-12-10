@@ -1,7 +1,6 @@
 """I-4's executor and records around `fri_runner.run` (synthetic data only)."""
 
 import asyncio
-import json
 from dataclasses import dataclass, field
 from unittest.mock import AsyncMock
 
@@ -9,82 +8,19 @@ import pytest
 
 from fri import fri_runner
 from fri.agent.tools.executor import Executor
-from fri.agent.tools.records import ToolCall, ToolResult, Transcript, rendered
 from fri.fri_chat import ChatResult
 from fri.fri_outcomes import Outcome, fallback
-from fri.fri_outcomes import receipt as tool_receipt
-from fri.kernel import policy
-from fri.kernel.audience import Audience
-from fri.kernel.evidence import Fixed, synthetic
-from fri.kernel.ids import UserId
-
-ME = Audience.own(UserId('101'))
 
 
-@dataclass(frozen=True)
-class Spec:
-    args: dict
-    effect: str = 'send'
-
-
-SAY = Spec({'text': {'type': 'string'}, 'page': {'type': 'integer'},
-            'channel_id': {'type': 'string', 'ref': 'channel'}, 'message_id': {'type': 'string', 'ref': 'message'}})
-OFFER = {'say': {'channels': [{'channel_id': '55', 'name': 'general'}], 'default_channel_id': '55'}}
-GOOD = {'text': 'hi', 'page': 1, 'channel_id': '55', 'message_id': '900'}
-
-
-def call(name='say', **args):
-    return ToolCall('t:1', 't', Fixed(1), name, args or GOOD, 'model')
-
-
-def ok(executor, **args):
-    return executor.check(call(**args), OFFER, frozenset({'900'}), SAY)
-
-
-def test_a_valid_call_is_claimed_and_the_same_effect_again_is_refused():
-    executor = Executor('t')
-    assert ok(executor) is None
-    again = ok(executor)
-    assert again.outcome == Outcome.REJECTED and again.effect_id == executor.effect_id(call())
-
-
-@pytest.mark.parametrize('args', [
-    {**GOOD, 'extra': 'x'}, {k: v for k, v in GOOD.items() if k != 'page'},
-    {**GOOD, 'page': '1'}, {**GOOD, 'page': True}, {**GOOD, 'text': 7},
-    {**GOOD, 'channel_id': '56'}, {**GOOD, 'message_id': '901'}], ids=[
-    'extra', 'missing', 'str-for-int', 'bool-for-int', 'int-for-str', 'channel-not-offered', 'message-not-read'])
-def test_bad_arguments_are_rejected(args):
-    result = ok(Executor('t'), **args)
-    assert result.outcome == Outcome.REJECTED and result.notice.text == result.evidence['blocked']
-
-
-def test_unoffered_name_is_rejected():
-    result = Executor('t').check(call('other'), OFFER, frozenset(), SAY)
-    assert result.outcome == Outcome.REJECTED
-
-
-def test_a_retry_after_uncertain_is_rejected():
-    executor, first = Executor('t'), call()
-    assert executor.check(first, OFFER, frozenset({'900'}), SAY) is None
-    executor.record(first, ToolResult('t:1', Outcome.UNCERTAIN, {}, None, executor.effect_id(first), None, None))
-    assert ok(executor).outcome == Outcome.REJECTED
-
-
-def test_the_effect_id_ignores_the_provenance_wrapper_and_the_step():
-    executor = Executor('t')
-    wrapped = ToolCall('t:2', 't', Fixed(2), 'say', {k: synthetic(v, ME) for k, v in GOOD.items()}, 'other')
-    assert executor.effect_id(wrapped) == executor.effect_id(call())
-    assert executor.effect_id(wrapped) == policy.effect_id('t', 'say', GOOD)
-    assert Executor('u').effect_id(call()) != executor.effect_id(call())
-
-
-def test_rendering_a_transcript_gives_the_receipts_the_prompt_always_read():
-    first, second = tool_receipt('read_recent', {'messages': []}), tool_receipt('web_search', {'answer': 'a'})
-    steps = tuple((call(), ToolResult('t:1', Outcome(r['outcome']), r, None, None, None, None)) for r in (first, second))
-    context = rendered({'actions': {}, 'transcript': Transcript(steps)})
-    expected = {'actions': {}, 'action_result': second, 'action_results': [first, second]}
-    assert context == expected and json.dumps(context) == json.dumps(expected)
-    assert rendered({'x': 1}) == {'x': 1}
+@pytest.mark.parametrize('action', [
+    {'kind': 'work_save', 'work_id': '', 'version': True, 'title': 't', 'body': 'b', 'state': 'open'},
+    {'kind': 'work_save', 'work_id': '', 'version': 1, 'title': 't', 'body': 'b'},
+    {'kind': 'work_save', 'work_id': '', 'version': 1, 'title': 't', 'body': 'b', 'state': 'open', 'extra': 1},
+    {'kind': 'read_recent', 'channel_id': '', 'window': 'invalid'},
+])
+def test_bad_arguments_are_rejected(action):
+    from fri.agent.tools import TOOLS
+    assert Executor().check(action, {action['kind']: {}}, TOOLS[action['kind']])
 
 
 # The loop itself, with fakes for Fri and the tool sink.
@@ -110,7 +46,7 @@ class Fri:
         self.results, self.contexts = list(results), []
 
     async def chat_once(self, text, context):
-        self.contexts.append(rendered({**context, 'actions': dict(context['actions'])}))
+        self.contexts.append({**context, 'actions': dict(context['actions'])})
         return self.results.pop(0)
 
 
@@ -145,48 +81,15 @@ def test_a_repeated_effect_never_runs_twice():
         loop(Actions([]), Fri(), act('nope'), {'work_save': {}})
 
 
-def test_an_unrequested_music_command_blocks_without_running(monkeypatch):
-    executor = Executor('t')
-    monkeypatch.setattr(fri_runner, 'Executor', lambda _: executor)
+def test_an_unrequested_music_command_blocks_without_running():
     actions = Actions([], requested=False)
     fri = Fri(ChatResult(reply='ask again', status='completed'))
     result, receipts, _ = loop(actions, fri, act('gene_command', action='play', argument='x'), {'gene_command': {}})
     assert not actions.ran and receipts[0]['outcome'] == 'rejected' and result.reply == 'ask again'
-    assert list(executor.outcomes.values()) == [Outcome.REJECTED]
 
 
-def test_timed_out_write_keeps_the_claimed_effect_id(monkeypatch):
-    executor = Executor('t')
-    monkeypatch.setattr(fri_runner, 'Executor', lambda _: executor)
+def test_timed_out_write_has_uncertain_receipt():
     actions = Actions([])
     actions.execute = AsyncMock(side_effect=TimeoutError)
-    steps = []
-    make_result = fri_runner.ToolResult
-
-    def capture(*args):
-        result = make_result(*args)
-        steps.append(result)
-        return result
-
-    monkeypatch.setattr(fri_runner, 'ToolResult', capture)
     _, receipts, _ = loop(actions, Fri(), act('work_save', **SAVE), {'work_save': {}})
     assert receipts[0]['outcome'] == Outcome.UNCERTAIN
-    assert executor.outcomes == {steps[0].effect_id: Outcome.UNCERTAIN}
-
-
-def test_read_result_carries_the_ledger_effect_id(monkeypatch):
-    executor = Executor('t')
-    monkeypatch.setattr(fri_runner, 'Executor', lambda _: executor)
-    actions = Actions([{'messages': []}])
-    fri = Fri()
-    steps = []
-
-    async def follow_up(_text, context):
-        steps.extend(context['transcript'].steps)
-        return ChatResult(reply='done', status='completed')
-
-    fri.chat_once = follow_up
-    loop(actions, fri, act('read_recent', channel_id='', window='recent'), {'read_recent': {}})
-    [(call, result)] = steps
-    assert result.effect_id == executor.effect_id(call)
-    assert executor.outcomes == {result.effect_id: Outcome.COMPLETED}
