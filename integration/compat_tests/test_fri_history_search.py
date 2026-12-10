@@ -85,7 +85,7 @@ def test_two_pages_keep_scoped_filters_without_skipping_unshown_hits(monkeypatch
         assert len(calls) == 2 and calls[0].kwargs['params']['channel_id'] == '1'
         assert calls[1].kwargs['params']['max_id'] == rows[4]['id']
         assert actions.private_evidence and await actions.valid()
-        for kind in ('gene_command', 'work_save', 'prepare_post', 'reminder_prepare', 'plan_prepare'):
+        for kind in ('gene_command', 'work_save', 'prepare_post', 'schedule_task', 'plan_prepare'):
             assert 'blocked' in await actions.execute({'kind': kind})
         await fri.close()
     asyncio.run(scenario())
@@ -186,8 +186,7 @@ def test_history_action_schema_and_runner_keep_one_refinement_and_remove_persist
         offered = await actions.available()
         assert 'history_search' in offered
         assert 'plan_prepare' in offered
-        from fri.fri_social import KINDS
-        persistent = {'work_save', 'prepare_post', 'clarify'} | KINDS
+        persistent = {'work_save', 'prepare_post', 'clarify', 'schedule_task', 'plan_prepare'}
         context = {**CONTEXT, 'actions': {**offered, **dict.fromkeys(persistent, {})}}
         calls = []
         async def chat(text, ctx):

@@ -2842,11 +2842,13 @@ class Agent:
                     return
                 polled = time.monotonic()
                 from .fri_social import deliver_one as deliver_reminder
+                from .fri_social import deliver_task
                 from .fri_workspace import deliver_one as deliver_post
                 results.extend([
                     await self.stage('channel_withdrawals', self.channel_withdrawals.settle),
                     await self.stage('posts', lambda: deliver_post(self.fri)),
-                    await self.stage('reminders', lambda: deliver_reminder(self.fri))])
+                    await self.stage('reminders', lambda: deliver_reminder(self.fri)),
+                    await self.stage('tasks', lambda: deliver_task(self.fri))])
 
             await checkpoint()
             results.append(await self.stage('reports', self.send_reports))

@@ -124,13 +124,13 @@ def test_image_removed_during_later_inference_blocks_stale_answer_and_later_acti
         async def respond(text, context):
             calls.append(context)
             if len(calls) == 1:
-                action = {'kind': 'reminder_cancel', 'reminder_id': reminder['id']} if mutation == 'before_edit' else {'kind': 'reminder_list', 'reminder_id': ''}
+                action = {'kind': 'cancel_task', 'task_id': reminder['id']} if mutation == 'before_edit' else {'kind': 'list_tasks'}
                 return ChatResult(action=action, status='completed')
             changed = Mock(spec=discord.Message, id=event.id, content=event.content, author=event.author,
                 channel=dm, guild=None, webhook_id=None, embeds=[], edited_at=None, attachments=[])
             current[0] = changed
             if mutation == 'after_edit':
-                return ChatResult(action={'kind': 'reminder_cancel', 'reminder_id': reminder['id']}, status='completed')
+                return ChatResult(action={'kind': 'cancel_task', 'task_id': reminder['id']}, status='completed')
             return ChatResult(reply='The removed screenshot says sensitive content.', status='completed')
         fri.chat_once = AsyncMock(side_effect=respond)
         try:
@@ -159,7 +159,7 @@ def test_shared_actions_validity_rejects_removed_image_before_another_tool(monke
             original.channel.fetch_message.return_value = changed
             assert not await actions.valid()
             with pytest.raises(commands.UserFeedbackCheckFailure, match='image'):
-                await actions.execute({'kind': 'reminder_list', 'reminder_id': ''})
+                await actions.execute({'kind': 'list_tasks'})
         finally:
             await fri.close()
     asyncio.run(scenario())

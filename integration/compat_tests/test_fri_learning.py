@@ -173,6 +173,7 @@ def test_initial_scan_then_new_messages_drain_without_skips_after_restart(learni
 def test_heartbeat_records_actual_tick_outcome(learning, failure, monkeypatch, tmp_path):
     monkeypatch.setattr('fri.fri_workspace.deliver_one', AsyncMock())
     monkeypatch.setattr('fri.fri_social.deliver_one', AsyncMock())
+    monkeypatch.setattr('fri.fri_social.deliver_task', AsyncMock())
     monkeypatch.setattr('fri.fri_fixes.check', AsyncMock())
     monkeypatch.setattr('fri.fri_member_summary.build', AsyncMock())
     monkeypatch.setattr('fri.fri_member_summary.recheck', AsyncMock())

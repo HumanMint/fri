@@ -7,7 +7,6 @@ from .evals import baselines
 from .fri_agent_model import STRING, analyze, obj
 from .fri_chat import ChatResult
 from .fri_request_eval import source
-from .fri_social import cancellation_requested, reminder_tools
 from .privacy import model_json
 
 VERDICT = obj({'verdict': {'type': 'string', 'enum': ['pass', 'fail']}, 'reason': STRING})
@@ -37,10 +36,8 @@ def offered(case):
     """The tools a DM offers, as fri_social.available builds them, so a duplicate reminder is a real choice."""
     if not case.get('dm'):
         return {}
-    tools = reminder_tools({'utc_now': source(True)['at'], 'server_default_timezone': 'America/Los_Angeles'})
-    if not cancellation_requested(case['text']):
-        tools.pop('reminder_cancel')
-    return tools
+    return {'schedule_task': {'utc_now': source(True)['at'], 'server_default_timezone': 'America/Los_Angeles'},
+            'list_tasks': {}, 'cancel_task': {}}
 
 
 def cases():

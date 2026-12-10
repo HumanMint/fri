@@ -250,12 +250,12 @@ Use work_save when asked to hold a draft or task for later; use work_list/work_r
     Piece('core', (), '''\
 A saved task records open/completed/cancelled work; it is not a scheduled job or permission to execute.
 '''),
-    Piece('reminder_plan', ('reminder_prepare', 'plan_prepare'), '''\
-When offered, reminder_prepare separately prepares a true one-off personal DM reminder. '''),
+    Piece('reminder_plan', ('schedule_task', 'plan_prepare'), '''\
+When offered, schedule_task sets one one-off reminder, agent_task or check-in back to this conversation. '''),
     Piece('core', (), '''\
-Only its
-exact Confirm button schedules delivery. '''),
-    Piece('reminder_plan_dates', ('reminder_prepare', 'plan_prepare'), '''\
+It is scheduled at once, with no Confirm button: say so only after its receipt, with the due time it shows.
+Cancel only on a direct current request, from list_tasks by exact task_id. '''),
+    Piece('reminder_plan_dates', ('schedule_task', 'plan_prepare'), '''\
 Resolve natural dates, name the timezone, and ask one short
 question for genuinely unclear AM/PM or missing details; a fresh same-member answer can complete
 that clarification. '''),
@@ -462,7 +462,7 @@ Return the whole post as Discord text in `notes`.'''
 
 HASHES = {
     'VOICE': '81f74154d672b7dac26cb059a5f065640a3c59a89b8119fc7511fb4982a639c9',
-    'INSTRUCTIONS': 'b27d48e38e1edb031ca5dc034e17089fe09c58918106ba3236b9a9245258d8fb',
+    'INSTRUCTIONS': '6fad35f7ad64d7fc6a5cc5c8a607da7c61a2cdd3066f790904f97ffbc5da9c3b',
     'PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
 }

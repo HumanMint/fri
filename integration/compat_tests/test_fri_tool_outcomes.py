@@ -134,10 +134,10 @@ def test_later_failure_keeps_prior_saved_work_confirmation():
 
 
 @pytest.mark.parametrize('state,expected', [('cancelled', 'completed'), ('sending', 'rejected'), ('sent', 'rejected')])
-def test_reminder_cancellation_fallback_never_claims_an_inflight_send_was_cancelled(state, expected):
-    evidence = receipt('reminder_cancel', {'state': state})
+def test_task_cancellation_fallback_never_claims_an_inflight_send_was_cancelled(state, expected):
+    evidence = receipt('cancel_task', {'state': state})
     assert evidence['outcome'] == expected
-    assert ('reminder cancelled.' in fallback([evidence])) is (state == 'cancelled')
+    assert ('task cancelled.' in fallback([evidence])) is (state == 'cancelled')
 
 
 def test_rejected_chat_record_does_not_publish_retrieved_private_read_results(monkeypatch, tmp_path):
@@ -169,7 +169,7 @@ def test_rejected_chat_record_does_not_publish_retrieved_private_read_results(mo
 
 
 @pytest.mark.parametrize('failure', ['model', 'recording', 'access'])
-def test_reminder_cancel_retains_confirmed_outcome_across_combined_turn_failures(social_api, monkeypatch, tmp_path, failure):  # noqa: F811
+def test_task_cancel_retains_confirmed_outcome_across_combined_turn_failures(social_api, monkeypatch, tmp_path, failure):  # noqa: F811
     from fri.state.fri_social_store import Social
 
     async def scenario():
@@ -178,7 +178,7 @@ def test_reminder_cancel_retains_confirmed_outcome_across_combined_turn_failures
         row = confirmed(social, 50)
         fri, _, _, _ = harness(monkeypatch, tmp_path)
         calls = []
-        cancel_path = '/social/reminders/'+row['id']+'/decide'
+        cancel_path = '/social/tasks/'+row['id']+'/cancel'
 
         async def api(method, path, body=None):
             calls.append(path)
@@ -195,13 +195,13 @@ def test_reminder_cancel_retains_confirmed_outcome_across_combined_turn_failures
             author=SimpleNamespace(id=10, display_name='Member'), guild=None,
             channel=dm, webhook_id=None, attachments=[], embeds=[], edited_at=None)
         dm.fetch_message = AsyncMock(return_value=message)
-        action = ChatResult(action={'kind': 'reminder_cancel', 'reminder_id': row['id']}, status='completed')
+        action = ChatResult(action={'kind': 'cancel_task', 'task_id': row['id']}, status='completed')
         fri.chat_once = AsyncMock(side_effect=[action,
             commands.UserFeedbackCheckFailure('model unavailable') if failure == 'model'
             else ChatResult(reply='cancelled', status='completed')])
         try:
             result = await fri.talk(123, 999, 10, message.content, 'private', event=message)
-            assert 'reminder' in result.reply.casefold() and 'cancelled' in result.reply.casefold()
+            assert 'task' in result.reply.casefold() and 'cancelled' in result.reply.casefold()
             assert 'update the mods' not in result.reply
             assert not result.draft and not result.social_preview
             assert calls.count(cancel_path) == 1

@@ -13,7 +13,7 @@ from .fri_reports import privacy_change
 
 NO_MENTIONS = discord.AllowedMentions.none()
 SHOWN = 25  # Discord's limit for one select menu.
-COMPONENT = re.compile(r'^fri:memory:(?:(?:open|choose|remove|replace|edit|share|confirm|keep|summary|clear|rewrite|previous|next):'
+COMPONENT = re.compile(r'^fri:memory:(?:(?:open|choose|remove|replace|edit|share|confirm|keep|summary|clear|rewrite|previous|next|cancel_task):'
                        r'[a-f0-9]{32}|open:[0-9]{1,20})$')
 OPEN = r'fri:memory:open:(?P<member>[0-9]{1,20})'
 
@@ -30,6 +30,11 @@ def scope_for(cog, interaction):
     return {'guild_id': str(interaction.guild_id or cog.guild_id), 'user_id': str(interaction.user.id),
             'channel_id': str(parent if interaction.guild_id else cog.workshop_id),
             'conversation_id': 'private:'+str(interaction.channel_id)}
+
+
+def ours(scope):
+    """The scope as the tasks routes take it: only where and whose, none of the panel's own switches."""
+    return {key: scope[key] for key in ('guild_id', 'user_id', 'channel_id', 'conversation_id')}
 
 
 def launched(cog, interaction):
@@ -119,7 +124,8 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         lines.append(f"**My summary of what we’ve talked about lately** (from channels everyone in the server can "
                      f"read; updated <t:{int(summary['refreshed'])}:d>, expires <t:{int(summary['expires_at'])}:d>)\n"
                      + discord.utils.escape_markdown(summary['text']))
-    view = MemoryView(cog, scope, state, selected, confirm=confirm, page=page)
+    tasks = (await cog.api('POST', '/social/tasks/list', {**ours(scope), 'include_recent': False})).get('items', []) if state['enabled'] else []
+    view = MemoryView(cog, scope, state, selected, confirm=confirm, page=page, tasks=tasks)
     page_entries = state['entries'][view.page*SHOWN:(view.page+1)*SHOWN]
     lines.append(f"page {view.page+1} of {max(1, (len(state['entries'])+SHOWN-1)//SHOWN)}")
     listed = []
@@ -137,6 +143,14 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         lines.append('selected: '+discord.utils.escape_markdown(view.selected['evidence']))
     if not state['entries']:
         lines.append('No saved preferences.' if profiles else 'No saved preferences in this conversation.')
+    if tasks:  # Scheduled tasks and check-ins: Fri's, for this member, with a way to cancel each.
+        lines.append('**Scheduled tasks & check-ins**')
+        for task in tasks:
+            line = (f"• {task['kind'].replace('_', ' ')} · {'this DM' if scope['conversation_id'].startswith('private:') else 'this channel'}: "
+                    f"{discord.utils.escape_markdown(discord.utils.escape_mentions(clip(task['body'], 100)))} (<t:{int(task['due'])}:f>)")
+            if units('\n\n'.join(lines+[line])) > 3700:
+                break
+            lines.append(line)
     lines.append('Editing or removing one clears recent saved chats where it showed, everywhere in the server for a '
                  'server-wide one'+(' or the summary' if summary else '')+'. Discord posts and backups are separate.'
                  if profiles else
@@ -157,7 +171,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         # listed only while one may be shown at all (Sol round 1 of #354).
         if summary and not summaries_usable(cog):
             return False
-        return (withdrawals(cog) == screening and channel_generation(cog) == before) or not (summary or state['entries'])
+        return (withdrawals(cog) == screening and channel_generation(cog) == before) or not (summary or state['entries'] or tasks)
 
     async def stands():
         """Gene's word that the listing still stands: their revision as it was read under. With a summary, Gene's
@@ -254,7 +268,7 @@ class MemoryLauncher(discord.ui.View):
 
 
 class MemoryView(discord.ui.View):
-    def __init__(self, cog, scope, state, selected=None, *, confirm=False, page=0):
+    def __init__(self, cog, scope, state, selected=None, *, confirm=False, page=0, tasks=()):
         super().__init__(timeout=600)
         self.cog, self.scope = cog, scope
         self.state = state
@@ -272,6 +286,26 @@ class MemoryView(discord.ui.View):
                     await show(cog, interaction, scope, selected=int(choose.values[0]), page=self.page)
             choose.callback = choose_entry
             self.add_item(choose)
+        if tasks:
+            cancel = discord.ui.Select(placeholder='Cancel a scheduled task or check-in', custom_id='fri:memory:cancel_task:'+uuid.uuid4().hex,
+                options=[discord.SelectOption(label=clip(task['body'] or task['kind'], 100), value=task['id'],
+                                              description=clip(task['kind'].replace('_', ' ')+' · '+task['state'], 100)) for task in tasks[:SHOWN]])
+
+            async def cancel_task(interaction):
+                if not await self.interaction_check(interaction):
+                    return
+                try:
+                    with privacy_change(cog.agent):  # Owner reports wait for it (fri #390).
+                        row = await cog.api('POST', '/social/tasks/'+cancel.values[0]+'/cancel', {
+                            **ours(scope), 'source': discord_source(interaction).model_dump(), 'revision': state['revision'], 'interaction': True})
+                    notice = ('Cancelled it.' if row['state'] == 'cancelled' else
+                              'That one is already going out, so it can’t be cancelled.' if row['state'] == 'sending' else
+                              f"That one is already {row['state']}.")
+                    await show(cog, interaction, scope, notice=notice, page=self.page)
+                except commands.UserFeedbackCheckFailure as exc:
+                    await show(cog, interaction, scope, notice=str(exc), page=self.page)
+            cancel.callback = cancel_task
+            self.add_item(cancel)
         if state.get('summary') and scope['conversation_id'].startswith('private:'):
             rewrite = discord.ui.Button(label='Edit summary', custom_id='fri:memory:summary:'+uuid.uuid4().hex)
             rewrite.callback = self.rewrite_summary

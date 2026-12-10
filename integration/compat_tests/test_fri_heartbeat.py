@@ -25,6 +25,7 @@ STATE = {'config': {**DEFAULTS, 'enabled': True, 'meme_enabled': True}, 'version
 def heartbeat(monkeypatch, tmp_path):
     monkeypatch.setattr('fri.fri_workspace.deliver_one', AsyncMock())
     monkeypatch.setattr('fri.fri_social.deliver_one', AsyncMock())
+    monkeypatch.setattr('fri.fri_social.deliver_task', AsyncMock())
     monkeypatch.setattr('fri.fri_fixes.check', AsyncMock())
     monkeypatch.setattr('fri.fri_member_summary.build', AsyncMock())
     monkeypatch.setattr('fri.fri_member_summary.recheck', AsyncMock())
@@ -53,7 +54,7 @@ def test_undeliverable_report_card_no_longer_silences_attention_or_memes(heartbe
     agent.check_memes.assert_awaited_once()
     assert agent.heartbeat_status == 'deferred'
     assert agent.stages['reports']['error'] == 'KeyError' and agent.stages['reports']['last_ok'] is None
-    assert all(agent.stages[name]['error'] is None for name in ('posts', 'reminders', 'learning', 'attention', 'fixes', 'memes'))
+    assert all(agent.stages[name]['error'] is None for name in ('posts', 'reminders', 'tasks', 'learning', 'attention', 'fixes', 'memes'))
     assert ('POST', '/agent/reports/'+'a'*32+'/delivered') not in [c.args[:2] for c in heartbeat.fri.api.await_args_list]
 
 
