@@ -10,12 +10,16 @@ import time
 
 import pytest
 
+from fri.state.fri_channel_withdrawal import remember_parent
 from fri.state.fri_channel_withdrawal import withdraw as withdraw_channels
+from fri.state.fri_social_store import Social
 from state.test_api import headers
+from state.test_erasure_rollback import without_task_triggers
 from state.test_fri_agent import finish as learn
 from state.test_fri_agent import record, setup_agent  # noqa: F401
 from state.test_fri_endings import source
 from state.test_fri_learning import learning  # noqa: F401 (the fixture)
+from state.test_fri_social import DM, PUBLIC, task, task_rows
 from state.test_turn_withdrawal import SCOPE, post_turn, turn, world  # noqa: F401
 
 THREAD = '70'  # A thread under channel 51.
@@ -226,3 +230,23 @@ def test_what_outlived_its_exchanges_goes_too(world):  # noqa: F811
     assert client.post('/chat/turn/check', headers=headers('fri'), json=late).status_code == 409
 
 
+
+
+def test_a_deleted_channel_cancels_the_tasks_scheduled_in_it_and_its_threads_and_no_others(store):
+    """By conversation, in this controller's own code (the database's trigger is the older controller's: see
+    test_erasure_rollback), and a record of the channel keeps a late claim out."""
+    social = Social(store)
+    remember_parent(store, '123', 'public:70', '456')
+    thread, elsewhere = {**PUBLIC, 'conversation_id': 'public:70'}, {**PUBLIC, 'conversation_id': 'public:457'}
+    rows = {'channel': task(social, 1, scope=PUBLIC), 'thread': task(social, 2, scope=thread), 'checkin': task(social, 3, 'checkin', PUBLIC),
+            'elsewhere': task(social, 4, scope=elsewhere), 'dm': task(social, 5, scope=DM)}
+    without_task_triggers(store)
+    withdraw_channels(store, '123', ['456'])
+    now = {label: (task_rows(store)[row['id']]['state'], task_rows(store)[row['id']]['body']) for label, row in rows.items()}
+    assert now == {'channel': ('cancelled', ''), 'thread': ('cancelled', ''), 'checkin': ('cancelled', ''),
+                   'elsewhere': ('scheduled', 'ping the raid group'), 'dm': ('scheduled', 'ping the raid group')}
+    with store.connection() as db:
+        db.execute('UPDATE fri_tasks SET state=?,body=? WHERE id=?', ('scheduled', 'back', rows['channel']['id']))
+        db.execute('UPDATE fri_tasks SET due=0')
+    assert {social.task_claim()['id'], social.task_claim()['id']} == {rows['elsewhere']['id'], rows['dm']['id']}
+    assert social.task_claim() is None and task_rows(store)[rows['channel']['id']]['state'] == 'cancelled'
