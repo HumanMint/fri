@@ -467,10 +467,6 @@ HASHES = {
     'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
 }
 CORE = (INSTRUCTIONS)
-FOLLOWUP_VOICE = ('One exception: if the turn data has a follow_up, you may ask about it once, offhand and after '
-                  'answering what they actually said ("so did the interview happen"); if they don\'t pick it up, let it go.')
-VOICE_WITH_FOLLOWUP = VOICE.replace('need the answer.', 'need the answer. ' + FOLLOWUP_VOICE, 1)
-FOLLOWUP_CORE = (VOICE_WITH_FOLLOWUP + ''.join(piece.text for piece in PIECES))
 
 # The side surfaces' texts (see assemble.side): each a listed site, like CORE.
 MEME, MEME_CHAT_LINE, PRESENCE, PATCH_NOTES_VOICE, PATCH_NOTES_TASK = (

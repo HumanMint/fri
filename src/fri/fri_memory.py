@@ -85,22 +85,8 @@ def said_to_everyone(get_channel, origin):
 
 
 def open_to_everyone(channel):
-    """server_wide, and no role or member is kept out of it or its history, so an answer quoting it
-    can be read anywhere in the server. server_wide asks only the default role; a channel can still
-    deny one role or one member."""
-    if not server_wide(channel):
-        return False
-    parent = channel.parent if isinstance(channel, discord.Thread) else channel
-    try:
-        if not parent.permissions_for(parent.guild.default_role).read_message_history:
-            return False
-        for overwrite in parent.overwrites.values():
-            deny = overwrite.pair()[1]
-            if deny.view_channel or deny.read_message_history:
-                return False
-    except (AttributeError, TypeError):
-        return False
-    return True
+    """Everyone in the server can read it and its history, now (see fri_scope.everyone_can_read)."""
+    return everyone_can_read(channel)
 
 
 def valid_time(value):

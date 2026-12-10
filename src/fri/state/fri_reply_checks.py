@@ -9,7 +9,6 @@ import hashlib
 import json
 import re
 import sqlite3
-import sys
 import time
 import uuid
 from pathlib import Path
@@ -373,23 +372,6 @@ def export(path, days=7):
         db.close()
 
 
-def purge(path):
-    """Run before rolling the controller back to a release that can't erase findings."""
-    db = sqlite3.connect(path)
-    try:
-        with db:
-            db.execute('DROP TABLE IF EXISTS fri_reply_findings')
-            db.execute('DROP TABLE IF EXISTS fri_reply_check_runs')
-            # An older controller would keep serving these settings and Fri would keep asking for checks.
-            row = db.execute("SELECT value FROM agent_state WHERE key='config'").fetchone()
-            if row:
-                config = {k: v for k, v in json.loads(row[0]).items() if not k.startswith('reply_check_')}
-                db.execute("UPDATE agent_state SET value=? WHERE key='config'", (json.dumps(config),))
-            db.execute(f"DELETE FROM agent_state WHERE key IN ({','.join('?'*len(STATE))})", STATE)
-    finally:
-        db.close()
-
-
 def register(app, agent, auth, actor, Identity):
     checks = ReplyChecks(agent)
     app.state.reply_checks = checks
@@ -412,21 +394,3 @@ def register(app, agent, auth, actor, Identity):
         if not re.fullmatch(r'[a-f0-9]{32}', claim_id):
             raise HTTPException(404, 'Reply check not found')
         return checks.finish(claim_id, [f.model_dump() for f in body.findings], body.status)
-
-
-def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if len(argv) not in (2, 3) or argv[0] not in ('export', 'purge'):
-        raise SystemExit('usage: python -m gene.fri_reply_checks export <database> [days] | purge <database>')
-    if argv[0] == 'purge':
-        purge(argv[1])
-        print('Reply check findings and settings removed.')
-        return
-    days = int(argv[2]) if len(argv) == 3 else 7
-    if not 1 <= days <= 30:
-        raise SystemExit('days must be between 1 and 30')
-    print(json.dumps(export(argv[1], days), indent=2))
-
-
-if __name__ == '__main__':
-    main()

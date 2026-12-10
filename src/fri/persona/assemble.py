@@ -13,27 +13,12 @@ from typing import Callable
 from . import rules
 from .core import (
     CORE,
-    FOLLOWUP_CORE,
     MEME,
     MEME_CHAT_LINE,
     PATCH_NOTES_TASK,
     PATCH_NOTES_VOICE,
     PRESENCE,
 )
-from .core import (
-    FOLLOWUP_VOICE as FOLLOWUP_VOICE,
-)
-
-
-@dataclass(frozen=True)
-class FollowUp:
-    """A closed event label supplied only after the caller has validated its claim."""
-
-    event: str
-
-    def __post_init__(self):
-        if self.event not in ('exam', 'interview'):
-            raise ValueError('Invalid follow-up event')
 
 
 class Step(enum.Enum):
@@ -115,15 +100,9 @@ def history_parts(context: dict, encode) -> Parts:
 
 def assemble(step: Step, ctx: LegacyTurn, offered=(), *, provider: str) -> Parts:
     context = ctx.context
-    followup = context.get('follow_up')
-    use_followup = isinstance(followup, FollowUp) and step is not Step.tool
-    core = FOLLOWUP_CORE if use_followup else CORE
-    data = ctx.data
-    if use_followup:
-        data = {**ctx.data, 'follow_up': followup.event}
-    system = (Part(Role.system, core, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider, core)
+    system = (Part(Role.system, CORE, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider)
     images = () if step is Step.tool else tuple(context.get('images') or ())
-    return (*system, *history_parts(context, ctx.encode), Part(Role.user, render(data, ctx.encode), images=images))
+    return (*system, *history_parts(context, ctx.encode), Part(Role.user, render(ctx.data, ctx.encode), images=images))
 
 
 def side(surface: str, data: dict) -> Parts:

@@ -251,12 +251,6 @@ def test_overview_and_export_count_everything_and_name_nobody(setup):
     assert exported['flagged'] == 7 and {theme['topic'] for theme in exported['themes']} == set(topics)
     text = json.dumps(exported)
     assert not any(value in text for value in ('777777', '"200"', 'zelda', 'delayed'))
-    fri_reply_checks.purge(settings.db)
-    with sqlite3.connect(settings.db) as db:
-        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name='fri_reply_findings'").fetchone()
-        config = json.loads(db.execute("SELECT value FROM agent_state WHERE key='config'").fetchone()[0])
-        assert config['enabled'] and not any(key.startswith('reply_check') for key in config)
-        assert not db.execute("SELECT 1 FROM agent_state WHERE key LIKE '%reply_check%'").fetchone()
 
 
 def test_api_is_service_authenticated_and_overview_is_owner_only(tmp_path):

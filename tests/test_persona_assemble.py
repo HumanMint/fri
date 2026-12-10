@@ -12,7 +12,7 @@ from persona_golden_build import GOLDEN, sha
 
 from fri import fri_chat, fri_memes
 from fri.persona import rules
-from fri.persona.assemble import FOLLOWUP_VOICE, FollowUp, LegacyTurn, Role, Step, assemble, plain
+from fri.persona.assemble import LegacyTurn, Role, Step, assemble, plain
 from fri.persona.core import (
     CORE,
     HASHES,
@@ -88,24 +88,6 @@ def test_a_tool_step_has_the_core_and_the_turn_but_no_voice_notes_rules_or_image
         assert not any(rules.VOICE_NOTES_HEADER in plain(p) for p in parts)
         assert not any(p.images for p in parts)
         assert parts[-1].role is Role.user
-
-
-@pytest.mark.parametrize('step', list(Step))
-@pytest.mark.parametrize('provider', PROVIDERS)
-def test_followup_preserves_original_assembly(step, provider):
-    ctx = turn('casual')
-    before = assemble(step, ctx, offered=('read_recent',), provider=provider)
-    ctx.context['follow_up'] = FollowUp('exam')
-    after = assemble(step, ctx, offered=('read_recent',), provider=provider)
-    if step is Step.tool:
-        assert after == before
-    else:
-        assert plain(after[0]) == plain(before[0]).replace('need the answer.', 'need the answer. ' + FOLLOWUP_VOICE, 1)
-        assert plain(after[0]).count(FOLLOWUP_VOICE) == 1
-        assert after[0].role == before[0].role and after[0].cache == before[0].cache
-        assert after[1:-1] == before[1:-1]
-        assert (after[-1].role, after[-1].cache, after[-1].images) == (before[-1].role, before[-1].cache, before[-1].images)
-        assert json.loads(plain(after[-1])) == {**json.loads(plain(before[-1])), 'follow_up': 'exam'}
 
 
 def test_the_turn_is_encoded_by_the_encoder_it_carries():

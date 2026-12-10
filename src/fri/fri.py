@@ -58,7 +58,6 @@ from .fri_usage import (
     usage_requested,
     window_applied,
 )
-from .loop_lag import LoopLag
 from .panels import defer_panel
 from .privacy import clean
 from .subscription import Subscription, private_json
@@ -258,7 +257,7 @@ def persistent_buttons():
 
 
 class Fri(discord.Client):
-    controller = lag = None  # Set by setup_hook: the embedded controller, and the loop-lag ticker.
+    controller = None  # Set by setup_hook: the embedded controller.
 
     def __init__(self, *, env=None, jpcall=True):
         env = os.environ if env is None else env
@@ -342,8 +341,6 @@ class Fri(discord.Client):
         self.url = self.controller.url
 
     async def setup_hook(self):
-        self.lag = LoopLag()
-        self.lag.start()
         await Fri._start_controller(self)
         from .fri_agent import Agent
         self.agent = Agent(self)
@@ -480,7 +477,6 @@ class Fri(discord.Client):
             prepared = False
             attempt_messages.clear()
             fence = context.get('fence')
-            context.pop('follow_up', None)
 
             async def refreshed():
                 """A context read before a channel's withdrawal was accepted: what it held of the channel can't be told
@@ -1801,7 +1797,6 @@ class Fri(discord.Client):
             'channel_withdrawals': self.agent.channel_withdrawals.status() if self.agent else None,
             'rejected_usage': len(list((self.data / 'usage' / 'rejected').glob('*.json'))),
             'claude_skipped': self.chat.latched(),  # After a billing or auth failover: why and until when.
-            'loop_lag': self.lag.status() if self.lag else None,
             'guild_connected': bool(self.is_ready() and guild and not guild.unavailable),
             'jpcall_budget': budget,
             'sha': os.getenv('FRI_RELEASE_SHA', 'development'), 'guild_id': self.guild_id,
@@ -1827,8 +1822,6 @@ class Fri(discord.Client):
             if self.agent:
                 self.agent.close()
             self.health.cancel()
-            if self.lag:
-                self.lag.stop()
             self.owner_reviews.cancel()
             if self.watching:
                 self.watching.cancel()

@@ -65,8 +65,8 @@ async def lookup(chat, query, model, effort, *, previous=None, ready=None, provi
     messages = [{'role': 'user', 'content': model_json(public_input)}]
     deadline = asyncio.get_running_loop().time()+110
 
-    async def attempt(backend, attempted_model, attempted_effort, _gate=None):
-        async def cleared(_eligible=False):
+    async def attempt(backend, attempted_model, attempted_effort):
+        async def cleared():
             if ready is None:
                 return True
             allowed = await ready(backend) if provider_config is not None else await ready()

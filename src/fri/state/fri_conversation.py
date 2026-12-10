@@ -5,7 +5,7 @@ import time
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .fri_context import ChatSource, addressed_content, discord_source
+from .fri_context import ChatSource, addressed_content
 from .gene_controls import arguments, requested
 from .privacy import clean
 
@@ -56,8 +56,6 @@ def burst_continuation(origin, source, text, action, argument, revision, bot_id=
         rows = checked_burst([origin, {'source': source.model_dump(), 'text': text}], source, text, fresh=True)
         original = rows[0]
         visible = addressed_content(original['text'], bot_id)
-        # Deliberately narrow: complete requests, capability questions and quoted commands
-        # are not permission to reinterpret a later unrelated message as an argument.
         verb = r'(?:play|queue|put on|add)' if action == 'play' else r'(?:volume|set (?:the )?volume)'
         prefix = r'(?:(?:hey|yo|bro|ok|okay|fri|please|pls|plz|gene)[\s,:.!]+)*'
         request = r'(?:(?:can|could|would|will) (?:you|u) )?'
@@ -72,111 +70,3 @@ def burst_continuation(origin, source, text, action, argument, revision, bot_id=
                 'revision': revision, 'burst': True}
     except (ValueError, KeyError, TypeError):
         return None
-
-
-class Bursts:
-    """Only hold in-flight events during the debounce, including when memory is off."""
-
-    def __init__(self):
-        self.rows = {}
-
-    def has(self, channel, user):
-        rows = self.rows.get((channel, user), [])
-        return bool(rows and time.monotonic()-rows[0][0] <= BURST_SECONDS)
-
-    def add(self, message):
-        key = (message.channel.id, message.author.id)
-        if not self.has(*key):
-            self.rows.pop(key, None)
-        rows = self.rows.setdefault(key, [])
-        rows.append((time.monotonic(), message, message.content))
-        if len(rows) > MAX_MESSAGES or sum(len(row[2]) for row in rows) > MAX_TEXT:
-            self.rows.pop(key, None)
-            raise ValueError('Send at most five messages and 4000 characters together, then give me a moment.')
-
-    def take(self, message):
-        return self.rows.pop((message.channel.id, message.author.id), [])
-
-    def forget(self, user):
-        for key in list(self.rows):
-            if key[1] == user:
-                del self.rows[key]
-
-
-async def live_rows(agent, message, burst):
-    """Refetch each source so cached/resolved messages cannot smuggle edits or authors."""
-    import discord
-    from redbot.core import commands
-
-    rows = []
-    try:
-        for _, event, original in burst:
-            current = await message.channel.fetch_message(event.id)
-            if (current.author.id != message.author.id or current.author.bot or current.webhook_id or
-                    current.content != original or current.channel.id != message.channel.id):
-                raise ValueError('A message in that burst changed. Send a fresh request.')
-            rows.append({'source': discord_source(current).model_dump(), 'text': clean(original, MAX_TEXT)})
-        return checked_burst(rows, discord_source(message), clean(message.content, MAX_TEXT), fresh=True)
-    except (discord.HTTPException, commands.UserFeedbackCheckFailure):
-        raise ValueError('A message in that burst is no longer available. Send a fresh request.') from None
-
-
-async def reply_target(agent, message):
-    """Read only the directly referenced, currently readable message in this audience."""
-    import discord
-
-    reference = getattr(message, 'reference', None)
-    if not reference or not reference.message_id:
-        return []
-    channel = message.channel
-    if getattr(reference, 'channel_id', channel.id) not in (None, channel.id):
-        return []
-    if message.guild:
-        if not agent.allowed(channel):
-            return []
-        member = await agent.member(message.author.id, fresh=True, guild_id=message.guild.id)
-        if not member:
-            return []
-        for who in (member, message.guild.me):
-            permissions = channel.permissions_for(who)
-            if not permissions.view_channel or not permissions.read_message_history:
-                return []
-    try:
-        target = await channel.fetch_message(reference.message_id)
-        source = discord_source(target)
-        if (target.id != reference.message_id or target.channel.id != channel.id or target.webhook_id or
-                source.guild_id != (str(message.guild.id) if message.guild else None) or
-                not 0 <= time.time()-source.timestamp().timestamp() <= REPLY_SECONDS or not target.content.strip()):
-            return []
-        if target.author.id != agent.fri.user.id:
-            if target.author.bot:
-                return []
-            profile = await agent.profile(getattr(channel, 'parent_id', None) or channel.id, target.author.id)
-            if not profile['enabled']:
-                return []
-        return [{'source': source.model_dump(), 'text': clean(target.content, 1800),
-                 'privacy_revision': profile['revision'] if target.author.id != agent.fri.user.id else None}]
-    except discord.HTTPException:
-        return []
-
-
-async def evidence(agent, message, burst):
-    rows = await live_rows(agent, message, burst) if len(burst) > 1 else []
-    target = await reply_target(agent, message)
-    return {'message_burst': rows, 'reply_target': target}
-
-
-async def unchanged(agent, message, context):
-    """A final privacy/source fence before tools and before returning quoted evidence."""
-    import discord
-    try:
-        if context.get('reply_target') != await reply_target(agent, message):
-            return False
-        for row in context.get('message_burst', []):
-            current = await message.channel.fetch_message(int(row['source']['id']))
-            if (discord_source(current).model_dump() != row['source'] or
-                    clean(current.content, MAX_TEXT) != row['text'] or current.webhook_id):
-                return False
-        return True
-    except (discord.HTTPException, ValueError):
-        return False
