@@ -5,6 +5,8 @@ import re
 
 import discord
 
+from .fri_scope import everyone_can_read
+
 CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects')  # Gene keeps projects where said.
 MAX_NOTES = 10
 PER_CATEGORY = 3
@@ -24,42 +26,11 @@ SOURCES = 'withdrawal-sources'
 # It names the summaries each saved exchange drew on when asked, and takes a turn's dependencies on writes of the model's
 # words (saved work, reminders), refusing and retiring them once one goes (fri #216).
 SAVED = 'saved-dependencies'
-PUBLIC_THREADS = (discord.ChannelType.public_thread, discord.ChannelType.news_thread)
 
 
 def server_wide(channel, fetched=None):
-    """Everyone in the server can read it and its history, now. Only such a channel feeds a member's profile.
-
-    A private thread, an age-restricted channel, one the default role can't view or read back, or one that
-    keeps out any role or member keeps what was said in it to itself: the default role alone doesn't prove
-    everyone can read it (fri #45). Anything Fri can't resolve counts as restricted.
-
-    `fetched`: the channel (a thread's parent) as Discord has it, with the server's fetched roles (see
-    Agent.can_read), judged instead of the cache, which can lag a new overwrite (fri #97).
-    """
-    guild = getattr(channel, 'guild', None)
-    if guild is None:
-        return False
-    if isinstance(channel, discord.Thread):
-        if channel.type not in PUBLIC_THREADS:
-            return False
-        channel = channel.parent
-    if fetched is not None:
-        channel, guild = fetched, getattr(fetched, 'guild', None)
-    is_nsfw = getattr(channel, 'is_nsfw', None)
-    if channel is None or not callable(is_nsfw) or is_nsfw():
-        return False
-    try:
-        everyone = channel.permissions_for(guild.default_role)
-        if not (everyone.view_channel and everyone.read_message_history):
-            return False
-        for overwrite in channel.overwrites.values():
-            deny = overwrite.pair()[1]
-            if deny.view_channel or deny.read_message_history:
-                return False
-    except (AttributeError, TypeError):
-        return False
-    return True
+    """Everyone in the server can read it and its history, now (see fri_scope.everyone_can_read)."""
+    return everyone_can_read(channel, fetched)
 
 
 def place_notes(get_channel, context, conversation):
@@ -114,22 +85,8 @@ def said_to_everyone(get_channel, origin):
 
 
 def open_to_everyone(channel):
-    """server_wide, and no role or member is kept out of it or its history, so an answer quoting it
-    can be read anywhere in the server. server_wide asks only the default role; a channel can still
-    deny one role or one member."""
-    if not server_wide(channel):
-        return False
-    parent = channel.parent if isinstance(channel, discord.Thread) else channel
-    try:
-        if not parent.permissions_for(parent.guild.default_role).read_message_history:
-            return False
-        for overwrite in parent.overwrites.values():
-            deny = overwrite.pair()[1]
-            if deny.view_channel or deny.read_message_history:
-                return False
-    except (AttributeError, TypeError):
-        return False
-    return True
+    """Everyone in the server can read it and its history, now (see fri_scope.everyone_can_read)."""
+    return everyone_can_read(channel)
 
 
 def valid_time(value):
@@ -219,12 +176,8 @@ def profiled(fri, scope, context=False):
     """Ask for the member's profile (and summary) when the controller keeps them; otherwise the request is unchanged.
     context: chat context, which also names where each note came from, and the summaries each saved exchange drew on,
     from a controller that can (fri #215, fri #216)."""
-    if not getattr(fri, 'profiles', False):
-        return scope
-    offered = getattr(fri, 'capabilities', ())
-    return {**scope, 'profiles': True, **({'summaries': True} if getattr(fri, 'summaries', False) else {}),
-            **({'sources': True} if context and SOURCES in offered else {}),
-            **({'dependencies': True} if context and SAVED in offered else {})}
+    return {**scope, 'profiles': True, 'summaries': True,
+            **({'sources': True, 'dependencies': True} if context else {})}
 
 
 def note_place(get_channel, scope, conversation, *, public=False):

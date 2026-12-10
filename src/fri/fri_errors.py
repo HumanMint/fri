@@ -2,7 +2,8 @@
 
 from . import feedback as commands
 
-UNREACHABLE = 'can’t reach my memory rn, so i’m sitting this one out. try again in a few.'
+UNREACHABLE_FIXED = ('can’t reach my memory rn, so i’m sitting this one out. try again in a few.')
+UNREACHABLE = UNREACHABLE_FIXED
 # The controller's answer for something held back while a member summary it depends on is read again: refused for now,
 # not for good (fri #355). A delivery it puts back this way isn't recorded as failed.
 HELD = 423
@@ -43,8 +44,3 @@ class AuthorErased(Exception):
 class GateClosed(Exception):
     """A gate the message passed coming in closed before the model saw it, e.g. its DM author left.
     The reason is a gate name for the log, never content."""
-
-
-class Continued(Exception):
-    """A short line from the author joined the turn before it committed: the burst it reopened answers instead
-    (see fri_conversation.Continuation). Nothing went out, and nothing is missed."""

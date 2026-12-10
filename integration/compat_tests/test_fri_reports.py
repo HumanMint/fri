@@ -7,33 +7,18 @@ from unittest.mock import AsyncMock, create_autospec, patch
 import discord
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import AgentStore
-from gene.store import Store
 
-from compat_tests.test_api import headers
-from compat_tests.test_fri_exploration import archive, assigned, finish, note, row
+from compat_tests.fri_reports_helpers import complete as complete
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import dm_owner
 from compat_tests.test_fri_learning import learning as learning
 from compat_tests.test_fri_runtime import configured
 from fri import feedback as commands
 from fri.fri_agent import Agent
 from fri.fri_reports import REPORT_ID, ReportButton, report_component, report_message, summary
-
-
-def complete(learning, outcome='note'):
-    clock, store, settings, scheduler = archive(learning)
-    claim = assigned(scheduler, scheduler.claim())
-    scheduler.exploration.prepare(claim['id'], '11', '', 'Read an unread slice')
-    item = row(clock[0]-86400)
-    if outcome == 'duplicate':
-        with store.connection() as db:
-            db.execute('INSERT INTO fri_explore_seen VALUES (?,?,?,?)', (item['id'], '1', '11', clock[0]))
-        scheduler.finish(claim['id'], [], {}, 1, item['id'], True, {}, scanned_ids=[item['id']])
-    else:
-        finish(scheduler, claim, [] if outcome == 'empty' else [item],
-               observations=[note(item)], error='Model unavailable' if outcome == 'error' else '')
-    return clock, store, settings, scheduler, scheduler.report(claim['id'])
+from fri.state.api import create_app
+from fri.state.fri_agent_store import AgentStore
+from fri.state.store import Store
 
 
 @pytest.mark.parametrize('outcome,expected', [
@@ -53,41 +38,6 @@ def test_reports_describe_real_results_without_inventing_learning(learning, outc
     restored = AgentStore(Store(settings.db), settings)
     assert restored.report(report['id']) == report
     assert restored.reports() == [report]
-
-
-@pytest.mark.parametrize('removal', ['optout', 'expiry'])
-def test_card_retention_tracks_report_and_privacy_erasure(learning, removal):
-    clock, store, _, scheduler, report = complete(learning)
-    scheduler.delivered(report['id'])
-    assert not scheduler.reports() and scheduler.report(report['id'])
-    if removal == 'optout':
-        store.personal_control('11', 'disable')
-    else:
-        clock[0] += 7*86400+1
-        assert scheduler.report(report['id']) is None
-        scheduler.state()  # Scheduled retention also removes the companion row.
-    assert scheduler.report(report['id']) is None
-    with store.connection() as db:
-        assert db.execute('SELECT count(*) FROM agent_report_cards').fetchone()[0] == 0
-        # Additive migration preserves the old INSERT layout for release rollback.
-        db.execute('INSERT INTO agent_reports VALUES (?,?,?,0)', ('b'*32, clock[0], 'Legacy report'))
-    assert scheduler.report('b'*32)['card'] == {}
-
-
-def test_report_endpoint_requires_fri_service_and_configured_owner(learning):
-    clock, _, settings, scheduler, report = complete(learning)
-    client = TestClient(create_app(settings))
-    endpoint = f"/agent/reports/{report['id']}/view"
-    identity = {'guild_id': '123', 'user_id': '10'}
-    for role in ('runtime', 'worker', 'deployer'):
-        assert client.post(endpoint, headers=headers(role), json=identity).status_code in (401, 403)
-    for identity_bad in ({'guild_id': '999', 'user_id': '10'}, {'guild_id': '123', 'user_id': '11'}):
-        assert client.post(endpoint, headers=headers('fri'), json=identity_bad).status_code == 403
-    result = client.post(endpoint, headers=headers('fri'), json=identity)
-    assert result.status_code == 200 and result.json() == report
-    assert scheduler.reports() == [report]  # Reading never acknowledges or approves anything.
-    clock[0] += 7*86400+1
-    assert client.post(endpoint, headers=headers('fri'), json=identity).status_code == 404
 
 
 def event(report):

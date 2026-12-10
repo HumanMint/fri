@@ -11,11 +11,18 @@ from unittest.mock import AsyncMock, patch
 import discord
 import httpx
 import pytest
-from gene.store import CLAUDE_SOFT_LIMIT
 
-from compat_tests.test_fri_mention_rechecks import live_fetch
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from fri.fri_chat import Chat
+from fri.state.store import CLAUDE_SOFT_LIMIT
+
+
+def live_fetch(channel, rows):
+    async def fetch(mid):
+        if mid not in rows:
+            raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'deleted')
+        return rows[mid]
+    channel.fetch_message.side_effect = fetch
 
 NEARBY = 'synthetic nearby detail kept private'
 REPLY = {'response_kind': 'reply', 'allow_closing': False, 'reaction': None, 'reply': 'no idea',

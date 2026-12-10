@@ -260,3 +260,30 @@ def test_a_passage_from_the_one_fetched_page_cites_that_page_across_a_pause(monk
 def test_a_passage_citation_that_does_not_map_to_one_verified_public_page_fails_closed(monkeypatch, blocks):
     result, _, status = web_lookup(monkeypatch, response(*blocks))
     assert status == 'invalid_output' and 'sources' not in result
+
+
+def test_claude_attribution_binds_only_the_final_answer_block(monkeypatch):
+    search = SimpleNamespace(type='web_search_tool_result', content=['verified'])
+    cite = SimpleNamespace(url='https://example.org/source')
+    text = SimpleNamespace(type='text', text='Maybe the answer.', citations=[cite])
+    mock_claude(monkeypatch, fri_web, response(search, text), response(search, text, text))
+    chat = chat_for(lambda request: httpx.Response(500))
+    args, options = (chat, 'Question?', 'gpt-6-luna', 'low'), {'provider_config': {'provider': 'claude'}}
+    result, _, _ = asyncio.run(fri_web.lookup(*args, **options))
+    assert result.attribution == ('Maybe the answer.', cite.url)
+    assert asyncio.run(fri_web.lookup(*args, previous=result, **options))[0].attribution is None
+
+
+@pytest.mark.parametrize('terminal', [True, False, 'part'])
+def test_responses_refusal_wins_over_prior_text(terminal):
+    from test_claude_fallback import REPLY, chat, context, sse
+
+    from fri.fri_chat import REFUSED
+    events = [{'type': 'response.output_text.delta', 'delta': json.dumps(REPLY)}]
+    if terminal is not True:
+        events.append({'type': 'response.content_part.added', 'part': {'type': 'refusal'}} if terminal == 'part' else {'type': 'response.refusal.delta', 'delta': 'no'})
+    final = {'usage': {'input_tokens': 3}, 'output': ([{'type': 'message', 'content': [{'type': 'refusal'}]}]
+                                                       if terminal is True else [])}
+    events.append({'type': 'response.completed', 'response': final})
+    result = asyncio.run(chat((200, sse(*events))).respond('hi', context()))
+    assert (result.error, result.failover, result.reply, result.counters['input_tokens']) == (REFUSED, 'refusal', '', 3)

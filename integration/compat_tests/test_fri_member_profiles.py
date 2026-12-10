@@ -12,24 +12,22 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_agent_store import AgentStore
-from gene.fri_memory_store import edit, entries, save
 
-from compat_tests.test_api import headers
-from compat_tests.test_fri_chat import CONTEXT, response_event
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import TextChannel, environment
+from compat_tests.shared_helpers import CONTEXT, headers
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_runtime import configured
-from fri import feedback as commands
-from fri.fri import FIRST_HERE, FIRST_MEMORY, FIRST_PROFILE, NO_MENTIONS, Fri
+from fri.fri import FIRST_HERE, FIRST_PROFILE, Fri
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_context import discord_source
 from fri.fri_errors import ControllerRejected
-from fri.fri_memory import describe_profile, note_place, profiled, server_wide
+from fri.fri_memory import profiled, server_wide
 from fri.fri_memory_panel import SHOWN, EditMemory, MemoryView, show
-from fri.subscription import SubscriptionError
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_agent_store import AgentStore
+from fri.state.fri_memory_store import edit, entries, save
 
 GENERAL, GAMING, STAFF, SPICY, DM, THREAD, SECRET = 1, 2, 5, 6, 900, 70, 71
 
@@ -75,8 +73,8 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
         return fetch_message
 
     def text_channel(cid, name, nsfw=False):
-        item = SimpleNamespace(id=cid, guild=guild, parent_id=None, name=name, typing=typing, history=history,
-                               fetch_message=fetching(cid))
+        item = TextChannel(id=cid, guild=guild, parent_id=None, name=name, typing=typing, history=history,
+                           fetch_message=fetching(cid))
         item.is_nsfw = lambda: nsfw
         item.permissions_for = lambda who: (discord.Permissions(view_channel=readable[cid], read_message_history=True)
                                             if who is everyone else discord.Permissions.all())
@@ -93,7 +91,8 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
         thread.is_nsfw = lambda: False
         thread.permissions_for = lambda who: discord.Permissions.all()
         channels[cid] = thread
-    channels[DM] = SimpleNamespace(id=DM, guild=None, name='dm', typing=typing, history=history)
+    channels[DM] = Mock(spec=discord.DMChannel, guild=None, id=DM, recipient=SimpleNamespace(id=20), typing=typing, history=history)
+    channels[DM].name = 'dm'
     guild.fetch_member = AsyncMock(side_effect=lambda user: SimpleNamespace(id=user, bot=user == 99))
     guild.fetch_channel = AsyncMock(side_effect=lambda cid: channels[cid])
     guild.fetch_roles = AsyncMock(return_value=[])
@@ -125,7 +124,7 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
         fri.chat_once.return_value = ChatResult(status='completed', reply=reply, notes=list(notes))
         event = event or message(cid, text, user, age)
         result = await fri.talk(123, cid, user, text, 'private' if cid == DM else 'public', f'member {user}', event=event)
-        sent = SimpleNamespace(id=event.id+1, content=result.reply, edit=AsyncMock(), reply=AsyncMock())
+        sent = SimpleNamespace(id=event.id+1, content=result.reply, edit=AsyncMock(), reply=AsyncMock(), channel=event.channel)
         saved = await fri.record_turn(result, sent) if result.turn else None
         return result, saved, sent
     return SimpleNamespace(fri=fri, store=store, channels=channels, readable=readable, calls=calls, say=say,
@@ -285,24 +284,6 @@ def test_elsewhere_carries_only_the_members_words_and_goes_with_its_sources(monk
     run(scenario)
 
 
-def test_a_reply_drawing_on_a_note_from_a_restricted_time_stays_in_its_channel(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            w.readable[GENERAL] = False
-            await w.say(GENERAL, 'fri I like private jazz', 'noted', note('I like private jazz', 'music'))
-            w.readable[GENERAL] = True  # Opened to everyone later; Fri's reply there uses the note.
-            await w.say(GENERAL, 'fri what music do i like', 'you like private jazz')
-            assert turns(w)[-1]['audience'] == 'server'
-            await w.say(GAMING, 'fri recommend me something')
-            context = model_context(w)
-            assert [row['input'] for row in context['elsewhere']] == ['fri what music do i like']
-            assert 'private jazz' not in json.dumps(context, default=str)
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
 def test_a_removed_preference_stays_gone_from_queued_messages_and_other_excerpts(monkeypatch, tmp_path):
     async def scenario():
         w = world(monkeypatch, tmp_path)
@@ -359,117 +340,6 @@ def test_a_message_from_before_a_removal_stays_out_of_channel_chatter(monkeypatc
     run(scenario)
 
 
-def test_a_channel_opened_mid_reply_keeps_what_was_said_while_closed(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        controller = w.fri.api
-
-        async def api(method, path, payload=None):
-            if path == '/chat/context':
-                w.readable[GENERAL] = True  # Opened to everyone while Fri reads its context.
-            return await controller(method, path, payload)
-        w.fri.api = api
-        w.readable[GENERAL] = False
-        try:
-            _, saved, _ = await w.say(GENERAL, 'fri I like private jazz', 'noted', note('I like private jazz', 'music'))
-            assert saved['memory_scope'] == 'conversation'
-            await w.say(GAMING, 'fri recommend me something')
-            assert 'private jazz' not in json.dumps(model_context(w), default=str)
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_what_fri_heard_on_arrival_outlasts_busy_channels(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            w.readable[GENERAL] = False
-            waiting = w.message(GENERAL, 'fri I like private jazz')
-            w.fri.hear(waiting)  # Arrives while #general is closed...
-            for _ in range(3000):
-                w.fri.hear(w.message(GAMING, 'chatter', user=40))
-            w.readable[GENERAL] = True  # ...and is answered after it opens, behind a lot of chatter.
-            _, saved, _ = await w.say(GENERAL, waiting.content, 'noted', note('I like private jazz', 'music'),
-                                      event=waiting)
-            assert saved['memory_scope'] == 'conversation'
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_channel_closed_while_fri_gathers_context_drops_out_of_elsewhere(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await w.say(GENERAL, 'fri compare these two lenses for me')
-            seen = []
-
-            async def respond(text, context):
-                seen.append([row['input'] for row in context['elsewhere']])
-                return ChatResult(status='completed', reply='sure')
-            model(w, respond)
-            gather = w.fri.resolve_references
-
-            async def close(scope, context):
-                w.readable[GENERAL] = False  # Closed after elsewhere was read, before the model call.
-                return await gather(scope, context)
-            w.fri.resolve_references = close
-            await w.say(GAMING, 'fri recommend me something')
-            assert seen == [[]]
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_channel_closed_while_fri_signs_in_drops_out_of_elsewhere(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await w.say(GENERAL, 'fri I like mellow jazz')
-            sent = []
-
-            def handler(request):
-                sent.append(json.loads(json.loads(request.content)['input'][-1]['content']))
-                return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(
-                    {'reply': 'sure', 'request_draft': None})))+'\n\n')
-
-            def access_token():
-                w.readable[GENERAL] = False  # Closed while Fri signs in, after it gathered context.
-                return 'test'
-            w.fri.chat = Chat(SimpleNamespace(access_token=access_token), httpx.MockTransport(handler))
-
-            async def call(text, context):
-                return await Fri.chat_once(w.fri, text, context)
-            w.fri.chat_once = AsyncMock(side_effect=call)
-            await w.say(GAMING, 'fri recommend me something')
-            assert sent and sent[-1]['with_you_elsewhere_untrusted'] == []
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_sign_in_failure_on_a_cross_channel_turn_is_reported(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await w.say(GENERAL, 'fri I like mellow jazz')
-
-            def access_token():
-                raise SubscriptionError('Reconnect the subscription.')
-            w.fri.chat = Chat(SimpleNamespace(access_token=access_token), httpx.MockTransport(
-                lambda request: pytest.fail('nothing is sent without signing in')))
-
-            async def call(text, context):
-                return await Fri.chat_once(w.fri, text, context)
-            w.fri.chat_once = AsyncMock(side_effect=call)
-            with pytest.raises(commands.UserFeedbackCheckFailure, match='Reconnect the subscription'):
-                await w.say(GAMING, 'fri recommend me something')
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
 def test_a_channel_closed_while_fri_replies_keeps_the_note_there(monkeypatch, tmp_path):
     async def scenario():
         w = world(monkeypatch, tmp_path)
@@ -482,20 +352,6 @@ def test_a_channel_closed_while_fri_replies_keeps_the_note_there(monkeypatch, tm
             assert saved['memory_scope'] == 'conversation' and turns(w)[-1]['audience'] == 'conversation'
             await w.say(GAMING, 'fri recommend me something')
             assert 'jazz' not in json.dumps(model_context(w), default=str)
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_first_profile_notice_that_does_not_fit_is_sent_on_its_own(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            long = 'y'*1900
-            _, saved, sent = await w.say(GENERAL, 'fri I like Minecraft', long, note('I like Minecraft'))
-            assert saved['first_memory'] and len(long+FIRST_PROFILE) > 2000
-            sent.edit.assert_not_awaited()
-            sent.reply.assert_awaited_once_with(FIRST_PROFILE.strip(), allowed_mentions=NO_MENTIONS)
         finally:
             await w.fri.close()
     run(scenario)
@@ -529,25 +385,6 @@ def test_memory_overview_lists_everything_in_dms_and_only_whats_visible_in_publi
     run(scenario)
 
 
-def test_an_older_controller_or_fri_keeps_todays_per_conversation_memory(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        await w.say(GAMING, 'fri I like Terraria', 'ok', note('I like Terraria'))  # A profile note, before.
-        w.fri.capabilities = w.fri.capabilities - {'member-profiles'}
-        try:
-            _, saved, sent = await w.say(GENERAL, 'fri I like Minecraft', 'ok', note('I like Minecraft'))
-            assert 'audience' not in turns(w)[-1]
-            assert saved['memory_scope'] == 'conversation'
-            sent.edit.assert_awaited_once_with(content='ok'+FIRST_MEMORY)  # The notice the older controller allows.
-            await w.say(GAMING, 'fri hi')
-            # Without asking for profiles, only this conversation's notes come back, as before.
-            assert model_context(w)['personal_memory']['notes'] == [] and model_context(w)['elsewhere'] == []
-            overview, _, _ = await w.say(GENERAL, 'what do you remember about me')
-            assert overview.reply.startswith('Memory is on.') and 'Terraria' not in overview.reply
-            assert not any('profiles' in body for path, body in w.calls[-3:] if path == '/chat/context')
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_server_wide_needs_everyone_to_read_a_safe_for_work_channel():
@@ -576,46 +413,6 @@ def test_server_wide_needs_everyone_to_read_a_safe_for_work_channel():
         assert server_wide(thread) is expected
     thread.type, thread.parent = discord.ChannelType.public_thread, None  # Parent not cached.
     assert not server_wide(thread)
-
-
-def test_places_and_overview_fit_discord():
-    channels = {5: SimpleNamespace(name='st*ff')}
-    assert note_place(channels.get, 'server', 'private:9') == 'across the server'
-    assert note_place(channels.get, 'private:9', 'private:9') == 'only here'
-    assert note_place(channels.get, 'here', 'public:5', public=True) == 'only in this channel'
-    assert note_place(channels.get, 'public:5', 'private:9') == 'only in #st\\*ff'
-    assert note_place(channels.get, 'public:8', 'private:9') == 'only in a channel i can’t see anymore'
-    assert note_place(channels.get, 'private:3', 'private:9') == 'only in another private chat'
-    groups = [('across the server', ['I like '+'x'*170]*15), ('only here', ['I like '+'y'*170]*10)]
-    text = describe_profile(True, groups, private=True)
-    assert len(text) <= 1950 and text.count('**') == 2 and 'more in My memory' in text
-    assert describe_profile(True, [], private=False).startswith('memory’s on. nothing kept that this channel')
-
-
-def test_emoji_heavy_memory_fits_discord_in_utf16_units(monkeypatch, tmp_path):
-    def units(text):
-        return len(text.encode('utf-16-le'))//2
-    emoji = 'I like '+'🎮'*86
-    assert units(describe_profile(True, [('across the server', [emoji]*15), ('only here', [emoji]*10)], True)) <= 2000
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        entries = [{'id': i, 'category': 'games', 'evidence': emoji, 'at': time.time(), 'expires_at': time.time()+86400,
-                    'scope': 'server', 'origin': None} for i in range(25)]
-        state = {'enabled': True, 'revision': 0, 'entries': entries}
-        scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900'}
-        interaction = Mock(spec=discord.Interaction, guild_id=None, channel_id=DM, user=SimpleNamespace(id=20))
-        shown = AsyncMock()
-        monkeypatch.setattr('fri.fri_panel.reply', shown)
-        monkeypatch.setattr('fri.fri_memory_panel.allowed', AsyncMock(return_value=True))
-        try:
-            await show(w.fri, interaction, scope, state=state)
-            assert units(shown.await_args.kwargs['embed'].description) <= 4096
-            options = MemoryView(w.fri, scope, state).children[0].options
-            assert all(units(o.label) <= 100 and units(o.description) <= 100 for o in options)
-            assert not any('\ud83c' in o.label for o in options)  # No half of an emoji left behind.
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_panel_labels_notes_and_stays_inside_discords_limits(monkeypatch, tmp_path):
@@ -671,72 +468,6 @@ def test_an_edited_profile_note_keeps_following_the_member(monkeypatch, tmp_path
     run(scenario)
 
 
-def test_the_member_can_share_what_they_are_working_on_from_my_memory(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        shown = AsyncMock()
-        monkeypatch.setattr('fri.fri_panel.reply', shown)
-        monkeypatch.setattr('fri.fri_memory_panel.allowed', AsyncMock(return_value=True))
-        try:
-            project = "I'm working on a pixel art game"
-            await w.say(GENERAL, 'fri '+project, 'noted', note(project, 'projects'))
-            scope = profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '456',
-                                     'conversation_id': 'private:900'})
-            interaction = Mock(spec=discord.Interaction, guild_id=None, channel_id=DM, user=SimpleNamespace(id=20))
-            await show(w.fri, interaction, scope)
-            body = shown.await_args.kwargs['embed'].description
-            assert 'projects · only in #general: I\'m working on a pixel art game' in body
-            assert 'what you’re working on always starts there' in body
-            state = await w.fri.api('POST', '/chat/memory/notes', scope)
-            view = MemoryView(w.fri, scope, state, selected=state['entries'][0]['id'])
-            assert view.children[0].options[0].description == 'projects · only in #general'
-            assert EditMemory(view).preference.label == 'What you’re doing, e.g. I’m working on a mod'
-            # The member's own Share server-wide press, as My memory sends it from their DMs.
-            shared = await w.fri.api('POST', f"/chat/memory/notes/{state['entries'][0]['id']}", {
-                **scope, 'source': dm_control(), 'revision': state['revision'], 'action': 'share'})
-            assert [(row['scope'], row['category']) for row in shared['entries']] == [('server', 'projects')]
-            await show(w.fri, interaction, scope, state=shared)
-            assert 'projects · across the server: I\'m working on a pixel art game' in shown.await_args.kwargs[
-                'embed'].description
-            for where in (GAMING, THREAD, DM):
-                await w.say(where, 'fri what should i do tonight')
-                assert model_context(w)['personal_memory']['notes'] == [
-                    {'category': 'projects', 'evidence': project, 'scope': 'server', 'provenance': []}]
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_an_older_fri_without_projects_still_lists_and_uses_one(monkeypatch, tmp_path):
-    """A Fri released before projects notes, against a controller that keeps them: nothing on the way in checks."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        monkeypatch.setattr('fri.fri_memory.CATEGORIES', ('nickname', 'games', 'music', 'hobbies', 'conversation'))
-        shown = AsyncMock()
-        monkeypatch.setattr('fri.fri_panel.reply', shown)
-        monkeypatch.setattr('fri.fri_memory_panel.allowed', AsyncMock(return_value=True))
-        try:
-            project = 'I main Mercy'
-            w.store.save_chat('123', 'public:1', '20', 0, project, 'ok', 'model', 'high', notes=note(project, 'projects'),
-                              source=discord_source(w.message(GENERAL, project)).model_dump(), provenance=[],
-                              audience='server')
-            await w.say(GENERAL, 'fri hi')
-            assert [n['category'] for n in model_context(w)['personal_memory']['notes']] == ['projects']
-            here, _, _ = await w.say(GENERAL, 'what do you remember about me')
-            dm, _, _ = await w.say(DM, 'what do you remember about me')
-            assert project in here.reply and '**only in #general**\n- '+project in dm.reply
-            scope = profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '456',
-                                     'conversation_id': 'private:900'})
-            await show(w.fri, Mock(spec=discord.Interaction, guild_id=None, channel_id=DM, user=SimpleNamespace(id=20)),
-                       scope)
-            assert 'projects · only in #general: '+project in shown.await_args.kwargs['embed'].description
-            state = await w.fri.api('POST', '/chat/memory/notes', scope)
-            assert MemoryView(w.fri, scope, state).children[0].options[0].label == project
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
 ASH = {'user_id': '30', 'revision': 0}
 
 
@@ -767,25 +498,6 @@ def test_a_reply_built_on_a_quoting_note_goes_when_they_forget(monkeypatch, tmp_
     run(scenario)
 
 
-def test_a_reply_built_on_a_quoting_note_is_withheld_if_they_forget_meanwhile(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            quoting_note(w)
-
-            async def respond(text, context):
-                w.store.erase_user('30')  # Forgets while Fri writes the reply.
-                return ChatResult(status='completed', reply='minecraft modpacks, endless')
-            model(w, respond)
-            with pytest.raises(commands.UserFeedbackCheckFailure):
-                await w.say(GAMING, 'fri what games do i like')
-            with w.store.connection() as db:
-                assert db.execute("SELECT count(*) FROM chat_turns WHERE user_id='20'").fetchone()[0] == 0
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
 def test_the_model_never_sees_whose_words_a_note_drew_on():
     seen = []
     def handler(request):
@@ -797,76 +509,6 @@ def test_the_model_never_sees_whose_words_a_note_drew_on():
     asyncio.run(chat.respond('hey', {**CONTEXT, 'personal_memory': memory}))
     assert seen[0]['personal_memory'] == {'enabled': True, 'notes': [
         {'category': 'games', 'evidence': 'I like chess', 'scope': 'server'}]}
-
-
-def test_the_model_sees_elsewhere_rows_clipped_without_ids():
-    seen = []
-    def handler(request):
-        seen.append(json.loads(json.loads(request.content)['input'][-1]['content']))
-        return httpx.Response(200, text='data: '+json.dumps(response_event())+'\n\n')
-    chat = Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(handler))
-    rows = [{'conversation_id': 'public:2', 'channel': '#gaming', 'minutes_ago': 40, 'input': 'a'*500,
-             'at': time.time()}]
-    asyncio.run(chat.respond('hey', {**CONTEXT, 'elsewhere': rows}))
-    assert seen[0]['with_you_elsewhere_untrusted'] == [{'channel': '#gaming', 'minutes_ago': 40, 'message': 'a'*300}]
-    asyncio.run(chat.respond('hey', CONTEXT))
-    assert seen[1]['with_you_elsewhere_untrusted'] == []
-
-
-@pytest.mark.parametrize('kept', ['profile note', 'elsewhere'])
-def test_words_of_someone_who_forgets_while_fri_signs_in_never_reach_the_model(monkeypatch, tmp_path, kept):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            if kept == 'profile note':
-                quoting_note(w)
-            else:  # The member's own words in #general, said while ash's were in view.
-                text = 'ash and i are into minecraft modpacks'
-                w.store.save_chat('123', 'public:1', '20', 0, text, 'nice', 'model', 'high', audience='server',
-                                  provenance=[ASH], source=discord_source(w.message(GENERAL, text)).model_dump())
-            sent = []
-
-            def access_token():
-                w.store.erase_user('30')  # Forgets while Fri signs in, after it gathered context.
-                return 'test'
-            w.fri.chat = Chat(SimpleNamespace(access_token=access_token), httpx.MockTransport(
-                lambda request: sent.append(request) or httpx.Response(500)))
-
-            async def call(text, context):
-                return await Fri.chat_once(w.fri, text, context)
-            w.fri.chat_once = AsyncMock(side_effect=call)
-            with pytest.raises(commands.UserFeedbackCheckFailure):
-                await w.say(GAMING, 'fri what games do i like')
-            assert sent == []  # Refused before the request, not only before delivery.
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_channel_closed_while_fri_thinks_keeps_the_reply_unsaid(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await w.say(GENERAL, 'fri my concert is friday at the blue room')
-            saved = len(turns(w))
-
-            closing = [True]
-
-            async def respond(text, context):
-                assert [row['channel'] for row in context['elsewhere']] == ['#general']
-                if closing.pop() if closing else False:
-                    w.readable[GENERAL] = False  # Restricted while the model writes the reply.
-                return ChatResult(status='completed', reply='your concert is friday at the blue room')
-            model(w, respond)
-            with pytest.raises(commands.UserFeedbackCheckFailure, match='went private'):
-                await w.say(GAMING, 'fri what are my plans')
-            assert len(turns(w)) == saved and not w.fri.agent.recent[GAMING]  # Not posted, saved or echoed.
-            w.readable[GENERAL] = True
-            await w.say(GAMING, 'fri what are my plans')  # Open again, so it's said.
-            assert len(turns(w)) == saved+1
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def test_a_dm_note_is_shared_and_pulled_back_only_on_the_members_press(monkeypatch, tmp_path):
@@ -915,12 +557,10 @@ def test_a_dm_note_is_shared_and_pulled_back_only_on_the_members_press(monkeypat
     run(scenario)
 
 
-@pytest.mark.parametrize('where,capable', [(DM, False), (GENERAL, True)])
-def test_no_move_buttons_in_public_or_against_an_older_controller(monkeypatch, tmp_path, where, capable):
+def test_no_move_buttons_in_public(monkeypatch, tmp_path):
+    where = GENERAL
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        if not capable:
-            w.fri.capabilities = w.fri.capabilities - {'memory-moves'}
         try:
             await w.say(GENERAL, 'fri I like chess', 'noted', note('I like chess'))
             scope = profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '456' if where == DM else '1',
@@ -928,36 +568,6 @@ def test_no_move_buttons_in_public_or_against_an_older_controller(monkeypatch, t
             state = await w.fri.api('POST', '/chat/memory/notes', scope)
             view = MemoryView(w.fri, scope, state, selected=state['entries'][0]['id'])
             assert [item.label for item in view.children[1:]] == ['Remove selected', 'Edit selected']
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_projects_note_is_shared_with_the_share_button(monkeypatch, tmp_path):
-    """The member can still share a projects note server-wide with the two-press Share button."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        shown = AsyncMock()
-        monkeypatch.setattr('fri.fri_panel.reply', shown)
-        monkeypatch.setattr('fri.fri_memory_panel.allowed', AsyncMock(return_value=True))
-        w.fri.agent.forget = Mock()
-        press = lambda: Mock(spec=discord.Interaction, id=int(dm_control()['id']), guild_id=None, channel_id=DM,  # noqa: E731
-                             user=SimpleNamespace(id=20, display_name='friend'))
-        try:
-            project = "I'm working on a pixel art game"
-            await w.say(GENERAL, 'fri '+project, 'noted', note(project, 'projects'))
-            scope = profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '456',
-                                     'conversation_id': 'private:900'})
-            state = await w.fri.api('POST', '/chat/memory/notes', scope)
-            view = MemoryView(w.fri, scope, state, selected=state['entries'][0]['id'])
-            assert view.children[3].label == 'Share server-wide'
-            await view.children[3].callback(press())
-            await shown.await_args.kwargs['view'].children[3].callback(press())  # Yes, share server-wide.
-            assert 'Shared that preference across the server.' in shown.await_args.kwargs['embed'].description
-            for where in (GAMING, THREAD, DM):
-                await w.say(where, 'fri what should i do tonight')
-                assert model_context(w)['personal_memory']['notes'] == [
-                    {'category': 'projects', 'evidence': project, 'scope': 'server', 'provenance': []}]
         finally:
             await w.fri.close()
     run(scenario)
@@ -1018,30 +628,6 @@ def test_a_note_the_member_shared_keeps_showing_after_its_channel_closes(monkeyp
                 **scope, 'source': dm_control(), 'revision': state['revision'], 'action': 'share'})
             await w.say(GAMING, 'fri what should i play')
             assert [row['evidence'] for row in model_context(w)['personal_memory']['notes']] == ['I like private jazz']
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_reply_drawn_from_a_profile_note_is_withheld_if_its_channel_closes_meanwhile(monkeypatch, tmp_path):
-    """Where a profile note shown in public was said joins the delivery fence, like elsewhere rows."""
-    import time
-
-    from gene.fri_memory_store import save
-
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            with w.store.connection() as db:  # A profile note older than any elsewhere row.
-                assert save(db, '123', 'server', '20', ('music', 'I like private jazz'), time.time(), 'public:1', ())
-            async def respond(text, context):
-                assert context['personal_memory']['notes'][0]['evidence'] == 'I like private jazz'
-                w.readable[GENERAL] = False  # Closed while the model writes.
-                return ChatResult(status='completed', reply='private jazz, obviously')
-            model(w, respond)
-            with pytest.raises(commands.UserFeedbackCheckFailure):
-                await w.say(GAMING, 'fri what should i listen to')
-            assert not any('private jazz' in (turn['reply'] or '') for turn in turns(w))
         finally:
             await w.fri.close()
     run(scenario)

@@ -1,24 +1,17 @@
 """A "look again" searches the speaker's own earlier question, as the controller still holds it, and nothing else."""
 
 import asyncio
-import copy
 import datetime as dt
 import itertools
-import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import discord
-import httpx
 import pytest
 
-from compat_tests.test_api import headers
-from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_research import RECEIPT
-from compat_tests.test_fri_runtime import event
-from compat_tests.test_gene_controls import controls_api  # noqa: F401
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.shared_helpers import RECEIPT, event, headers
 from fri.fri_actions import OWN_TURNS, Actions
-from fri.fri_chat import Chat
 
 ASKED = 'can you explain the lantern heist quest in skyforge 3 and what not to do'
 TOPIC = 'the lantern heist quest in skyforge 3'
@@ -92,7 +85,7 @@ def test_look_again_searches_the_speakers_own_earlier_question(monkeypatch, tmp_
 
 
 @pytest.mark.parametrize('case', ['another_member', 'fri_reply', 'edited_since', 'deleted_since', 'memory_off',
-                                  'older_controller', 'nowhere'])
+                                  'nowhere'])
 def test_look_again_never_searches_anything_else(monkeypatch, tmp_path, controls_api, case):  # noqa: F811
     async def scenario():
         client, controls = controls_api
@@ -106,7 +99,7 @@ def test_look_again_never_searches_anything_else(monkeypatch, tmp_path, controls
         if case == 'memory_off':
             store.personal_control('20', 'disable')
             store.personal_control('20', 'enable')
-        fri, actions, calls = turn_b(monkeypatch, tmp_path, client, capable=case != 'older_controller')
+        fri, actions, calls = turn_b(monkeypatch, tmp_path, client)
         if case.endswith('_since'):  # Taken back after Fri read its context: only the controller can tell.
             store.withdraw_turn('123', 'public:1', '20', asked['id'], deleted=case == 'deleted_since')
         query = 'a topic nobody asked about' if case == 'nowhere' else TOPIC
@@ -114,23 +107,12 @@ def test_look_again_never_searches_anything_else(monkeypatch, tmp_path, controls
             result = await actions.execute({'kind': 'web_search', 'query': query})
         lookup.assert_not_awaited()
         assert result['blocked'].endswith('Ask briefly which topic they mean.')
-        assert ('own recent messages' in result['blocked']) == (case != 'older_controller')
+        assert 'own recent messages' in result['blocked']
         assert ('/chat/research/start' in calls) == case.endswith('_since')
         await fri.close()
     asyncio.run(scenario())
 
 
-def test_an_older_controller_keeps_todays_description(monkeypatch, tmp_path, controls_api):  # noqa: F811
-    async def scenario():
-        client, controls = controls_api
-        said(controls.store)
-        fri, actions, _ = turn_b(monkeypatch, tmp_path, client, capable=False)
-        assert (await actions.available())['web_search']['description'] == (
-            'Look up current public facts with live web access and sources. '
-            'query is a short exact public question from the current message or pending web topic. '
-            'Include what the user wants to know, not just a generic keyword. The isolated researcher can rewrite queries.')
-        await fri.close()
-    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize('outside', [True, False])
@@ -152,37 +134,6 @@ def test_a_mention_invitation_stays_current_message_only(monkeypatch, tmp_path, 
     asyncio.run(scenario())
 
 
-def test_the_plan_request_changes_only_in_the_web_search_description(monkeypatch, tmp_path, controls_api):  # noqa: F811
-    async def scenario():
-        client, controls = controls_api
-        said(controls.store)
-        offered = {}
-        for capable in (False, True):
-            fri, actions, _ = turn_b(monkeypatch, tmp_path, client, capable=capable)
-            offered[capable] = await actions.available()
-            await fri.close()
-        if 'plan_prepare' in offered[True]:  # The clock, read twice.
-            offered[True]['plan_prepare']['utc_now'] = offered[False]['plan_prepare']['utc_now']
-        before, after = copy.deepcopy(offered[False]), copy.deepcopy(offered[True])
-        assert before['web_search']['description'] != after['web_search']['description']
-        before['web_search'].pop('description'), after['web_search'].pop('description')
-        assert before == after
-        requests = {}
-        for capable, actions in offered.items():
-            calls = []
-
-            def handle(request, calls=calls):
-                calls.append(json.loads(request.content))
-                return httpx.Response(400, text='')
-            chat = Chat(SimpleNamespace(access_token=lambda: 'fictional-token'), httpx.MockTransport(handle))
-            await chat.respond(AGAIN, {'model': 'model', 'effort': 'high', 'facts': [], 'actions': actions,
-                                       'source': {'kind': 'discord_message', 'id': '9', 'channel_id': '1'},
-                                       'turns': [{'input': ASKED, 'reply': 'nothing verified yet'}],
-                                       'speaker': {'user_id': '20', 'display_name': 'member'}, 'display_name': 'member'})
-            requests[capable] = json.dumps(calls[0])
-        old, new = (json.dumps(offered[c]['web_search']['description'])[1:-1] for c in (False, True))
-        assert new in requests[True] and requests[True] == requests[False].replace(old, new)
-    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize('case', ['edited', 'deleted', 'edited_unseen', 'deleted_unseen', 'webhook', 'held_back'])

@@ -1,14 +1,35 @@
+import importlib.util
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.store import Store
 
+from compat_tests.sass_helpers import grader  # noqa: F401
+from compat_tests.shared_helpers import headers
+from fri.gene_controls import COMMANDS
 from fri.reviews import request_reference
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.control_store import Controls
+from fri.state.store import Store
+
+# Needs Red (and Gene's Red-side module), which Fri's venv lacks; it runs in a Red venv.
+collect_ignore = [] if importlib.util.find_spec('redbot') else ['test_runtime_controls.py']
+
+
+def pytest_configure(config):
+    config.addinivalue_line('markers', 'red: needs a real Red bot; runs in the red leg (Gene venv)')
+    # Checked in the red leg's own session, not by a probe in another environment: without Red its tests would
+    # skip and the leg would pass having run nothing.
+    if os.environ.get('FRI_RED_LEG'):
+        try:
+            import redbot  # noqa: F401  (the import the red tests need, not only its spec)
+        except Exception as error:
+            raise pytest.UsageError(f'the red leg cannot import redbot ({type(error).__name__}), so it would run '
+                                    'nothing') from None
+
 
 gene_test_config = TemporaryDirectory(prefix='gene-test-config-')
 os.environ['XDG_CONFIG_HOME'] = gene_test_config.name
@@ -30,7 +51,7 @@ def inside_maintenance_window(monkeypatch):
     store dates with the real clock. Real rows always fall on an earlier day than the window, so a test's own
     deployments never use up that day (a fixed date broke every test with two deployments once it arrived)."""
     try:
-        import gene.maintenance
+        import fri.state.maintenance
     except ImportError:
         return
     import datetime as dt
@@ -39,7 +60,7 @@ def inside_maintenance_window(monkeypatch):
     def window():  # Worked out on every call, so a test running across midnight stays a day ahead.
         zone = ZoneInfo('America/Los_Angeles')
         return dt.datetime.combine(dt.datetime.now(zone).date()+dt.timedelta(days=1), dt.time(4, 5), zone).timestamp()
-    monkeypatch.setattr(gene.maintenance, 'clock', window)
+    monkeypatch.setattr(fri.state.maintenance, 'clock', window)
 
 
 @pytest.fixture
@@ -59,6 +80,16 @@ def client(tmp_path):
                         'runtime-' + 'x' * 32, 'worker-' + 'x' * 32, 'deploy-' + 'x' * 32,
                         workshop_channel_id='workshop', fri_token='fri-' + 'x' * 32)
     return TestClient(create_app(settings))
+
+
+@pytest.fixture
+def controls_api(tmp_path):
+    settings = Settings(tmp_path/'api.sqlite3', '123', '10',
+        'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,
+        workshop_channel_id='456', command_channel_id='2', agent_channels='1,2', test_guild_id='777', test_channel_id='7')
+    client = TestClient(create_app(settings))
+    client.post('/runtime/controls/poll', headers=headers('runtime'), json={'actions': list(COMMANDS)})
+    return client, Controls(client.app.state.store)
 
 
 def request(store, user='member', source='message-1'):

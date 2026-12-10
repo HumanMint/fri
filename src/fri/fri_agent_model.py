@@ -19,7 +19,6 @@ from .fri_chat import (
     events,
     usage,
 )
-from .fri_provider import CAPABILITY as MODEL_PROVIDER
 from .fri_provider import Failover, call, cost_micros, route
 from .privacy import model_json
 from .subscription import RESOURCE, SubscriptionError
@@ -37,8 +36,6 @@ PROGRESS = contextvars.ContextVar('fri_progress', default=None)  # The running h
 
 def routing_enabled(agent):
     """Use staged background routing once Claude is selected, including the plan fallback."""
-    if MODEL_PROVIDER not in getattr(agent.fri, 'capabilities', ()):
-        return False
     state = getattr(agent, 'state', {})
     return state.get('model_provider', state.get('provider')) == 'claude'
 
@@ -84,7 +81,11 @@ class Analysis:
     counters: dict
     status: str
     cost_micros: int | None = None
+    model: str | None = None
 
+
+class AnalysisErased(Exception):
+    """A final readiness check declined the attempt before handoff."""
 
 def analysis_order(chat, model, effort, config, provider):
     forced = provider or getattr(chat, 'force_provider', None)
@@ -111,19 +112,23 @@ async def analyze(chat, instruction, data, model, effort, schema, *, images=(), 
                 {'type': 'input_image', 'image_url': image, 'detail': 'auto'} for image in images]
         return content
 
-    async def attempt(backend, attempted_model, attempted_effort, _gate=None):
-        check = (lambda: ready(backend)) if ready is not None else None
+    async def attempt(backend, attempted_model, attempted_effort):
+        async def cleared():
+            return ready is None or await ready(backend)
+
         if backend == 'claude':
             return await claude_analysis(chat, instruction, prepare_content, attempted_model, attempted_effort,
-                                         schema, check)
+                                         schema, cleared)
         return await plan_analysis(chat, instruction, prepare_content, attempted_model, attempted_effort,
-                                   schema, headers, check)
+                                   schema, headers, cleared)
 
     progress()
     try:
         order = analysis_order(chat, model, effort, provider_config, provider)
         async with asyncio.timeout(DEADLINE):
             result, _ = await call(order, attempt, record=record)
+    except AnalysisErased:
+        return {}, {}, 'erased'
     except TimeoutError:
         return {}, {}, 'interrupted'
     finally:
@@ -140,13 +145,18 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
         raise Failover('auth') from None
     if ready is not None and not await ready():
         return Analysis({}, {}, 'erased')
-    payload = {'model': model, 'reasoning': {'effort': effort}, 'store': False, 'stream': True,
-               'instructions': BOUNDARY+'\n'+instruction,
-               'input': [{'role': 'user', 'content': prepare_content()}],
-               'text': {'format': {'type': 'json_schema', 'name': 'fri_internal', 'strict': True, 'schema': schema}}}
+
+    def build(_payload, model):
+        body = {'model': model, 'reasoning': {'effort': effort}, 'store': False, 'stream': True,
+                'instructions': BOUNDARY+'\n'+instruction, 'input': [{'role': 'user', 'content': prepare_content()}],
+                'text': {'format': {'type': 'json_schema', 'name': 'fri_internal', 'strict': True, 'schema': schema}}}
+        return body
+
+    payload = build(None, model)
     try:
         async with asyncio.timeout(DEADLINE), httpx.AsyncClient(timeout=httpx.Timeout(120, connect=20),
-                                                               trust_env=False, transport=chat.transport) as client:
+                                                               trust_env=False, transport=chat.transport,
+                                                               follow_redirects=False) as client:
             async with client.stream('POST', RESOURCE+'/responses', json=payload, headers=headers) as response:
                 if response.status_code == 429 or response.status_code >= 500:
                     raise Failover('rate_limited' if response.status_code == 429 else 'overloaded',
@@ -177,11 +187,9 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
                         if not valid(result, schema):
                             return Analysis({}, counters, 'invalid_output')
                         return Analysis(result, counters, status)
-    except httpx.TransportError:
-        if not opened:
+    except (httpx.HTTPError, ValueError, KeyError) as exc:
+        if not opened and isinstance(exc, httpx.TransportError):
             raise Failover('connection', Analysis({}, counters, 'failed')) from None
-        status = 'failed'
-    except (httpx.HTTPError, ValueError, KeyError):
         status = 'failed'
     except TimeoutError:
         status = 'interrupted'  # Past DEADLINE, even if the end of the stream arrived before closing timed out.
@@ -191,7 +199,8 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
 async def claude_sdk(chat):
     if (latch := chat.latched()) is not None:
         raise Failover(latch['reason'])
-    if not (key := claude_key()):
+    key = claude_key()
+    if not key:
         chat.claude_off = (time.monotonic() + CLAUDE_LATCH, 'auth', time.time())
         raise Failover('auth')
     try:
@@ -228,32 +237,37 @@ async def claude_analysis(chat, instruction, prepare_content, model, effort, sch
     sdk, key = await claude_sdk(chat)
     if ready is not None and not await ready():
         return Analysis({}, {}, 'erased')
+
+    def build(_payload, model):
+        body = dict(model=model, max_tokens=6000, system=BOUNDARY+'\n'+instruction,
+                    messages=[{'role': 'user', 'content': claude_content(prepare_content())}],
+                    output_config={'effort': effort, 'format': {'type': 'json_schema', 'schema': claude_clean(schema)}})
+        return body
+
     try:
-        content = claude_content(prepare_content())
+        request = build(None, model)
     except ValueError:
         return Analysis({}, {}, 'invalid_output')
     opened = False
     try:
         async with asyncio.timeout(DEADLINE), sdk.AsyncAnthropic(api_key=key, max_retries=0,
                 http_client=sdk.DefaultAsyncHttpxClient(trust_env=False)) as client:
-            async with client.beta.messages.stream(model=model, max_tokens=6000, system=BOUNDARY+'\n'+instruction,
-                    messages=[{'role': 'user', 'content': content}],
-                    output_config={'effort': effort, 'format': {'type': 'json_schema',
-                                                               'schema': claude_clean(schema)}}) as stream:
+            async with client.beta.messages.stream(**request) as stream:
                 opened = True
                 message, finished = await final_claude_message(stream)
     except (sdk.APIError, httpx.HTTPError, TimeoutError, ValueError) as exc:
-        failed = Analysis({}, {}, 'failed')
-        if reason := claude_failed(chat, sdk, exc, opened):
+        failed = Analysis({}, {}, 'failed', model=model)
+        reason = claude_failed(chat, sdk, exc, opened)
+        if reason:
             raise Failover(reason, failed) from None
         return failed
     counters, cost = claude_usage(message, model)
     if not finished or message.stop_reason != 'end_turn':
-        return Analysis({}, counters, 'incomplete', cost)
+        return Analysis({}, counters, 'incomplete', cost, model)
     try:
         text = ''.join(block.text for block in message.content if block.type == 'text')
         value = json.loads(text) if len(text) <= 20000 else None
     except (TypeError, ValueError):
         value = None
-    return Analysis(value, counters, 'completed', cost) if valid(value, schema) else Analysis(
-        {}, counters, 'invalid_output', cost)
+    return Analysis(value, counters, 'completed', cost, model) if valid(value, schema) else Analysis(
+        {}, counters, 'invalid_output', cost, model)

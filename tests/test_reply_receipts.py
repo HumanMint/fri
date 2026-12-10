@@ -5,8 +5,9 @@ path, and the Claude latch in fri health and the owner's DMs."""
 import asyncio
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
+import discord
 import pytest
 
 from fri import fri as runtime
@@ -50,9 +51,8 @@ def fake_respond(bot, seen):
     bot.chat.respond = respond
 
 
-@pytest.mark.parametrize('capable', [True, False])
-def test_each_attempt_spools_provider_fields_even_at_an_older_controller_cold_start(bot, capable):
-    bot.capabilities = frozenset({CAPABILITY} if capable else ())
+def test_each_attempt_spools_provider_fields(bot):
+    bot.capabilities = frozenset({CAPABILITY})
     seen = {}
     fake_respond(bot, seen)
 
@@ -75,8 +75,7 @@ def test_each_attempt_spools_provider_fields_even_at_an_older_controller_cold_st
         {**base['completed'], 'provider': 'claude', 'cost_micros': 42},
         {**base['failed'], 'provider': 'chatgpt', 'cost_micros': None, 'failover': 'rate_limited'}]
     assert [r['attempt_id'] for r in spooled] == [answered['attempt_id'], failed['attempt_id']]
-    # An older controller never hears of the provider: the plan stays primary there.
-    assert ('provider' in seen['context']) == capable
+    assert seen['context']['provider'] == 'claude'
 
 
 def turn_fence(**extra):
@@ -86,10 +85,9 @@ def turn_fence(**extra):
 
 @pytest.mark.parametrize('fence', [
     {'erased': AsyncMock(side_effect=[False, True])},
-    {'dms': iter([True, False]).__next__},
-    {'commit': iter([True, False]).__next__}])
+    {'dms': iter([True, False]).__next__}])
 def test_the_full_checks_before_a_second_provider_refuse_what_changed(bot, fence):
-    """fri #418: an erasure, the DM switch or a continuation during the first attempt stops the second one, and the
+    """fri #418: an erasure or the DM switch during the first attempt stops the second one, and the
     first attempt's receipt is still kept."""
     bot.capabilities = frozenset({CAPABILITY})
     fake_respond(bot, {})
@@ -100,7 +98,7 @@ def test_the_full_checks_before_a_second_provider_refuse_what_changed(bot, fence
             await bot.chat_once('hi', context(fence=turn_fence(**fence)))
         finally:
             await asyncio.gather(*bot.usage_deliveries)
-    with pytest.raises((runtime.AuthorErased, runtime.GateClosed, runtime.Continued)):
+    with pytest.raises((runtime.AuthorErased, runtime.GateClosed)):
         asyncio.run(run())
     assert [report['status'] for report in receipts(bot)] == ['failed']
 
@@ -182,7 +180,8 @@ def test_a_controller_outage_keeps_both_files(bot):
 def test_the_owner_hears_once_a_day_that_claude_is_skipped_across_restarts(bot, monkeypatch, tmp_path):
     bot.chat.claude_off = (runtime.time.monotonic() + 600, 'auth', runtime.time.time())
     sent = []
-    channel = SimpleNamespace(send=AsyncMock(side_effect=lambda text, **_: sent.append(text)))
+    channel = Mock(spec=discord.DMChannel, id=5, guild=None, recipient=SimpleNamespace(id=7))
+    channel.send = AsyncMock(side_effect=lambda text, **_: sent.append(text))
     owner = SimpleNamespace(create_dm=AsyncMock(return_value=channel))
     bot.get_user = lambda _: owner
     asyncio.run(bot.subscription_notice())

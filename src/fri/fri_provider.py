@@ -10,8 +10,6 @@ PRICES = {'claude-opus-5-5': (4.0, 20.0, 0.20, 5.0), 'claude-sonnet-5-5': (2.0, 
           'claude-haiku-5-5': (0.10, 0.50, 0.01, 0.125)}
 WEB_SEARCH_MICROS = 10_000
 CAPABILITY = 'model-provider'  # The controller says which provider is primary (provider on /chat/context).
-# Every failover a receipt may name, as the controller takes them; 'refusal' is recorded, never failed over.
-REASONS = ('rate_limited', 'overloaded', 'billing', 'auth', 'connection', 'usage_limit', 'refusal')
 MAX_COST_MICROS = 1_000_000_000  # The most one receipt may carry.
 SPOOL = 'provider'  # usage/provider/: receipts with their provider, cost and failover (see save_receipt).
 
@@ -21,7 +19,9 @@ def save_receipt(usage, report, provider, cost_micros, failover=None):
     name = report['attempt_id'] + '.json'
     payload = report
     if provider == 'claude' or failover:
-        payload = {**report, 'provider': provider, 'cost_micros': cost_micros}
+        # The legacy Responses receipt schema uses the same tag for plan and keyed requests.
+        receipt_provider = 'chatgpt' if provider == 'openai' else provider
+        payload = {**report, 'provider': receipt_provider, 'cost_micros': cost_micros}
         if failover:
             payload['failover'] = failover
         # Write first so an interruption between the writes still leaves every field on disk.

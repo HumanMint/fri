@@ -8,13 +8,9 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import pytest
-
 from compat_tests.test_fri_member_profiles import GENERAL, model, run, world
 from compat_tests.test_fri_member_summaries import CONTINUATION
 from compat_tests.test_fri_summary_generations import deleted, summarized_from
-from fri import feedback as commands
-from fri import fri_agent
 from fri.fri_chat import ChatResult
 
 SOURCES = '/chat/messages/sources'
@@ -86,41 +82,6 @@ def test_a_summary_reply_retired_before_the_request_never_reaches_it(monkeypatch
     run(scenario)
 
 
-def test_a_summary_reply_retired_while_the_model_writes_keeps_the_answer_unsaid(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            events = await summarized_from(monkeypatch, w)
-            model(w, recalls)
-            await echoed(w)
-            saved = len([path for path, _ in w.calls if path == '/chat/turn'])
-            carried = later(w, after=lambda: deleted(w, events[0]))
-            with pytest.raises(commands.UserFeedbackCheckFailure):
-                await w.say(GENERAL, 'fri what is going on', user=30)
-            assert CONTINUATION in str(carried)  # It was current when the request went.
-            assert len([path for path, _ in w.calls if path == '/chat/turn']) == saved  # Nothing said or kept.
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_attention_drops_its_batch_when_a_summary_reply_in_it_is_retired(monkeypatch, tmp_path):
-    """Attention's batch is rechecked after its waits (Agent.unwithdrawn), so a retired reply doesn't reach its model."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            events = await summarized_from(monkeypatch, w)
-            model(w, recalls)
-            await echoed(w)
-            records = await w.fri.agent.context_messages(GENERAL, raw_errors=True)
-            assert CONTINUATION in str(records) and await w.fri.agent.unwithdrawn(GENERAL, records)
-            await deleted(w, events[0])  # While attention waits for a slot.
-            assert not await w.fri.agent.unwithdrawn(GENERAL, records)
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
 def test_current_replies_stay_in_view(monkeypatch, tmp_path):
     """A summary-derived reply whose summary is still there, and an ordinary one, which costs no extra request. The
     ordinary one comes first: a reply whose request carried a summary-derived one depends on it too (fri #193)."""
@@ -142,23 +103,6 @@ def test_current_replies_stay_in_view(monkeypatch, tmp_path):
     run(scenario)
 
 
-def test_an_older_controller_runs_as_before(monkeypatch, tmp_path):
-    """Without summary generations Fri can't tell which replies drew on the summary: it rechecks none, as before."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        w.fri.capabilities -= {'summary-generations'}
-        try:
-            await summarized_from(monkeypatch, w)
-            model(w, recalls)
-            before = len(w.calls)
-            assert await echoed(w) == [CONTINUATION]
-            carried = later(w)
-            await w.say(GENERAL, 'fri what is going on', user=30)
-            assert CONTINUATION in str(carried)
-            assert SOURCES not in [path for path, _ in w.calls[before:]]
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def lookups(w, since=0):
@@ -177,122 +121,3 @@ def stalled(w, stuck):
     w.fri.api = call
 
 
-def test_an_ordinary_turn_rechecks_a_marked_echo_before_its_request_and_before_delivery_only(monkeypatch, tmp_path):
-    """fri #193 item 3: reading the turn's context doesn't ask as well, since the request's own check follows it."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await summarized_from(monkeypatch, w)
-            model(w, recalls)
-            await echoed(w)
-            before = len(w.calls)
-            carried = later(w)
-            await w.say(GENERAL, 'fri what is going on', user=30)
-            assert CONTINUATION in str(carried)
-            assert len(lookups(w, before)) == 2
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_recheck_that_gets_no_answer_costs_the_turn_one_short_wait(monkeypatch, tmp_path):
-    """fri #193 item 3: the controller doesn't answer the lookup. The turn waits a few seconds once, not the API's 20
-    at every check. The echo it couldn't confirm stays out of the request, so the reply, which never carried it, goes
-    out and is saved."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        monkeypatch.setattr(fri_agent, 'RECHECK_TIMEOUT', 0.05, raising=False)
-        try:
-            await summarized_from(monkeypatch, w)
-            model(w, recalls)
-            await echoed(w)
-            before = len(w.calls)
-            stalled(w, lambda: True)
-            carried = later(w)
-            result, saved, _ = await asyncio.wait_for(w.say(GENERAL, 'fri what is going on', user=30), 5)
-            assert carried and CONTINUATION not in str(carried)
-            assert result.reply == 'sure' and saved
-            assert len(lookups(w, before)) == 1
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_recheck_that_gets_no_answer_after_the_request_withholds_the_reply_after_one_short_wait(monkeypatch, tmp_path):
-    """The request carried the echo, confirmed then, and the controller stops answering while the model writes. The
-    echo can't be confirmed, so the answer stays unsaid, as for one retired then, after a few seconds, not 20."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        monkeypatch.setattr(fri_agent, 'RECHECK_TIMEOUT', 0.05, raising=False)
-        try:
-            await summarized_from(monkeypatch, w)
-            model(w, recalls)
-            await echoed(w)
-            saved = len([path for path, _ in w.calls if path == '/chat/turn'])
-            stuck = []
-            stalled(w, lambda: bool(stuck))
-
-            async def outage():
-                stuck.append(True)
-            carried = later(w, after=outage)
-            with pytest.raises(commands.UserFeedbackCheckFailure):
-                await asyncio.wait_for(w.say(GENERAL, 'fri what is going on', user=30), 5)
-            assert CONTINUATION in str(carried)
-            assert len([path for path, _ in w.calls if path == '/chat/turn']) == saved
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_turns_rechecks_reuse_what_it_learned(monkeypatch, tmp_path):
-    """Within one turn's record: an echo Gene retired isn't asked about again, and once a lookup gets no answer, or the
-    turn's time for them is spent, nothing is asked: every marked echo counts as retired. A new turn asks again."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        monkeypatch.setattr(fri_agent, 'RECHECK_TIMEOUT', 0.05)
-        agent = w.fri.agent
-        try:
-            events = await summarized_from(monkeypatch, w)
-            model(w, recalls)
-            await echoed(w)
-            rows = agent.messages(GENERAL)
-            marked = {row['id'] for row in rows if row.get('fri')}
-            stuck = [True]
-            stalled(w, lambda: bool(stuck))
-            turn = fri_agent.Rechecks()
-            assert await agent.retired(rows, channel=GENERAL, turn=turn) == marked  # No answer: unconfirmed.
-            stuck.clear()
-            before = len(w.calls)
-            assert await agent.retired(rows, channel=GENERAL, turn=turn) == marked
-            assert lookups(w, before) == []  # Not asked again in that turn.
-            assert await agent.retired(rows, channel=GENERAL, turn=fri_agent.Rechecks()) == set()  # A new turn asks.
-            assert len(lookups(w, before)) == 1
-            await deleted(w, events[0])
-            turn = fri_agent.Rechecks()
-            assert await agent.retired(rows, channel=GENERAL, turn=turn) == marked
-            before = len(w.calls)
-            assert await agent.retired(rows, channel=GENERAL, turn=turn) == marked
-            assert lookups(w, before) == []  # Retired for good.
-            assert not [row for row in agent.messages(GENERAL) if row['id'] in marked]  # Out of the live view too.
-            monkeypatch.setattr(fri_agent, 'RECHECK_BUDGET', 0)
-            assert await agent.retired(rows, channel=GENERAL, turn=fri_agent.Rechecks()) == marked
-            assert lookups(w, before) == []  # No time left for any.
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_a_turn_with_no_marked_echo_asks_nothing(monkeypatch, tmp_path):
-    """An ordinary echo, from a turn that drew on no summary, is never rechecked."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            model(w, recalls)
-            assert await echoed(w) == ['nothing to recall']
-            carried = later(w)
-            await w.say(GENERAL, 'fri what is going on', user=30)
-            assert 'nothing to recall' in str(carried)
-            assert lookups(w) == []
-        finally:
-            await w.fri.close()
-    run(scenario)

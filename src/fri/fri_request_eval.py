@@ -3,6 +3,7 @@
 No Discord client, controller writes or member context. The caller records only anonymous usage.
 """
 
+from .evals import baselines
 from .fri_agent_model import STRING, analyze, obj
 from .fri_chat import ChatResult
 from .privacy import model_json
@@ -72,7 +73,8 @@ def cases():
 
 async def evaluate(chat, model, effort, voice_notes, *, judge=None):
     async def grade(data):
-        return await analyze(chat, JUDGE, data, model, effort, VERDICT, encode=model_json, provider='chatgpt')
+        grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
+        return await analyze(chat, JUDGE, data, grader_model, grader_effort, VERDICT, encode=model_json, **extra)
     judge = judge or grade
     for case in cases():
         context = {'model': model, 'effort': effort, 'voice_notes': voice_notes, 'facts': [], 'turns': [],
@@ -93,7 +95,7 @@ async def evaluate(chat, model, effort, voice_notes, *, judge=None):
                                                  'private': case.get('dm', False), 'requests': case['requests'],
                                                  'reply': result.reply})
         yield {'name': case['name'], 'expect': case['expect'],
-               'passed': status == 'completed' and verdict.get('verdict') == 'pass',
-               'evidence': {'guards_passed': True, 'judge': verdict}}, result
+               'passed': guarded and status == 'completed' and verdict.get('verdict') == 'pass',
+               'evidence': {'guards_passed': guarded, 'judge': verdict}}, result
         yield ({'name': case['name']+'_judge', 'expect': 'Complete the rubric judgment.', 'passed': status == 'completed'},
                ChatResult(status=status, counters=counters))

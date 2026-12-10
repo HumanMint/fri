@@ -47,12 +47,8 @@ def requested(text):
 
 
 def descriptor():
-    return {'description': 'Find and visually inspect one SFW still artwork from Danbooru/Safebooru, '
-        'then attach it to this reply with its original post link. Up to three candidates. '
-        'Set query="" to use the complete current image request, including all visual requirements. '
-        'No private history or inferred subject. '
-        'Other sites, photographs, GIFs and videos are not supported by this attachment tool. '
-        'Use ordinary web_search for links from other sources; do not claim to inspect those images.'}
+    from .surface.tools.text import IMAGE_SEARCH
+    return {'description': IMAGE_SEARCH}
 
 
 def cdn_url(value):
@@ -252,6 +248,8 @@ async def send_reply(message, result, *, still=None, **kwargs):
     round 1, B3). A reply with no image reads nothing here."""
     media = result.media
     if media is None:
+        if still and not await still():
+            return None
         return await message.reply(result.reply[:1950], **kwargs)
     try:
         if not await media.guard.current() or (still and not await still()):

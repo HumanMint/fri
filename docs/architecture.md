@@ -76,11 +76,7 @@ have their own. Gene is the only deployment authority.
 The wire contract is `gene-fri/1` ([`fri_protocol.py`](../src/fri/fri_protocol.py)):
 
 - Every request carries `X-Fri-Contract: gene-fri/1`; the controller answers another version with 409.
-- At startup Fri reads `/fri/contract` and refuses to start unless the controller speaks `gene-fri/1`,
-  names itself the deployment authority and offers every required capability. While the controller
-  is unreachable, Fri waits and retries; a refusal stops it at once.
-- Optional capabilities (member profiles, reply checks, usage windows and others) switch on features
-  only when the controller offers them, so an older controller still runs a newer Fri.
+- Fri starts its embedded controller and uses the capabilities shipped with it. `/fri/contract` remains available to external consumers.
 
 Contract changes land in Gene first. A Fri change that needs them pins the Gene commit in
 [`integration-pair.json`](integration-pair.json); see [contributing.md](contributing.md).

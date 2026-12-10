@@ -7,6 +7,7 @@ grade the reply. No Discord client, controller writes or member context. The cal
 usage. Not part of the release eval gate.
 """
 
+from .evals import baselines
 from .fri_agent_model import STRING, analyze, obj
 from .fri_chat import ChatResult
 from .fri_eval import mentions, source
@@ -69,7 +70,8 @@ def cases():
 
 async def evaluate(chat, model, effort, voice_notes, *, judge=None):
     async def grade(data):
-        return await analyze(chat, JUDGE, data, model, effort, VERDICT, encode=model_json, provider='chatgpt')
+        grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
+        return await analyze(chat, JUDGE, data, grader_model, grader_effort, VERDICT, encode=model_json, **extra)
     judge = judge or grade
     for case in cases():
         context = {'model': model, 'effort': effort, 'voice_notes': voice_notes, 'facts': [], 'turns': [],

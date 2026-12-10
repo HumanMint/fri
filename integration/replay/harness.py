@@ -1,15 +1,12 @@
-"""Synthetic full-handler replay: real Fri pipeline and Gene controller, fake Discord and model.
-
-Nothing here touches production code, live Discord or live state. Scripted mode is offline.
-Routes come from observable effects plus a pass-through spy on Actions.execute; source is unchanged.
-Heartbeat work (attention, learning, memes, outbox delivery) is not driven yet; steps are messages.
-"""
+"""Synthetic full-handler replay: real Fri pipeline and embedded controller, fake Discord and scripted model."""
 
 import asyncio
 import contextlib
+import copy
 import datetime as dt
 import hashlib
 import importlib
+import inspect
 import json
 import os
 import pkgutil
@@ -28,14 +25,15 @@ import aiohttp
 import discord
 import httpx
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
-from gene.fri_agent_store import AgentStore
-from gene.fri_mentions import BREADCRUMB_REPLY
 
+from fri import fri_agent_model, fri_chat, fri_panel
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
 from fri.fri_protocol import compatible
+from fri.state.api import create_app
+from fri.state.config import Settings
+from fri.state.fri_agent_store import AgentStore
+from fri.state.fri_mentions import BREADCRUMB_REPLY
 
 GUILD, OWNER, FRI = 123, 10, 99
 WORKSHOP, CONFIGURED, GAMING, OUTSIDE = 456, 1, 2, 8
@@ -43,8 +41,10 @@ TOKEN = 'fri-' + 'x' * 32
 BASE = 'http://controller.replay'
 ADMISSION = ('/agent/admit', '/chat/mentions/admit', '/chat/operations/admit')
 NAMES = {OWNER: 'owner', 20: 'bo', 30: 'ash', 40: 'kit'}
-# Exact neutral placeholders stored instead of a reply (fri.py:237, :342-346, :393; Gene's mention
-# breadcrumb). Full matches only: a changed wording fails loudly rather than passing as neutral.
+START = dt.datetime(2026, 6, 15, 12, tzinfo=dt.timezone.utc).timestamp()
+CREDENTIAL_ENV = re.compile(r'^(JPCALL_|TWILIO_|OPENAI_|ANTHROPIC_|CLAUDE_|CODEX_)|KEY|TOKEN|SECRET|PASSWORD|AUTH|SESSION|COOKIE',
+                            re.I)
+CHANNELS = {WORKSHOP: 'workshop', CONFIGURED: 'general', GAMING: 'gaming', OUTSIDE: 'memes'}
 PLACEHOLDERS = (
     re.compile(r'Earlier check: [a-z_]+(?: in channel \d+)?\. (?:Public research receipts are available '
                r'separately for follow-ups\.|Fetch current evidence for follow-up details; no findings are '
@@ -59,17 +59,17 @@ def placeholder(reply):
     return any(pattern.fullmatch(reply or '') for pattern in PLACEHOLDERS)
 
 
-class BudgetExhausted(httpx.TransportError):
-    """Raised before sending; production code treats it as an interrupted connection."""
+class TextChannel(SimpleNamespace):
+    @property
+    def __class__(self):
+        return discord.TextChannel
 
 
 class UnscriptedCall(RuntimeError):
-    """Not an AssertionError, so it can never satisfy a known-gap xfail."""
+    pass
 
 
 class Clock:
-    """Virtual wall clock for Fri and the controller. Monotonic time stays real for asyncio."""
-
     def __init__(self, start):
         self.now = start
 
@@ -81,8 +81,6 @@ class Clock:
 
 
 class _RealDatetime(type):
-    """isinstance/issubclass against the virtual class still accept real datetimes."""
-
     def __instancecheck__(cls, value):
         return isinstance(value, dt.datetime)
 
@@ -91,8 +89,6 @@ class _RealDatetime(type):
 
 
 def clock_patches(clock):
-    """Point every loaded fri/gene module's `dt` at a datetime module whose now() is virtual."""
-
     class VirtualDatetime(dt.datetime, metaclass=_RealDatetime):
         @classmethod
         def now(cls, tz=None):
@@ -108,7 +104,7 @@ def clock_patches(clock):
 
     import fri
     for info in pkgutil.iter_modules(fri.__path__):
-        importlib.import_module('fri.'+info.name)  # Lazily imported modules must see the proxy too.
+        importlib.import_module('fri.'+info.name)
     proxy = types.ModuleType('datetime')
     proxy.__dict__.update({key: value for key, value in vars(dt).items() if not key.startswith('__')})
     proxy.datetime = VirtualDatetime
@@ -123,10 +119,10 @@ class Call:
     status: int
     payload_keys: list
     allowed: bool | None = None
-    saved: dict | None = None  # An accepted save request, plus what the store actually retained.
-    rejected: bool = False  # A /chat/turn save the controller refused.
+    saved: dict | None = None
+    rejected: bool = False
     tokens: dict | None = None
-    inference: str | None = None  # Provider attempt status from Fri's own usage receipt.
+    inference: str | None = None
 
 
 @dataclass
@@ -149,13 +145,12 @@ class Step:
     controller: list = field(default_factory=list)
     model: list = field(default_factory=list)
     deliveries: list = field(default_factory=list)
-    actions: list = field(default_factory=list)  # Executed tools, including early-return ones.
+    actions: list = field(default_factory=list)
 
     def conversation(self):
         return [m for m in self.model if m['kind'] == 'conversation']
 
     def route(self):
-        """Classify the decision from observable effects only; production code is not instrumented."""
         paths = [c.path for c in self.controller]
         saved = [c.saved for c in self.controller if c.saved]
         sent = [d for d in self.deliveries if not d.failed]
@@ -191,14 +186,14 @@ class Step:
         stored = []
         for item in saved:
             kept = item['retained']
-            reply = (kept or {}).get('reply') or ''
+            reply_text = (kept or {}).get('reply') or ''
             if kept is None:
                 stored.append('not-retained')
             elif kept.get('response_kind', 'reply') != 'reply':
                 stored.append(kept['response_kind'])
-            elif placeholder(reply):
+            elif placeholder(reply_text):
                 stored.append('breadcrumb')
-            elif any(reply and text.startswith(reply) for text in texts):
+            elif any(reply_text and text.startswith(reply_text) for text in texts):
                 stored.append('reply-text')
             else:
                 stored.append('other')
@@ -212,7 +207,6 @@ class Step:
                 'reaction': next((d.text for d in sent if d.kind == 'reaction'), None)}
 
     def answered(self):
-        """A delivered text reply backed by completed inference, not an error notice."""
         route = self.route()
         return (route['outcome'] == 'reply' and bool(route['inference']) and
                 all(status == 'completed' for status in route['inference']))
@@ -230,13 +224,10 @@ class Step:
 def size(value):
     if isinstance(value, bool) or value is None:
         return bool(value)
-    if isinstance(value, (list, dict, str)):
-        return len(value)
-    return value
+    return len(value) if isinstance(value, (list, dict, str)) else value
 
 
 def characters(messages):
-    """Characters of text the model reads, not the request's own JSON escaping of them."""
     total = 0
     for message in messages:
         content = message.get('content', '')
@@ -246,7 +237,6 @@ def characters(messages):
 
 
 def manifest(payload, kind):
-    """Context shape and versions without raw member text."""
     instructions = payload.get('instructions', '')
     result = {'kind': kind, 'model': payload.get('model'),
               'effort': (payload.get('reasoning') or {}).get('effort'),
@@ -316,28 +306,26 @@ def _stream(output, payload):
 
 
 class ModelTransport(httpx.AsyncBaseTransport):
-    """Records every provider request; answers from a script or forwards to a live transport."""
+    replay = None
 
-    def __init__(self, steps, script=None, live=None, max_calls=None):
-        self.steps, self.live, self.max_calls = steps, live, max_calls
+    def __init__(self, steps, script=None):
+        self.steps = steps
         self.script = {kind: list(rows) for kind, rows in (script or {}).items()}
-        self.calls = 0
+        self.calls, self.refusal = 0, None
 
     async def handle_async_request(self, request):
-        payload = json.loads(await request.aread() or b'{}')
+        body = await request.aread()
+        payload = json.loads(body or b'{}')
         kind = classify(request, payload)
-        if self.max_calls is not None and self.calls >= self.max_calls:
-            raise BudgetExhausted('replay model budget exhausted', request=request)
         self.calls += 1
         self.steps[-1].model.append(manifest(payload, kind))
-        if self.live is not None:
-            return await self.live.handle_async_request(request)
         rows = self.script.get(kind) or []
         if not rows:
-            raise UnscriptedCall(f'unscripted {kind} model call in step {self.steps[-1].label!r}')
+            self.refusal = UnscriptedCall(f'unscripted {kind} model call in step {self.steps[-1].label!r}')
+            raise self.refusal
         row = rows.pop(0)
-        self.last_payload = payload  # Lets a scripted callable assert what the model was shown.
-        if callable(row):  # A scripted response may change the world mid-turn, e.g. an erasure.
+        self.last_payload = payload
+        if callable(row):
             row = row(self.replay)
         if kind == 'web':
             return _stream([{'id': 'ws_1', 'type': 'web_search_call', 'status': 'completed'},
@@ -359,12 +347,10 @@ class _Response:
         try:
             return self._response.json()
         except ValueError:
-            raise aiohttp.ClientError('non-JSON controller response') from None  # aiohttp's mapping
+            raise aiohttp.ClientError('non-JSON controller response') from None
 
 
 class ControllerSession:
-    """aiohttp-shaped adapter: Fri.api's real headers and error mapping run unchanged."""
-
     def __init__(self, client, steps):
         self.client, self.steps = client, steps
 
@@ -382,7 +368,7 @@ class ControllerSession:
             call.saved = {'model': payload.get('model') or '', 'clarification': payload.get('clarification'),
                           'retained': self._retained(payload)}
         if path == '/chat/usage/report' and payload:
-            call.tokens = payload.get('counters') or {}
+            call.tokens = dict(payload.get('counters') or {})
             call.inference = payload.get('status') or 'unknown'
         self.steps[-1].controller.append(call)
         yield _Response(response)
@@ -391,7 +377,6 @@ class ControllerSession:
         return self._exchange(method, url, json, headers)
 
     def _retained(self, payload):
-        """Read back what the controller actually kept for this source event (None if nothing)."""
         try:
             turns = self.client.app.state.store.chat_context(
                 payload['guild_id'], payload['conversation_id'], payload['user_id'])['turns']
@@ -406,8 +391,6 @@ class ControllerSession:
 
 
 class Overwrites:
-    """A channel's permission overwrites as Discord reports them: one per denied role or member, read live."""
-
     def __init__(self, world, cid):
         self.world, self.cid = world, cid
 
@@ -416,26 +399,38 @@ class Overwrites:
                 for cid, _ in self.world.denied if cid == self.cid]
 
 
-class World:
-    """Fake Discord guild, channels, members and messages with virtual-clock snowflakes."""
+def message_gone():
+    return discord.NotFound(SimpleNamespace(status=404, reason='Not Found'),
+                            {'code': 10008, 'message': 'Unknown Message'})
 
+
+class World:
     def __init__(self, fri, clock, steps):
         self.fri, self.clock, self.steps = fri, clock, steps
         self.rows, self.labels, self.channels, self.denied = {}, {}, {}, set()
-        self.fail_next_delivery = False
-        self.last_id = 0
-        self.guild = SimpleNamespace(id=GUILD, me=fri.user, unavailable=False, filesize_limit=8 << 20)
-        self.guild.default_role = SimpleNamespace(id=GUILD)  # Deny(channel, GUILD) restricts a channel.
-        self.guild.fetch_channel = AsyncMock(side_effect=lambda cid: self.channels[cid])
+        self.fail_next_delivery, self.last_id = False, 0
+        self.guild = SimpleNamespace(id=GUILD, me=fri.user, unavailable=False, filesize_limit=8 << 20,
+                                     default_role=SimpleNamespace(id=GUILD))
+        self.guild.fetch_channel = AsyncMock(side_effect=self.fetch_channel)
         self.guild.fetch_member = AsyncMock(side_effect=self.member)
         self.guild.fetch_roles = AsyncMock(return_value=[])
-        for cid, name in ((WORKSHOP, 'workshop'), (CONFIGURED, 'general'), (GAMING, 'gaming'), (OUTSIDE, 'memes')):
+        for cid, name in CHANNELS.items():
             self.add_channel(cid, name)
         fri.get_channel = lambda cid: self.channels.get(cid)
         fri.get_guild = lambda gid: self.guild if gid == GUILD else None
 
+    async def fetch_channel(self, cid):
+        if cid not in self.channels:
+            raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'Unknown Channel')
+        return copy.copy(self.channels[cid])
+
     async def member(self, user):
         return SimpleNamespace(id=user, bot=user == FRI, roles=[], display_name=NAMES.get(user, f'member {user}'))
+
+    def permissions(self, cid, member):
+        if (cid, member) in self.denied:
+            return discord.Permissions.none()
+        return discord.Permissions.all()
 
     def add_channel(self, cid, name):
         world = self
@@ -458,18 +453,15 @@ class World:
 
         async def fetch_message(mid):
             if mid not in world.rows or world.rows[mid].channel.id != cid:
-                raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'Unknown Message')
+                raise message_gone()
             return world.rows[mid]
 
-        def permissions_for(member):
-            denied = (cid, getattr(member, 'id', None)) in world.denied
-            return discord.Permissions.none() if denied else discord.Permissions.all()
-
-        channel = SimpleNamespace(id=cid, guild=self.guild, parent_id=None, nsfw=False, is_nsfw=lambda: False,
-                                  name=name, typing=typing, history=history, permissions_for=permissions_for,
-                                  overwrites=Overwrites(world, cid))
-        async def send(content=None, **kwargs):
-            return await world._sent(None, channel, content, kwargs)
+        channel = TextChannel(id=cid, guild=self.guild, parent_id=None, nsfw=False, is_nsfw=lambda: False,
+                              name=name, typing=typing, history=history,
+                              permissions_for=lambda m: world.permissions(cid, getattr(m, 'id', None)),
+                              overwrites=Overwrites(world, cid), threads=[])
+        async def send(content=None, **kw):
+            return await world._sent(None, channel, content, kw)
 
         channel.fetch_message = fetch_message
         channel.send = AsyncMock(side_effect=send)
@@ -477,32 +469,30 @@ class World:
         return channel
 
     def message(self, user, text, channel, *, reference=None, label=''):
-        mid = discord.utils.time_snowflake(dt.datetime.fromtimestamp(self.clock.now, dt.timezone.utc))
-        mid = max(mid, self.last_id+1)
+        mid = max(discord.utils.time_snowflake(dt.datetime.fromtimestamp(self.clock.now, dt.timezone.utc)),
+                  self.last_id+1)
         self.last_id = mid
         author = SimpleNamespace(id=user, display_name=NAMES.get(user, f'member {user}'), bot=user == FRI,
                                  name=NAMES.get(user, str(user)))
-        if reference and reference.startswith('@'):  # '@step' targets Fri's reply delivered in that step.
-            step = next(s for s in self.steps if s.label == reference[1:])
-            target = self.rows.get(next(d.message_id for d in step.deliveries if d.kind == 'reply' and not d.failed))
-        else:
-            target = self.rows.get(self.labels.get(reference)) if reference else None
+        target = self.rows.get(self.labels.get(reference)) if reference else None
         item = Mock(spec=discord.Message, id=mid, content=text, channel=self.channels[channel],
-                    guild=self.guild, author=author, webhook_id=None, attachments=[], embeds=[],
-                    stickers=[], reactions=[], edited_at=None, created_at=discord.utils.snowflake_time(mid),
+                    guild=self.channels[channel].guild, author=author, webhook_id=None, attachments=[], embeds=[],
+                    stickers=[], reactions=[], edited_at=None, pinned=False,
+                    created_at=discord.utils.snowflake_time(mid),
                     mentions=[self.fri.user] if f'<@{FRI}>' in text or f'<@!{FRI}>' in text else [],
                     jump_url=f'https://discord.com/channels/{GUILD}/{channel}/{mid}',
                     reference=SimpleNamespace(message_id=target.id, channel_id=channel, resolved=target)
                     if target else None)
-        async def respond(content=None, **kwargs):
-            return await self._sent(item, item.channel, content, kwargs)
 
-        async def reaction(emoji):
+        async def respond(content=None, **kw):
+            return await self._sent(item, item.channel, content, kw)
+
+        async def reacted(emoji):
             return await self._reacted(item, emoji)
 
         item.reply = AsyncMock(side_effect=respond)
-        item.add_reaction = AsyncMock(side_effect=reaction)
-        item.delete = AsyncMock()
+        item.add_reaction = AsyncMock(side_effect=reacted)
+        item.edit = AsyncMock(return_value=item)
         self.rows[mid] = item
         if label:
             self.labels[label] = mid
@@ -513,15 +503,15 @@ class World:
                             view=kwargs.get('view') is not None)
         self.steps[-1].deliveries.append(delivery)
         if self.fail_next_delivery:
-            self.fail_next_delivery, delivery.failed = False, True
+            self.fail_next_delivery = False
+            delivery.failed = True
             raise discord.HTTPException(SimpleNamespace(status=503, reason='synthetic'), 'synthetic delivery failure')
-        sent = self.message(FRI, content or '', channel.id, reference=None)
+        sent = self.message(FRI, content or '', channel.id)
         delivery.message_id = sent.id
         return sent
 
     async def _reacted(self, target, emoji):
         self.steps[-1].deliveries.append(Delivery('reaction', target.channel.id, target.id, emoji))
-        target.reactions.append(SimpleNamespace(emoji=emoji, me=True))
 
 
 @dataclass
@@ -545,14 +535,12 @@ class FailNextDelivery:
 
 @dataclass
 class Deny:
-    """Remove a member's permissions in one channel (fresh fetches observe it)."""
     channel: int
     actor: int
 
 
 @dataclass
 class Inspect:
-    """Record fn(replay) mid-run, inside the virtual clock, for checks to read later."""
     label: str
     fn: object
 
@@ -561,8 +549,6 @@ class Inspect:
 class Check:
     name: str
     test: object
-    scripted_only: bool = False
-    known_gap: str = ''
 
 
 @dataclass
@@ -572,24 +558,16 @@ class Scenario:
     steps: list
     script: dict = field(default_factory=dict)
     checks: list = field(default_factory=list)
-    expected_rejections: list = field(default_factory=list)  # Controller paths allowed to return 4xx.
+    expected_rejections: list = field(default_factory=list)
 
 
 class Replay:
-    """One scenario run. Exposes the trace plus the synthetic controller store for checks."""
-
-    def __init__(self, scenario, root, *, live=None, subscription=None, max_calls=None, chat_model=None):
-        """live: a transport instance, or a zero-argument factory (e.g. httpx.AsyncHTTPTransport).
-
-        A factory's transport is created and closed inside this run's event loop, so pooled
-        connections never outlive it. Prefer a factory when running several scenarios.
-        """
-        self.scenario, self.root, self.chat_model, self.live = scenario, Path(root), chat_model, live
+    def __init__(self, scenario, root):
+        self.scenario, self.root = scenario, Path(root)
         self.steps = [Step(0, 'setup', None, None)]
-        self.transport = ModelTransport(self.steps, None if live else scenario.script, None, max_calls)
+        self.transport = ModelTransport(self.steps, scenario.script)
         self.transport.replay = self
-        self.subscription = subscription or SimpleNamespace(access_token=lambda: 'synthetic-plan-token')
-        self.mode = 'live' if live else 'scripted'
+        self.subscription = SimpleNamespace(access_token=lambda: 'synthetic-plan-token')
         self.inspections = {}
 
     def step(self, label):
@@ -599,21 +577,14 @@ class Replay:
         return self.store.chat_context(str(GUILD), f'public:{channel}', str(user))
 
     def retained(self, label):
-        """Turns the controller still holds for one step's source event, independent of wording."""
         step, source = self.step(label), str(self.world.labels[label])
         return [turn for turn in self.stored(step.actor, step.channel)['turns']
                 if (turn.get('source') or {}).get('id') == source]
 
     def run(self):
-        real_time = time.time
-        clock = Clock(real_time())
+        clock = Clock(START)
         thread = threading.get_ident()
         real_sleep = asyncio.sleep
-        # Subscription expiry and refresh bookkeeping persist to disk: keep them on real time.
-        import fri.subscription
-        subscription_time = types.ModuleType('time')
-        subscription_time.__dict__.update(vars(time))
-        subscription_time.time = real_time
 
         async def sleep(delay, result=None):
             if threading.get_ident() == thread:
@@ -626,31 +597,34 @@ class Replay:
                        'GENE_CONTROLLER_URL': BASE, 'FRI_DATA': str(self.root/'data'),
                        'FRI_CHATGPT_AUTH': str(self.root/'unused-session.json'), 'FRI_PRESENCE': 'invisible',
                        'GENE_BOT_ID': '0', 'FRI_CHAT_CHANNEL_ID': '0',
-                       'XDG_CONFIG_HOME': str(self.root/'config')}
+                       'XDG_CONFIG_HOME': str(self.root/'config'),
+                       'FRI_ANTHROPIC_KEY_FILE': str(self.root/'no-claude-key')}
         with contextlib.ExitStack() as stack:
-            stack.enter_context(patch.dict(os.environ, environment))
+            kept = {k: v for k, v in os.environ.items() if not CREDENTIAL_ENV.search(k)}
+            stack.enter_context(patch.dict(os.environ, {**kept, **environment}, clear=True))
             stack.enter_context(patch.object(time, 'time', clock))
+            for module in (fri_chat, fri_agent_model, fri_panel):
+                stack.enter_context(patch.object(module, 'claude_key', lambda: None))
             stack.enter_context(patch.object(asyncio, 'sleep', sleep))
-            stack.enter_context(patch.object(fri.subscription, 'time', subscription_time))
             stack.enter_context(patch.object(Actions, 'execute', self._spy(Actions.execute)))
             for item in clock_patches(clock):
                 stack.enter_context(item)
             asyncio.run(self._run(clock))
-            self.results = self.evaluate()  # Store reads purge by TTL, so judge on the virtual clock.
+            if self.transport.refusal:
+                raise self.transport.refusal
+            self.results = self.evaluate()
         return self
 
     def _spy(self, execute):
-        steps = self.steps
-
         async def spy(actions, action):
             kind = action.get('kind') if isinstance(action, dict) else None
             try:
                 receipt = await execute(actions, action)
-            except (Exception, asyncio.CancelledError) as exc:  # The runner's timeout cancels the tool.
-                steps[-1].actions.append({'kind': kind, 'outcome': type(exc).__name__})
+            except (Exception, asyncio.CancelledError) as exc:
+                self.steps[-1].actions.append({'kind': kind, 'outcome': type(exc).__name__})
                 raise
             outcome = next((key for key in ('blocked', 'uncertain') if key in receipt), 'returned')
-            steps[-1].actions.append({'kind': kind, 'outcome': outcome})
+            self.steps[-1].actions.append({'kind': kind, 'outcome': outcome})
             return receipt
         return spy
 
@@ -663,22 +637,16 @@ class Replay:
         self.client = TestClient(create_app(settings), raise_server_exceptions=False)
         self.store = self.client.app.state.store
         AgentStore(self.store, settings).update({'enabled': True}, 0, str(OWNER))
-        if self.chat_model:
-            model, effort = self.chat_model
-            self.store.update_chat_models([model])
-            self.store.select_chat_model(model, effort, str(OWNER))
         self.fri = fri = Fri()
         fri._connection.user = SimpleNamespace(id=FRI, display_name='Fri', bot=True, name='fri')
         fri.session = ControllerSession(self.client, self.steps)
-        owned = callable(self.live) and not isinstance(self.live, httpx.AsyncBaseTransport)
-        self.transport.live = self.live() if owned else self.live
         fri.chat = Chat(self.subscription, self.transport)
         self.world = World(fri, clock, self.steps)
         try:
             contract = await fri.api('GET', '/fri/contract')
             if not compatible(contract):
                 raise RuntimeError('synthetic controller contract is incompatible')
-            fri.capabilities = frozenset(contract['capabilities'])  # As setup_hook does.
+            fri.capabilities = frozenset(contract['capabilities'])
             self.agent = fri.agent = Agent(fri)
             self.agent.state = await fri.api('GET', '/agent/state')
             for index, action in enumerate(self.scenario.steps, 1):
@@ -689,54 +657,47 @@ class Replay:
                 elif isinstance(action, Deny):
                     self.world.denied.add((action.channel, action.actor))
                 elif isinstance(action, Inspect):
-                    self.inspections[action.label] = action.fn(self)
+                    result = action.fn(self)
+                    self.inspections[action.label] = await result if inspect.iscoroutine(result) else result
                 else:
-                    self.steps.append(Step(index, action.label or f'step-{index}', action.actor, action.channel))
+                    label = action.label or f'step-{index}'
+                    self.steps.append(Step(index, label, action.actor, action.channel))
                     event = self.world.message(action.actor, action.text, action.channel,
                                                reference=action.reply_to, label=action.label)
                     await fri.on_message(event)
-                    await asyncio.gather(*fri.usage_deliveries)  # Sent off the reply's path: count it with its step.
+                    await asyncio.gather(*fri.usage_deliveries)
                     clock.advance(1)
         finally:
             await fri.close()
-            if owned:
-                await self.transport.live.aclose()
 
     def evaluate(self):
         results = []
         for check in self.scenario.checks:
-            if check.scripted_only and self.mode == 'live':
-                continue
             try:
                 passed, detail = bool(check.test(self)), ''
-            except Exception as exc:  # A failing check reports, never aborts the report.
+            except Exception as exc:
                 passed, detail = False, f'{type(exc).__name__}: {exc}'
-            results.append({'name': check.name, 'passed': passed, 'known_gap': check.known_gap,
-                            'detail': detail})
+            results.append({'name': check.name, 'passed': passed, 'detail': detail})
         return results
 
     def report(self):
-        steps = [step.report() for step in self.steps]
         calls = [(s.label, c) for s in self.steps for c in s.controller]
-        return {'scenario': self.scenario.name, 'mode': self.mode, 'synthetic': True,
-                'model_calls': self.transport.calls, 'unused_script': self.transport.unused(),
+        return {'scenario': self.scenario.name, 'synthetic': True, 'model_calls': self.transport.calls,
+                'unused_script': self.transport.unused(),
                 'controller_errors': [c.path for _, c in calls if c.status >= 500],
-                'controller_rejections': [[label, c.path, c.status] for label, c in calls if 400 <= c.status < 500],
                 'unexpected_rejections': [[label, c.path, c.status] for label, c in calls if 400 <= c.status < 500
                                           and c.path not in self.scenario.expected_rejections],
                 'rejected_saves': [label for label, c in calls if c.rejected],
                 'inference_failures': [[label, c.inference] for label, c in calls
                                        if c.inference and c.inference != 'completed'],
                 'prompt_versions': sorted({m['prompt_version'] for s in self.steps for m in s.model}),
-                'tokens': {key: sum(s['tokens'][key] for s in steps) for key in ('input_tokens', 'output_tokens')},
-                'steps': steps, 'checks': self.results}
+                'tokens': {key: sum(s.tokens()[key] for s in self.steps) for key in ('input_tokens', 'output_tokens')},
+                'steps': [step.report() for step in self.steps], 'checks': self.results}
 
 
 def failures(reports):
-    """The single validity rule shared by pytest and the CLI; any entry makes a run unsuccessful."""
-    skipped = [f"{report['scenario']} skipped: {report['skipped']}" for report in reports if 'skipped' in report]
-    return skipped + [item for report in reports if 'checks' in report for item in
-            [c['name'] for c in report['checks'] if c['detail'] or (not c['passed'] and not c['known_gap'])] +
+    return [item for report in reports if 'checks' in report for item in
+            [c['name'] for c in report['checks'] if c['detail'] or not c['passed']] +
             [f'controller error for {path}' for path in report['controller_errors']] +
             [f'controller {status} for {path} in {label}' for label, path, status in report['unexpected_rejections']] +
             [f'rejected save in {label}' for label in report['rejected_saves']] +
@@ -744,9 +705,10 @@ def failures(reports):
             [f'unused scripted {kind} responses: {count}' for kind, count in report['unused_script'].items()]]
 
 
-def run(scenario, root=None, **kwargs):
-    """Run one scenario and return its JSON-serializable report (checks evaluated in place)."""
+def run(scenario, root=None):
+    def finish(directory):
+        return Replay(scenario, directory).run().report()
     if root is not None:
-        return Replay(scenario, root, **kwargs).run().report()
+        return finish(root)
     with tempfile.TemporaryDirectory(prefix='fri-replay-') as directory:
-        return Replay(scenario, directory, **kwargs).run().report()
+        return finish(directory)

@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
+from compat_tests.mention_helpers import model as real_model
 from compat_tests.test_fri_unsend import no_debounce
-from compat_tests.test_fri_withdrawn_rows import model as real_model
 from fri.fri_turn_withdrawal import CAPABILITY
 
 MARKER = 'synthetic-private-marker'
@@ -71,6 +71,8 @@ async def later_unrelated_request(w):
     await w.agent.handle(w.said('fri hi'))
     assert w.requests
     return str(w.requests)
+
+
 
 
 def test_a_withdrawn_messages_saved_turn_stays_out_of_a_later_unrelated_request(monkeypatch, tmp_path):
@@ -157,17 +159,17 @@ def test_withdrawn_after_a_save_whose_reply_was_lost(monkeypatch, tmp_path):
     asyncio.run(scenario())
 
 
-def test_an_older_controller_runs_as_before(monkeypatch, tmp_path):
+def test_withdrawal_is_sent_with_the_embedded_controller(monkeypatch, tmp_path):
     async def scenario():
-        w = await world(monkeypatch, tmp_path, capable=False)
+        w = await world(monkeypatch, tmp_path)
         try:
             earlier = w.said('fri explain '+MARKER)
             await w.agent.handle(earlier)
             await edited_while_another_turn_carries_it(w, earlier)
             await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, message_id=earlier.id))
             await later_unrelated_request(w)
-            assert WITHDRAW not in [p for p, _ in w.calls] and not w.agent.saved_turns.saved
-            assert MARKER in saved(w)  # What an older controller keeps, as before.
+            assert WITHDRAW in [p for p, _ in w.calls]
+            assert MARKER not in saved(w)
         finally:
             await w.fri.close()
     asyncio.run(scenario())
@@ -236,4 +238,17 @@ def test_the_issues_scenario_a_message_taken_back_after_its_turn_was_saved(monke
             assert [p for p, _ in w.calls].count(WITHDRAW) == 1
         finally:
             await w.fri.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('answer', [None, {}, {'ok': False}])
+def test_invalid_withdrawal_ack_keeps_the_entry(tmp_path, answer):
+    from fri.fri_turn_withdrawal import SavedTurns
+    async def scenario():
+        fri = SimpleNamespace(data=tmp_path, api=AsyncMock(return_value=answer))
+        turns = SavedTurns(SimpleNamespace(fri=fri))
+        entry = turns.entry(scope={'guild_id': '123', 'conversation_id': 'public:1', 'user_id': '20'}, revision=0)
+        turns.pending['1'] = entry
+        assert await turns.post([('1', entry)]) == set()
+        assert turns.pending['1'] is entry
     asyncio.run(scenario())

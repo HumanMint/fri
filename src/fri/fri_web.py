@@ -9,6 +9,7 @@ import httpx
 
 from .fri_agent_model import (
     Analysis,
+    AnalysisErased,
     analysis_order,
     claude_failed,
     claude_sdk,
@@ -16,12 +17,31 @@ from .fri_agent_model import (
     final_claude_message,
 )
 from .fri_chat import events, usage
-from .fri_provider import MAX_COST_MICROS, WEB_SEARCH_MICROS, Failover, call
+from .fri_provider import (
+    MAX_COST_MICROS,
+    WEB_SEARCH_MICROS,
+    Failover,
+    call,
+)
 from .privacy import model_json
 from .subscription import RESOURCE, SubscriptionError
 from .web_policy import public_url
 
 UNVERIFIED = 'The web lookup did not return a completed answer with verified source links. Do not guess or claim a successful search.'
+
+
+class WebResult(dict):
+    attribution = None
+
+
+def attributed(value, answer, urls):
+    result = WebResult(value)
+    if (isinstance(answer, str) and answer == value['answer'] and 0 < len(answer) <= 500
+            and answer == answer.strip() and not re.search(r'[\[\]<>`\n*_#\\~]|https?://|', answer, re.I)
+            and not re.match(r'(?:[-+•]\s|\d+[.)]\s)', answer)
+            and len(urls) == 1 and public_url(urls[0])):
+        result.attribution = (answer, urls[0])
+    return result
 
 
 async def lookup(chat, query, model, effort, *, previous=None, ready=None, provider_config=None, record=None):
@@ -45,7 +65,7 @@ async def lookup(chat, query, model, effort, *, previous=None, ready=None, provi
     messages = [{'role': 'user', 'content': model_json(public_input)}]
     deadline = asyncio.get_running_loop().time()+110
 
-    async def attempt(backend, attempted_model, attempted_effort, _gate=None):
+    async def attempt(backend, attempted_model, attempted_effort):
         async def cleared():
             if ready is None:
                 return True
@@ -61,7 +81,10 @@ async def lookup(chat, query, model, effort, *, previous=None, ready=None, provi
     if routing is None and getattr(chat, 'force_provider', None) == 'claude':
         routing = {'claude_chat_model': chat.claude_chat_model}
     order = analysis_order(chat, model, effort, routing, None)
-    result, _ = await call(order, attempt, record=record)
+    try:
+        result, _ = await call(order, attempt, record=record)
+    except AnalysisErased:
+        return {'error': UNVERIFIED}, {}, 'erased'
     return (result.value, result.counters, result.status) if result is not None else ({'error': UNVERIFIED}, {}, 'failed')
 
 
@@ -126,9 +149,18 @@ async def plan_web(chat, messages, instruction, model, effort, limit, ready, dea
                         if a.get('type') == 'url_citation' and public_url(a.get('url'))))[:8]
                     searched = any(i.get('type') == 'web_search_call' and i.get('status') == 'completed' for i in items.values())
                     if searched and answer and sources:
-                        return Analysis({'kind': 'web_search', 'answer': answer[:3500], 'sources': sources,
+                        value = {'kind': 'web_search', 'answer': answer[:3500], 'sources': sources,
                                 'checked_at': dt.datetime.now(dt.timezone.utc).isoformat(),
-                                'live_access': True}, counters, status)
+                                'live_access': True}
+                        final_parts = [part for item in final.get('output', []) if item.get('type') == 'message'
+                                       for part in item.get('content', []) if part.get('type') == 'output_text']
+                        part = messages[0] if len(messages) == len(final_parts) == 1 and messages[0] == final_parts[0] else {}
+                        citations = part.get('annotations', [])
+                        urls = [a.get('url') for a in citations if isinstance(a, dict) and
+                                a.get('type') == 'url_citation' and type(a.get('start_index')) is int and
+                                type(a.get('end_index')) is int and a['start_index'] == 0 and
+                                a['end_index'] == len(answer)] if isinstance(citations, list) and len(citations) == 1 else []
+                        return Analysis(attributed(value, part.get('text'), urls), counters, status)
                     status = 'invalid_output'
                     break
     except httpx.TransportError:
@@ -156,8 +188,9 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
             for _ in range(3):  # At most two continuations.
                 if not await ready():
                     return Analysis({'error': UNVERIFIED}, counters, 'erased', cost or None)
-                async with client.beta.messages.stream(model=model, max_tokens=5000, system=instruction,
-                        messages=messages, output_config={'effort': effort}, tools=tools) as stream:
+                request = dict(model=model, max_tokens=5000, system=instruction, messages=messages,
+                               output_config={'effort': effort}, tools=tools)
+                async with client.beta.messages.stream(**request) as stream:
                     opened = True
                     message, finished = await final_claude_message(stream)
                 used, charge = claude_usage(message, model)
@@ -176,6 +209,8 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
                 messages = [*messages, {'role': 'assistant', 'content': message.content}]
             else:
                 return Analysis({'error': UNVERIFIED}, counters, 'incomplete', cost)
+    except AnalysisErased:
+        return Analysis({'error': UNVERIFIED}, counters, 'erased', cost or None)
     except Failover:
         if not opened:
             raise
@@ -203,8 +238,12 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
     fetched = any(block.type == 'web_fetch_tool_result' and getattr(block.content, 'type', None) == 'web_fetch_result'
                   for block in blocks)
     if answer and sources and (searched or fetched):
-        return Analysis({'kind': 'web_search', 'answer': answer[:3500], 'sources': sources,
-                         'checked_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'live_access': True},
+        value = {'kind': 'web_search', 'answer': answer[:3500], 'sources': sources,
+                 'checked_at': dt.datetime.now(dt.timezone.utc).isoformat(), 'live_access': True}
+        block = text[0] if len(text) == 1 and text[0] in message.content else None
+        citations = block.citations if block else None
+        urls = [cited_url(citations[0], fetches)] if citations and len(citations) == 1 else []
+        return Analysis(attributed(value, block.text if block else None, urls),
                         counters, 'completed', cost)
     return Analysis({'error': UNVERIFIED}, counters, 'invalid_output', cost)
 
@@ -230,6 +269,21 @@ def links_requested(text):
     if re.search(r"\b(?:no|without|skip|omit)\s+(?:the\s+)?(?:links?|sources?|urls?|citations?)\b", text, re.I):
         return False
     return bool(re.search(r'\b(?:links?|urls?|sources?|citations?)\b|where did you (?:find|read|see|hear)', text, re.I))
+
+
+def attributed_reply(result, receipt, actions, *requests):
+    pair = getattr(actions, 'web_attribution', None)
+    if (not pair or receipt.get('kind') not in ('web_search', 'web_refine') or
+            receipt.get('outcome') != 'completed' or receipt.get('answer') != pair[0] or
+            result.status != 'completed' or result.action or result.response_kind != 'reply' or
+            result.reaction or result.draft or result.media or
+            result.clarification or result.settings_preview or result.post_preview or result.social_preview or
+            any(re.search(r'\b(?:no|without|skip|omit)\s+(?:the\s+)?(?:links?|sources?|urls?|citations?)\b',
+                          request, re.I) for request in requests)):
+        return None
+    from .fri_outcomes import one
+    answer = one(receipt)
+    return cite_reply(f'{answer} [source](<{pair[1]}>)', {'sources': [pair[1]]}, include_sources=True)
 
 
 def cite_reply(reply, receipt, *, include_sources=False):

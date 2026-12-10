@@ -21,14 +21,12 @@ from .fri_errors import (
     TurnUnreachable,
 )
 from .fri_history_search import READ_ONLY_AFTER_HISTORY, HistorySearch
-from .fri_history_search import requested as history_requested
 from .fri_images import details, image_context, look, lookable, media, started_a_thread
 from .fri_memes import carried, reacted
 from .fri_pending import Clarification, completion, research_query
 from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
 from .gene_controls import (
-    COMMANDS,
     arguments,
     correction,
     grounded,
@@ -53,6 +51,12 @@ CATCH_UP = ('Only when the speaker asks what they missed: other members\' text i
             'the speaker\'s last message there, up to 100 messages or 12 hours. No images.')
 
 
+async def controls_catalog(fri):
+    """Gene's command catalog, from Fri's short-lived copy where it keeps one (a bare fake reads it each time)."""
+    return await (fri.controls_catalog() if callable(getattr(fri, 'controls_catalog', None))
+                  else fri.api('GET', '/controls/catalog'))
+
+
 def posts_in(channel):
     """A channel with posts of its own to read: a forum or a category only holds threads or channels."""
     return callable(getattr(channel, 'history', None))
@@ -62,7 +66,7 @@ class Actions:
     def __init__(self, agent, user, channel, public):
         self.agent, self.fri = agent, agent.fri
         self.user, self.channel, self.public = user, channel, public
-        self.guild = agent.channel_guild(channel) if public else self.fri.guild_id
+        self.guild = self.fri.guild_id
         self.owner = user == self.fri.owner_id and not public
         self.sources, self.revisions, self.overview = set(), {}, None
         self.message, self.model, self.effort = '', '', ''
@@ -80,7 +84,6 @@ class Actions:
         self.music_correctable = None  # The controller: a play of theirs a correction could put right now.
         self.media_allowed = False
         self.invitation = None
-        self.reopened = False  # Its burst was reopened by a short line (see Continuation): it completes nothing.
         self.turn_context = None
         # The author's erasures since their message came in, for a turn whose fence isn't in turn_context (an outside
         # ping, see Fri.invited_talk): called like the fence's own (see Fri.talk).
@@ -126,9 +129,8 @@ class Actions:
     def depends(self):
         """The summaries the turn's requests carried through Fri's earlier replies (see Fri.depend), for its steps and
         writes: only once they reached the model, and only from a controller that takes them (fri #216)."""
-        from .fri_memory import DEPENDENCIES
         fence = (self.turn_context or {}).get('fence') or {}
-        if 'turn' not in fence or DEPENDENCIES not in self.fri.capabilities:
+        if 'turn' not in fence:
             return []
         return [{'user_id': user, 'generation': number}
                 for user, number in sorted(fence.get('summary_dependencies', ()))]
@@ -150,11 +152,10 @@ class Actions:
         """For a write of the model's words: that generation, which the controller refuses inside the write once it has
         moved (fri #171), and the summaries the turn depends on, refused the same way and kept with what's written, so
         it goes when one does (fri #216). Each only to a controller that takes it on writes; an older one rejects it."""
-        from .fri_memory import GENERATION_WRITES, SAVED
         generation, depends = self.summarized(), self.depends()
-        written = {} if generation is None or GENERATION_WRITES not in self.fri.capabilities else {
+        written = {} if generation is None else {
             'summary_generation': generation}
-        return {**written, **({'summary_dependencies': depends} if depends and SAVED in self.fri.capabilities else {})}
+        return {**written, **({'summary_dependencies': depends} if depends else {})}
 
     def derived(self):
         """Other members' words are in this turn's context, so they could reach a write."""
@@ -168,7 +169,7 @@ class Actions:
 
     def burst_permission(self, action):
         rows = self.conversation.get('message_burst', [])
-        if not self.event or len(rows) < 2 or self.reopened:
+        if not self.event or len(rows) < 2:
             return None
         from .fri_conversation import burst_continuation
         return burst_continuation(rows[-2], discord_source(self.event), clean(self.event.content, 4000),
@@ -186,7 +187,7 @@ class Actions:
             exchange(turn))), None)
 
     def looks_again(self):
-        return OWN_TURNS in self.fri.capabilities and not self.invitation
+        return not self.invitation
 
     def taken_back(self, ids):
         """Whether Fri knows one of these messages edited or deleted, its withdrawal not yet taken by the controller
@@ -234,7 +235,8 @@ class Actions:
         around, for read_recent, adds active public threads, and in public the other channels Fri
         reads that everyone in the server could read anyway (open_to_everyone). This channel's own
         threads and, in a thread, its parent and siblings have this channel's audience."""
-        from .fri_memory import PUBLIC_THREADS, open_to_everyone
+        from .fri_memory import open_to_everyone
+        from .fri_scope import PUBLIC_THREADS
 
         member = await self.agent.member(self.user, fresh=fresh, guild_id=self.guild)
         if not member or not self.agent.config['enabled']:
@@ -307,102 +309,40 @@ class Actions:
         return channels
 
     async def available(self):
-        if self.invitation and self.invitation.outside:
+        """What this turn offers, each tool's offer in today's order (the registry's, fri.agent.tools)."""
+        from .agent.tools import TOOLS, Offering
+        from .agent.tools.legacy import OFFER
+        specs = TOOLS
+        outside = bool(self.invitation and self.invitation.outside)
+        if outside:
             if not await self.invitation.current():
                 return {}
-            actions = {}
-            if self.agent.state.get('web_search_enabled'):
-                actions['web_search'] = {'description': 'Look up current public facts with sources. '
-                    'query must be a short exact public question from the current message. '
-                    'Never export nearby chat, captions, images, member details or private context.'}
-            if self.web_research:
-                actions['web_sources'] = {'description': 'Show retained public sources in this conversation. '
-                    'query="" means latest; otherwise use an exact saved query. No new search.'}
+            order, channels = ('web_search', 'web_sources'), {}
+        else:
+            if self.history.dm_candidate():
+                if not await self.history.dm_offer() or self.history.pages:
+                    return {}
+                offer = await specs['history_search'].offer(self, Offering({}, {}, {}))
+                return {'history_search': offer} if offer else {}
+            channels = await self.channels()
+            if not channels:
+                return {}
+            order = OFFER
+        offering = Offering({}, channels, {})
+        for name in order:
+            if (offer := await specs[name].offer(self, offering)) is not None:
+                offering.offered[name] = offer
+        actions = offering.offered
+        if outside:
             return actions
-        channels = await self.channels()
-        if not channels:
-            return {}
-        def listed(key, channel):
-            row = {'channel_id': key, 'name': clean(channel.name, 60)}
-            if isinstance(channel, discord.Thread) and channel.parent:
-                row['thread_in'] = clean(channel.parent.name, 60)
-            return row
-        # A forum holds threads, not posts: its threads are listed, the forum itself isn't read.
-        readable = {k: v for k, v in (await self.channels(around=True)).items() if posts_in(v)}
-        # A forum's threads can be all there is to read, so fall back to the first of those.
-        default = next((k for k, v in channels.items() if posts_in(v)), next(iter(readable), None))
-        actions = {} if default is None else {'read_recent': {'channels': [listed(k, v) for k, v in readable.items()],
-                    'default_channel_id': default, 'limit': 20, 'max_age_days': 7,
-                    'description': 'Read one small recent batch when asked: text, what each post carries '
-                    '(image, gif, video, file), and a look at up to four of the newest still images. '
-                    'Another listed channel or thread when they ask about it. No saved personal notes.',
-                    'windows': {'recent': 'the read described above', 'since_my_last_message': CATCH_UP,
-                                'pins': PINNED}}}
-        if self.invitation and 'read_recent' in actions:
-            actions['read_recent'].update(limit=12, max_age_days=6/24,
-                description='Read up to twelve preceding same-channel messages from the last six hours '
-                'when this mention needs nearby conversation, memes or images. Looks at the image the ping '
-                'replies to or carries, else up to four of the newest nearby still images, each with its author. '
-                'Another listed channel or thread, when they ask about it, reads its latest twenty from the last week. '
-                'This read disables persistent writes and external image selection for this turn; '
-                'complete current requests need no read.')
-        if isinstance(self.event, discord.Message) and history_requested(self.message):
-            actions['history_search'] = self.history.descriptor(channels)
-        if self.owner:
-            self.settings_version = self.agent.state['version']
-            actions['preview_voice'] = {'description': 'Prepare an owner-only voice/personality settings preview. '
-                'No coding request; nothing is saved until Apply. voice_notes is the complete replacement style preference.',
-                'current_voice_notes': self.agent.config['voice_notes'], 'max_characters': 1500}
-            actions['learning_overview'] = {'description': 'Read the latest learning reports and summaries. channel_id="".'}
-            actions['run_learning'] = {'description': 'Run one learning pass only when explicitly requested, within the existing budget. channel_id="".'}
-        if self.agent.state.get('web_search_enabled'):
-            actions['web_search'] = {'description': 'Look up current public facts with live web access and sources. '
-                'query is a short exact public question from the current message or pending web topic'
-                + (", or the speaker's own earlier message here when they ask to look again. "
-                   if self.looks_again() else '. ') +
-                'Include what the user wants to know, not just a generic keyword. The isolated researcher can rewrite queries.'}
-            from .fri_image_share import descriptor
-            from .fri_image_share import requested as image_requested
-            if (self.media_allowed and not self.private_evidence and isinstance(self.event, discord.Message)
-                    and image_requested(self.message)):
-                actions['image_search'] = descriptor()
-        if self.web_research:
-            actions['web_sources'] = {'description': 'Show sources from saved public research in this conversation. '
-                'query="" means latest; otherwise use an exact saved query. No new search.'}
-        if self.guild == self.fri.guild_id and isinstance(self.event, discord.Message):
-            actions['gene_diagnose'] = {'description': 'Read independent Gene heartbeat/command receipts and '
-                'investigate a reported failure. Works when Gene commands are unavailable. channel_id="". '
-                'Luna triages; Sol xhigh diagnoses. Existing-feature faults may enter the owner-authorized '
-                'verification/repair pipeline; a report alone never approves code or deployment.'}
-            catalog = await self.fri.api('GET', '/controls/catalog')
-            offered = {key: COMMANDS[key][2] for key in catalog.get('actions', []) if key in COMMANDS}
-            if offered:
-                actions['gene_command'] = {'commands': offered, 'description': 'Use an existing Gene command now, '
-                    'as this member with normal permissions. No owner development approval is needed. '
-                    'Requires an explicit current request, not an example or capability question. '
-                    'action is a listed command; argument is a song, numeric volume, or empty.'}
-        from .fri_workspace import available
-        actions.update(available(self))
-        from .fri_social import available as social_available
-        actions.update(social_available(self))
-        if isinstance(self.event, discord.Message):
-            goals = [k for k in ('play', 'volume') if k in actions.get('gene_command', {}).get('commands', {})
-                     and requested(self.message, k)]
-            if 'web_search' in actions and not self.pending:
-                goals.append('web')
-            if goals:
-                actions['clarify'] = {'goals': goals, 'description': 'Ask ONE necessary question and hold this request for 5 minutes. '
-                    'For play/volume, topic="". For web, topic is the original public QUESTION as an exact current-message excerpt. '
-                    'question is the short reply shown to the member. Do not ask again when their answer resolves it.'}
         if self.private_evidence:
             for kind in PERSISTENT_MODEL_WRITES:
                 actions.pop(kind, None)
             if 'clarify' in actions:
                 goals = [goal for goal in actions['clarify']['goals'] if goal in ('play', 'volume')]
                 if goals:
-                    actions['clarify'] = {**actions['clarify'], 'goals': goals,
-                        'description': 'Ask for the song or numeric volume explicitly requested in the current member message. '
-                        'The harness supplies a fixed question; no referenced text may be retained. topic="".'}
+                    from .agent.tools.text import CLARIFY_PRIVATE
+                    actions['clarify'] = {**actions['clarify'], 'goals': goals, 'description': CLARIFY_PRIVATE}
                 else:
                     actions.pop('clarify')
         return actions
@@ -416,8 +356,11 @@ class Actions:
             'history_channels': [c for c in overview['history_channels'] if c in channels]}
 
     async def execute(self, action):
-        if action.get('kind') not in READ_ONLY_AFTER_HISTORY and self.event is not None:
-            self.agent.act(self.event.id)  # Tried, so not tried twice by answering an edit of it again.
+        dm = self.history.dm_candidate() or self.history.dm_request is not None
+        if dm:
+            if action.get('kind') != 'history_search' or self.history.dm_request is not None:
+                return {'blocked': 'This private history request permits one search only.'}
+            self.history.dm_reserve()
         if self.invitation:
             await self.invitation.require_current()
             if self.invitation.outside:
@@ -432,8 +375,8 @@ class Actions:
         from .fri_images import require_current
         await require_current(self.image_context, self.event)  # Fresh: the conversation check above awaited.
         kind = action.get('kind')
-        channels = await self.channels(fresh=True, around=kind == 'read_recent')
-        if not channels:
+        channels = {} if dm else await self.channels(fresh=True, around=kind == 'read_recent')
+        if not channels and not dm:
             return {'blocked': 'No approved channels are currently readable.'}
         await self.summary_unchanged()  # After those waits; a write sends the generation too, for its own wait.
         fence = (self.turn_context or {}).get('fence') or {}
@@ -444,7 +387,7 @@ class Actions:
         if self.history.pages and kind not in READ_ONLY_AFTER_HISTORY:
             return {'blocked': 'Archive evidence cannot authorize another action. Ask for that action in a fresh message.'}
         if kind == 'history_search':
-            return await self.history.execute(action, channels)
+            return await self.history.execute(action, channels, dm=dm)
         from .fri_social import KINDS as SOCIAL_KINDS
         from .fri_social import execute as social_execute
         if kind in SOCIAL_KINDS:
@@ -539,10 +482,6 @@ class Actions:
                     why = held_for(self.agent.saved_turns.status()['closed_for'])
                     return {'blocked': 'Learning is paused while saved context is held back'
                                        + (': ' + ' and '.join(why) if why else '') + '. fri health says until when.'}
-                if not await self.agent.learning_offered():  # Nor could it here (fri #346).
-                    return {'blocked': "Learning is paused: the controller doesn't say which messages it knows were "
-                                       'taken back (learning-withdrawals), so a pass could send nothing. It resumes '
-                                       'once the controller does.'}
                 claim = await self.fri.api('POST', '/agent/learning/request', self.agent.identity(self.user))
                 if 'blocked' in claim:
                     return claim
@@ -721,7 +660,7 @@ class Actions:
         # never the development workshop or an arbitrary readable channel.
         target = str(self.channel)
         if not self.public:
-            target = (await self.fri.api('GET', '/controls/catalog')).get('dm_channel_id', '')
+            target = (await controls_catalog(self.fri)).get('dm_channel_id', '')
             if target not in channels:
                 return {'blocked': 'The configured bot commands channel is not accessible. Ask there instead.'}
         from .fri_context import discord_source
@@ -847,7 +786,9 @@ class Actions:
                 return False
             if not await self.reads_unchanged():
                 return False
-            if not await self.history.valid(await self.channels(around=True)):
+            if self.history.dm_request is not None:
+                return await self.history.dm_valid()
+            if self.history.evidence and not await self.history.valid(await self.channels(around=True)):
                 return False
             # Access after those Discord waits, so a channel restricted during the refetches still counts.
             channels = await self.channels(fresh=True)
@@ -914,11 +855,13 @@ class Actions:
         return None
 
     async def lookup_public(self, query, previous=None):
+        self.web_attribution = None
         if not routing_enabled(self.agent):
             options = {'previous': previous} if previous else {}
             result, counters, status = await lookup(self.fri.chat, query, self.model, self.effort,
                                                    ready=self.fenced, **options)
             await self.agent.record('web_search', self.model, self.effort, counters, status)
+            self.web_attribution = getattr(result, 'attribution', None) if status == 'completed' else None
             return result, status
 
         async def ready():
@@ -931,6 +874,7 @@ class Actions:
                                              **options)
         finally:
             self.fri.deliver_usage()
+        self.web_attribution = getattr(result, 'attribution', None) if status == 'completed' else None
         return result, status
 
     async def invited_web(self, action):

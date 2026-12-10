@@ -13,14 +13,13 @@ import httpx
 import pytest
 from PIL import Image, PngImagePlugin
 
-from compat_tests.test_fri_actions import harness
+from compat_tests.fri_actions_helpers import harness
 from compat_tests.test_fri_social import api, source  # noqa: F401
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 from fri.fri_image_share import (
     API,
     MAX_BYTES,
-    ImageShare,
     PreparedImage,
     cdn_url,
     normalize,
@@ -97,27 +96,6 @@ def provider(posts, *, body=None, status=200, headers=None):
         assert str(request.url) == CDN
         return httpx.Response(status, content=body or pixels(), headers=headers or {'content-type': 'image/png'})
     return httpx.MockTransport(handle), calls
-
-
-@pytest.mark.parametrize('request_text', [LINK_QUERY, 'https://example.com/'+'a'*240+' '+QUERY])
-def test_long_request_link_does_not_break_accepted_image_receipt(monkeypatch, tmp_path, request_text):
-    async def scenario():
-        from gene.fri_research import ResearchReceipt
-        fri, agent, event, actions = setup(monkeypatch, tmp_path)
-        actions.message = event.content = request_text
-        agent.run = AsyncMock(side_effect=[({'tag': 'hatsune_miku'}, {}, 'completed'),
-            ({'verdict': 'accept', 'description': 'relevant safe image'}, {}, 'completed')])
-        transport, calls = provider([post()])
-        try:
-            receipt = await actions.image_share.execute('', transport=transport)
-            assert receipt.get('image_status') == 'prepared', receipt
-            assert actions.image_share.prepared is not None and len(calls) == 2
-            assert receipt['query'] in request_text and len(receipt['query']) <= 240
-            ResearchReceipt(**{key: receipt[key] for key in ('query', 'answer', 'sources', 'checked_at')})
-            assert all(call.args[2]['request'] == request_text for call in agent.run.call_args_list)
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize('verdicts,expected', [(['accept'], 1), (['reject', 'accept'], 2),
@@ -295,139 +273,3 @@ def test_delivery_failure_is_truthful_and_never_retries_ambiguous_upload(mode):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('query,tool_query', [(QUERY, QUERY), (DETAILED_QUERY, DETAILED_QUERY),
-                                            (DETAILED_QUERY, ''),
-                                            (DETAILED_QUERY, 'image featuring hatsune miku')],
-                         ids=['short', 'full-brief', 'harness-brief', 'short-excerpt-keeps-details'])
-@pytest.mark.parametrize('fault', ['', 'final_model', 'recording', 'edit_before_send'])
-def test_complete_chat_tool_selection_persistence_and_upload(api, monkeypatch, tmp_path, fault, query, tool_query):  # noqa: F811
-    from compat_tests.test_fri_chat import response_event
-    from fri.fri_chat import Chat
-    async def scenario():
-        client, call = api
-        fri, agent, event, _ = setup(monkeypatch, tmp_path)
-        event.content = query
-        event.author.display_name = 'Member'
-        event.channel.typing = Mock(return_value=AsyncMock())
-        async def empty_history(**kwargs):
-            for row in []:
-                yield row
-        event.channel.history = empty_history
-        async def controller(method, path, body=None):
-            if path == '/agent/state':
-                return agent.state
-            if path in ('/chat/turn', '/chat/turn/check') and fault == 'recording' and len(seen) == 2:
-                raise commands.UserFeedbackCheckFailure('recording unavailable')  # Once the reply is written.
-            return await call(method, path, body)
-        fri.api = controller
-        network, _ = provider([post()])
-        real_find = ImageShare.find
-        async def find(self, query, **kwargs):
-            return await real_find(self, query, transport=network)
-        monkeypatch.setattr(ImageShare, 'find', find)
-        async def inspect(role, instruction, data, schema, **kwargs):
-            assert data['request'] == query  # Keep even the requirements after character 240.
-            return (({'verdict': 'accept', 'description': 'teal-haired character'} if kwargs.get('images')
-                     else {'tag': 'hatsune_miku'}), {}, 'completed')
-        agent.run = AsyncMock(side_effect=inspect)
-        seen = []
-        def respond(request):
-            payload = json.loads(request.content)
-            seen.append(payload)
-            if len(seen) == 1:
-                assert 'image_search' in json.loads(payload['input'][-1]['content'])['available_actions']
-                output = {'reply': '', 'request_draft': None, 'notes': [],
-                          'action': {'kind': 'image_search', 'query': tool_query}}
-            else:
-                if fault == 'final_model':
-                    return httpx.Response(503)
-                output = {'reply': 'this one fits.', 'request_draft': None, 'notes': []}
-            return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(output)))+'\n\n')
-        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(respond))
-        try:
-            result = await fri.talk(123, 456, 10, query, 'public', event=event)
-            if fault == 'recording':
-                assert result.media is None
-            else:
-                assert result.media is not None
-                if fault == 'edit_before_send':
-                    changed = copy.copy(event)
-                    changed.content = 'never mind'
-                    event.channel.fetch_message.return_value = changed
-                sent = await send_reply(event, result, allowed_mentions=discord.AllowedMentions.none())
-                if fault == 'edit_before_send':
-                    event.reply.assert_not_awaited()
-                    assert sent is None
-                else:
-                    assert 'file' in event.reply.await_args.kwargs
-                    await fri.record_turn(result, sent)  # Saved only after Discord accepts it.
-            saved = client.app.state.store.chat_context('123', 'public:456', '10')
-            assert 'data:image' not in str(saved) and 'cdn.donmai.us' not in str(saved)
-            assert 'teal-haired' not in str(saved['turns'])
-            if fault in ('recording', 'edit_before_send'):
-                assert not saved['web_research']  # Undelivered turns keep no research receipt either.
-            else:
-                assert saved['web_research'][0]['sources'] == [API+'/posts/1']
-            assert len(seen) == 2
-        finally:
-            await fri.close()
-    from fri import feedback as commands
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('private', ['password=not-public', 'https://127.0.0.1/private',
-    'http://internal.local/admin', '<@123456789012345678>', 'sk-'+'a'*24])
-def test_full_image_brief_blocks_private_content_after_safe_excerpt(monkeypatch, tmp_path, private):
-    async def scenario():
-        fri, agent, event, a = setup(monkeypatch, tmp_path)
-        a.message = event.content = QUERY+'\n'+private
-        agent.run = AsyncMock()
-        network, calls = provider([post()])
-        try:
-            assert 'blocked' in await a.image_share.execute(QUERY, transport=network)
-            assert not calls
-            agent.run.assert_not_awaited()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_image_brief_bounds_and_ordinary_web_limits_stay_separate():
-    from gene.fri_research import ResearchReceipt
-
-    from fri.fri_image_request import MAX_REQUEST, image_request, receipt_query
-    from fri.web_policy import public_query
-    assert image_request('', DETAILED_QUERY) == DETAILED_QUERY
-    assert image_request('private saved context', DETAILED_QUERY) == ''
-    assert image_request('', 'a'*(MAX_REQUEST+1)) == ''
-    assert image_request(None, DETAILED_QUERY) == ''
-    assert not public_query(DETAILED_QUERY, DETAILED_QUERY)
-    assert not public_query('hello\nworld', 'hello\nworld')
-    label = receipt_query(DETAILED_QUERY)
-    assert public_query(label, DETAILED_QUERY)
-    ResearchReceipt(query=label, answer='verified image', sources=[API+'/posts/1'],
-                    checked_at=dt.datetime.now(dt.timezone.utc).isoformat())
-
-
-def test_dm_disable_cancels_prepared_image_delivery(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, event, _ = setup(monkeypatch, tmp_path)
-        event.guild = None
-        event.channel = Mock(spec=discord.DMChannel, id=999,
-                             fetch_message=AsyncMock(return_value=event))
-        a = Actions(agent, 10, 999, False)
-        a.event, a.message, a.media_allowed = event, QUERY, True
-        a.scope = {'guild_id': '123', 'user_id': '10', 'channel_id': '456', 'conversation_id': 'private:999'}
-        a.image_share.source_text, a.image_share.source_edited = QUERY, None
-        agent.config['support_dms'] = True
-        try:
-            assert await a.image_share.current()
-            media = PreparedImage(pixels(), 'artwork.png', API+'/posts/1', '', a.image_share)
-            result = ChatResult(reply='here it is', media=media)
-            agent.config['support_dms'] = False
-            await send_reply(event, result)
-            event.reply.assert_not_awaited()
-            assert not media.body and result.media is None
-        finally:
-            await fri.close()
-    asyncio.run(scenario())

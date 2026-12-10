@@ -36,25 +36,25 @@ Gene / Red (HumanMint/gene): music and server commands
 </details>
 
 **Try it in your own server:** [docs/quickstart.md](docs/quickstart.md) walks through running Fri and a
-local Gene controller against a test server you own.
+embedded controller against a test server you own.
 
 ## Quickstart
 
 You need `git`, [`uv`](https://docs.astral.sh/uv/getting-started/installation/), a Discord bot
-application for Fri, a test server, and a ChatGPT plan that can sign Fri in (Fri has no API-key
-mode; [details](docs/quickstart.md#what-you-need)). With a local Gene controller running (step 2 of the
-quickstart):
+application for Fri, a test server, and a ChatGPT plan that can sign Fri in. This walkthrough uses
+ChatGPT sign-in ([details](docs/quickstart.md#what-you-need)). For a fresh clone, use
+`git clone --branch claude/agent-core https://github.com/HumanMint/fri.git`; the embedded controller
+guide applies to that development branch. Follow the quickstart to create a private
+`.env.local` with your test server settings, then:
 
 ```sh
-scripts/local.sh setup                               # venv, a private .env.local, then a config check
-$EDITOR .env.local                                   # fill in what the check lists as missing
-uv run --no-sync python scripts/connect_chatgpt.py   # sign Fri in to your ChatGPT plan
-scripts/local.sh check --controller                  # validate, read the controller's contract, print an invite link
-scripts/local.sh run                                 # start Fri
+uv sync --frozen
+uv run --no-sync python scripts/connect_chatgpt.py
+uv run --no-sync --env-file .env.local fri
 ```
 
-The check never prints a token, and `.env.local`, `.state/` and `.secrets/` are git-ignored. A fresh
-controller starts with Fri switched off; [step 7](docs/quickstart.md#7-say-hi) shows how to turn them on.
+`.env.local`, `.state/` and `.secrets/` are git-ignored. A fresh controller starts with Fri switched
+off; [step 6](docs/quickstart.md#6-say-hi) shows how to turn them on.
 
 ## How it fits together
 
@@ -66,9 +66,7 @@ controller starts with Fri switched off; [step 7](docs/quickstart.md#7-say-hi) s
   owner approvals, jobs and releases. Gene is the only deployment authority.
 - **Gene / Red**: Gene's Red-DiscordBot cogs. Fri queues music and status commands for it through the
   controller's audited command catalog; Red's member, voice and DJ checks still apply.
-- **The contract.** Every call carries `gene-fri/1`. At startup Fri reads `/fri/contract` and won't start
-  on an incompatible controller. Contract changes land in Gene first and are pinned in
-  [`docs/integration-pair.json`](docs/integration-pair.json); Gene releases first, then Fri.
+- **The contract.** Calls carry `gene-fri/1`; the embedded controller exposes `/fri/contract` for external consumers.
 
 [docs/architecture.md](docs/architecture.md) follows a message through the system and lists the trust
 boundaries.
@@ -77,7 +75,7 @@ boundaries.
 
 | Path | What it holds |
 | --- | --- |
-| `src/fri/fri.py` | Entry point (`fri`), the Discord client, the startup contract check, `/fri`, the health file |
+| `src/fri/fri.py` | Entry point (`fri`), the Discord client, the embedded controller, `/fri`, the health file |
 | `src/fri/fri_agent.py` | Message handling: addressing, bursts, follow-ups, owner controls, the background heartbeat |
 | `src/fri/fri_chat.py` | The model client, and Fri's persona (`VOICE`, `INSTRUCTIONS`) |
 | `src/fri/fri_runner.py`, `fri_actions.py`, `fri_outcomes.py` | A turn's tool loop, the tools, and truthful receipts |
@@ -91,7 +89,7 @@ boundaries.
 | `src/fri/fri_eval.py`, `fri_*_eval.py` | Isolated live model checks (`python -m fri.fri_eval`) |
 | `tests/` | Unit tests; no Gene needed |
 | `integration/` | Suites against the real controller at the pinned commit, and the replay harness |
-| `scripts/` | `local.sh` (local trial), `offline-checks.sh`, `connect_chatgpt.py` |
+| `scripts/` | `offline-checks.sh`, `connect_chatgpt.py` |
 | `ops/` | The runtime image's Dockerfile and a reference Compose file |
 
 ## Contributing
@@ -100,7 +98,7 @@ boundaries.
 uv sync --frozen
 uv run --no-sync pytest -q && uv run --no-sync ruff check .
 GENE_REPO=../gene scripts/offline-checks.sh setup   # once per pinned Gene commit
-scripts/offline-checks.sh check                     # everything, against the real controller, network denied
+scripts/offline-checks.sh check                     # every leg, against the in-repo controller (Gene only for the red leg), network denied
 ```
 
 [docs/contributing.md](docs/contributing.md) explains the integration pin, the offline checks, CI and

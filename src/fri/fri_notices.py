@@ -19,9 +19,12 @@ def notice_text(text):
                    for index, part in enumerate(LITERALS.split(text)))
 
 
+REPLY_IN_PROGRESS = ('hold on, still typing your last one.')
+
+
 class ReplyInProgress(commands.UserFeedbackCheckFailure):
     def __init__(self):
-        super().__init__('hold on, still typing your last one.')
+        super().__init__(REPLY_IN_PROGRESS)
 
 
 class Busy(set):
@@ -64,8 +67,7 @@ class WaitingNotices:
             now = time.monotonic()
             self.messages = {user: [(at, msg) for at, msg in rows if now-at < 300]
                              for user, rows in self.messages.items() if any(now-at < 300 for at, _ in rows)}
-            message = await event.reply(str(ReplyInProgress()), mention_author=False,
-                                        allowed_mentions=NO_MENTIONS, delete_after=300)
+            message = await event.reply(REPLY_IN_PROGRESS, mention_author=False, allowed_mentions=NO_MENTIONS, delete_after=300)
             if event.author.id not in self.busy:
                 await self.remove(message)
                 return

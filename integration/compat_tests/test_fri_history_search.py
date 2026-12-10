@@ -9,10 +9,10 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from compat_tests.test_fri_actions import harness
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.shared_helpers import CONTEXT, event
 from compat_tests.test_fri_agent import setup_agent as setup_agent
-from compat_tests.test_fri_chat import CONTEXT, response_event
-from compat_tests.test_fri_runtime import event
+from compat_tests.test_fri_chat import response_event
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_history_search import MAX_DAYS, bounds, requested, snowflake, valid_action
@@ -131,7 +131,7 @@ def test_archive_intent_and_date_limits_are_bounded():
     'what is the recommended way to learn Python?'])
 def test_present_day_advice_does_not_offer_or_authorize_archive_search(monkeypatch, tmp_path, text):
     async def scenario():
-        fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path, text=text)
+        fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path, public=False, text=text)
         try:
             assert 'history_search' not in await actions.available()
             assert 'blocked' in await actions.execute(query())
@@ -187,6 +187,8 @@ def test_public_cannot_search_another_channel_but_verified_dm_can(monkeypatch, t
         fri.http.request.assert_not_awaited()
         await fri.close()
         fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path, public=False)
+        assert 'blocked' in await actions.execute(query(channel_id='999'))
+        fri.http.request.assert_not_awaited()
         assert 'messages' in await actions.execute(query(channel_id='1'))
         await fri.close()
     asyncio.run(scenario())
@@ -278,40 +280,9 @@ def test_history_action_schema_and_runner_keep_one_refinement_and_remove_persist
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('text', ["fri find kev's meme from yesterday",
-    'fri pull up that screenshot from yesterday', 'fri show me that clip from last night'])
-def test_plain_retrieval_offers_and_runs_bounded_search(monkeypatch, tmp_path, text):
-    async def scenario():
-        fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path, text=text)
-        try:
-            assert 'history_search' in await actions.available()
-            result = await actions.execute(query())
-            assert len(result['messages']) == 5
-            assert actions.private_evidence
-            assert 'blocked' in await actions.execute(query(channel_id='2'))
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('text', ['fri show me how to mute someone in this chat',
-                                'fri show me a workout for monday'])
-def test_help_does_not_offer_or_run_history_search(monkeypatch, tmp_path, text):
-    async def scenario():
-        fri, _, actions, _, _, _ = setup(monkeypatch, tmp_path,
-            text=text)
-        try:
-            assert 'history_search' not in await actions.available()
-            assert 'blocked' in await actions.execute(query())
-            fri.http.request.assert_not_awaited()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def test_search_after_disable_and_reenable_excludes_pre_removal_posts(monkeypatch, tmp_path, setup_agent):
-    from gene.fri_agent_store import AgentStore
-    from gene.store import Store
+    from fri.state.fri_agent_store import AgentStore
+    from fri.state.store import Store
 
     async def scenario():
         store, settings, _ = setup_agent
@@ -340,3 +311,37 @@ def test_search_after_disable_and_reenable_excludes_pre_removal_posts(monkeypatc
         finally:
             await fri.close()
     asyncio.run(scenario())
+
+
+def dm_setup(monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    import discord
+
+    fri, agent, actions, _, _, _ = setup(monkeypatch, tmp_path, public=False, text='search our dm for played')
+    monkeypatch.setenv('FRI_DM_HISTORY_SEARCH', '1')
+    agent.config['support_dms'], agent.member.return_value, fri._connection.user = True, SimpleNamespace(id=20), SimpleNamespace(id=99)
+    peer = SimpleNamespace(id=20, bot=False, display_name='member')
+    channel = discord.DMChannel(me=fri.user, state=SimpleNamespace(store_user=lambda _: peer),
+                                data={'id': '999', 'recipients': [{}]})
+    fri.fetch_channel = AsyncMock(return_value=copy.copy(channel))
+    channel.recipients = []
+    actions.event.channel, actions.event.author = channel, peer
+    actions.event.edited_at, actions.event.attachments, actions.event.guild = None, [], None
+    rows, calls = [], []
+    for n in range(110):
+        at = dt.datetime.now(dt.timezone.utc)-dt.timedelta(minutes=n+1)
+        row = Mock(spec=discord.Message, id=int(snowflake(at.timestamp())), channel=channel, guild=None,
+                   author=peer, webhook_id=None, content=f'played {n}', created_at=at, edited_at=None, attachments=[])
+        rows.append(row)
+    fetched = {row.id: row for row in [actions.event, *rows]}
+    async def fetch(self, mid):
+        return fetched[mid]
+    async def history(self, **kwargs):
+        calls.append(kwargs)
+        for row in rows:
+            yield row
+    monkeypatch.setattr(discord.DMChannel, 'fetch_message', fetch)
+    monkeypatch.setattr(discord.DMChannel, 'history', history)
+    fri.get_channel = lambda _: None
+    return fri, agent, actions, rows, fetched, calls

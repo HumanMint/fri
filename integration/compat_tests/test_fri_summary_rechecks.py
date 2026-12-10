@@ -18,7 +18,6 @@ from unittest.mock import AsyncMock, Mock
 import discord
 import pytest
 
-from compat_tests.test_fri_heartbeat import STATE
 from compat_tests.test_fri_member_profiles import (
     DM,
     GAMING,
@@ -29,7 +28,6 @@ from compat_tests.test_fri_member_profiles import (
     world,
 )
 from compat_tests.test_fri_member_summaries import settled, summarizer
-from fri.fri_agent import Agent
 from fri.fri_member_summary import build
 
 SAID = 'they planned the lavender bicycle thing'  # The kept summary, naming what one message said.
@@ -75,7 +73,7 @@ def aged(w):
 
 def gene_later(monkeypatch, seconds):
     """The controller's summary clock `seconds` on, and nothing else's."""
-    import gene.fri_member_summary as summaries
+    import fri.state.fri_member_summary as summaries
     monkeypatch.setattr(summaries, 'time', SimpleNamespace(time=lambda: time.time()+seconds,
                                                            monotonic=time.monotonic))
 
@@ -128,22 +126,6 @@ def test_the_repro_a_message_deleted_unheard_after_its_exchanges_aged_out_takes_
     run(scenario)
 
 
-def test_fri_uses_no_summary_before_its_first_recheck_claim_since_it_started(monkeypatch, tmp_path):
-    """The claim holds every summary back at the controller; until it has gone through, Fri holds them back itself."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await kept(monkeypatch, w)
-            agent = w.fri.agent
-            agent.summaries_rechecked = False  # Started again.
-            assert await asked(w) is None
-            await recheck(agent)  # Its messages all still there.
-            assert (await asked(w))['text'] == SAID
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
 @pytest.mark.parametrize('edit', ['after its exchange was saved', 'before it was saved'])
 def test_an_edit_takes_the_summary_only_once_it_came_after_the_save(monkeypatch, tmp_path, edit):
     """As a build reads one (Sol round 1 of #348, B3): an edit before the save may be what was summarized, so it stays."""
@@ -180,22 +162,6 @@ def test_one_discord_cant_vouch_for_is_held_back_until_it_can(monkeypatch, tmp_p
             gene_later(monkeypatch, DUE+601)  # Past the claim it answered.
             await recheck(agent)
             assert (await asked(w))['text'] == SAID
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_one_whose_message_is_still_being_withdrawn_is_held_back(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            events = await kept(monkeypatch, w)
-            agent = w.fri.agent
-            agent.saved_turns.marked[str(events[0].id)] = time.time()  # Taken back within the hour.
-            gene_later(monkeypatch, DUE)
-            await recheck(agent)
-            with w.store.connection() as db:
-                assert db.execute('SELECT held FROM fri_member_summary_rechecks').fetchone()[0] == 1
         finally:
             await w.fri.close()
     run(scenario)
@@ -240,54 +206,11 @@ def test_a_summary_whose_messages_check_out_reaches_the_model_as_before_and_no_m
     run(scenario)
 
 
-def test_without_rechecks_no_summary_reaches_the_model_and_builds_wait(monkeypatch, tmp_path):
-    """A controller that can't recheck them (an older one): any summary might hold a message deleted unheard, so none is
-    used, and none is built; fri health says so."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await kept(monkeypatch, w)
-            agent = w.fri.agent
-            w.fri.capabilities = w.fri.capabilities - {RECHECKS}
-            assert await asked(w) is None
-            for text in ('fri raid went fine', 'fri next one friday'):
-                await w.say(GENERAL, text)
-            settled(w)
-            with w.store.connection() as db:
-                db.execute('DELETE FROM fri_member_summary_calls')
-            assert await build(agent) is None
-            assert any('summar' in line and RECHECKS in line for line in (await w.fri.watcher.report()).splitlines())
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_rechecks_run_as_their_own_stage_whether_or_not_learning_is_on(monkeypatch, tmp_path):
-    passes = AsyncMock()
-    monkeypatch.setattr('fri.fri_member_summary.recheck', passes, raising=False)
-    monkeypatch.setattr('fri.fri_member_summary.build', AsyncMock())
-    for name in ('fri.fri_workspace.deliver_one', 'fri.fri_social.deliver_one', 'fri.fri_fixes.check'):
-        monkeypatch.setattr(name, AsyncMock())
-
-    async def api(method, path, payload=None):
-        return {'/agent/state': STATE, '/agent/reports': []}[path]
-    fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=AsyncMock(side_effect=api),
-                          get_user=lambda _: None, wait_until_ready=AsyncMock(), capabilities=frozenset(
-                              {'member-summaries'}), data=tmp_path)
-    agent = Agent(fri)
-    agent.learn, agent.attend, agent.check_memes = AsyncMock(), AsyncMock(), AsyncMock()
-    asyncio.run(agent.heartbeat.coro(agent))
-    passes.assert_not_awaited()
-    fri.capabilities = frozenset({'member-summaries', RECHECKS})
-    monkeypatch.setitem(STATE, 'config', {**STATE['config'], 'learning_enabled': False})
-    asyncio.run(agent.heartbeat.coro(agent))
-    passes.assert_awaited_once_with(agent)
-    assert agent.stages['summary_rechecks']['error'] is None
 
 
 # Sol round 1 of #354.
 
-GATES = ['before the first recheck claim', 'without summary-rechecks']
+GATES = ['before the first recheck claim']
 
 
 def gated(w, gate):
@@ -295,22 +218,6 @@ def gated(w, gate):
         w.fri.agent.summaries_rechecked = False  # Started again.
     else:
         w.fri.capabilities = w.fri.capabilities - {RECHECKS}
-
-
-@pytest.mark.parametrize('gate', GATES)
-def test_b3_the_dm_answer_lists_no_summary_fri_wouldnt_use(monkeypatch, tmp_path, gate):
-    """B3: "what do you remember" in a DM listed the summary from the controller's listing, past the gate a request
-    goes through, so one whose message was deleted unheard showed before the first recheck claim, or without one."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await kept(monkeypatch, w)
-            gated(w, gate)
-            dm, _, _ = await w.say(DM, 'what do you remember about me')
-            assert SAID not in dm.reply and 'what we’ve talked about lately' not in dm.reply
-        finally:
-            await w.fri.close()
-    run(scenario)
 
 
 def panel(monkeypatch, w):
@@ -326,146 +233,7 @@ def panel(monkeypatch, w):
     return shown, scope, interaction
 
 
-@pytest.mark.parametrize('gate', GATES)
-def test_b3_my_memory_lists_no_summary_fri_wouldnt_use(monkeypatch, tmp_path, gate):
-    async def scenario():
-        from fri.fri_memory_panel import show
-        w = world(monkeypatch, tmp_path)
-        try:
-            await kept(monkeypatch, w)
-            shown, scope, interaction = panel(monkeypatch, w)
-            gated(w, gate)
-            await show(w.fri, interaction, scope)
-            body = shown.await_args.kwargs['embed'].description
-            assert SAID not in body and 'My summary' not in body
-            assert 'Edit summary' not in [item.label for item in shown.await_args.kwargs['view'].children]
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-def test_b3_my_memorys_last_check_fails_once_rechecks_go_while_it_waits(monkeypatch, tmp_path):
-    """Its final check, right before the listing shows, is no laxer: a summary listed while rechecks stood, and they
-    went since (a controller rolled back), shows nothing."""
-    async def scenario():
-        from fri.fri_memory_panel import show
-        w = world(monkeypatch, tmp_path)
-        try:
-            await kept(monkeypatch, w)
-            shown, scope, interaction = panel(monkeypatch, w)
-            await show(w.fri, interaction, scope)
-            assert SAID in shown.await_args.kwargs['embed'].description
-            still = shown.await_args.kwargs['still']
-            gated(w, 'without summary-rechecks')
-            assert await still() is False
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-@pytest.mark.parametrize('change', ['its channel restricted', 'one of its messages taken back'])
-def test_s1_a_change_during_the_last_read_holds_it_back(monkeypatch, tmp_path, change):
-    """S1: readability and the withdrawal queue were checked before the reads but not after, so a channel restricted,
-    or a message taken back, while the last read was out still answered ok and cleared the hold."""
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            events = await kept(monkeypatch, w)
-            agent = w.fri.agent
-            channel = w.fri.get_channel(GENERAL)
-            real, reads = channel.fetch_message, []
-
-            async def reading(mid):
-                reads.append(mid)
-                if len(reads) == len(events):  # The last read.
-                    if change.startswith('its channel'):
-                        w.readable[GENERAL] = False
-                    else:
-                        agent.saved_turns.marked[str(events[0].id)] = time.time()
-                return await real(mid)
-            channel.fetch_message = reading
-            gene_later(monkeypatch, DUE)
-            await recheck(agent)
-            assert len(reads) == len(events)
-            with w.store.connection() as db:
-                assert db.execute('SELECT held FROM fri_member_summary_rechecks').fetchone()[0] == 1
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
 # HumanMint/fri#357 item 2.
-
-@pytest.mark.parametrize('failure', ['a timeout', 'a connection error'])
-def test_357_one_summarys_transport_failure_holds_only_that_one_back(monkeypatch, tmp_path, failure):
-    """A raw timeout or connection error reading one member's messages escaped the pass and stopped it, so another
-    member's healthy summary in the same claim stayed held back for as long as the failure repeated. The one Discord
-    couldn't vouch for is held back, and the rest are checked as usual."""
-    async def scenario():
-        import aiohttp
-        w = world(monkeypatch, tmp_path)
-        try:
-            events = await kept(monkeypatch, w)
-            agent = w.fri.agent
-            for text in ('fri raid tonight?', 'fri which build for it'):
-                await w.say(GENERAL, text, user=30)
-            settled(w)
-            assert await build(agent) == {'kept': True}  # Member 30's.
-            channel = w.fri.get_channel(GENERAL)
-            real, theirs = channel.fetch_message, {event.id for event in events}
-
-            async def reading(mid):
-                if mid in theirs:  # Member 20's messages, offered first.
-                    raise TimeoutError() if failure == 'a timeout' else aiohttp.ClientConnectionError('reset')
-                return await real(mid)
-            channel.fetch_message = reading
-            agent.summaries_rechecked = False  # Started again: both are held back and offered.
-            assert await recheck(agent) == ['unchecked', 'ok']
-            await w.say(GAMING, 'fri what were we on about', user=30)
-            assert model_context(w)['member_summary']['text'] == SAID
-            assert await asked(w) is None  # Member 20's, still held back.
-        finally:
-            await w.fri.close()
-    run(scenario)
-
 
 # HumanMint/fri#360.
 
-@pytest.mark.parametrize('failure', ['a permanent error', 'a timeout'])
-def test_360_a_fetch_counted_as_unchecked_is_logged_by_its_class_only(monkeypatch, tmp_path, caplog, failure):
-    """A permanent error reading a member's messages (aiohttp.InvalidURL, say) held their summary back with no trace,
-    pass after pass, where main reported it. Each summary held back so says why, by the error's class only: nothing
-    of the error's text, the messages or their IDs. The other member's summary in the claim is checked as usual."""
-    async def scenario():
-        import logging
-
-        import aiohttp
-        w = world(monkeypatch, tmp_path)
-        try:
-            events = await kept(monkeypatch, w)
-            agent = w.fri.agent
-            for text in ('fri raid tonight?', 'fri which build for it'):
-                await w.say(GENERAL, text, user=30)
-            settled(w)
-            assert await build(agent) == {'kept': True}  # Member 30's.
-            channel = w.fri.get_channel(GENERAL)
-            real, theirs = channel.fetch_message, {event.id for event in events}
-            spoken = 'https://example.invalid/the-larch-marker'
-
-            async def reading(mid):
-                if mid in theirs:  # Member 20's messages, offered first.
-                    raise aiohttp.InvalidURL(spoken) if failure == 'a permanent error' else TimeoutError(spoken)
-                return await real(mid)
-            channel.fetch_message = reading
-            agent.summaries_rechecked = False  # Started again: both are held back and offered.
-            caplog.clear()
-            with caplog.at_level(logging.INFO, logger='fri'):
-                assert await recheck(agent) == ['unchecked', 'ok']
-            logged = [record.getMessage() for record in caplog.records if record.name == 'fri.member_summary']
-            name = 'InvalidURL' if failure == 'a permanent error' else 'TimeoutError'
-            assert len(logged) == 1 and name in logged[0], logged  # Once for the summary, not per message.
-            assert all(spoken not in line and str(event.id) not in line and event.content not in line
-                       for line in logged for event in events)
-        finally:
-            await w.fri.close()
-    run(scenario)

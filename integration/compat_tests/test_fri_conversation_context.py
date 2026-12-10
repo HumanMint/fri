@@ -9,18 +9,21 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 import httpx
 import pytest
-from gene.control_store import Controls
 
-from compat_tests.test_api import headers
-from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_chat import CONTEXT, response_event
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.red import red, runtime
+from compat_tests.shared_helpers import (
+    CONTEXT,
+    control_body,  # noqa: F401
+    headers,
+)
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_endings import context as closing_context
-from compat_tests.test_gene_controls import control_body, controls_api  # noqa: F401
-from compat_tests.test_runtime_controls import runtime
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_context import discord_source
 from fri.fri_conversation import Bursts, burst_continuation, checked_burst, evidence, unchanged
 from fri.fri_responses import quick_closure
+from fri.state.control_store import Controls
 
 
 def pair(**changes):
@@ -29,6 +32,7 @@ def pair(**changes):
     return {**body, 'burst_origin': original, 'continuation_id': original['source']['id']}
 
 
+@red
 @pytest.mark.parametrize('private', [False, True])
 @pytest.mark.parametrize('memory_off', [False, True])
 def test_split_command_reaches_real_red_checks_once_and_fences_replay(monkeypatch, tmp_path, controls_api, private, memory_off):  # noqa: F811
@@ -124,6 +128,7 @@ def test_split_permission_rejects_scope_age_cancellation_and_invented_arguments(
     assert Controls(store).poll(['play']) is None
 
 
+@red
 @pytest.mark.parametrize('tamper', ['edited', 'deleted', 'author', 'no_voice'])
 def test_runtime_rechecks_split_origin_before_start(store, tamper):
     async def scenario():
@@ -180,6 +185,7 @@ def test_burst_retention_is_scoped_ephemeral_and_bounded():
         assert not bursts.has(1, 20)
 
 
+@red
 @pytest.mark.parametrize('change', ['none', 'edited', 'deleted', 'wrong_channel', 'no_access', 'optout', 'old', 'webhook', 'clear'])
 def test_reply_context_has_actual_cross_member_author_and_fails_closed(monkeypatch, tmp_path, change):
     async def scenario():
@@ -261,6 +267,7 @@ def test_new_reply_target_or_unanswered_burst_never_uses_old_exchange_closing_sh
     assert not quick_closure('gotcha', {**context, 'message_burst': [{'text': 'a new question?'}, {'text': 'gotcha'}]})
 
 
+@red
 def test_reply_derived_answer_persists_only_until_the_other_member_erases(monkeypatch, tmp_path, controls_api):  # noqa: F811
     async def scenario():
         client, controls = controls_api

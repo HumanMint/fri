@@ -1,0 +1,132 @@
+{
+  "GET /status": null,
+  "POST /privacy/erase": {
+    "properties": {
+      "guild_id": {
+        "title": "Guild Id",
+        "type": "string"
+      },
+      "source_id": {
+        "anyOf": [
+          {
+            "pattern": "^[0-9]{1,25}$",
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "title": "Source Id"
+      },
+      "user_id": {
+        "title": "User Id",
+        "type": "string"
+      }
+    },
+    "required": [
+      "guild_id",
+      "user_id"
+    ],
+    "title": "Erasure",
+    "type": "object"
+  },
+  "POST /runtime/controls/poll": {
+    "properties": {
+      "actions": {
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 10,
+        "title": "Actions",
+        "type": "array"
+      }
+    },
+    "required": [
+      "actions"
+    ],
+    "title": "Poll",
+    "type": "object"
+  },
+  "POST /runtime/controls/{identifier}/finish": {
+    "properties": {
+      "blocked": {
+        "default": "",
+        "maxLength": 300,
+        "title": "Blocked",
+        "type": "string"
+      },
+      "lease": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Lease",
+        "type": "string"
+      },
+      "output": {
+        "default": "",
+        "maxLength": 3000,
+        "title": "Output",
+        "type": "string"
+      },
+      "uncertain": {
+        "default": "",
+        "maxLength": 300,
+        "title": "Uncertain",
+        "type": "string"
+      }
+    },
+    "required": [
+      "lease"
+    ],
+    "title": "Result",
+    "type": "object"
+  },
+  "POST /runtime/controls/{identifier}/start": {
+    "properties": {
+      "lease": {
+        "pattern": "^[a-f0-9]{32}$",
+        "title": "Lease",
+        "type": "string"
+      }
+    },
+    "required": [
+      "lease"
+    ],
+    "title": "Lease",
+    "type": "object"
+  },
+  "POST /runtime/health": {
+    "additionalProperties": false,
+    "properties": {
+      "controls_running": {
+        "title": "Controls Running",
+        "type": "boolean"
+      },
+      "guild_connected": {
+        "title": "Guild Connected",
+        "type": "boolean"
+      },
+      "guild_id": {
+        "title": "Guild Id",
+        "type": "string"
+      },
+      "sha": {
+        "pattern": "^[a-f0-9]{40}$",
+        "title": "Sha",
+        "type": "string"
+      },
+      "started": {
+        "minimum": 0.0,
+        "title": "Started",
+        "type": "number"
+      }
+    },
+    "required": [
+      "guild_id",
+      "sha",
+      "started",
+      "guild_connected",
+      "controls_running"
+    ],
+    "title": "Heartbeat",
+    "type": "object"
+  }
+}

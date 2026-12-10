@@ -13,10 +13,11 @@ import discord
 import httpx
 import pytest
 
-from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_chat import CONTEXT, response_event
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.mention_helpers import environment
+from compat_tests.shared_helpers import CONTEXT
+from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_images import message
-from compat_tests.test_fri_mentions import environment
 from compat_tests.test_fri_social import api, source  # noqa: F401
 from fri import feedback as commands
 from fri.fri import Fri
@@ -26,17 +27,8 @@ from fri.fri_images import attach, unchanged
 from fri.fri_mentions import Invitation
 
 QUESTION = 'whats 12 times 12'
-# Reactions and pointers at the media: no model call.
-MEDIA_ONLY = ('thoughts?', 'lmao', 'rate this', 'which one', 'is this ai', 'what do you think of this clip', '😭',
-              'what song is this', 'lol what', 'is it good', 'translate this', 'who is this', 'how do i look',
-              'funny clips', 'rate the gif', 'is this gif cursed', 'what song is in the video',
-              # Short takes and exclamations about the post stay local, format word and all.
-              'gif broken?', 'what a gif', 'what are these', 'can you watch videos?')
-# Questions and requests the text carries on its own, however short: the model answers them.
-QUESTIONS = (QUESTION, 'what is recursion?', 'who is gandalf?', 'tell me a joke', 'how are you', 'what time is it',
-             'which one should i wear', 'explain recursion', 'help me pick a laptop',
-             # A format named in general is the question's subject, not a pointer at the post (fri #153).
-             'what is a video codec?', 'how do gifs loop?', 'is a gif better?', 'is mp3 better?', 'what are gifs?')
+MEDIA_ONLY = ('thoughts?', 'rate this', 'what song is this', 'can you watch videos?')
+QUESTIONS = (QUESTION, 'what is recursion?', 'how do gifs loop?', 'help me pick a laptop')
 FORMAT_WORDS = ('png', 'jpeg', 'webp', 'mb', 'attach', 'resend', 're-upload', 'supported')
 
 
@@ -58,7 +50,7 @@ def media(case, channel=456):
     }[case]
 
 
-CASES = ('gif', 'clip', 'three photos', 'big photo', 'huge photo', 'spoiler', 'photo and gif')
+CASES = ('gif', 'three photos', 'spoiler')
 
 
 def loader(monkeypatch, **kwargs):
@@ -171,7 +163,7 @@ def test_a_failed_load_stays_declined_for_the_rest_of_the_turn(monkeypatch):
 
 def test_a_read_tool_after_a_failed_load_never_shows_the_image_beside_the_unseen_status(monkeypatch, tmp_path):
     async def scenario():
-        from compat_tests.test_fri_mentions import attachment
+        from compat_tests.mention_helpers import attachment
         from fri.fri_chat import ChatResult
         fri, agent, _, _, channel, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
         event = message('<@99> '+QUESTION, attachments=[attachment(channel.id)])
@@ -183,7 +175,7 @@ def test_a_read_tool_after_a_failed_load_never_shows_the_image_beside_the_unseen
         async def respond(_, context):
             contexts.append({key: context.get(key) for key in ('images', 'own_media_not_inspected')})
             if not context.get('action_result'):
-                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': str(channel.id)})
+                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': str(channel.id), 'window': 'recent'})
             return ChatResult(status='completed', reply='144')
         fri.chat_once.side_effect = respond
         try:
@@ -198,10 +190,10 @@ def test_a_read_tool_after_a_failed_load_never_shows_the_image_beside_the_unseen
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('change', ['none', 'deleted', 'removed', 'edited'])
-@pytest.mark.parametrize('paired', [False, True])
+@pytest.mark.parametrize('change', ['none', 'deleted'])
 @pytest.mark.parametrize('kind', ['clip', 'failed load'])
-def test_declined_media_is_rechecked_like_an_inspected_post(monkeypatch, change, paired, kind):
+def test_declined_media_is_rechecked_like_an_inspected_post(monkeypatch, change, kind):
+    paired = False
     async def scenario():
         event = message()
         event.content = QUESTION

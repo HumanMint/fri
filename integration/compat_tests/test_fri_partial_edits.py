@@ -7,10 +7,16 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 
-from compat_tests.test_fri_evicted_copies import flood
-from compat_tests.test_fri_mentions import environment
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_unsend import heard, model, no_debounce, row
 from fri.fri_chat import ChatResult
+
+
+async def flood(agent, message, item, looked=False):
+    for n in range(30):
+        await heard(agent, message(f'ordinary later line {n}', user=22))
+    assert all(r['id'] != str(item.id) for r in agent.recent[1])
+    assert (item.id in agent.looked) == looked and not agent.handling[item.id]
 
 MARKER = 'synthetic-private-marker'  # Synthetic words a withdrawal must keep from going anywhere.
 
@@ -65,9 +71,8 @@ def test_a_nearby_post_partially_edited_never_reaches_the_model_or_the_reply(mon
     asyncio.run(scenario())
 
 
-def test_a_message_partially_edited_while_fri_answers_it_is_answered_once_as_edited(monkeypatch, tmp_path):
-    """Its own message, still being handled: withdrawn as a member's edit is, so the answer to the old words
-    stays out and it's answered again as it reads now (fri #126)."""
+def test_a_message_partially_edited_while_fri_answers_gets_a_notice(monkeypatch, tmp_path):
+    """An edit while answering is not saved, and gets the existing ask-again notice."""
     async def scenario():
         fri, agent, store, _, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
         no_debounce(monkeypatch)
@@ -84,11 +89,11 @@ def test_a_message_partially_edited_while_fri_answers_it_is_answered_once_as_edi
         model(fri, tmp_path, respond)
         try:
             await agent.handle(trigger)
-            await asyncio.gather(*agent.reruns)
-            assert not trigger.reply.await_count
-            assert edited[0].reply.await_count == 1 and 'answer to the edit' in str(edited[0].reply.await_args)
+            assert trigger.reply.await_count == 1
+            assert 'edited or deleted while i was on it' in str(trigger.reply.await_args)
+            assert not edited[0].reply.await_count
             turns = store.chat_context('123', 'public:1', '20')['turns']
-            assert [turn['input'] for turn in turns] == ['fri whats the best album'] and MARKER not in str(turns)
+            assert not turns and MARKER not in str(turns)
         finally:
             await fri.close()
     asyncio.run(scenario())

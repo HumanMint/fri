@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import discord
 
 from fri.fri_reviews import ReviewButton, deliver_review, notify_owner, review_message
-from fri.reviews import REVIEW_ID, owner_dm_component
+from fri.reviews import REVIEW_ID
 
 
 def notice():
@@ -26,20 +26,6 @@ def interaction():
         response=SimpleNamespace(defer=AsyncMock()), edit_original_response=AsyncMock(),
         followup=SimpleNamespace(send=AsyncMock()))
     return cog, event
-
-
-def test_only_owner_review_components_on_bot_dms_are_admitted():
-    _, event = interaction()
-    assert owner_dm_component(event, 99, 10)
-    for attribute, value in [('user', SimpleNamespace(id=11)), ('guild_id', 123),
-                             ('message', SimpleNamespace(author=SimpleNamespace(id=11))),
-                             ('type', discord.InteractionType.application_command),
-                             ('data', {'custom_id': 'gene:home:settings'})]:
-        original = getattr(event, attribute)
-        setattr(event, attribute, value)
-        assert not owner_dm_component(event, 99, 10)
-        setattr(event, attribute, original)
-    assert not owner_dm_component(event, 99, None)
 
 
 def test_persistent_dm_buttons_restore_and_submit_exact_reference():

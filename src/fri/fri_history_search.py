@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime as dt
+import os
 import re
 import time
 import uuid
@@ -149,9 +150,17 @@ RETRIEVAL = re.compile(ASK+r'(?:'+RETRIEVE+PAST_POST+r'|that\s+'+POST_KIND+r'\s+
                        +THEN+r'(?='+END+r'))', re.I)
 
 
+def visible_request(text):
+    return re.sub(r'```[\s\S]*?```|`[^`]*`|(?m:^>.*$)', '', text)
+
+
+def search_veto(visible):
+    return bool(re.search(r"(?i)\b(?:don't|do not|stop)\s+(?:search|look|read|find|pull|show|dig)\w*\b", visible))
+
+
 def requested(text):
-    visible = re.sub(r'```[\s\S]*?```|`[^`]*`|(?m:^>.*$)', '', text)
-    if re.search(r"(?i)\b(?:don't|do not|stop)\s+(?:search|look|read|find|pull|show|dig)\w*\b", visible):
+    visible = visible_request(text)
+    if search_veto(visible):
         return False
     # A participle alone ("recommended settings") is not past attribution.
     return any(in_order(visible, run) for run in RECALL) or bool(RETRIEVAL.search(visible)) or bool(NAMED.search(visible))
@@ -196,27 +205,167 @@ class HistorySearch:
         self.actions = actions
         self.pages, self.cursors, self.evidence = 0, {}, {}
         self.seen = set()
+        self.dm_request = None
+        self.dm_evidence = {}
+        self.dm_started = 0
+        self.dm_revision = None
+
+    def dm_candidate(self):
+        import discord
+        a = self.actions
+        event = a.event
+        if (os.environ.get('FRI_DM_HISTORY_SEARCH') != '1' or a.public or a.invitation
+                or not isinstance(event, discord.Message) or not isinstance(event.channel, discord.DMChannel)
+                or event.guild is not None or event.channel.id != a.channel or event.author.id != a.user
+                or getattr(event.author, 'bot', True) or event.webhook_id or event.content != a.message):
+            return False
+        visible = visible_request(a.message)
+        return bool(not search_veto(visible) and re.search(
+            r"(?i)\b(?:search|look (?:back|through)|find|show me|read back)\b.{0,80}\b(?:our|my|this)\s+(?:dm|dms|direct messages?|private messages?|conversation)\b", visible))
+
+    async def dm_bound(self):
+        import discord
+        a = self.actions
+        if not self.dm_candidate() or not a.agent.config.get('enabled') or not a.agent.config.get('support_dms'):
+            return False
+        channel = a.event.channel
+        recipient = channel.recipient
+        if recipient is None:
+            channel = await a.fri.fetch_channel(channel.id)
+            if not isinstance(channel, discord.DMChannel) or channel.id != a.channel:
+                return False
+            recipient = channel.recipient
+        me = getattr(a.fri, 'user', None)
+        if (not recipient or recipient.id != a.user or getattr(recipient, 'bot', True) or not me
+                or getattr(channel.me, 'id', None) != me.id):
+            return False
+        member = await a.agent.member(a.user, fresh=True, guild_id=a.guild)
+        return bool(member and member.id == a.user and not getattr(member, 'bot', False) and a.agent.config.get('enabled')
+                    and a.agent.config.get('support_dms'))
+
+    async def dm_offer(self):
+        import discord
+
+        from . import feedback as commands
+        try:
+            async with asyncio.timeout(30):
+                return await self.dm_bound()
+        except (discord.HTTPException, commands.UserFeedbackCheckFailure, TimeoutError, AttributeError):
+            return False
+
+    def dm_snapshot(self, message):
+        return (message.id, message.channel.id, message.author.id, message.content,
+                getattr(message, 'edited_at', None), attachment_ids(message))
+
+    def dm_local(self):
+        a = self.actions
+        return (a.agent.forgotten.get(a.user, 0) == self.dm_forgotten and not any(
+            mid in a.agent.unsent or a.agent.taken_back(mid, self.dm_started)
+            or a.agent.revised.get(mid, 0) >= self.dm_started for mid in (self.dm_request[0], *self.dm_evidence)))
+
+    async def dm_valid(self):
+        """Recheck a held own-DM request and its ephemeral sources; no-op for other turns."""
+        try:
+            async with asyncio.timeout(30):
+                return await self._dm_valid()
+        except TimeoutError:
+            return False
+
+    async def _dm_valid(self):
+        from .fri_memory import before_removal, valid_time
+        if self.dm_request is None:
+            return True
+        a = self.actions
+        import discord
+
+        from . import feedback as commands
+        try:
+            if (not await self.dm_bound() or not -30 <= time.time()-a.event.created_at.timestamp() <= 900
+                    or getattr(a.event, 'edited_at', None) != a.agent.edits.get(a.event.id)):
+                return False
+            profile = await a.agent.profile(a.fri.workshop_id, a.user)
+            if (not profile.get('enabled') or type(profile.get('revision')) is not int
+                    or valid_time(profile.get('removed_at_discord', profile.get('removed_at'))) is None
+                    or profile.get('revision') != self.dm_revision
+                    or not self.dm_local()):
+                return False
+            channel = a.event.channel
+            for snapshot in (self.dm_request, *self.dm_evidence.values()):
+                mid = snapshot[0]
+                if mid != self.dm_request[0] and before_removal(mid, profile):
+                    return False
+                current = await channel.fetch_message(mid)
+                if (not isinstance(current, discord.Message) or current.guild is not None
+                        or current.webhook_id or getattr(current.author, 'bot', True)
+                        or self.dm_snapshot(current) != snapshot):
+                    return False
+            if not await self.dm_bound():
+                return False
+            current = await a.agent.profile(a.fri.workshop_id, a.user)
+            return (current == profile and self.dm_candidate() and a.agent.config.get('enabled')
+                    and a.agent.config.get('support_dms') and self.dm_local())
+        except (AttributeError, KeyError, TypeError, ValueError, TimeoutError, discord.HTTPException, commands.UserFeedbackCheckFailure):
+            return False
+
+    def dm_reserve(self):
+        self.pages, self.dm_started = 1, time.time()
+        self.dm_request = self.dm_snapshot(self.actions.event)
+        self.dm_forgotten = self.actions.agent.forgotten.get(self.actions.user, 0)
+        self.actions.agent.saw([self.actions.event.id])
+
+    async def dm_execute(self, action):
+        import discord
+
+        from .fri_memory import before_removal
+        a = self.actions
+        if not valid_action(action) or any(action[k] for k in ('channel_id', 'cursor', 'author', 'has')):
+            return {'blocked': 'This private history search is unavailable.'}
+        profile = await a.agent.profile(a.fri.workshop_id, a.user)
+        self.dm_revision = a.revision
+        if (not profile.get('enabled') or type(self.dm_revision) is not int or profile.get('revision') != self.dm_revision
+                or not -30 <= time.time()-a.event.created_at.timestamp() <= 900 or not await self.dm_valid()):
+            return {'blocked': 'This private history request changed or is unavailable.'}
+        floor, ceiling = bounds(action['after'], action['before'], time.time())
+        floor = max(floor, time.time()-30*86400)
+        if floor >= ceiling:
+            return {'blocked': 'Choose a date range within the past 30 days.'}
+        messages, scanned = [], 0
+        history = a.event.channel.history(limit=100, after=dt.datetime.fromtimestamp(
+            floor, dt.timezone.utc), oldest_first=False)
+        for _ in range(100):
+            message = await anext(history, None)
+            if message is None:
+                break
+            scanned += 1
+            if (not isinstance(message, discord.Message) or message.channel.id != a.channel
+                    or message.id == a.event.id or message.guild is not None or message.author.id != a.user or getattr(message.author, 'bot', True)
+                    or message.webhook_id or not floor < message.created_at.timestamp() < ceiling
+                    or before_removal(message.id, profile)
+                    or not message.content.strip() or action['query'].casefold() not in message.content.casefold()):
+                continue
+            a.agent.saw([message.id])
+            self.dm_evidence[message.id] = self.dm_snapshot(message)
+            messages.append({'text': clean(message.content, 600), 'at': message.created_at.isoformat()})
+            if len(messages) == MAX_RESULTS:
+                break
+        if not await self.dm_valid():
+            return {'blocked': 'This private history changed or is unavailable.'}
+        a.private_evidence = True
+        return {'kind': 'history_search', 'channel_id': '', 'messages': messages, 'shown': len(messages),
+                'next_cursor': '', 'remaining_searches': 0, 'complete_archive': False, 'personal_notes_saved': 0}
 
     @property
     def remaining(self):
         return MAX_PAGES-self.pages
 
     def descriptor(self, channels):
+        from .agent.tools.text import HISTORY_SEARCH
         return {'channels': [{'channel_id': key, 'name': clean(value.name, 60)}
                              for key, value in channels.items()],
                 'default_channel_id': str(self.actions.channel) if self.actions.public else '',
                 'remaining_searches': self.remaining, 'max_age_days': MAX_DAYS,
                 'utc_date': dt.datetime.now(dt.timezone.utc).date().isoformat(),
-                'description': 'Search old server messages for the current question. Choose a short natural '
-                'keyword/phrase (watched, played, recommend, or a specific title), or empty query for an '
-                'author/date search. author is a name/mention from the question, me, or empty. '
-                'after/before are YYYY-MM-DD UTC dates or empty; before is exclusive. has is image, video, '
-                'file, link or sticker for a post that carries one (a meme, a clip), else empty; up to four '
-                'images found are looked at. At most two '
-                '10-hit pages this turn, five excerpts each. If needed, repeat with the exact returned '
-                'cursor and unchanged fields for older matches, or refine the query with cursor="". '
-                'Only listed channels; public queries stay in the current channel. Ask which channel '
-                'in a DM if unclear. Old bot replies are excluded; never save archive discoveries.'}
+                'description': HISTORY_SEARCH}
 
     async def author(self, name, channel):
         from discord.http import Route
@@ -264,13 +413,21 @@ class HistorySearch:
             raise ValueError('That member is unavailable for this search.')
         return identifier
 
-    async def execute(self, action, channels):
+    async def execute(self, action, channels, *, dm=False):
         import discord
 
         from . import feedback as commands
 
         a = self.actions
-        if not valid_action(action) or not requested(a.message) or not isinstance(a.event, discord.Message):
+        if dm:
+            try:
+                async with asyncio.timeout(45):
+                    return await self.dm_execute(action)
+            except (discord.HTTPException, commands.UserFeedbackCheckFailure, TimeoutError,
+                    ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                return {'blocked': 'This private history search is unavailable.'}
+        if (not valid_action(action) or not isinstance(a.event, discord.Message)
+                or (search_veto(visible_request(a.message)) if a.public else not requested(a.message))):
             return {'blocked': 'Ask a current question about server history to search it.'}
         if self.remaining <= 0:
             return {'blocked': 'The two-search allowance for this question is used up.'}

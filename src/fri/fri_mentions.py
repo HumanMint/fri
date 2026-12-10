@@ -27,17 +27,21 @@ MAX_AUTHORS = 25  # Their authors, besides whoever pings (Gene fences 26 with th
 CHANGED = 'That mention or its context changed while I was replying. Ask again for a fresh reply.'
 # Said instead of a reply that can't go out, while the ping itself is still there to answer. Gates
 # that close access (permissions, thread state, a deleted or un-pinged message) stay quiet.
-CONTEXT_CHANGED = 'things changed while i was typing. ping me again and i’ll catch up.'
-NOTICES = {'stale event': 'took me too long on that one. ping me again if you still need me.',
-           'message changed': 'you edited that before i could answer. ping me again with the new version.',
-           'nearby message changed': CONTEXT_CHANGED, 'nearby privacy changed': CONTEXT_CHANGED,
-           'image changed': CONTEXT_CHANGED,
-           'check failed: ControllerRejected': CONTEXT_CHANGED}
-GLITCH = 'that one glitched on my end. ping me again.'
+CONTEXT_CHANGED_FIXED = ('things changed while i was typing. ping me again and i’ll catch up.')
+CONTEXT_CHANGED = CONTEXT_CHANGED_FIXED
+_NOTICES = {'stale event': ('took me too long on that one. ping me again if you still need me.'),
+            'message changed': ('you edited that before i could answer. ping me again with the new version.'),
+            'nearby message changed': CONTEXT_CHANGED_FIXED, 'nearby privacy changed': CONTEXT_CHANGED_FIXED,
+            'image changed': CONTEXT_CHANGED_FIXED,
+            'check failed: ControllerRejected': CONTEXT_CHANGED_FIXED}
+NOTICES = _NOTICES
+GLITCH_FIXED = ('that one glitched on my end. ping me again.')
+GLITCH = GLITCH_FIXED
 
 
 def notice_for(reason):
-    return NOTICES.get(reason, GLITCH if reason.startswith('check failed: ') else None)
+    """The fixed notice to say instead of a reply, or None."""
+    return _NOTICES.get(reason, GLITCH_FIXED if reason.startswith('check failed: ') else None)
 
 
 def fingerprint(message):
@@ -255,15 +259,10 @@ class Invitation:
                     return self.refuse('image changed')
             if not await self.access(control=control):
                 return False
-            if not await self.ping_unchanged():
-                return self.refuse('message changed')
             # With or without a grant: a ping answering a pending clarification skips the mention admission.
             if check_evidence and not await self.pictures_unchanged():
                 return self.refuse('image changed')
             if check_evidence and self.grant:
-                profiles = await self.profile_sources(self.evidence())
-                if any(profiles.get(user) != before for user, before in self.profiles.items()):
-                    return self.refuse('nearby privacy changed')
                 changed, fetched = False, {}  # Every one is checked, so each edited or deleted leaves the live view.
                 for mid, event in self.events.items():
                     try:
@@ -275,9 +274,7 @@ class Invitation:
                     if current.webhook_id or current.author.bot or snapshot(current) != self.snapshots[mid]:
                         self.agent.withdraw(event)
                         changed = True
-                for mid, (event, kind, before) in self.carried.items():  # And what Fri's answer drew on, as its
-                    # receipt names it: card pictures too, which the nearby snapshots leave out (see version). A
-                    # nearby one by the read just above.
+                for mid, (event, kind, before) in self.carried.items():
                     if mid in self.events:
                         current = fetched.get(mid)
                     else:
@@ -290,13 +287,11 @@ class Invitation:
                         changed = True
                 if changed:
                     return self.refuse('nearby message changed')
-                # The ping again, as an edit during the privacy read would otherwise go unseen.
-                if not await self.ping_unchanged():
-                    return self.refuse('message changed')
-                # Their privacy once more, a controller read, so an opt-out during the refetches above counts too.
                 profiles = await self.profile_sources(self.evidence())
                 if any(profiles.get(user) != before for user, before in self.profiles.items()):
                     return self.refuse('nearby privacy changed')
+            if not await self.ping_unchanged():
+                return self.refuse('message changed')
             if not self.standing():  # After the last wait: a withdrawal during the reads above counts too.
                 return self.refuse('nearby message changed')
             self.checked += check_evidence
@@ -334,9 +329,9 @@ class Invitation:
                     current.webhook_id or not explicit_mention(current, self.fri.user.id)):
                 return None
             if reason == 'message changed' and fingerprint(current) == self.original:
-                text = CONTEXT_CHANGED  # Another message in its burst changed, not this one.
+                text = CONTEXT_CHANGED_FIXED  # Another message in its burst changed, not this one.
             elif reason == 'message changed' and current.edited_at is None:
-                text = GLITCH  # Not the member's edit, so don't say it was.
+                text = GLITCH_FIXED  # Not the member's edit, so don't say it was.
             # Last, so an erasure during the checks above still counts.
             if fenced and await self.agent.erasure(self.event.author.id, self.forgotten, revision):
                 return None

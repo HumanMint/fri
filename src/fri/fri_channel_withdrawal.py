@@ -22,6 +22,7 @@ import json
 import logging
 import math
 import os
+import sqlite3
 import time
 
 import aiohttp
@@ -35,7 +36,6 @@ CAPABILITY = 'channel-withdrawals'
 RECORD = 'channel-withdrawals.json'
 SAVED = 'channel-withdrawals.saved'  # See ChannelWithdrawals.marker.
 KEPT_SECONDS = 90*86400  # As long as a note, the longest anything withdrawn here could otherwise be kept.
-SWEEP_SECONDS = 3600  # How often the controller's channels are read again for deletions Fri missed.
 SWEEP_MOST = 25  # Reads of channels missing from the cache in one sweep; the rest wait for the next.
 MOST = 100  # Channels and threads the controller takes at once.
 NAMED = 1000  # Accepted withdrawals whose channels are remembered (see touches); past that, every one counts.
@@ -168,6 +168,22 @@ class ChannelWithdrawals:
         sent (see send). Only Fri's own server's."""
         if guild_id is None or int(guild_id) != int(self.agent.fri.guild_id):
             return
+        controller = getattr(self.agent.fri, 'controller', None)
+        if controller is not None:
+            from .state.api import ChannelWithdrawal
+            from .state.fri_channel_withdrawal import withdraw
+            ids = [str(channel_id), *(str(thread) for thread in threads)]
+            body = ChannelWithdrawal(guild_id=str(guild_id), channel_ids=ids)
+            settings = controller.settings
+            if body.guild_id not in (settings.guild_id, settings.test_guild_id):
+                return
+            try:
+                answer = withdraw(controller.app.state.store, body.guild_id, body.channel_ids)
+            except (sqlite3.Error, OSError) as exc:
+                LOG.warning('Channel withdrawal failed: %s; it stays queued', type(exc).__name__)
+            else:
+                self.taken(answer.get('messages') or (), channels=body.channel_ids)
+                return
         entry = self.pending.setdefault(str(channel_id), {'guild_id': str(guild_id), 'threads': [],
                                                           'queued_at': time.time()})
         entry['threads'] = sorted({*entry['threads'], *(str(thread) for thread in threads)}, key=int)
@@ -182,29 +198,25 @@ class ChannelWithdrawals:
             except RuntimeError:  # No loop running: the heartbeat sends it.
                 self.sending = None
 
-    def offered(self):
-        return CAPABILITY in getattr(self.agent.fri, 'capabilities', ())
-
     async def send(self):
         """Each queued channel, with its threads, to the controller; what it took leaves the queue, and the messages it
         says it took are taken back here too (see taken). Nothing without a controller that takes them. A failure
         leaves the rest queued, for the heartbeat to send again."""
         for channel, entry in sorted(self.pending.items()):
-            if not self.offered():
-                return
             try:
                 answer = await self.agent.fri.api('POST', '/chat/channels/withdraw', {
                     'guild_id': entry['guild_id'], 'channel_ids': [channel, *entry['threads']][:MOST]})
-            except ControllerRejected as exc:
-                if exc.status == 404:  # Rolled back past it since Fri started: held back until it's offered again.
-                    self.agent.fri.capabilities = frozenset(self.agent.fri.capabilities) - {CAPABILITY}
+            except ControllerRejected:
                 LOG.warning('A channel withdrawal was refused; it stays queued and saved context stays held back')
                 return
             except (ControllerUnavailable, discord.DiscordException, aiohttp.ClientError, asyncio.TimeoutError,
                     OSError) as exc:
                 LOG.warning('A channel withdrawal was not sent: %s; it stays queued', type(exc).__name__)
                 return
-            self.taken((answer or {}).get('messages') or (), channels=[channel, *entry['threads']])
+            if not isinstance(answer, dict) or answer.get('ok') is not True or not isinstance(answer.get('messages'), list):
+                LOG.warning('A channel withdrawal was not confirmed; it stays queued')
+                return
+            self.taken(answer['messages'], channels=[channel, *entry['threads']])
             if self.pending.get(channel) is entry:
                 del self.pending[channel]
                 self.persist()
@@ -288,16 +300,12 @@ class ChannelWithdrawals:
     async def settle(self):
         """The heartbeat's stage: what's queued is sent, and, first thing after a start and hourly after that, the
         sweep, whose finds are sent too; while recovering, every tick. Recovery ends once a sweep had every held channel
-        answered and the controller took all it found (Sol round 1 of #372, F3). A controller read as not taking
-        channels is read again, at most a minute apart, while the queue holds (Sol round 1 of #372, F6)."""
-        if not self.offered():
-            if not (self.pending or self.recovering) or not await self.agent.saved_turns.reread() or not self.offered():
-                return
+        answered and the controller took all it found (Sol round 1 of #372, F3)."""
         await self.send()
-        if self.recovering or time.time()-self.swept >= SWEEP_SECONDS:
+        if self.recovering or not self.swept:
             through = await self.sweep()
             await self.send()
-            self.swept = time.time()
+            self.swept = time.time() if through else 0
             if through and self.recovering and not self.pending:
                 self.recovering = False
                 if not self.persist():
@@ -309,7 +317,7 @@ class ChannelWithdrawals:
         controller takes channels, and when the last sweep ran. No IDs."""
         return {'pending': len(self.pending), 'holding': self.holding(), 'recovering': self.recovering,
                 'answered': len(self.held & self.resolved) if self.recovering else None,
-                'held': len(self.held) if self.swept else None, 'offered': self.offered(),
+                'held': len(self.held) if self.swept else None, 'offered': True,
                 'swept_at': self.swept or None}
 
     def moved(self, since):

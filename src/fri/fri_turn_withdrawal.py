@@ -22,16 +22,17 @@ from when it was queued, after anything saved from its message (fri #329, see la
 """
 
 import asyncio
-import io
 import json
-import json.decoder
 import logging
 import math
 import re
+import sqlite3
 import time
 
+from fastapi import HTTPException
+from pydantic import ValidationError
+
 from .fri_errors import ControllerRejected
-from .fri_protocol import compatible
 from .private_files import private_json
 
 CAPABILITY = 'turn-withdrawal'
@@ -52,7 +53,6 @@ UNDATED = {'refreshed': None}
 FRESH = 15*60
 BATCH = 10  # As many IDs as /chat/turn/withdraw/saved takes at once.
 RETRY_SECONDS = (2, 15, 60, 300)  # After each failure, then every five minutes while it stays pending.
-REREAD_SECONDS = 60  # At most this often, the controller's contract read again for a refusal (see reread).
 RECORD = 'withdrawals.json'
 CLOSED_RECORD = 'withdrawals.closed.json'  # Until when every saved context is held back (see fail_closed).
 # Why, as the closed record says (see mark_closed): a record that couldn't be read, or more queued than the queue keeps.
@@ -62,9 +62,6 @@ UNREADABLE_CAUSE, CAPACITY_CAUSE = 'unreadable', 'capacity'
 CLOSED_SECONDS = max(KEPT_SECONDS, NOTED_SECONDS)
 SET_ASIDE = 3  # At most this many unreadable records kept aside, the newest, none past CLOSED_SECONDS.
 UNREADABLE = re.compile(r'withdrawals\.unreadable-([0-9]{1,12})(?:-[0-9]{1,3})?\.json')
-CHUNK = 2**20  # Characters read at a time: a record of any size costs time to read, not memory (see read_record).
-LONGEST = 64  # Characters of a string kept, past any message ID, scope value or key a record uses.
-DEEPEST = 2**20  # Containers open at once in a value passed over; json.loads gives up near a thousand.
 
 LOG = logging.getLogger('fri.agent')
 
@@ -78,6 +75,7 @@ class SavedTurns:
         # the messages its reply drew on, as strings), oldest first: what saved context drew on, which no model reads
         # (see dependencies; fri #332). Bounded as `saved` is. Nothing for one saved before this started.
         self.drawn = {}
+        self.inflight = {}  # Saves awaiting the controller: token -> (source IDs, scope, revision).
         self.tasks = set()  # The worker sending withdrawals, while it runs.
         self.marked = {}  # Message ID (str) -> when it was taken back, oldest first.
         # Message ID (str) -> its author (str; FRI for one of Fri's own replies), where known, as long as it's marked,
@@ -92,18 +90,11 @@ class SavedTurns:
         self.unsaved = False
         self.generation = 0  # Each queued entry's own number: a reply to an older one never settles a newer one.
         self.erasures = {}  # Member (str) -> how many times they said "forget me" (see forget, kept).
-        self.reread_at = 0.0  # time.monotonic() as the contract was last read again (see reread).
         self.closed_until = 0.0  # time.time() until which every saved context is held back (see fail_closed).
         self.closed_for = set()  # Why (UNREADABLE_CAUSE, CAPACITY_CAUSE), as far as it's known (see mark_closed).
         self.blocked = False  # An unreadable record not yet set aside: no queue write replaces it (see persist).
         # What the reader let go held back, but not yet written down: no queue write replaces the record (see persist).
         self.unwritten = False
-
-    def offered(self):
-        return CAPABILITY in getattr(self.agent.fri, 'capabilities', ())
-
-    def capable(self, name):
-        return name in getattr(self.agent.fri, 'capabilities', ())
 
     def entry(self, restored=False, queued_at=None, since=None, **what):
         """A queued withdrawal, with its own number and its member's erasure count now (see current). restored: loaded
@@ -129,7 +120,7 @@ class SavedTurns:
     def horizon(self):
         """How long the controller, as it last said, keeps what a withdrawal names: a week, or a note's 90 days from one
         offering SOURCES."""
-        return NOTED_SECONDS if self.capable(SOURCES) else KEPT_SECONDS
+        return NOTED_SECONDS
 
     def lasts(self, i, entry):
         """Until when what a queued withdrawal names can be kept: a horizon (see horizon) from the later of its message's
@@ -205,7 +196,7 @@ class SavedTurns:
         that says no time it was queued counts from now (Sol round 1 of #339)."""
         now = math.ceil(time.time())
         latest = max(overflow['latest'] or 0, now if overflow['unknown'] or overflow['latest'] is None else 0)
-        kept = NOTED_SECONDS if self.capable(SOURCES) else KEPT_SECONDS
+        kept = NOTED_SECONDS
         self.closed_until = max(self.closed_until, latest+kept)
         self.closed_for.add(CAPACITY_CAUSE)
         self.unwritten = not self.mark_closed(self.closed_until)
@@ -397,7 +388,7 @@ class SavedTurns:
         sent; once they've said "forget me" since, the controller erased it, so nothing of it is recorded here.
         unknown: the saved context its requests carried drew on what this can't tell (see dependencies), so what it
         drew on can't be told either, wherever it's read again (fri #383 item 1)."""
-        if not self.offered() or payload.get('mention_grant'):  # A mention keeps only a placeholder.
+        if payload.get('mention_grant'):  # A mention keeps only a placeholder.
             return
         if erasure is not None and self.erasure(payload.get('user_id')) != erasure:
             return
@@ -447,6 +438,23 @@ class SavedTurns:
         self.withdraw(i for i in ids if i not in deleted and (agent.withdrawn.get(str(i), 0) >= wall or
                                                               agent.revised.get(i, 0) >= wall))
 
+    def immediate(self, i, entry):
+        controller = getattr(self.agent.fri, 'controller', None)
+        if controller is None:
+            return False
+        from .state.api import SavedWithdrawal, TurnWithdrawal
+        path, body = self.request([(str(i), entry)])
+        try:
+            if path == '/chat/turn/withdraw':
+                controller.app.state.withdraw_turn(TurnWithdrawal(**body))
+            else:
+                controller.app.state.withdraw_saved(SavedWithdrawal(**body))
+        except (sqlite3.Error, OSError, HTTPException, ValidationError) as exc:
+            LOG.warning('Message withdrawal failed: %s; it stays queued', type(exc).__name__)
+            return False
+        self.settlements += 1
+        return True
+
     def withdraw(self, ids, server=None, deleted=False, authors=None, edited_at=None):
         """Messages taken back: each exchange Fri saved with one goes, asked for once. server: the one Fri saves
         exchanges said where they were taken back under (see Agent.saved_in); any other one is then asked about by
@@ -463,37 +471,53 @@ class SavedTurns:
         now on (see withhold). A change to a queued one is a new entry (see drain)."""
         authors = {int(i): str(user) for i, user in (authors or {}).items() if str(user).isdigit()}
         ids = [int(i) for i in ids]
-        horizon = NOTED_SECONDS if self.capable(SOURCES) else KEPT_SECONDS
+        horizon = NOTED_SECONDS
         queued, now = False, time.time()
         just_edited = fresh(edited_at, now)
         for i in ids:
             known = self.pending.get(str(i), {})
-            entry = self.saved.pop(i, None)
+            queued_before = queued
+            if known and deleted and not known.get('deleted') and not known.get('hold'):
+                self.generation += 1
+                self.pending[str(i)] = {**known, 'deleted': True, 'gen': self.generation}
+                queued = True
+            active = max(((now, scope, revision) for sources, scope, revision in self.inflight.values()
+                          if i in sources), key=lambda row: row[2] if type(row[2]) is int else -1, default=None)
+            entry = active or self.saved.pop(i, None)
             if entry is not None:
-                if self.offered():
+                if known and active and not self.immediate(
+                        i, {'scope': active[1], 'revision': active[2], 'deleted': deleted}) and not known.get('hold'):
+                    self.pending[str(i)] = self.entry(scope=active[1], revision=active[2],
+                        restored=known.get('restored'), deleted=deleted or known.get('deleted') is True,
+                        since=known.get('queued_at'))
+                    queued = True
+                if not known:
                     self.pending[str(i)] = self.entry(scope=entry[1], revision=entry[2], restored=known.get('restored'),
                                                       deleted=deleted or known.get('deleted') is True,
                                                       since=known.get('queued_at'))
                     queued = True
             elif server is not None and (deleted or just_edited or sent_at(i) > now-horizon):
-                if self.offered() and self.capable(SAVED_CAPABILITY):
-                    if known.get('hold'):  # Held from disk: it stays held, and on disk, whatever comes by ID.
-                        pass
-                    elif 'scope' in known:  # Fri knows where it was saved: that one stands, deleted or not.
-                        if deleted and not known.get('deleted'):
-                            self.pending[str(i)] = self.entry(**{key: known[key] for key in ('scope', 'revision')},
-                                                              deleted=True, restored=known.get('restored'),
-                                                              since=known.get('queued_at'))
-                            queued = True
-                    elif not known or (deleted and not known.get('deleted')) or (i in authors and 'user_id' not in known):
-                        author = authors.get(i, known.get('user_id'))
-                        self.pending[str(i)] = self.entry(server=str(server), deleted=deleted or known.get('deleted')
-                                                          is True, restored=known.get('restored'),
-                                                          since=known.get('queued_at'),
-                                                          **({'user_id': author} if author else {}))
+                if known.get('hold'):  # Held from disk: it stays held, and on disk, whatever comes by ID.
+                    pass
+                elif 'scope' in known:  # Fri knows where it was saved: that one stands, deleted or not.
+                    if deleted and not known.get('deleted'):
+                        self.pending[str(i)] = self.entry(**{key: known[key] for key in ('scope', 'revision')},
+                                                          deleted=True, restored=known.get('restored'),
+                                                          since=known.get('queued_at'))
                         queued = True
+                elif not known or (deleted and not known.get('deleted')) or (i in authors and 'user_id' not in known):
+                    author = authors.get(i, known.get('user_id'))
+                    self.pending[str(i)] = self.entry(server=str(server), deleted=deleted or known.get('deleted')
+                                                      is True, restored=known.get('restored'),
+                                                      since=known.get('queued_at'),
+                                                      **({'user_id': author} if author else {}))
+                    queued = True
             else:
                 continue  # Nothing Fri saves could hold it.
+            candidate = self.pending.get(str(i))
+            if not known and candidate and self.immediate(i, candidate):
+                del self.pending[str(i)]
+                queued = queued_before
             self.marked.pop(str(i), None)
             self.marked[str(i)] = now
             # Its author, where known: named, the member whose exchange it was, or as it was queued before.
@@ -592,6 +616,9 @@ class SavedTurns:
         it was saved under, which the erasure moved, so the controller writes nothing for it (gene #141)."""
         user = str(user)
         self.erasures[user] = self.erasures.get(user, 0)+1
+        for token, (_, scope, _) in list(self.inflight.items()):
+            if scope.get('user_id') == user:
+                del self.inflight[token]
         for i in [i for i, entry in self.saved.items() if entry[1].get('user_id') == user]:
             del self.saved[i]
         for i in [i for i, entry in self.drawn.items() if entry[1] == user]:
@@ -776,12 +803,8 @@ class SavedTurns:
     async def drain(self):
         """One call at a time: each withdrawal Fri saved an exchange for on its own, those by ID ten a call (edits and
         deletions apart). A failure or a refusal waits (RETRY_SECONDS) and is sent again; none is dropped for one, so it
-        stays held back until the controller takes it (a Gene rolled back alone refuses fields it doesn't know: see
-        post). One the controller can't safely take now waits too, held back: a request it no longer offers since a
-        rollback, or one left on disk by an earlier process, for a controller without the revision guard (SOURCES),
-        which a rolled-back Fri's "forget me" may have outlived. The contract is read again on the retry schedule, so
-        one rolled forward is used. Such an entry goes only once it can no longer matter: older than the controller
-        keeps what it names (prune), or its member erased here (forget). Each answer settles only the entries it was
+        stays held back until the controller takes it. A restored entry without its revision stays held back.
+        Each answer settles only the entries it was
         sent for: one queued for the same message meanwhile is newer, so it stands and goes next. Everything is worked
         out again after each wait, and whatever stays is scheduled however the worker ends."""
         tried = set()
@@ -789,9 +812,7 @@ class SavedTurns:
             while True:
                 if not self.due(tried):
                     break
-                if [i for i in self.due(tried) if not self.sendable(self.pending[i])]:
-                    await self.reread()  # A controller rolled back may have come forward again.
-                due = self.due(tried)  # Again: anything may have changed while it read.
+                due = self.due(tried)
                 for i in [i for i in due if not self.sendable(self.pending[i])]:
                     self.wait(self.pending[i])
                     tried.add(self.pending[i]['gen'])
@@ -840,33 +861,12 @@ class SavedTurns:
         one from an earlier process (read from disk, however it was rebuilt since: see entry) only with the revision
         guard (SOURCES), and only with the revision it was saved under, so a member erased since through another Fri
         gets nothing written."""
-        if entry.get('hold') or not self.offered() or ('scope' not in entry and not self.capable(SAVED_CAPABILITY)):
-            return False
-        return not entry.get('restored') or (self.capable(SOURCES) and entry.get('revision') is not None)
+        return not entry.get('hold') and (not entry.get('restored') or entry.get('revision') is not None)
 
     @staticmethod
     def wait(entry):
         entry['tries'] += 1
         entry['due'] = time.time()+RETRY_SECONDS[min(entry['tries'], len(RETRY_SECONDS))-1]
-
-    async def reread(self):
-        """The controller's contract again, at most every REREAD_SECONDS: one rolled back (or forward) while Fri runs
-        offers what it offers now, and Fri asks in that shape (see send). Fri's capabilities follow it everywhere. True
-        if it was read."""
-        now = time.monotonic()
-        if now-self.reread_at < REREAD_SECONDS:
-            return False
-        self.reread_at = now
-        try:
-            contract = await self.agent.fri.api('GET', '/fri/contract')
-        except Exception as exc:
-            LOG.warning('The controller\'s contract could not be read again: %s', type(exc).__name__)
-            return False
-        if not compatible(contract):
-            LOG.warning('The controller\'s contract read again is not one Fri runs with; keeping what it read before')
-            return False
-        self.agent.fri.capabilities = frozenset(contract['capabilities'])
-        return True
 
     def schedule(self):
         if self.timer is not None:
@@ -883,8 +883,6 @@ class SavedTurns:
 
     def extra(self, entry):
         """What a controller offering SOURCES also takes: a deletion, and the revision the exchange was saved under."""
-        if not self.capable(SOURCES):
-            return {}
         return {**({'deleted': True} if entry.get('deleted') else {}),
                 **({'revision': entry['revision']} if entry.get('revision') is not None else {})}
 
@@ -897,328 +895,73 @@ class SavedTurns:
                                              **self.extra({'deleted': entry.get('deleted')})}
 
     async def post(self, batch):
-        """Sent as the controller takes it. A refusal may come from a controller rolled back alone, which doesn't know a
-        field or a request Fri learned at its start: Fri reads its contract again and, if the request it would make now
-        differs, sends that once more right away. Before each request (the first and that one), only the entries still
-        queued as they were, for members who haven't erased since, and safe to send as the controller now stands, go
-        (see current): any other waits, or was dropped meanwhile. Returns (message ID, generation) of those taken.
-        Logged without the words."""
-        made = None
-        for attempt in (1, 2):
-            live = [(i, entry) for i, entry in batch if self.current(i, entry)]
-            if not live:
+        """Send entries still current; failed requests remain queued for retry."""
+        live = [(i, entry) for i, entry in batch if self.current(i, entry)]
+        if not live:
+            return set()
+        path, payload = self.request(live)
+        ids = ', '.join(i for i, _ in live)
+        message = (f'Withdrawn message{"s" if len(live) > 1 else ""} %s '
+                   f'{"were" if len(live) > 1 else "was"} not dropped from saved turns: %s')
+        try:
+            answer = await self.agent.fri.api('POST', path, payload)
+            if not isinstance(answer, dict) or answer.get('ok') is not True:
                 return set()
-            path, payload = self.request(live)
-            if (path, payload) == made:
-                return set()  # The same request again: nothing changed, so it waits.
-            made, ids = (path, payload), ', '.join(i for i, _ in live)
-            text = (f'Withdrawn message{"s" if len(live) > 1 else ""} %s {"were" if len(live) > 1 else "was"} not '
-                    'dropped from saved turns: %s')
-            try:
-                await self.agent.fri.api('POST', path, payload)
-                return {(i, entry['gen']) for i, entry in live}
-            except ControllerRejected as exc:
-                failed(text, ids, exc)
-                if attempt == 2 or exc.status is None or not await self.reread():
-                    return set()
-            except Exception as exc:
-                failed(text, ids, exc)
-                return set()
-        return set()
+            return {(i, entry['gen']) for i, entry in live}
+        except Exception as exc:
+            failed(message, ids, exc)
+            return set()
 
 
 class Unreadable(ValueError):
     """The record isn't JSON Fri could have written; nothing in it can be trusted."""
 
 
-LONG = type('Long', (), {'__repr__': lambda self: 'LONG', '__slots__': ()})()  # A string past LONGEST: checked, not kept.
-OTHER = type('Other', (), {'__repr__': lambda self: 'OTHER', '__slots__': ()})()  # Any other value, checked, not kept.
-WHITESPACE = re.compile(r'[ \t\n\r]*')
-PLAIN = re.compile(r'[^"\\\x00-\x1f]*')  # What a JSON string holds as itself.
-DIGITS = re.compile(r'[0-9]*')
-HEX = re.compile(r'[0-9a-fA-F]{4}')
-LITERALS = (('true', True), ('false', False), ('null', None), ('NaN', OTHER), ('Infinity', OTHER))
 ID = re.compile(r'[0-9]{1,25}')
-# A run of plain values each followed by a comma: numbers, literals, strings without escapes, and arrays and objects of
-# only those. Passed over a window at a time, as the value-by-value reading would, so long arrays and objects cost C
-# time, not a Python step per value.
-SPACES = r'[ \t\n\r]*'
-TEXT = r'"[^"\\\x00-\x1f]*"'
-PLAIN_VALUE = rf'(?:-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?|true|false|null|NaN|-?Infinity|{TEXT})'
-PAIR = rf'{TEXT}{SPACES}:{SPACES}{PLAIN_VALUE}'
-FLAT = (rf'(?:{PLAIN_VALUE}|\[{SPACES}(?:{PLAIN_VALUE}(?:{SPACES},{SPACES}{PLAIN_VALUE})*+)?{SPACES}\]|'
-        rf'\{{{SPACES}(?:{PAIR}(?:{SPACES},{SPACES}{PAIR})*+)?{SPACES}\}})')
-ITEMS = re.compile(rf'(?:{SPACES}{FLAT}{SPACES},)*+')
-MEMBERS = re.compile(rf'(?:{SPACES}{TEXT}{SPACES}:{SPACES}{FLAT}{SPACES},)*+')
-WINDOW = 2**16
 SCOPE = {'guild_id': r'[0-9]{1,25}', 'channel_id': r'[0-9]{1,25}', 'conversation_id': r'(private|public):[0-9]{1,25}',
          'user_id': r'[0-9]{1,25}'}
 
 
-class Reader:
-    """JSON from a stream, a piece at a time, accepted where json.loads accepts it (short of its own nesting and digit
-    limits, which it doesn't share). Only what's asked for is built, and at most LONGEST characters of a string; the
-    rest is checked and passed over. So a record of any size or nesting costs bounded memory, and no recursion."""
-
-    def __init__(self, stream):
-        self.stream, self.text, self.at, self.ended = stream, '', 0, False
-
-    def ahead(self, n=1):
-        """The next n characters (fewer only where the record ends), read in as needed."""
-        while len(self.text)-self.at < n and not self.ended:
-            more = self.stream.read(CHUNK)
-            self.ended = not more
-            self.text, self.at = self.text[self.at:]+more, 0
-        return self.text[self.at:self.at+n]
-
-    def run(self, pattern, keep=0):
-        """Past a run of what `pattern` matches, across pieces: how long it was, and its first `keep` characters."""
-        count, kept = 0, ''
-        while True:
-            self.ahead()
-            end = pattern.match(self.text, self.at).end()
-            if len(kept) < keep:
-                kept += self.text[self.at:min(end, self.at+keep-len(kept))]
-            count, self.at = count+end-self.at, end
-            if end < len(self.text) or self.ended:
-                return count, kept
-
-    def space(self):
-        self.run(WHITESPACE)
-
-    def expect(self, mark):
-        if self.ahead() != mark:
-            raise Unreadable(f'expected {mark!r}')
-        self.at += 1
-
-    def string(self):
-        """A string, past its closing quote: itself, or LONG past LONGEST characters."""
-        self.expect('"')
-        raw, room, long = '', 12*LONGEST, False  # A character takes at most twelve in JSON (a surrogate pair).
-        while True:
-            count, part = self.run(PLAIN, keep=0 if long else room+1-len(raw))
-            raw += part
-            long = long or count > len(part) or len(raw) > room
-            mark = self.ahead()
-            if mark == '"':
-                self.at += 1
-                return LONG if long else json.decoder.scanstring(raw+'"', 0)[0]
-            if mark != '\\':
-                raise Unreadable('a string never ends or holds something JSON doesn\'t')
-            escape = self.ahead(6)
-            size = (6 if escape[1:2] == 'u' and HEX.fullmatch(escape, 2) else
-                    2 if escape[1:2] and escape[1] in '"\\/bfnrt' else 0)
-            if not size:
-                raise Unreadable('an escape JSON doesn\'t have')
-            if not long:
-                raw += escape[:size]
-            self.at += size
-
-    def number(self):
-        """A number, past it: an integer of at most 25 digits as itself, any other as OTHER."""
-        sign = ''
-        if self.ahead() == '-':
-            sign, self.at = '-', self.at+1
-        first = self.ahead()
-        if first == '0':
-            count, digits, self.at = 1, '0', self.at+1
-        elif '1' <= first <= '9':
-            count, digits = self.run(DIGITS, keep=26)
-        else:
-            raise Unreadable('expected a value')
-        whole = True
-        if self.ahead() == '.':
-            self.at += 1
-            if not self.run(DIGITS)[0]:
-                raise Unreadable('expected a digit')
-            whole = False
-        if self.ahead() in ('e', 'E'):
-            self.at += 1
-            if self.ahead() in ('+', '-'):
-                self.at += 1
-            if not self.run(DIGITS)[0]:
-                raise Unreadable('expected a digit')
-            whole = False
-        return int(sign+digits) if whole and count <= 25 else OTHER
-
-    def value(self):
-        """A value, past it: a string, an integer, true, false or null as itself; anything else checked, as OTHER."""
-        mark = self.ahead()
-        if mark == '"':
-            return self.string()
-        if mark in ('{', '['):
-            self.skip()
-            return OTHER
-        if mark == '-' and self.ahead(9) == '-Infinity':
-            self.at += 9
-            return OTHER
-        if mark == '-' or '0' <= mark <= '9':
-            return self.number()
-        for word, value in LITERALS:
-            if self.ahead(len(word)) == word:
-                self.at += len(word)
-                return value
-        raise Unreadable('expected a value')
-
-    def plain(self, pattern):
-        """Past a run of plain values each followed by a comma (ITEMS or MEMBERS), a window at a time. One cut off where
-        the text read so far ends is left for the value-by-value reading."""
-        while (end := pattern.match(self.text, self.at, min(len(self.text), self.at+WINDOW)).end()) > self.at:
-            self.at = end
-
-    def key(self):
-        """An object's key and its colon."""
-        name = self.string()
-        self.space()
-        self.expect(':')
-        self.space()
-        return name
-
-    def skip(self):
-        """Past one value, checked as json.loads checks it, none of it built. Returns None."""
-        closes = bytearray()  # What each container open ends with.
-        while True:
-            self.space()
-            mark = self.ahead()
-            if mark in ('{', '['):
-                if len(closes) >= DEEPEST:
-                    raise Unreadable('nested deeper than any record')
-                end = '}' if mark == '{' else ']'
-                self.at += 1
-                self.space()
-                if self.ahead() != end:
-                    closes.append(ord(end))
-                    if mark == '{':
-                        self.key()
-                    continue
-                self.at += 1
-            else:
-                self.value()
-            while closes:  # The value is read: past each container that ends here.
-                self.space()
-                mark = self.ahead()
-                if mark == ',':
-                    self.at += 1
-                    if closes[-1] == ord('}'):
-                        self.plain(MEMBERS)
-                        self.space()
-                        self.key()
-                    else:
-                        self.plain(ITEMS)
-                    break
-                if mark != chr(closes[-1]):
-                    raise Unreadable('expected a comma or a close')
-                self.at += 1
-                closes.pop()
-            else:
-                return None
-
-    def members(self):
-        """Each key of the object here, with the reader at its value, which the caller reads before asking for more."""
-        self.expect('{')
-        self.space()
-        if self.ahead() == '}':
-            self.at += 1
-            return
-        while True:
-            yield self.key()
-            self.space()
-            mark = self.ahead()
-            if mark == '}':
-                self.at += 1
-                return
-            if mark != ',':
-                raise Unreadable('expected a comma or a close')
-            self.at += 1
-            self.space()
+def _parse_entry(raw):
+    if not isinstance(raw, dict):
+        return None
+    stamp = {'queued_at': raw['queued_at']} if queued(raw.get('queued_at')) else {}
+    scope_raw = raw.get('scope')
+    if (isinstance(scope_raw, dict)
+            and all(isinstance(scope_raw.get(k), str) and re.fullmatch(p, scope_raw[k]) for k, p in SCOPE.items())):
+        rev = raw.get('revision')
+        revision = rev if type(rev) is int and 0 <= rev < 2**63 else None
+        return {'scope': {k: scope_raw[k] for k in SCOPE}, 'revision': revision,
+                'deleted': raw.get('deleted') is True, **stamp}
+    return {'hold': True, **stamp} if raw.get('hold') is True else None
 
 
 def read_record(record, overflow=None):
-    """The pending withdrawals a record holds (a stream, or its text): message ID -> its 'scope', 'revision' and
-    'deleted', or None for one whose message ID is readable but whose rest isn't an entry Fri could send, each with
-    'queued_at' where it says one (see entry). Accepted where json.loads accepts it, and read as it reads (a key given
-    twice counts as given last). Only those fields are built; anything else is checked as JSON and passed over, so
-    neither size nor nesting can fail the read or exhaust memory. At most MOST*2 entries are held while it reads, the
-    newest messages', as the queue keeps MOST (see prune). overflow, a dict: gets how many it let go ('dropped'), the
-    latest time any of them was sent or queued ('latest', None if none), and whether any said no time it was queued
-    ('unknown'), for the queue to hold back what they named (fri #329, see SavedTurns.overflowed). Raises Unreadable if
-    it isn't JSON, or isn't a record of pending withdrawals."""
+    """Parse a pending-withdrawals JSON record (string or text stream), keeping at most MOST newest entries."""
     overflow = {} if overflow is None else overflow
     overflow.update(dropped=0, latest=None, unknown=False)
-    reader = Reader(io.StringIO(record) if isinstance(record, str) else record)
-    reader.space()
-    if reader.ahead() != '{':
-        raise Unreadable('not a record of pending withdrawals')
-    pending, nameless = None, 0
-    for name in reader.members():
-        if name == 'pending' and reader.ahead() == '{':
-            pending, nameless = entries(reader, overflow)
-        else:
-            reader.skip()
-            if name == 'pending':
-                pending = None
-    reader.space()
-    if reader.ahead():
-        raise Unreadable('more after the record')
-    if pending is None:
+    try:
+        data = json.loads(record if isinstance(record, str) else record.read())
+    except (ValueError, RecursionError) as exc:
+        raise Unreadable(str(exc)) from None
+    pending_raw = data.get('pending') if isinstance(data, dict) else None
+    if not isinstance(pending_raw, dict):
         raise Unreadable('no record of pending withdrawals in it')
-    if nameless:
-        LOG.warning('%s pending withdrawals on disk named no message, so they were left out', nameless)
-    return pending
-
-
-def entries(reader, overflow):
     found, nameless = {}, 0
-    for i in reader.members():
-        facts = entry(reader) if reader.ahead() == '{' else reader.skip()
-        if not (isinstance(i, str) and ID.fullmatch(i)):
+    for mid, raw in pending_raw.items():
+        if not (isinstance(mid, str) and ID.fullmatch(mid)):
             nameless += 1
             continue
-        found[i] = facts
-        if len(found) > 2*MOST:
-            for old in sorted(found, key=int)[:len(found)-MOST]:
-                queued = (found.pop(old) or {}).get('queued_at')
-                at = max(sent_at(int(old)), queued or 0)
-                overflow.update(dropped=overflow['dropped']+1, unknown=overflow['unknown'] or queued is None,
-                                latest=at if overflow['latest'] is None else max(overflow['latest'], at))
-    return found, nameless
-
-
-def entry(reader):
-    """An entry's scope, revision and whether it was a deletion; {'hold': True} for a hold (see SavedTurns.lasting);
-    None if neither, its scope not one /chat/turn/withdraw takes. Either with 'queued_at', where it says a whole second
-    (see SavedTurns.entry). Nothing else of it decides anything."""
-    scope, revision, deleted, hold, stamp = None, None, False, False, {}
-    for name in reader.members():
-        if name == 'scope':
-            scope = place(reader) if reader.ahead() == '{' else reader.skip()
-        elif name == 'revision':
-            value = reader.value()
-            revision = value if type(value) is int and 0 <= value < 2**63 else None
-        elif name == 'deleted':
-            deleted = reader.value() is True
-        elif name == 'hold':
-            hold = reader.value() is True
-        elif name == 'queued_at':
-            value = reader.value()
-            stamp = {'queued_at': value} if queued(value) else {}
-        else:
-            reader.skip()
-    if scope is None:
-        return {'hold': True, **stamp} if hold else None
-    return {'scope': scope, 'revision': revision, 'deleted': deleted, **stamp}
-
-
-def place(reader):
-    """Where an entry's exchange was saved, as /chat/turn/withdraw takes it, or None."""
-    found = {}
-    for name in reader.members():
-        value = reader.value()
-        if name in SCOPE:
-            found[name] = value
-    if all(isinstance(found.get(key), str) and re.fullmatch(pattern, found[key]) for key, pattern in SCOPE.items()):
-        return {key: found[key] for key in SCOPE}
-    return None
+        found[mid] = _parse_entry(raw)
+    if len(found) > 2*MOST:
+        for old in sorted(found, key=int)[:len(found)-MOST]:
+            at_queued = (found.pop(old) or {}).get('queued_at')
+            at = max(sent_at(int(old)), at_queued or 0)
+            overflow.update(dropped=overflow['dropped']+1, unknown=overflow['unknown'] or at_queued is None,
+                            latest=at if overflow['latest'] is None else max(overflow['latest'], at))
+    if nameless:
+        LOG.warning('%s pending withdrawals on disk named no message, so they were left out', nameless)
+    return found
 
 
 def deadline(text):
@@ -1252,7 +995,7 @@ def stays(sources, evidence, gone, said):
 
 
 def failed(text, ids, exc):
-    """Kept and sent again later, refused or not: a refusal can come from a controller rolled back alone."""
+    """A refused or failed request stays queued and is sent again later."""
     refused = isinstance(exc, ControllerRejected) and exc.status is not None
     LOG.warning(text+(f' (refused, HTTP {exc.status}; sent again later)' if refused else ' (sent again later)'), ids,
                 type(exc).__name__)
@@ -1273,11 +1016,6 @@ def fresh(edited_at, now):
     it, or any time after it (a clock behind Discord's). A pin or an embed refresh repeats an earlier edit's time,
     which isn't, unless that edit was itself just made (fri #358 E1)."""
     return edited_at is not None and edited_at >= now-FRESH
-
-
-def saved_lately(message_id):
-    """Sent recently enough that the controller may keep an exchange holding it, from the time in its Discord ID."""
-    return sent_at(message_id) > time.time()-KEPT_SECONDS
 
 
 def unreadable(turn):

@@ -9,15 +9,15 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.config import Settings
 
-from compat_tests.test_api import headers
-from compat_tests.test_fri_withdrawn_rows import model
+from compat_tests.mention_helpers import model
+from compat_tests.shared_helpers import headers
 from compat_tests.test_split_contract import Session
 from fri.fri import Fri
 from fri.fri_agent import Agent
 from fri.fri_errors import UNREACHABLE, ControllerRejected, ControllerUnavailable
+from fri.state.api import create_app
+from fri.state.config import Settings
 
 ALICE, BOB, CAROL = 11, 12, 13
 MARKER = 'saffron-kayak-private'
@@ -125,13 +125,11 @@ def test_the_recheck_is_one_call_for_every_author_at_the_revision_read(tmp_path,
     asyncio.run(scenario())
 
 
-def test_an_older_controller_keeps_the_per_author_reads(tmp_path):
+def test_author_fence_still_catches_memory_off_before_the_recheck(tmp_path):
     async def scenario():
-        w = World(tmp_path, capable=False)
+        w = World(tmp_path)
         await w.agent.attend()
-        assert sorted(payload['user_id'] for path, payload in w.rechecks if path == '/agent/context') == [
-            str(ALICE), str(BOB)]
-        assert all(path == '/agent/context' for path, _ in w.rechecks) and FENCE not in [p for p, _ in w.calls]
+        assert any(path == FENCE for path, _ in w.rechecks)
         assert len(w.requests) == 1 and MARKER in w.sent()[0]
         # Memory off before the recheck still keeps her words out, as it always has.
         w.agent.recent[456].clear()

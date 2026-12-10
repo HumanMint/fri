@@ -9,7 +9,9 @@ from gene.runtime_controls import ControlRunner
 from redbot.core import commands
 from redbot.core.bot import Red
 
-from compat_tests.test_gene_controls import control_body
+from compat_tests.shared_helpers import control_body
+
+pytestmark = pytest.mark.red
 
 
 class OfflineRed(discord_commands.Bot):
@@ -50,7 +52,9 @@ async def runtime():
         @commands.cooldown(1, 60, commands.BucketType.user)
         async def play(self, ctx, *, query: str):
             calls.append((ctx.author, query, ctx.message.id))
-            await ctx.send(embed=discord.Embed(title='Track Enqueued', description=query))
+            embed = discord.Embed(title='Track Enqueued', description=query)
+            embed.set_footer(text='04:10 until track playback: #2 in queue')
+            await ctx.send(embed=embed)
 
         @commands.command(name='pause')
         async def pause(self, ctx):

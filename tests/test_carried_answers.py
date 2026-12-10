@@ -19,10 +19,3 @@ def test_withheld_or_malformed_answer_not_reported():
     Fri.depend(cog, context)
     assert Fri.drawn_on(cog, context)['carried_answers'] == []
     assert Fri.drawn_on(cog, context, False)['carried_answers'] == []
-
-
-def test_old_gene_gets_no_new_field():
-    cog = SimpleNamespace(capabilities=set(), dependencies=lambda context: set())
-    context = {'fence': {'turn': {}}, 'turns': [{'answer_id': '902', 'reply': 'answer'}]}
-    Fri.depend(cog, context)
-    assert Fri.drawn_on(cog, context) == {}

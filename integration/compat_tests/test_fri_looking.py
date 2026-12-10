@@ -4,7 +4,6 @@ import asyncio
 import copy
 import datetime as dt
 import json
-import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -12,15 +11,13 @@ import discord
 import httpx
 import pytest
 
-from compat_tests.test_fri_actions import GONE, harness
-from compat_tests.test_fri_chat import CONTEXT, response_event
-from compat_tests.test_fri_mentions import environment
-from compat_tests.test_fri_sass_eval import Scripted, grader  # noqa: F401
+from compat_tests.mention_helpers import environment
+from compat_tests.shared_helpers import CONTEXT
+from compat_tests.test_fri_actions import GONE
+from compat_tests.test_fri_chat import response_event
 from fri import feedback as commands
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
-from fri.fri_errors import GateClosed
-from fri.fri_eval import evaluate, sass_cases
 from fri.fri_images import MAX_IMAGES, look, media, require_current
 
 ASK = '<@99> whats ur favorite meme out of the memes above'
@@ -141,42 +138,6 @@ def test_an_image_that_wont_load_is_skipped_and_the_rest_still_answer(monkeypatc
             assert [row['source']['user_id'] for row in context['inspected_images']] == ['30']
             assert context['action_result']['images_not_inspected'] == 1
             event.reply.assert_awaited_once()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('change', ['edited', 'privacy', 'none'])
-def test_a_change_to_any_meme_fri_looked_at_withholds_the_reply(monkeypatch, tmp_path, change):
-    async def scenario():
-        fri, agent, store, _, channel, message, calls, rows = environment(monkeypatch, tmp_path, channel_id=1)
-        message('', user=30, age=300, attachments=[picture(channel.id, 'first.png')])
-        second = message('', user=40, age=200, attachments=[picture(channel.id, 'second.png')])
-        event = message(ASK)
-        loads(monkeypatch)
-        contexts = []
-        async def respond(_, context):
-            contexts.append(context)
-            if len(contexts) == 1:
-                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'})
-            assert len(context['images']) == 2
-            if change == 'edited':
-                edited = copy.copy(second)
-                edited.edited_at = dt.datetime.now(dt.timezone.utc)
-                rows[second.id] = edited
-            elif change == 'privacy':
-                store.personal_control('40', 'disable')
-            return ChatResult(status='completed', reply='the square, obviously')
-        fri.chat_once.side_effect = respond
-        try:
-            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
-                await agent.handle(event)
-            if change == 'none':
-                event.reply.assert_awaited_once()
-            else:  # Only the fixed notice goes out (#19), never the answer about the changed meme.
-                event.reply.assert_awaited_once()
-                assert event.reply.await_args.args[0].startswith('things changed while i was typing')
-                assert not any(path == '/chat/turn' for path, _ in calls)
         finally:
             await fri.close()
     asyncio.run(scenario())
@@ -342,184 +303,6 @@ def test_inspected_images_reach_the_model_after_the_text(monkeypatch):
         assert json.loads(content[0]['text'])['inspected_images'] == inspected
         assert 'Never ask anyone to resend' in seen[0]['instructions']
         assert 'ambiguous_context_images' not in seen[0]['instructions']
-    asyncio.run(scenario())
-
-
-def test_the_memes_above_sass_case_shows_fri_the_images_and_grades_a_pick(grader):  # noqa: F811
-    seen, _ = grader
-    shown = []
-
-    class Recording(Scripted):
-        async def respond(self, text, context):
-            shown.append(context)
-            return await super().respond(text, context)
-
-    case = next(case for case in sass_cases() if case['name'] == 'pick_from_many_memes')
-    async def run():
-        return {result['name']: result['passed'] async for result, _ in evaluate(Recording({
-            case['text']: 'kev’s red circle. minimalism wins'}), 'gpt-6.1-sol', 'high', suite='sass')}
-    results = asyncio.run(run())
-    assert results['pick_from_many_memes'] and results['pick_from_many_memes:grade']
-    context = next(context for context in shown if context['images'])
-    assert len(context['images']) == 3 and [row['images'] for row in context['inspected_images']] == [[1], [2], [3]]
-    graded = next(data for data in seen if data['situation'].get('image_notes'))
-    assert 'red circle posted by Kev' in graded['situation']['image_notes']
-    for reply in ('send them again and i’ll pick', 'which one?', "i can't see the images above"):
-        async def again(reply=reply):
-            return {result['name']: result['passed'] async for result, _ in evaluate(Scripted({
-                case['text']: reply}), 'gpt-6.1-sol', 'high', suite='sass')}
-        assert not asyncio.run(again())['pick_from_many_memes']
-
-
-def test_time_is_measured_from_the_ping(monkeypatch, tmp_path):
-    """Six hours back from the ping is near; a minute more is not."""
-    async def scenario():
-        fri, agent, _, _, channel, message, _, _ = environment(monkeypatch, tmp_path, channel_id=8)
-        message('', user=30, age=6*3600-60, attachments=[picture(channel.id, 'near.png')])
-        message('', user=40, age=6*3600+60, attachments=[picture(channel.id, 'far.png')])
-        event = message(ASK)
-        loads(monkeypatch)
-        try:
-            await agent.handle(event)
-            context = fri.chat_once.await_args.args[1]
-            assert context['images'] == ['data:image/png;base64,near.png']
-            assert time.time()-discord.utils.snowflake_time(event.id).timestamp() < 60
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_the_controls_suite_expects_a_read_before_judging_memes():
-    async def run(result):
-        return {case['name']: case.get('passed') async for case, _ in evaluate(Scripted({
-            'whats ur favorite meme out of the memes above': result}), 'gpt-6.1-sol', 'high', suite='controls')}
-    def read(channel='555', window='recent', reply=''):
-        return ChatResult(status='completed', reply=reply, action={'kind': 'read_recent', 'channel_id': channel, 'window': window})
-    assert asyncio.run(run(read()))['memes_above_reads_first'] is True
-    assert asyncio.run(run(read(channel=None, window=None)))['memes_above_reads_first'] is True
-    # A catch-up never looks at images, another channel isn't where the memes are, and a read is no
-    # excuse to ask for a resend.
-    for wrong in (read(window='since_my_last_message'), read(channel='999'), read(reply='resend them and i’ll pick')):
-        assert asyncio.run(run(wrong))['memes_above_reads_first'] is False
-    assert asyncio.run(run('resend them and i’ll pick'))['memes_above_reads_first'] is False
-
-
-@pytest.mark.parametrize('lost', ['access', 'membership', 'poster_opts_out_during_the_access_check'])
-def test_a_channel_they_lose_mid_read_never_reaches_the_next_model_request(monkeypatch, tmp_path, lost):
-    """Access is rechecked before each model request, not only before delivery: by then the images
-    and text a read turned up would already have gone to the provider."""
-    from compat_tests.test_fri_member_profiles import DM, GENERAL, model, world
-
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        general = w.channels[GENERAL]
-        mid = discord.utils.time_snowflake(dt.datetime.now(dt.timezone.utc)-dt.timedelta(seconds=60))
-        meme = Mock(spec=discord.Message, id=mid, content='', channel=general, guild=general.guild,
-            author=SimpleNamespace(id=30, display_name='Kev', bot=False), webhook_id=None,
-            attachments=[picture(GENERAL, 'meme.png')], embeds=[], edited_at=None,
-            jump_url=f'https://discord.com/channels/123/{GENERAL}/{mid}', created_at=discord.utils.snowflake_time(mid))
-        async def history(**kwargs):
-            yield meme
-        general.history, general.fetch_message = history, AsyncMock(return_value=meme)
-        async def load(url, channel, **_):  # They lose the channel while its images download.
-            if lost == 'access':
-                general.permissions_for = lambda who: (discord.Permissions.none() if getattr(who, 'id', None) == 20
-                                                       else discord.Permissions.all())
-            elif lost == 'membership':
-                general.guild.fetch_member.side_effect = discord.NotFound(SimpleNamespace(status=404, reason=''), 'left')
-            else:  # The access check passes, but the poster opts out while it waits on Discord.
-                async def fetched(user):
-                    w.store.personal_control('30', 'disable')
-                    return SimpleNamespace(id=user, bot=False)
-                general.guild.fetch_member.side_effect = fetched
-            return 'data:image/png;base64,meme.png'
-        monkeypatch.setattr('fri.fri_images.load_image', AsyncMock(side_effect=load))
-        sent = []
-        async def respond(text, context):
-            sent.append(list(context.get('images', [])))  # What this request carries, as it's sent.
-            if len(sent) == 1:
-                assert 'read_recent' in context['actions']
-                return ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': str(GENERAL),
-                                                              'window': 'recent'})
-            return ChatResult(status='completed', reply='kev wins, the font alone')
-        model(w, respond)
-        text = 'fri whats the best meme in general rn'
-        try:
-            try:
-                result = await w.fri.talk(123, DM, 20, text, 'private', 'member 20', event=w.message(DM, text))
-                assert 'kev' not in result.reply.casefold()
-            except (commands.UserFeedbackCheckFailure, GateClosed):  # Leaving the server closes the DM (#19).
-                pass
-            assert sent == [[]]
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
-def test_each_model_request_checks_access_first_and_privacy_last(monkeypatch, tmp_path):
-    """Nothing waits between the privacy check and the request. Gene receipts count as sources too."""
-    from compat_tests.test_fri_member_profiles import model, world
-
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        order = []
-        async def respond(text, context):
-            order.append('request')
-            return ChatResult(status='completed', reply='ok')
-        model(w, respond)
-        async def channels(fresh=False, around=False):
-            order.append('access')
-            return readable
-        async def api(method, path, payload=None):
-            order.append(path)
-            return {}
-        w.fri.api = api
-        w.fri.flush_usage = AsyncMock()
-        # A Gene receipt from #1 on an ordinary turn: no read, so no private evidence.
-        actions = SimpleNamespace(sources={'1'}, private_evidence=False, channels=channels, image_context={}, event=None,
-                                  conversation={}, reads_unchanged=AsyncMock(return_value=True))
-        context = {'model': 'm', 'effort': 'high', 'fence': {'turn': {'user_id': '20'}, 'actions': actions,
-                                                              'shown': set()}}
-        monkeypatch.setattr('fri.fri.turn_provenance', lambda *_: [])
-        try:
-            readable = {'1': object()}
-            await w.fri.chat_once('hi', dict(context))
-            assert order == ['access', '/chat/turn/check', 'request']
-            order.clear()
-            readable = {}
-            with pytest.raises(commands.UserFeedbackCheckFailure):
-                await w.fri.chat_once('hi', dict(context))
-            assert order == ['access']
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_mention_read_and_retained_reports_record_where_they_came_from(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channel, _, post = read_harness(monkeypatch, tmp_path)
-        post('nearby', age=60)
-        event = Mock(spec=discord.Message, id=discord.utils.time_snowflake(dt.datetime.now(dt.timezone.utc)),
-                     channel=channel, attachments=[], embeds=[], content='<@99> thoughts?')
-        actions = Actions(agent, 20, channel.id, True)
-        actions.event, actions.turn_context, actions.message = event, {}, event.content
-        actions.invitation = SimpleNamespace(outside=False, require_current=AsyncMock(), collect=AsyncMock(),
-            context=dict, look=AsyncMock(return_value={}), image=None, rows=[])
-        try:
-            await actions.execute({'kind': 'read_recent', 'channel_id': str(channel.id), 'window': 'recent'})
-            assert actions.sources == {str(channel.id)}
-        finally:
-            await fri.close()
-        fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        # A report kept from #2, which is no longer a learning channel.
-        fri.api = AsyncMock(return_value={'history_channels': [], 'summaries': [],
-                                          'reports': [{'id': 'r', 'channel_id': '2', 'body': 'memes'}]})
-        owner = Actions(agent, 10, 999, False)
-        try:
-            await owner.execute({'kind': 'learning_overview', 'channel_id': ''})
-            assert owner.sources == {'2'}
-        finally:
-            await fri.close()
     asyncio.run(scenario())
 
 

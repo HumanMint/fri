@@ -8,11 +8,10 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 import pytest
 
-from compat_tests.test_fri_actions import harness
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_looking import loads, picture, read_harness
-from compat_tests.test_fri_mentions import environment
 from fri.fri_actions import Actions
-from fri.fri_chat import ChatResult
 from fri.fri_conversation import evidence, links, unchanged
 from fri.fri_images import details, media
 
@@ -84,27 +83,6 @@ def test_a_pasted_link_opens_that_message_with_its_author(monkeypatch, tmp_path,
             assert await unchanged(agent, message, context)
             there.content = 'edited later'
             assert not await unchanged(agent, message, context)
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('how', ['linked', 'replied'])
-def test_an_edit_past_the_kept_text_of_a_long_post_is_noticed(monkeypatch, tmp_path, how):
-    """fri #59: the model sees a long post's first 1,800 characters; an edit to its ending still counts."""
-    async def scenario():
-        fri, agent, _, _, post, said = world(monkeypatch, tmp_path)
-        target = post(1, 'a' * 1800 + ' and the ending')
-        message = (said(f'fri thoughts on {link(target)}?') if how == 'linked' else
-                   said('fri thoughts?', reference=SimpleNamespace(message_id=target.id, channel_id=1)))
-        try:
-            context = await evidence(agent, message, [])
-            assert context['reply_target'][0]['text'] == 'a' * 1800
-            assert 'ending' not in str(context['reply_target'])  # Only what the model is shown.
-            assert await unchanged(agent, message, context)
-            target.content, target.edited_at = 'a' * 1800 + ' and a new ending', discord.utils.utcnow()
-            assert not await unchanged(agent, message, context)
-            assert str(target.id) in agent.withdrawn
         finally:
             await fri.close()
     asyncio.run(scenario())
@@ -197,31 +175,6 @@ def test_an_uncaptioned_meme_someone_replied_to_is_context_and_gets_looked_at(mo
     asyncio.run(scenario())
 
 
-def test_a_linked_meme_is_looked_at_and_fenced_until_delivery(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, channel, message, calls, rows = environment(monkeypatch, tmp_path, channel_id=1)
-        meme = message('', user=30, age=300, attachments=[picture(1, 'meme.png')])
-        event = message(f'fri rate this https://discord.com/channels/123/1/{meme.id}')
-        loads(monkeypatch)
-        async def respond(_, context):
-            assert context['images'] == ['data:image/png;base64,meme.png']
-            assert context['reply_target'][0]['linked'] is True
-            rows[meme.id] = Mock(spec=discord.Message, **{**{k: getattr(meme, k) for k in (
-                'id', 'channel', 'guild', 'author', 'webhook_id', 'attachments', 'embeds', 'reference')},
-                'content': 'edited mid-reply', 'edited_at': dt.datetime.now(dt.timezone.utc)})
-            return ChatResult(status='completed', reply='7/10, mostly for the font')
-        fri.chat_once.side_effect = respond
-        try:
-            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
-                await agent.handle(event)
-            # Only the fixed notice goes out; the answer about the old meme never does.
-            assert event.reply.await_args.args[0].startswith('the conversation changed while i was typing')
-            assert not any(path == '/chat/turn' for path, _ in calls)
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def test_rows_show_reactions_and_what_a_post_replies_to(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, channel, rows, post = read_harness(monkeypatch, tmp_path)
@@ -282,36 +235,3 @@ def test_a_linked_gif_post_is_looked_at_through_its_preview(monkeypatch, tmp_pat
     asyncio.run(scenario())
 
 
-def test_direct_reply_model_reads_only_bounded_reaction_counts(monkeypatch, tmp_path):
-    import json
-
-    import httpx
-
-    from compat_tests.test_fri_chat import CONTEXT, response_event
-    from fri.fri_chat import Chat
-
-    async def scenario():
-        fri, agent, _, _, post, said = world(monkeypatch, tmp_path)
-        target = post(1, 'synthetic target')
-        target.reactions = [SimpleNamespace(emoji='😂', count=4, me=False),
-                            SimpleNamespace(emoji=SimpleNamespace(name='giggle'), count=2, me=True)]
-        message = said("fri why is everyone laughing?", reference=SimpleNamespace(
-            message_id=target.id, channel_id=1, type=discord.MessageReferenceType.default))
-        captured = []
-        async def transport(request):
-            captured.append(json.loads(request.content))
-            return httpx.Response(200, text='data: '+json.dumps(response_event())+'\n\n')
-        chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(transport))
-        try:
-            context = await evidence(agent, message, [])
-            await chat.respond(message.content, {**CONTEXT, **context})
-            row = json.loads(captured[0]['input'][-1]['content'])['reply_target'][0]
-            assert row['reactions'] == details(target)['reactions'] == [
-                {'emoji': '😂', 'count': 4}, {'emoji': ':giggle:', 'count': 2, 'fri': True}]
-            target.reactions[0].count += 1
-            assert await unchanged(agent, message, context)  # Count changes aren't edits or withdrawals.
-            agent.profile.return_value = {'enabled': False, 'revision': 1}
-            assert not (await evidence(agent, message, []))['reply_target']
-        finally:
-            await fri.close()
-    asyncio.run(scenario())

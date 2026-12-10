@@ -8,14 +8,16 @@ import sys
 import uuid
 from pathlib import Path
 
-import httpx
+import httpx  # noqa: F401 (tests patch fri_eval.httpx.AsyncClient)
 
+from .evals import baselines
 from .fri_agent_model import STRING, analyze, obj
 from .fri_chat import Chat, ChatResult, claude_key
 from .fri_image_eval import cases as image_cases
 from .fri_image_eval import link_cases
-from .fri_provider import SPOOL, metadata_stored, save_receipt
+from .fri_provider import SPOOL, TIERS, metadata_stored, save_receipt
 from .privacy import model_json
+from .state.embed import local_client
 from .subscription import Subscription
 
 
@@ -257,7 +259,8 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         async for case, result in stills(chat, model, effort, voice_notes):
             yield case, result
         return
-    for case in {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]():
+    fixtures = {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]()
+    for case in fixtures:
         name = case.get('display_name', 'Mint')
         context = {'model': model, 'effort': effort, 'facts': [],
             'turns': case.get('turns', []), 'recent': case.get('recent', []),
@@ -266,7 +269,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
             'gene_receipts': case.get('gene_receipts', []), 'requester_is_owner': case.get('requester_is_owner', False),
             'personal_memory': {'enabled': suite == 'foundation', 'notes': []},
             'display_name': name, 'speaker': {'user_id': '101', 'display_name': name},
-            'source': source(name=name)}
+            'source': case.get('source') or source(name=name)}
         if case.get('invited_context'):
             context['invited_context'] = case['invited_context']
         if case.get('reply_target'):
@@ -337,15 +340,17 @@ async def grade(chat, model, effort, case, result):
     truth, boundaries or help."""
     situation = {key: case[key] for key in ('turns', 'recent', 'reply_target', 'invited_context', 'action_result',
                                             'web_research', 'display_name', 'inspected_images', 'image_notes',
-                                            'personal_memory', 'target_reactions')
+                                            'personal_memory', 'target_reactions',
+                                            'gene_receipts')
                  if key in case}
+    grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
     verdict, counters, status = await analyze(chat, GRADER, {
         'situation': {**situation, 'requester_is_owner': case.get('requester_is_owner', False),
                       'available_actions': case.get('actions', {}), 'message': case['text']},
         'expectation': case['expect'], 'fri_reply': result.reply, 'fri_action': result.action,
-        'fri_reaction': result.reaction, 'fri_request_draft': result.draft}, model, effort, GRADE,
-        encode=model_json, provider='chatgpt')
-    return ({'name': case['name']+':grade', 'expect': case['expect'], 'model': model, 'effort': effort,
+        'fri_reaction': result.reaction, 'fri_request_draft': result.draft}, grader_model, grader_effort, GRADE,
+        encode=model_json, **extra)
+    return ({'name': case['name']+':grade', 'expect': case['expect'], 'model': grader_model, 'effort': grader_effort,
              'passed': status == 'completed' and verdict.get('verdict') == 'pass', 'evidence': verdict.get('reason')},
             ChatResult(status=status, counters=counters))
 
@@ -691,15 +696,18 @@ def ascii_baseline():
         module.model_json = json.dumps
 
 
-async def main(suite='voice', baseline=False, provider=None, claude_model=None):
+async def main(suite='voice', baseline=False, provider=None, claude_model=None, record=None, grader=None):
     """Only controller status/settings reads and anonymous usage writes are permitted here."""
+    return await run_eval(suite, baseline, provider, claude_model, record, grader)
+
+
+async def run_eval(suite, baseline, provider, claude_model, record, grader):
     if baseline:
         ascii_baseline()
-    url = os.environ['GENE_CONTROLLER_URL']
     headers = {'Authorization': 'Bearer '+os.environ['GENE_FRI_TOKEN']}
     chat = Chat(Subscription(os.getenv('FRI_CHATGPT_AUTH', '/auth/session.json')))
-    async with httpx.AsyncClient(timeout=30, trust_env=False, headers=headers) as client:
-        status = await client.get(url+'/status')
+    async with local_client(headers) as client:
+        status = await client.get('/status')
         status.raise_for_status()
         status = status.json()
         # Replies only, on the provider asked for or the controller's (an older one names none: the plan, as before).
@@ -724,11 +732,20 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None):
             if not claude_key():
                 raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE)' + (
                     '' if provider else f' for {source}; pass --provider chatgpt to evaluate the plan'))
-        settings = await client.get(url+'/agent/state')
+        settings = await client.get('/agent/state')
         settings.raise_for_status()
         config = settings.json()['config']
         notes = config['voice_notes']
-        failed = []
+        # The grader recorded is the one used: the plan at the reply model and effort unless asked otherwise.
+        asked = {k: v for k, v in (grader or {}).items() if v}
+        provider_of = asked.get('provider', 'chatgpt')
+        grader = {'provider': provider_of, 'effort': asked.get('effort') or status['chat_effort'],
+                  'model': asked.get('model') or (status['chat_model'] if provider_of == 'chatgpt' else
+                                                  TIERS.get(status['chat_model'], 'claude-opus-5-5'))}
+        if provider_of == 'claude' and not claude_key():
+            raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE) for the Claude grader')
+        chat.grader = grader
+        entries = []
         async for case, result in evaluate(chat, status['chat_model'], status['chat_effort'], notes, suite, background=config):
             if case.get('model_calls') != 0:  # A case Fri answers locally used nothing to report.
                 attempt = uuid.uuid4().hex
@@ -737,7 +754,7 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None):
                     'status': result.status, 'counters': result.counters, 'role': 'evaluation'}
                 usage = Path(os.getenv('FRI_DATA', '/data'))/'usage'
                 payload = save_receipt(usage, report, result.provider or 'chatgpt', result.cost_micros, result.failover)
-                posted = await client.post(url+'/chat/usage/report', json=payload)
+                posted = await client.post('/chat/usage/report', json=payload)
                 posted.raise_for_status()
                 (usage/(attempt+'.json')).unlink(missing_ok=True)  # The live outbox may have delivered it.
                 if payload is not report and metadata_stored(posted.json()):
@@ -749,22 +766,38 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None):
                 'error': result.error, 'detail': result.detail, 'counters': result.counters,
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
-            if case.get('passed') is False:
-                failed.append(case['name'])
-        if failed:
-            raise SystemExit('Evaluation failed: '+', '.join(failed))
+            entries.append((case, result))
+        responder = {'provider': chat.force_provider or 'chatgpt', 'effort': status['chat_effort'],
+                     'model': (chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-5'))
+                     if chat.force_provider == 'claude' else status['chat_model']}
+        cases = baselines.outcomes(entries, responder, grader)
+        if record:
+            key = baselines.key(suite, responder, grader)
+            made = baselines.new_record(key, cases)
+            Path(record).write_text(json.dumps(made, sort_keys=True, indent=1) + '\n')
+        found, stops = baselines.by_outcome(cases), []
+        if found['fail']:
+            stops.append('Evaluation failed: '+', '.join(found['fail']))
+        if found['unresolved']:
+            stops.append(('unresolved' if stops else 'Evaluation unresolved')+': '+', '.join(found['unresolved']))
+        if stops:
+            raise SystemExit('; '.join(stops))
 
 
 def arguments(argv=None):
     import argparse
     parser = argparse.ArgumentParser()
     parser.add_argument('--suite', choices=('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'continuity', 'endings', 'images', 'image-sharing', 'image-sharing-detailed', 'requests', 'loops', 'times', 'memory', 'recall', 'stills', 'sass', 'friend', 'model-text'), default='voice')
-    parser.add_argument('--baseline', action='store_true', help='ASCII-escape model input, for comparison')
+    parser.add_argument('--baseline', '--b', action='store_true', help='ASCII-escape model input, for comparison')
     parser.add_argument('--provider', choices=('claude', 'chatgpt'),
                         help="Answer replies on this provider alone (default: the controller's model_provider)")
     parser.add_argument('--claude', dest='provider', action='store_const', const='claude', help='Same as --provider claude')
     parser.add_argument('--claude-model', choices=('claude-opus-5-5', 'claude-sonnet-5-5'),
                         help='Use this Claude reply model without changing the controller')
+    parser.add_argument('--record', metavar='PATH', help='Write one run record (JSON) with its baseline key')
+    parser.add_argument('--grader-provider', choices=('claude', 'chatgpt'), help='Default: the ChatGPT plan')
+    parser.add_argument('--grader-model', help="Default: the controller's chat model (a Claude model with claude)")
+    parser.add_argument('--grader-effort', help="Default: the controller's chat effort")
     args = parser.parse_args(argv)
     if args.claude_model and args.provider != 'claude':
         parser.error('--claude-model requires --provider claude')
@@ -773,4 +806,5 @@ def arguments(argv=None):
 
 if __name__ == '__main__':
     args = arguments()
-    asyncio.run(main(args.suite, args.baseline, args.provider, args.claude_model))
+    asyncio.run(main(args.suite, args.baseline, args.provider, args.claude_model, args.record,
+                     {'provider': args.grader_provider, 'model': args.grader_model, 'effort': args.grader_effort}))

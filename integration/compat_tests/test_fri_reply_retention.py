@@ -6,43 +6,16 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 import pytest
 
-from compat_tests.test_api import headers
-from compat_tests.test_fri_actions import harness
-from compat_tests.test_gene_controls import controls_api  # noqa: F401
-from compat_tests.test_runtime_controls import runtime
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.red import red
+from compat_tests.reply_helpers import TARGET_TEXT as TARGET_TEXT
+from compat_tests.reply_helpers import reply_workflow as reply_workflow
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 from fri.fri_workspace import execute as execute_workspace
 
-TARGET_TEXT = 'my recommendation was Paddington'
 
-
-async def reply_workflow(monkeypatch, tmp_path, setup):
-    client, controls = setup
-    fri, agent, _, _ = harness(monkeypatch, tmp_path)
-    fri._connection.user = SimpleNamespace(id=99)
-    bot, runner, cog, _, member, channel, calls, message = await runtime()
-    message.author = member
-    original = copy.copy(message)
-    original.id -= 1000 << 22
-    original.author = SimpleNamespace(id=30, display_name='other friend', bot=False)
-    original.content = TARGET_TEXT
-    message.reference = SimpleNamespace(message_id=original.id, channel_id=channel.id)
-    records = {message.id: message, original.id: original}
-    channel.fetch_message = AsyncMock(side_effect=lambda mid: records[mid])
-    requests = []
-    async def api(method, path, data=None, role='fri'):
-        if path == '/agent/admit':
-            return {'allowed': True}
-        requests.append((path, copy.deepcopy(data)))
-        result = client.request(method, path, headers=headers(role), json=data)
-        assert result.is_success, (path, result.text)
-        return result.json()
-    fri.api = api
-    cog.api = lambda method, path, data=None: api(method, path, data, 'runtime')
-    return fri, agent, bot, runner, cog, member, channel, calls, message, records, requests, controls
-
-
+@red
 def test_target_derived_clarifier_is_replaced_before_retention_and_own_music_request_still_completes(monkeypatch, tmp_path, controls_api):  # noqa: F811
     async def scenario():
         fri, _, bot, runner, cog, member, channel, calls, message, records, requests, controls = await reply_workflow(
@@ -89,6 +62,7 @@ def test_target_derived_clarifier_is_replaced_before_retention_and_own_music_req
     asyncio.run(scenario())
 
 
+@red
 def test_reply_turn_drops_notes_and_request_draft_before_any_saved_copy(monkeypatch, tmp_path, controls_api):  # noqa: F811
     async def scenario():
         fri, _, bot, runner, _, _, _, _, message, _, requests, controls = await reply_workflow(
@@ -158,6 +132,7 @@ def test_workspace_adapter_itself_refuses_persistent_writes_after_read_evidence(
     asyncio.run(scenario())
 
 
+@red
 def test_reply_target_cannot_be_copied_into_durable_music_argument(monkeypatch, tmp_path, controls_api):  # noqa: F811
     async def scenario():
         fri, _, bot, runner, _, _, _, calls, message, _, requests, controls = await reply_workflow(

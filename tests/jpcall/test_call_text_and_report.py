@@ -6,9 +6,8 @@ from types import SimpleNamespace
 
 import aiohttp
 import pytest
-from test_discord_command import Setup
+from jpcall_fakes import SID, Setup, answer_phone, dial, make_engine, settled
 from test_engine_closing import callee_line, farewells, kinds
-from test_engine_flow import SID, answer_phone, dial, make_engine, settled
 from test_engine_permission import notice
 
 from fri.jpcall.contract import CallFinished, QuestionAsked

@@ -5,21 +5,14 @@ and keeps its progress."""
 import asyncio
 import datetime as dt
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
-from fastapi.testclient import TestClient
-from gene.api import create_app
 
-from compat_tests.test_api import headers
+from compat_tests.panel_helpers import batch
 from compat_tests.test_fri_learning import (
-    GONE,
-    dm_owner,
     learning,  # noqa: F401 (the fixture)
 )
-from compat_tests.test_fri_panel_and_learning_fences import batch
-from fri.fri_agent import Agent
-from fri.fri_errors import ControllerRejected
+from fri.fri_errors import UNREACHABLE, ControllerUnavailable
 from fri.fri_turn_withdrawal import SavedTurns
 
 
@@ -112,7 +105,12 @@ def test_a_learning_pass_holds_back_where_gene_cant_say_what_was_withdrawn(learn
     read again (fri #335). One that doesn't say before the claim gets none asked for (see test_fri_pass_pause)."""
     async def scenario():
         agent, store, (first, second), finishes, asked, signing = batch(learning, monkeypatch)
-        signing.append(lambda: setattr(agent.fri, 'capabilities', agent.fri.capabilities-{'learning-withdrawals'}))
+        api = agent.fri.api
+        async def unavailable(method, path, payload=None):
+            if path.endswith('/withdrawn'):
+                raise ControllerUnavailable(UNREACHABLE)
+            return await api(method, path, payload)
+        signing.append(lambda: setattr(agent.fri, 'api', unavailable))
         await agent.learn()
         assert asked == [] and 'learning pass could not complete' in finishes[-1]['error']
 
@@ -168,137 +166,3 @@ def test_a_learning_pass_that_cant_tell_stops_and_keeps_its_progress(learning, m
         assert asked == [] and finishes[-1]['error'] and not agent.passes
 
     asyncio.run(scenario())
-
-
-def explorer(learning, moved):  # noqa: F811
-    """Two exploration passes over member 11 in channel 1, as test_fri_exploration's: the first reads their history
-    broadly and notes a topic from their message, the second asks the planner with it. moved: what's deleted, and when.
-    Returns the planner requests, the summary requests' records and the first message's ID."""
-    import discord
-
-    from compat_tests.test_fri_exploration import archive, row
-    from compat_tests.test_fri_panel_and_learning_fences import LEARNING_WITHDRAWALS
-    clock, store, settings, scheduler = archive(learning)
-    client = TestClient(create_app(settings))
-    offered = set(client.get('/fri/contract', headers=headers('fri')).json()['capabilities']) & {LEARNING_WITHDRAWALS}
-    if not offered:
-        pytest.skip('needs a controller offering '+LEARNING_WITHDRAWALS)
-    old, later = row(clock[0]-120*86400), row(clock[0]-160*86400, text='minecraft redstone was fun')
-    current = {old['id']: old, later['id']: later}  # What Discord holds now, by ID.
-    channel = SimpleNamespace(id=1, name='memba-chat', guild=SimpleNamespace(id=123, me=object()),
-                              permissions_for=lambda _: SimpleNamespace(view_channel=True, read_message_history=True))
-    planned, summarized, pages, agents, passes, checked = [], [], iter([[old], [old, later], []]), [], [], []
-
-    async def api(method, path, payload=None):
-        response = client.request(method, path, json=payload, headers=headers('fri'))
-        if path.endswith('/finish') and response.status_code != 200:
-            return {}
-        if response.status_code != 200:
-            raise ControllerRejected(response.json().get('detail', ''), response.status_code)
-        if path.endswith('/checked'):
-            checked.append(path)
-        if path.endswith('/target') and passes == [1, 2] and moved == 'its topic, while the target is assigned':
-            agents[0].unsend(1, [int(old['id'])])  # Its source deleted after Gene read the topic, before Fri resumes.
-        return response.json()
-
-    async def member(user, **_):
-        if checked and passes == [1] and moved == 'its row, while the rows are read' and not getattr(member, 'done', 0):
-            member.done = 1
-            agents[0].unsend(1, [int(old['id'])])
-        return SimpleNamespace(id=user, bot=False, display_name='friend', roles=[SimpleNamespace(id=90)])
-
-    async def http(route, params=None):
-        if route.url.endswith('/members'):
-            return [{'user': {'id': '11', 'username': 'friend', 'bot': False}, 'roles': ['90']}]
-        if not route.url.endswith('/messages/search'):  # One message, read again by its ID (fri #335).
-            found = current.get(route.url.rsplit('/', 1)[-1])
-            if found is None:
-                raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), GONE)
-            if found == 'refused':  # Discord won't say (fri #358).
-                raise discord.Forbidden(SimpleNamespace(status=403, reason='Forbidden'), 'Missing Access')
-            if found == 'no channel':  # A 404 that doesn't say the message is gone (Sol round 1 of fri #362).
-                raise discord.NotFound(SimpleNamespace(status=404, reason='Not Found'),
-                                       {'code': 10003, 'message': 'Unknown Channel'})
-            return found
-        return {'messages': [[found] for found in next(pages, [])], 'doing_deep_historical_index': False}
-
-    async def sign_in():
-        if passes == [1] and moved == 'its row, in Discord alone, while the summary signs in':
-            current.pop(old['id'], None)  # No event reaches the agent.
-        if passes == [1] and moved == 'its row, refused by its ID, while the summary signs in':
-            current[old['id']] = 'refused'
-        if passes == [1] and moved == 'its row, an unknown channel by its ID, while the summary signs in':
-            current[old['id']] = 'no channel'
-        if passes == [1] and moved == 'its row, through Gene alone, while the summary signs in':
-            store.withdraw_saved('123', [old['id']], deleted=True)
-        if passes == [1, 2] and moved == 'its topic, through Gene alone, while the planner signs in' and not planned:
-            store.withdraw_saved('123', [old['id']], deleted=True)
-        return {}
-
-    async def analyze(chat, instruction, data, model, effort, schema, **kwargs):
-        if 'messages' in data:
-            summarized.append([record['id'] for record in data['messages']])
-            item = data['messages'][0]
-            return {'summary': 'Minecraft discussion', 'notes': [], 'observations': [
-                {'source_id': item['id'], 'category': 'games', 'topic': 'Minecraft', 'evidence': item['text']}]}, {}, \
-                'completed'
-        planned.append(data)
-        return {'term': 'minecraft', 'reason': 'follow their Minecraft discussions'}, {}, 'completed'
-
-    import fri.fri_agent
-    original = fri.fri_agent.analyze
-    fri.fri_agent.analyze = analyze
-
-    async def scenario():
-        fri_runtime = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=api, get_channel=lambda _: channel,
-                                      get_user=lambda _: dm_owner(), capabilities=frozenset(offered),
-                                      http=SimpleNamespace(request=http), chat=SimpleNamespace(headers=sign_in))
-        agent = Agent(fri_runtime)
-        agents.append(agent)
-        agent.state = scheduler.state()
-        agent.member = AsyncMock(side_effect=member)
-        agent.record = AsyncMock()
-        passes.append(1)
-        await agent.learn()
-        if moved.startswith('its row'):
-            return
-        clock[0] += 1800
-        agent.state = scheduler.state()
-        passes.append(2)
-        await agent.learn()
-
-    try:
-        asyncio.run(scenario())
-    finally:
-        fri.fri_agent.analyze = original
-    return planned, summarized, old['id']
-
-
-def test_an_archive_search_never_sends_a_row_deleted_while_its_rows_are_read(learning):  # noqa: F811
-    """The same on the exploration path: member 11's archived message is deleted while Fri reads the search's rows, and
-    with nothing left, nothing is asked."""
-    _, summarized, _ = explorer(learning, 'its row, while the rows are read')
-    assert summarized == []
-
-
-@pytest.mark.parametrize('moved', ['its row, in Discord alone, while the summary signs in',
-                                   'its row, through Gene alone, while the summary signs in'])
-def test_an_archive_summary_never_sends_a_row_withdrawn_where_fri_cant_see_it(learning, moved):  # noqa: F811
-    """fri #335 item 1 on the exploration path: member 11's archived message is deleted while the summary request signs
-    in, in Discord with no event reaching Fri, or through Gene alone. Signed in, each row is read again from Discord by
-    its ID, and Gene says which it knows were withdrawn: with nothing left, nothing is asked."""
-    _, summarized, _ = explorer(learning, moved)
-    assert summarized == []
-
-
-@pytest.mark.parametrize('moved', ['its topic, while the target is assigned',
-                                   'its topic, through Gene alone, while the planner signs in', 'nothing'])
-def test_a_planner_never_gets_a_topic_whose_message_was_deleted_meanwhile(learning, moved):  # noqa: F811
-    """The planner's context carries historical topics with evidence from the member's messages. One's message is
-    deleted after Gene read the topic and before Fri asks: that topic is left out of the request. With nothing
-    deleted, it's there as before (on a controller that says what the context was read at; see fri #304)."""
-    planned, _, source = explorer(learning, moved)
-    if not planned:  # A controller before HumanMint/gene#197 asks no planner at all.
-        return
-    topics = [topic['source_id'] for topic in planned[0]['historical_topics']]
-    assert (source in topics) is (moved == 'nothing')

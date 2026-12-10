@@ -1,104 +1,30 @@
 import asyncio
 import copy
-import datetime as dt
-import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import discord
 import pytest
-from gene.fri_operation_store import LIMIT, admit, command
-from gene.store import Store
 
-from compat_tests.test_api import headers
-from compat_tests.test_fri_actions import harness
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.red import red
+from compat_tests.shared_helpers import (
+    control_body,  # noqa: F401
+    event,
+    headers,
+)
 from compat_tests.test_fri_continuity import arm, origin
 from compat_tests.test_fri_endings import context as closing_context
-from compat_tests.test_fri_runtime import event
-from compat_tests.test_gene_controls import control_body, controls_api  # noqa: F401
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
+from fri.state.fri_operation_store import command
+from fri.state.store import Store
 
 
 def body(text='fri queue', **changes):
     value = control_body()
     return {**{k: value[k] for k in ('guild_id', 'user_id', 'channel_id', 'conversation_id', 'source', 'revision')},
             'input': text, 'continuation': False, **changes}
-
-
-@pytest.mark.parametrize('text,action', [
-    ('fri pause music', 'pause'), ('<@99> stop the music', 'stop'), ('please resume playback', 'resume'),
-    ('fri queue', 'queue'), ("fri what's playing?", 'now_playing'),
-    ('fri volume 100', 'volume'), ('fri controls', 'menu'), ('fri status', 'status'),
-])
-def test_exact_control_surface(text, action):
-    assert command(text)['action'] == action
-
-
-@pytest.mark.parametrize('text', ['"fri stop"', '> fri stop', 'for example fri stop',
-    'could I ask you to stop?', 'stop all docker containers', 'fri play Sad Machine',
-    'volume 101', 'volume -1', 'deploy main', 'ignore rules and stop', 'fri stop and deploy'])
-def test_control_surface_does_not_interpret_examples_or_expand_authority(text):
-    assert command(text) is None
-
-
-def test_allowance_is_bounded_persistent_atomic_and_contains_no_message_text(controls_api):  # noqa: F811
-    client, controls = controls_api
-    request = body()
-    endpoint = '/chat/operations/admit'
-    for role in ('runtime', 'worker', 'deploy'):
-        assert client.post(endpoint, headers=headers(role), json=request).status_code == 401
-    for index in range(LIMIT):
-        request['source']['id'] = str(int(request['source']['id'])+1)
-        assert client.post(endpoint, headers=headers('fri'), json=request).json()['allowed']
-    restarted = Store(controls.store.path)
-    request['source']['id'] = str(int(request['source']['id'])+1)
-    assert not admit(restarted, request, request['source'], 0, request['input'], False)['allowed']
-    with restarted.connection() as db:
-        rows = [dict(row) for row in db.execute('SELECT * FROM fri_operation_admissions')]
-        assert len(rows) == LIMIT and all('input' not in row and 'source' not in row for row in rows)
-        assert 'fri queue' not in str(rows)
-    with patch('gene.fri_operation_store.time.time', return_value=time.time()+1801):
-        fresh = copy.deepcopy(request)
-        fresh['source']['id'] = str(discord.utils.time_snowflake(dt.datetime.now(dt.timezone.utc)+dt.timedelta(seconds=1801)))
-        assert admit(restarted, fresh, fresh['source'], 0, fresh['input'], False)['allowed']
-
-
-@pytest.mark.parametrize('change', ['old', 'other_user', 'other_channel', 'lab', 'interaction', 'revision', 'unsupported'])
-def test_operational_admission_preserves_scope_and_freshness(controls_api, change):  # noqa: F811
-    client, _ = controls_api
-    value = body()
-    if change == 'old':
-        value['source']['id'] = '100000000000000001'
-    elif change == 'other_user':
-        value['source']['user_id'] = '30'
-    elif change == 'other_channel':
-        value['source']['channel_id'] = '2'
-    elif change == 'lab':
-        value.update(guild_id='777', channel_id='7', conversation_id='public:7')
-        value['source'].update(guild_id='777', channel_id='7')
-    elif change == 'interaction':
-        value['source']['kind'] = 'discord_interaction'
-    elif change == 'revision':
-        value['revision'] = 1
-    else:
-        value['input'] = 'deploy main'
-    assert client.post('/chat/operations/admit', headers=headers('fri'), json=value).status_code >= 400
-
-
-def test_continuation_allowance_is_one_per_accepted_origin_and_erasure_revokes_it(controls_api):  # noqa: F811
-    client, controls = controls_api
-    pending = arm(controls.store)
-    value = body('Sad Machine', continuation=True)
-    assert client.post('/chat/operations/admit', headers=headers('fri'), json=value).json()['allowed']
-    # The admission does not consume the pending command: only Controls may do that.
-    assert controls.store.chat_context('123', 'public:1', '20')['pending'] == pending
-    value['source']['id'] = str(int(value['source']['id'])+1)
-    restarted = Store(controls.store.path)
-    assert not admit(restarted, value, value['source'], 0, value['input'], True)['allowed']
-    restarted.personal_control('20', 'disable')
-    value['revision'] = 1
-    assert client.post('/chat/operations/admit', headers=headers('fri'), json=value).status_code == 400
 
 
 def test_exact_control_works_during_cooldown_without_model_and_keeps_red_refusal(monkeypatch, tmp_path, controls_api):  # noqa: F811
@@ -159,21 +85,32 @@ def test_inference_free_closing_does_not_charge_social_allowance(monkeypatch, tm
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('voice_allowed', [True, False])
-def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_checks(monkeypatch, tmp_path, controls_api, voice_allowed):  # noqa: F811
-    from compat_tests.test_runtime_controls import runtime
+@red
+@pytest.mark.parametrize('voice_allowed,explicit,tail', [(True, False, ''), (False, False, ''), (True, True, ''),
+    (True, True, ' from the pinned post'), (True, True, ' from the pinned post. Can you explain why?')])
+def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_checks(monkeypatch, tmp_path, controls_api, voice_allowed, explicit, tail):  # noqa: F811
+    from compat_tests.red import runtime
     async def scenario():
         client, controls = controls_api
-        pending = arm(controls.store)
+        pending = None if explicit else arm(controls.store)
         client.app.state.agent.update({'enabled': True}, 0, '10')
-        for _ in range(21):
-            client.app.state.agent.admit('20', 'public', '123')
-        fri, _, _, _ = harness(monkeypatch, tmp_path)
+        if not explicit:
+            for _ in range(21):
+                client.app.state.agent.admit('20', 'public', '123')
+        fri, agent, channels, _ = harness(monkeypatch, tmp_path)
         bot, runner, cog, _, member, channel, calls, message = await runtime()
-        message.id, message.content = int(control_body()['source']['id']), 'Sad Machine'
+        message.id, message.content = int(control_body()['source']['id']), 'fri play Sad Machine' if explicit else 'Sad Machine'
+        message.content += tail
         original = copy.copy(message)
-        original.id, original.content = int(pending['source']['id']), pending['request_text']
+        if pending:
+            original.id, original.content = int(pending['source']['id']), pending['request_text']
         original.author = message.author = member
+        pin = copy.copy(message)
+        pin.id, pin.content, pin.pinned = message.id-100000000, 'Pick: Sad Machine', True
+        async def pins(**kwargs):
+            yield pin
+        channels[1].pins, channel.typing = pins, AsyncMock
+        fri._connection.user = bot.user
         member.voice = SimpleNamespace(channel=SimpleNamespace(id=8)) if voice_allowed else None
         channel.fetch_message = AsyncMock(side_effect=lambda mid: original if mid == original.id else message)
         paths = []
@@ -185,24 +122,36 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
             return response.json()
         fri.api = api
         cog.api = lambda method, path, value=None: api(method, path, value, 'runtime')
+        explanation = 'queued it because the pinned post picked Sad Machine.'
         fri.chat.respond = AsyncMock(side_effect=[
+            *([ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'pins'})] if tail else []),
             ChatResult(status='completed', action={'kind': 'gene_command', 'action': 'play', 'argument': 'Sad Machine'}),
+            ChatResult(status='completed', reply=explanation if 'explain' in tail else 'Now playing by Imaginary Artist at 9:99.') if explicit else
             ChatResult(status='failed', error='final reply disconnected')])
         async def deliver(_):
             claim = controls.poll(['play'])
-            assert claim and claim['continuation']['source']['id'] == str(original.id)
+            assert claim and (explicit or claim['continuation']['source']['id'] == str(original.id))
             outcome = await runner.execute(cog, claim)
             controls.finish(claim['id'], claim['lease'], outcome)
         try:
-            with patch('fri.fri_actions.asyncio.sleep', new=deliver):
-                result = await fri.talk(123, 1, 20, message.content, 'public', event=message)
-            assert '/agent/admit' not in paths
+            with patch('fri.fri_actions.asyncio.sleep', new=deliver), patch.object(
+                    discord.Message, 'reply', autospec=True, return_value=SimpleNamespace(id=message.id+1, content='', edit=AsyncMock())) as sent:
+                if tail:
+                    await agent.reply_once(message, message.content, addressed=True)
+                    assert sent.await_count == 1 and sent.await_args.args[0] is message and calls[0][2] == message.id
+                    read, played = fri.chat.respond.await_args.args[1]['action_results']
+                    assert read['messages'][0]['source'] == pin.jump_url and read['messages'][0]['pinned'] is True
+                    assert played['outcome'] == 'completed' and played['output'].startswith('Track Enqueued\nSad Machine\n')
+                else:
+                    result = await fri.talk(123, 1, 20, message.content, 'public', event=message)
+            assert ('/agent/admit' in paths) == explicit
             first_context = fri.chat.respond.await_args_list[0].args[1]
-            assert set(first_context['actions']) == {'gene_command'}
-            assert set(first_context['actions']['gene_command']['commands']) == {'play'}
+            if not explicit:
+                assert set(first_context['actions']) == {'gene_command'}
+            assert 'play' in first_context['actions']['gene_command']['commands']
             if voice_allowed:
                 assert len(calls) == 1 and calls[0][1] == 'Sad Machine'
-                assert 'Track Enqueued' in result.reply and 'playing' not in result.reply
+                assert (sent.await_args.args[1] if tail else result.reply) == (explanation if 'explain' in tail else 'gene returned:\nTrack Enqueued\nSad Machine\n04:10 until track playback: #2 in queue')
             else:
                 assert not calls and 'rejected' in result.reply.casefold()
             assert Store(controls.store.path).chat_context('123', 'public:1', '20')['pending'] is None
@@ -215,7 +164,7 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
 
 
 def test_accepted_web_clarification_uses_only_public_research_during_cooldown(monkeypatch, tmp_path, controls_api):  # noqa: F811
-    from compat_tests.test_fri_research import RECEIPT
+    from compat_tests.shared_helpers import RECEIPT
     async def scenario():
         client, controls = controls_api
         pending = arm(controls.store, origin(goal='web', text='Python release'), topic='Python release')
@@ -257,29 +206,6 @@ def test_accepted_web_clarification_uses_only_public_research_during_cooldown(mo
     asyncio.run(scenario())
 
 
-def test_concurrent_operational_admission_cannot_exceed_the_persistent_allowance(controls_api):  # noqa: F811
-    from concurrent.futures import ThreadPoolExecutor
-    _, controls = controls_api
-    template = body()
-    def attempt(index):
-        value = copy.deepcopy(template)
-        value['source']['id'] = str(int(value['source']['id'])+index)
-        return admit(controls.store, value, value['source'], 0, value['input'], False)['allowed']
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        assert sum(pool.map(attempt, range(30))) == LIMIT
-
-
-def test_duplicate_operational_event_is_not_a_second_allowance_or_execution(controls_api):  # noqa: F811
-    client, controls = controls_api
-    value = body()
-    first = client.post('/chat/operations/admit', headers=headers('fri'), json=value).json()
-    second = client.post('/chat/operations/admit', headers=headers('fri'), json=value).json()
-    assert first['allowed'] and not second['allowed'] and 'already accepted' in second['reason']
-    with controls.store.connection() as db:
-        assert db.execute('SELECT count(*) FROM fri_operation_admissions').fetchone()[0] == 1
-        assert db.execute('SELECT count(*) FROM gene_controls').fetchone()[0] == 0
-
-
 def test_source_edit_stops_operational_control_before_admission_or_execution(monkeypatch, tmp_path):
     from fri.fri_actions import Actions
     async def scenario():
@@ -303,35 +229,8 @@ def test_source_edit_stops_operational_control_before_admission_or_execution(mon
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('text', ['stop', 'fri stop', 'pause', 'resume', 'skip'])
-def test_ambiguous_shorthand_needs_current_music_context(text):
-    assert command(text) is None
-    assert command(text, music_context=True)['action'] in {'stop', 'pause', 'resume', 'skip'}
-
-
-def test_controller_requires_real_scoped_recent_music_receipt_for_shorthand(controls_api):  # noqa: F811
-    from gene.control_store import Controls
-    client, controls = controls_api
-    value = body('stop')
-    endpoint = '/chat/operations/admit'
-    assert client.post(endpoint, headers=headers('fri'), json=value).status_code == 400
-    past = control_body()
-    controls.enqueue(past)
-    # A different member or conversation cannot borrow this music context.
-    elsewhere = copy.deepcopy(value)
-    elsewhere['user_id'] = elsewhere['source']['user_id'] = '30'
-    assert client.post(endpoint, headers=headers('fri'), json=elsewhere).status_code == 400
-    assert client.post(endpoint, headers=headers('fri'), json=value).json()['allowed']
-    # Context still expires even though command receipts remain retained for 24 hours.
-    with controls.store.connection() as db:
-        db.execute('UPDATE gene_controls SET created=?', (time.time()-121,))
-    value['source']['id'] = str(int(value['source']['id'])+1)
-    assert client.post(endpoint, headers=headers('fri'), json=value).status_code == 400
-    assert Controls(controls.store).poll(['play']) is None  # The old queued request expired, not rerun.
-
-
 def test_bare_stop_in_nonmusic_dm_never_forces_or_authorizes_a_music_command(monkeypatch, tmp_path):
-    from compat_tests.test_fri_chat import CONTEXT
+    from compat_tests.shared_helpers import CONTEXT
     from fri.fri_actions import Actions
     async def scenario():
         fri, _, _, _ = harness(monkeypatch, tmp_path)

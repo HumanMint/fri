@@ -12,18 +12,19 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import AgentStore
 
-from compat_tests.test_api import headers
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_learning import learning as learning
 from fri.fri import Fri
 from fri.fri_agent import Agent
 from fri.fri_agent_model import analyze
 from fri.fri_chat import Chat
+from fri.fri_errors import ControllerRejected
 from fri.fri_meme_media import MAX_BYTES, allowed_url, load_image, sources
 from fri.fri_memes import INSTRUCTION, SCHEMA, Memes
+from fri.state.api import create_app
+from fri.state.fri_agent_store import AgentStore
 
 PNG = b'\x89PNG\r\n\x1a\n' + b'image bytes'
 IMAGE = 'data:image/png;base64,' + base64.b64encode(PNG).decode()
@@ -44,7 +45,8 @@ def build(learning, tmp_path, monkeypatch, **changes):
 
     async def api(method, path, payload=None):
         response = client.request(method, path, json=payload, headers=headers('fri'))
-        assert response.status_code == 200, response.text
+        if response.status_code >= 400:
+            raise ControllerRejected(response.text, response.status_code)
         return response.json()
 
     rows = []
@@ -67,7 +69,7 @@ def build(learning, tmp_path, monkeypatch, **changes):
     agent = Agent(fri)
     fri.agent = agent
     agent.member = AsyncMock(return_value=object())
-    agent.state = scheduler.state()
+    agent.state = {**scheduler.state(), 'model_provider': 'chatgpt'}
     agent.run = AsyncMock(return_value=({'reaction': '💀', 'confidence': 'high', 'observation': 'A joke'}, {}, 'completed'))
     agent.memes = Memes(agent)
     monkeypatch.setattr('fri.fri_memes.load_image', AsyncMock(return_value=IMAGE))
@@ -254,12 +256,15 @@ def test_corrupt_state_fails_closed_without_resetting_limits(harness):
     assert h.agent.memes.status() == {'enabled': False, 'status': 'state_unavailable'}
 
 
-def test_heartbeat_runs_meme_checks_independently_of_learning_and_does_not_die_on_denied_history(harness):
+def test_heartbeat_runs_meme_checks_independently_of_learning_and_does_not_die_on_denied_history(harness, monkeypatch):
+    monkeypatch.setattr('fri.fri_member_summary.build', AsyncMock())
+    monkeypatch.setattr('fri.fri_member_summary.recheck', AsyncMock())
     async def scenario():
         h = harness
         h.agent.learn = AsyncMock()
         h.agent.attend = AsyncMock()
         h.agent.send_reports = AsyncMock()
+        h.agent.channel_withdrawals.settle = AsyncMock()
         m = h.add()
         await Agent.heartbeat.coro(h.agent)
         m.add_reaction.assert_awaited_once()

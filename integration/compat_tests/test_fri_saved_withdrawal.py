@@ -11,27 +11,16 @@ import copy
 import datetime as dt
 import logging
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import discord
 import pytest
 
 from compat_tests.test_fri_turn_withdrawal import MARKER, WITHDRAW, saved, settled
-from compat_tests.test_fri_turn_withdrawal import world as turn_world
+from compat_tests.test_fri_turn_withdrawal import world as world
 
 SAVED = '/chat/turn/withdraw/saved'
 SAVED_CAPABILITY = 'saved-turn-withdrawal'
-
-
-async def world(monkeypatch, tmp_path, capable=True):
-    """capable=False: a controller without saved-turn-withdrawal, a genuinely older one (offline-checks with GENE_SHA
-    set to one) or the paired one with the capability taken away. A case that needs it skips on an older one."""
-    w = await turn_world(monkeypatch, tmp_path)
-    if capable and SAVED_CAPABILITY not in w.fri.capabilities:
-        await w.fri.close()
-        pytest.skip('needs a controller offering '+SAVED_CAPABILITY)
-    if not capable:
-        w.fri.capabilities = w.fri.capabilities-{SAVED_CAPABILITY}
-    return w
 
 
 def asked(w, path=SAVED):
@@ -180,25 +169,6 @@ def test_a_bulk_delete_asks_ten_at_a_time(monkeypatch, tmp_path):
     asyncio.run(scenario())
 
 
-def test_an_older_controller_is_asked_nothing_by_id(monkeypatch, tmp_path):
-    async def scenario():
-        w = await world(monkeypatch, tmp_path, capable=False)
-        try:
-            earlier, later = w.said('fri explain '+MARKER), w.said('fri more on the '+MARKER+' thing')
-            await w.agent.handle(earlier)
-            await w.agent.handle(later)
-            long_after(w)
-            await edit(w, edited(later))  # Saved this run: withdrawn as a delete of it already was.
-            assert len(asked(w, WITHDRAW)) == 1
-            restarted(w)
-            await edit(w, edited(earlier))
-            await delete(w, earlier.id)
-            assert not asked(w) and len(asked(w, WITHDRAW)) == 1
-            assert 'fri explain '+MARKER in saved(w)  # What a restart forgot stays, as before.
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
 
 def test_a_failed_ask_is_logged_without_words(monkeypatch, tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
@@ -221,5 +191,51 @@ def test_a_failed_ask_is_logged_without_words(monkeypatch, tmp_path, caplog):
             assert any('not dropped' in line and 'TimeoutError' in line for line in caplog.messages)
             assert MARKER not in caplog.text
         finally:
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('failed', [False, True])
+def test_embedded_partial_edit_fences_a_save_in_flight(monkeypatch, tmp_path, failed):
+    from compat_tests import test_fri_member_profiles as profiles
+    async def scenario():
+        w = profiles.world(monkeypatch, tmp_path)
+        w.fri.controller = SimpleNamespace(app=w.client.app)
+        original, turns = w.fri.api, w.fri.agent.saved_turns
+        source = w.message(profiles.GENERAL, 'fri explain '+MARKER)
+        async def paused(method, path, payload=None):
+            if path == '/chat/turn':
+                if failed:
+                    turns.kick = lambda: None
+                    turns.pending[str(source.id)] = turns.entry(server='123', deleted=False, restored=True)
+                    monkeypatch.setattr(w.client.app.state, 'withdraw_turn', Mock(side_effect=OSError('synthetic write failure')))
+                partial = SimpleNamespace(id=source.id, author=None, edited_at=discord.utils.utcnow())
+                await w.fri.on_raw_message_edit(SimpleNamespace(channel_id=profiles.GENERAL, guild_id=123, message=partial))
+                if failed:
+                    pending = turns.pending[str(source.id)]
+                    assert pending['scope']['user_id'] == '20' and pending['restored'] and pending['revision'] == 0
+                else:
+                    with w.store.connection() as db:
+                        assert db.execute('SELECT count(*) FROM chat_turn_withdrawals WHERE message_id=?',
+                                          (str(source.id),)).fetchone()[0] == 1
+                    assert str(source.id) not in turns.pending
+            return await original(method, path, payload)
+        w.fri.api = paused
+        try:
+            await w.say(profiles.GENERAL, source.content, 'answer', event=source)
+            w.fri.api = original
+            if failed:
+                await turns.drain()
+                assert str(source.id) not in turns.pending
+            assert MARKER not in str(w.store.chat_context('123', 'public:'+str(profiles.GENERAL), '20')['turns'])
+            assert not w.fri.agent.saved_turns.inflight
+            first = w.message(profiles.GENERAL, 'fri explain other')
+            await w.say(profiles.GENERAL, first.content, 'answer', event=first)
+            turns.saved.clear()
+            await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=profiles.GENERAL, guild_id=123, message_id=first.id))
+            assert 'fri explain other' not in str(w.store.chat_context('123', 'public:'+str(profiles.GENERAL), '20')['turns'])
+            assert str(first.id) not in turns.pending
+        finally:
+            w.fri.controller = None
             await w.fri.close()
     asyncio.run(scenario())

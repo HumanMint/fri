@@ -3,5 +3,5 @@
   "contract": "gene-fri/1",
   "minimum_controller_commit": "3b42da3d3e1f7c4e2c3965949c2211a720bbd78d",
   "baseline_fixture_commit": "7bdf6af858a5231c6e6af0e10662aa126aa4eb2a",
-  "verified_controller_commit": "6efa6f9163b33214f3b0061d2679ce7d1b9be6c3"
+  "verified_controller_commit": "67a50021ca20d7e2350def765950bb6fd34294a2"
 }

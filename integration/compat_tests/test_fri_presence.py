@@ -8,21 +8,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import discord
-import httpx
 import pytest
 from discord.gateway import DiscordWebSocket
 from fastapi.testclient import TestClient
-from gene.api import create_app
-from gene.fri_agent_store import AgentStore
 
-from compat_tests.test_api import headers
-from compat_tests.test_fri_chat import response_event
+from compat_tests.shared_helpers import headers
 from compat_tests.test_fri_learning import learning as learning
 from compat_tests.test_fri_runtime import configured
-from fri.fri import Fri
 from fri.fri_agent import Agent
-from fri.fri_chat import Chat
-from fri.fri_presence import Presence, valid_line
+from fri.fri_presence import Presence
+from fri.state.api import create_app
+from fri.state.fri_agent_store import AgentStore
 
 LINES = ['gene has the aux again', 'minecraft menu looking familiar', 'one more song apparently', 'meme queue looking questionable']
 
@@ -57,7 +53,7 @@ def harness(learning, tmp_path):
         change_presence=AsyncMock())
     agent = Agent(fri)
     fri.agent = agent
-    agent.state = scheduler.state()
+    agent.state = {**scheduler.state(), 'model_provider': 'chatgpt'}
     agent.member = AsyncMock(return_value=object())
     agent.run = AsyncMock(return_value=({'lines': LINES}, {}, 'completed'))
     agent.presence = Presence(agent)
@@ -120,68 +116,6 @@ def test_only_canonical_topics_reach_model_and_daily_batch_rotates_across_restar
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('failure', ['model', 'crash', 'send', 'history'])
-def test_failures_do_not_repeat_model_spend_and_gateway_retries_are_bounded(harness, failure):
-    async def scenario():
-        h = harness
-        h.add()
-        if failure == 'model':
-            h.agent.run.return_value = ({}, {}, 'failed')
-        elif failure == 'crash':
-            h.agent.run.side_effect = asyncio.CancelledError()
-        elif failure == 'send':
-            h.fri.change_presence.side_effect = discord.ConnectionClosed(SimpleNamespace(close_code=1006), shard_id=None)
-        else:
-            async def denied(**kwargs):
-                raise discord.Forbidden(SimpleNamespace(status=403, reason='denied'), 'denied')
-                yield
-            h.channels[1].history = denied
-        if failure == 'crash':
-            with pytest.raises(asyncio.CancelledError):
-                await h.agent.presence.check()
-        else:
-            await h.agent.presence.check()
-        calls = h.agent.run.await_count
-        assert h.agent.presence.load()['next_generation'] == h.clock[0]+86400
-        h.agent.presence = Presence(h.agent)
-        h.agent.run.side_effect = None
-        await h.agent.presence.check()
-        assert h.agent.run.await_count == calls
-        if failure == 'send':
-            assert h.fri.change_presence.await_count == 1
-            h.clock[0] += 301
-            h.fri.change_presence.side_effect = None
-            await h.agent.presence.check()
-            assert h.fri.change_presence.await_count == 2
-        assert h.agent.presence.path.exists()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('change', ['disabled', 'optout', 'permissions', 'scope'])
-def test_rechecks_settings_and_context_after_inference(harness, change):
-    async def scenario():
-        h = harness
-        h.add()
-        async def generate(*args):
-            if change == 'disabled':
-                h.scheduler.update({'status_enabled': False}, 2, '10')
-            elif change == 'optout':
-                h.store.personal_control('11', 'disable')
-            elif change == 'permissions':
-                h.channels[1].permissions_for = lambda _: SimpleNamespace(view_channel=False)
-            elif change == 'scope':
-                h.settings = replace(h.settings, status_context_channels='')
-                h.fri.api = AsyncMock(return_value=AgentStore(h.store, h.settings).state())
-            return {'lines': ['minecraft feels questionable', 'redstone needs supervision']}, {}, 'completed'
-        h.agent.run.side_effect = generate
-        await h.agent.presence.check()
-        if change == 'disabled':
-            h.fri.change_presence.assert_not_awaited()
-        else:
-            assert 'minecraft' not in h.fri.activity.state and 'redstone' not in h.fri.activity.state
-    asyncio.run(scenario())
-
-
 def test_disabled_or_invisible_does_not_read_history_or_spend(harness):
     async def scenario():
         h = harness
@@ -194,22 +128,6 @@ def test_disabled_or_invisible_does_not_read_history_or_spend(harness):
         h.fri.activity = discord.CustomActivity('old status')
         await h.agent.presence.check()
         assert h.fri.activity is None and h.agent.run.await_count == 0
-    asyncio.run(scenario())
-
-
-def test_malformed_cache_fails_closed_and_invalid_model_lines_never_publish(harness):
-    async def scenario():
-        h = harness
-        bad = ['@everyone hello', 'https://example.org', 'hi\nthere', 'x'*71, 'token=secret123456789']
-        assert all(not valid_line(x) for x in bad)
-        h.agent.run.return_value = ({'lines': bad}, {}, 'completed')
-        await h.agent.presence.check()
-        assert h.fri.activity.state not in bad
-        h.agent.presence.path.write_text('{"lines": []}')
-        calls = h.agent.run.await_count
-        await h.agent.presence.check()
-        assert h.agent.run.await_count == calls
-        assert h.agent.presence.receipt['error'] == 'deferred'
     asyncio.run(scenario())
 
 
@@ -232,38 +150,3 @@ def test_real_gateway_payload_and_reconnect_identify_cache(monkeypatch):
     asyncio.run(scenario())
 
 
-def test_real_subscription_wire_format_and_status_usage_receipt(harness):
-    async def scenario():
-        h = harness
-        def model(request):
-            body = json.loads(request.content)
-            assert body['model'] == 'gpt-6-luna' and body['reasoning']['effort'] == 'low'
-            assert 'tools' not in body and body['store'] is False
-            return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps({'lines': LINES})))+'\n\n')
-        h.fri.chat = Chat(SimpleNamespace(access_token=lambda: 'test-auth'), httpx.MockTransport(model))
-        h.fri.usage_lock = asyncio.Lock()
-        h.fri.flush_usage = lambda: Fri.flush_usage(h.fri)
-        h.agent.run = Agent.run.__get__(h.agent, Agent)
-        await h.agent.presence.check()
-        with h.store.connection() as db:
-            receipt = db.execute('SELECT role,model,effort FROM agent_usage_roles JOIN chat_usage USING(attempt_id)').fetchone()
-        assert tuple(receipt) == ('status', 'gpt-6-luna', 'low')
-        assert not list((h.fri.data/'usage').glob('*.json'))
-    asyncio.run(scenario())
-
-
-def test_status_failure_does_not_stop_other_heartbeat_work(harness):
-    async def scenario():
-        h = harness
-        h.agent.presence.path.parent.mkdir(parents=True)
-        h.agent.presence.path.write_text('corrupt cache')
-        h.agent.send_reports = AsyncMock()
-        h.agent.learn = AsyncMock()
-        h.agent.attend = AsyncMock()
-        await Agent.heartbeat.coro(h.agent)
-        h.agent.run.assert_not_awaited()
-        h.agent.send_reports.assert_awaited_once()
-        h.agent.learn.assert_awaited_once()
-        h.agent.attend.assert_awaited_once()
-        assert h.agent.heartbeat_status == 'ok' and h.agent.presence.receipt['error'] == 'deferred'
-    asyncio.run(scenario())

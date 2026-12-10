@@ -2,7 +2,7 @@
 import asyncio
 
 import pytest
-from test_engine_flow import make_engine
+from jpcall_fakes import make_engine
 
 from fri.jpcall.budget import RATES, Budget
 from fri.jpcall.contract import CallRejected
@@ -53,7 +53,7 @@ def test_budget_failure_prevents_dial_and_text_api(tmp_path, monkeypatch, state)
     async def run():
         engine, provider, peer, http, *_ = await make_engine(tmp_path, monkeypatch)
         try:
-            from test_engine_flow import request
+            from jpcall_fakes import request
             req = request()
             brief = await engine.plan(req)
             if state == 'exhausted':
@@ -81,7 +81,7 @@ def test_midcall_voice_request_is_reserved_before_send(tmp_path, monkeypatch):
         from fri.jpcall.realtime import EVENTS, RealtimeError
         engine, provider, peer, http, *_ = await make_engine(tmp_path, monkeypatch)
         try:
-            from test_engine_flow import answer_phone, dial
+            from jpcall_fakes import answer_phone, dial
             call, *_ = await dial(engine, provider)
             await answer_phone(call)
             update = next(e['session'] for e in peer.sent if e['type'] == EVENTS['session_update'])
@@ -158,7 +158,7 @@ def test_health_distinguishes_unseeded_unreadable_and_open_reservations(tmp_path
     from fri.fri import Fri
 
     def health():
-        client = SimpleNamespace(agent=None, guild_id=1, data=tmp_path, get_guild=lambda _: None, chat=SimpleNamespace(latched=lambda: None),
+        client = SimpleNamespace(agent=None, lag=None, guild_id=1, data=tmp_path, get_guild=lambda _: None, chat=SimpleNamespace(latched=lambda: None),
             is_ready=lambda: False, _connection=SimpleNamespace(_status='offline'),
             jpcall_engine=SimpleNamespace(budget_status=budget.status))
         asyncio.run(Fri.health.coro(client))
@@ -205,7 +205,7 @@ def test_bad_budget_cannot_stop_health_or_admit_spend(tmp_path, payload):
     journal, budget = ledger(tmp_path)
     try:
         budget.path.write_text(payload)
-        client = SimpleNamespace(agent=None, guild_id=1, data=tmp_path, get_guild=lambda _: None, chat=SimpleNamespace(latched=lambda: None),
+        client = SimpleNamespace(agent=None, lag=None, guild_id=1, data=tmp_path, get_guild=lambda _: None, chat=SimpleNamespace(latched=lambda: None),
             is_ready=lambda: False, _connection=SimpleNamespace(_status='offline'),
             jpcall_engine=SimpleNamespace(budget_status=budget.status))
         for _ in range(2):  # The real health coroutine still runs and updates after corrupt input.
@@ -226,7 +226,7 @@ def test_health_survives_an_unexpected_budget_contribution_failure(tmp_path):
 
     def broken():
         raise RecursionError('synthetic budget implementation failure')
-    client = SimpleNamespace(agent=None, guild_id=1, data=tmp_path, get_guild=lambda _: None, chat=SimpleNamespace(latched=lambda: None),
+    client = SimpleNamespace(agent=None, lag=None, guild_id=1, data=tmp_path, get_guild=lambda _: None, chat=SimpleNamespace(latched=lambda: None),
         is_ready=lambda: False, _connection=SimpleNamespace(_status='offline'),
         jpcall_engine=SimpleNamespace(budget_status=broken))
     asyncio.run(Fri.health.coro(client))

@@ -6,15 +6,15 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from gene.store import Store
 
-from compat_tests.test_api import actor, headers
-from compat_tests.test_fri_actions import harness
-from compat_tests.test_fri_chat import CONTEXT, response_event
-from compat_tests.test_fri_runtime import configured, event
+from compat_tests.fri_actions_helpers import harness
+from compat_tests.shared_helpers import CONTEXT, actor, event, headers
+from compat_tests.test_fri_chat import response_event
+from compat_tests.test_fri_runtime import configured
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_context import ChatSource, discord_source
 from fri.fri_eval import evaluate
+from fri.state.store import Store
 
 
 def test_live_chat_rejects_synthetic_calls_before_reading_or_saving_anything(monkeypatch):

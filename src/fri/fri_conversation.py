@@ -3,96 +3,46 @@
 import hashlib
 import re
 import time
-from collections import deque
 
-from pydantic import BaseModel, ConfigDict, Field
-
-from .fri_context import ChatSource, addressed_content, discord_source, same_source
-from .gene_controls import arguments, requested
+from .fri_context import discord_source, same_source
 from .privacy import clean
+from .state.fri_conversation import (
+    BURST_SECONDS as BURST_SECONDS,
+)
+from .state.fri_conversation import (
+    MAX_MESSAGES as MAX_MESSAGES,
+)
+from .state.fri_conversation import (
+    MAX_TEXT as MAX_TEXT,
+)
+from .state.fri_conversation import (
+    PERSISTENT_MODEL_WRITES as PERSISTENT_MODEL_WRITES,
+)
+from .state.fri_conversation import (
+    REPLY_SECONDS as REPLY_SECONDS,
+)
+from .state.fri_conversation import (
+    SourceText as SourceText,
+)
+from .state.fri_conversation import (
+    burst_continuation as burst_continuation,
+)
+from .state.fri_conversation import (
+    checked_burst as checked_burst,
+)
 
-BURST_SECONDS = 5
-MAX_MESSAGES = 5
-MAX_TEXT = 4000
-REPLY_SECONDS = 7 * 86400
-CONTINUATION_TEXT = 300  # A line let in without Fri's name adds to the question; a longer one is its own message.
-MOST_CHANNELS = 1000  # Channels whose latest speakers are kept (see Continuations): far more than talk at once.
 STARTER_SECONDS = 6 * 3600  # How long a thread opened on a post is about that post (see thread_starter).
 MAX_STARTERS = 1000  # Threads whose start is remembered (see opened_on).
-PERSISTENT_MODEL_WRITES = frozenset({'work_save', 'prepare_post', 'preview_voice', 'reminder_prepare', 'plan_prepare'})
-
-
-class SourceText(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    source: ChatSource
-    text: str = Field(min_length=1, max_length=MAX_TEXT)
-
-
-def checked_burst(rows, source, text, *, fresh=False):
-    """Validate actual individual inputs; never manufacture one concatenated event."""
-    if not rows:
-        return []
-    if len(rows) > MAX_MESSAGES:
-        raise ValueError('Send at most five short messages together.')
-    source = ChatSource.model_validate(source)
-    entries = [SourceText.model_validate(row) for row in rows]
-    previous = None
-    for entry in entries:
-        item = entry.source.check(source.guild_id or 'dm', 'private:'+source.channel_id if source.guild_id is None
-                                  else 'public:'+source.channel_id, source.user_id)
-        if item.kind != 'discord_message' or clean(entry.text, MAX_TEXT) != entry.text:
-            raise ValueError('Burst evidence must be clean Discord message text')
-        if previous is not None and int(item.id) <= previous:
-            raise ValueError('Burst messages must be distinct and ordered')
-        previous = int(item.id)
-    if (entries[-1].source != source or entries[-1].text != text or
-            sum(len(row.text) for row in entries) > MAX_TEXT or
-            (entries[-1].source.timestamp()-entries[0].source.timestamp()).total_seconds() > BURST_SECONDS or
-            (fresh and not -5 <= time.time()-source.timestamp().timestamp() <= 300)):
-        raise ValueError('Burst evidence does not match the current message')
-    return [row.model_dump() for row in entries]
-
-
-def burst_continuation(origin, source, text, action, argument, revision, bot_id=''):
-    """An incomplete real request plus its exact answer can use the existing handoff."""
-    if not origin or action not in ('play', 'volume'):
-        return None
-    try:
-        source = ChatSource.model_validate(source)
-        rows = checked_burst([origin, {'source': source.model_dump(), 'text': text}], source, text, fresh=True)
-        original = rows[0]
-        visible = addressed_content(original['text'], bot_id)
-        # Deliberately narrow: complete requests, capability questions and quoted commands
-        # are not permission to reinterpret a later unrelated message as an argument.
-        verb = r'(?:play|queue|put on|add)' if action == 'play' else r'(?:volume|set (?:the )?volume)'
-        prefix = r'(?:(?:hey|yo|bro|ok|okay|fri|please|pls|plz|gene)[\s,:.!]+)*'
-        request = r'(?:(?:can|could|would|will) (?:you|u) )?'
-        if not requested(visible, action) or not re.fullmatch(prefix+request+verb+r'[\s?!.]*', visible, re.I):
-            return None
-        answer = ' '.join(addressed_content(text, bot_id).split())
-        from .fri_pending import cancelled
-        if cancelled(text) or answer.casefold() != ' '.join(argument.split()).casefold():
-            return None
-        arguments(action, argument)
-        return {'goal': action, 'source': original['source'], 'request_text': original['text'],
-                'revision': revision, 'burst': True}
-    except (ValueError, KeyError, TypeError):
-        return None
 
 
 class Burst(list):
     """One burst's rows, and its author's erasure baseline (see Agent.erasure) as they came in.
 
-    `anchors`: for a burst a short line reopened (see Continuation), the messages of the turn it joined. Its words
-    were let in only for those, so it's dropped whole if one is taken back."""
+"""
 
-    def __init__(self, since=None, alone=False, anchors=()):
+    def __init__(self, since=None, alone=False):
         super().__init__()
-        self.since, self.alone, self.anchors = since, alone, frozenset(anchors)
-        self.taken = False  # Taken to be answered (see Agent.receive), not just dropped.
-        self.origin = None  # The turn a short line reopened this burst from (see Continuation).
-        self.continued = False  # Begun by such a line, reopening or after that turn: a line joins it on the same terms.
-        self.voided = False  # A line in it was taken back before its turn committed (see Continuations.withdraw).
+        self.since, self.alone = since, alone
 
 
 class Bursts:
@@ -147,31 +97,6 @@ class Bursts:
             raise ValueError('Send at most five messages and 4000 characters together, then give me a moment.')
         return True
 
-    def reopen(self, rows, message, arrived, since):
-        """A short line joining a turn that hasn't committed (see Continuation): that turn's burst again, gathering,
-        with the line newest, so its newest message answers for all of it as usual."""
-        key = (message.channel.id, message.author.id)
-        group = Burst(since, anchors=(row[1].id for row in rows))
-        group.continued = True
-        group.extend(rows)
-        group.append((arrived, message, message.content))
-        self.rows.setdefault(key, []).append(group)
-        return group
-
-    def held(self, group):
-        """Whether a burst is still gathering, or was taken to be answered: not dropped or voided."""
-        key = (group[-1][1].channel.id, group[-1][1].author.id)
-        return not group.voided and (group.taken or any(rows is group for rows in self.rows.get(key, [])))
-
-    def discard(self, group, reason):
-        """Drop a burst still gathering, if it is: none of it is answered from it."""
-        key = (group[-1][1].channel.id, group[-1][1].author.id)
-        if any(rows is group for rows in self.rows.get(key, [])):
-            self.rows[key] = [rows for rows in self.rows[key] if rows is not group]
-            if not self.rows[key]:
-                del self.rows[key]
-            self.dropped([row[1] for row in group], reason)
-
     def group(self, message):
         return next((rows for rows in self.rows.get((message.channel.id, message.author.id), [])
                      if any(row[1].id == message.id for row in rows)), None)
@@ -207,12 +132,12 @@ class Bursts:
         """Deleted messages leave their burst, and its newest message answers for the rest. A burst
         whose newest message went is dropped whole: the rest were waiting on what was taken back.
         So is a privacy control's: deleting it may be taking it back, and an erasure can't be undone.
-        So is a reopened one whose anchor went: its line was let in only for that."""
+"""
         for key in [key for key in self.rows if key[0] == channel]:
             groups = []
             for rows in self.rows[key]:
                 gone = [row[1] for row in rows if row[1].id in ids]
-                if gone and (rows[-1][1].id in ids or getattr(rows, 'anchors', frozenset()) & set(ids)):
+                if gone and rows[-1][1].id in ids:
                     self.dropped([row[1] for row in rows], 'message deleted')
                     continue
                 if gone:
@@ -223,158 +148,6 @@ class Bursts:
                 self.rows[key] = groups
             else:
                 del self.rows[key]
-
-
-class Continuation:
-    """An explicit turn in a configured channel, one message on its own, still open to a short undirected line
-    from its author.
-
-    The line has to come within the turn's burst window, from its message (never renewed), with nobody else
-    speaking in between (see Agent.continuing). Until the turn commits, just before its model request or anything
-    it does goes out, the line reopens the turn's burst and the turn gives way: the reopened burst is answered
-    once, from the line, as any burst is, and takes no more lines. If the line or the question is taken back
-    before that burst's turn commits, it's voided, and the question is answered alone or, edited, again (see
-    Agent.unjoin), keeping its place in their queue. After this turn commits, one line is answered on its own
-    once this reply is done. A line carries no authority of its own: a reopened burst never completes a request
-    (see Actions), and a line is plain words only (see Agent.plain)."""
-
-    def __init__(self, message, text, rows, since, *, addressed=False, origin=None):
-        self.message, self.text, self.rows, self.since = message, text, list(rows), since
-        self.key = (message.channel.id, message.author.id)
-        self.addressed = addressed  # Someone spoke to Fri, so the burst it reopens was spoken to Fri too.
-        self.origin = origin  # The turn that gave way to this one, if a line reopened its burst.
-        # Whether the exchange spent the member's allowance (see Fri.talk), shared by every turn it passes through.
-        # Their turns go one at a time (see Turns), so an earlier one's admission is settled before a later one asks.
-        self.spent = origin.spent if origin is not None else [False]
-        self.joined = None  # The burst a line reopened before this turn committed.
-        self.committed = self.gave_way = self.followed = self.closed = False
-
-    def window(self, message, arrived):
-        """Whether `message` came close enough after the turn's first message, as it arrived and by Discord's clock."""
-        first = self.rows[0]
-        return arrived-first[0] <= BURST_SECONDS and (message.id-first[1].id)/(1 << 22)/1000 <= BURST_SECONDS
-
-    def yields(self, bursts):
-        """Whether a line reopened this turn's burst, and that still stands: the reopened burst answers instead."""
-        if self.gave_way or (not self.committed and self.joined is not None and bursts.held(self.joined)):
-            self.gave_way = True
-        return self.gave_way
-
-    def commit(self, bursts):
-        """Whether this turn goes on to answer. Once it does, a line is no longer let into it (see admit)."""
-        if self.yields(bursts):
-            return False
-        self.joined, self.committed = None, True  # A reopened burst dropped since, e.g. the line deleted.
-        return True
-
-    def admit(self, bursts, message, arrived):
-        """Let the line in, with nothing awaited since find(): 'reopen' this turn's burst with it, before the turn
-        commits; 'add' it as usual, to a burst another line reopened that's still gathering, or on its own once
-        this turn is done (once); None if it's too late for either."""
-        if self.closed or self.gave_way:
-            return None
-        if self.committed:
-            if self.followed:
-                return None
-            self.followed = True
-            return 'add'
-        if self.joined is not None and bursts.held(self.joined):
-            return None if self.joined.taken else 'add'
-        self.joined = bursts.reopen(self.rows, message, arrived, self.since)
-        self.joined.origin = self
-        return 'reopen'
-
-    def lines(self):
-        """The messages its reopened burst holds besides its own."""
-        return {row[1].id for row in self.joined} - self.joined.anchors if self.joined is not None else set()
-
-
-class Continuations:
-    """The explicit turns still open to a short line (see Continuation), and who spoke where lately."""
-
-    def __init__(self):
-        self.turns = {}  # The message a turn answers: its Continuation.
-        self.said = {}  # Configured channel or thread: its members' latest (message ID, author), newest last.
-
-    def heard(self, message):
-        said = self.said.pop(message.channel.id, None) or deque(maxlen=20)
-        said.append((message.id, message.author.id))
-        self.said[message.channel.id] = said  # Last spoken in, last: the quietest go first past the bound.
-        while len(self.said) > MOST_CHANNELS:
-            del self.said[next(iter(self.said))]
-
-    def open(self, message, text, rows, since, **options):
-        token = self.turns[message.id] = Continuation(message, text, rows, since, **options)
-        return token
-
-    def prune(self, bursts):
-        """Turns that gave way to a burst dropped since without being answered: e.g. their author erased."""
-        for token in [t for t in self.turns.values() if t.gave_way and t.joined is not None and
-                      not bursts.held(t.joined)]:
-            self.close(token)
-
-    def close(self, token):
-        if self.turns.get(token.message.id) is token:
-            del self.turns[token.message.id]
-
-    def get(self, message):
-        return self.turns.get(getattr(message, 'id', None))
-
-    def find(self, message, arrived, since, bursts):
-        """The turn of theirs a short line can still join: their newest here, still open, the line sent after its
-        message and inside its window, with the same erasure baseline, and nobody else spoke here since it began."""
-        key = (message.channel.id, message.author.id)
-        token = max((t for t in self.turns.values() if t.key == key), key=lambda t: t.message.id, default=None)
-        if (token is None or token.closed or token.gave_way or token.since != since or
-                message.id <= token.message.id or not token.window(message, arrived) or
-                any(token.rows[0][1].id < i < message.id and author != message.author.id
-                    for i, author in self.said.get(message.channel.id, ()))):
-            return None
-        if token.committed:
-            return None if token.followed else token
-        if ((token.joined is not None and bursts.held(token.joined)) or len(token.rows) >= MAX_MESSAGES or
-                sum(len(row[2]) for row in token.rows)+len(message.content) > MAX_TEXT):
-            return None
-        return token
-
-    def withdraw(self, ids, bursts, deleted=False):
-        """Messages edited or deleted (`deleted`: known to be). A turn whose own message went takes no line now.
-        Either its message or a line taken back before the burst a line reopened from it committed voids that
-        burst: it goes quietly (its turn gives way too, if it began), and nothing the line said reaches the model.
-        A turn that hadn't given way yet answers, or re-answers, itself (see Agent.reply_once). One that had is
-        returned, to be answered alone after all if a line went, again as edited if its own message was edited, or
-        not at all if it was deleted. Returns (to answer alone, to answer again, gone, turns that gave way just now)."""
-        ids, alone, again, gone, voided = set(ids), [], [], [], []
-        for token in list(self.turns.values()):
-            own = any(row[1].id in ids for row in token.rows)
-            if own:
-                token.closed = True
-            if token.joined is None or token.joined.voided or not (own or token.lines() & ids):
-                continue
-            after = next((t for t in self.turns.values() if t.origin is token), None)  # The reopened burst's turn.
-            if after is not None and after.committed:
-                continue  # Its request went out: the change is withdrawn like any message a turn carries.
-            token.joined.voided = True
-            bursts.discard(token.joined, 'message changed')
-            if after is not None:
-                after.gave_way = True
-                voided.append(after)
-            if not token.gave_way:
-                token.joined = None
-                continue
-            self.close(token)
-            if not own:
-                alone.append(token)
-            elif not deleted:
-                again.append(token)
-            else:
-                gone.append(token)
-        return alone, again, gone, voided
-
-    def forget(self, user):
-        for token in self.turns.values():
-            if token.key[1] == user:
-                token.closed = True
 
 
 async def live_rows(agent, message, burst):
@@ -655,8 +428,6 @@ async def unchanged(agent, message, context):
             except (discord.HTTPException, ValueError):
                 return False  # Unconfirmed: refused, but not withdrawn.
         if current is None or getattr(current, 'edited_at', None) is not None or clean(current.content, limit) != row['text']:
-            if current is not None and hasattr(agent, 'saw_edit'):
-                agent.saw_edit(int(row['source']['id']), getattr(current, 'edited_at', None))
             agent.withdraw(SimpleNamespace(id=int(row['source']['id']), channel=channel))
             return True
         return False

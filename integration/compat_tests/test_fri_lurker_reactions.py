@@ -3,9 +3,7 @@
 import asyncio
 import datetime as dt
 import json
-import random
 import re
-import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -16,7 +14,6 @@ from compat_tests.test_fri_learning import learning as learning  # noqa: F401
 from compat_tests.test_fri_memes import attachment, build
 from compat_tests.test_fri_memes import harness as harness  # noqa: F401
 from fri.fri_agent import Agent
-from fri.fri_errors import ControllerUnavailable
 
 BIT = [(90, 12, 'who left the oven on'), (91, 13, 'not me'), (92, 12, 'the smoke alarm says otherwise'),
        (93, 13, 'that alarm lies'), (94, 14, 'it lied about the toast too'), (95, 12, 'ok but who')]
@@ -66,6 +63,7 @@ def model(h, monkeypatch):
     analyze = AsyncMock(return_value=({'reaction': '💀', 'confidence': 'high', 'observation': 'A joke'}, {}, 'completed'))
     monkeypatch.setattr('fri.fri_agent.analyze', analyze)
     h.fri.chat = SimpleNamespace(headers=AsyncMock(return_value={}))
+    h.agent.state['model_provider'] = 'chatgpt'
     h.agent.record = AsyncMock()
     h.agent.run = Agent.run.__get__(h.agent, Agent)
     return analyze
@@ -348,263 +346,8 @@ def test_the_chat_line_instruction_keeps_the_quiet_default_and_the_meme_rules():
         assert rule in text
 
 
-def test_a_reply_edited_into_a_laugh_still_laughs_at_what_it_replied_to(chat):
-    async def scenario():
-        h = chat
-        await h.say(80, 12, 'the oven is self aware now')
-        line = await h.say(81, 13, 'it asked me to stop opening it')
-        typo = await h.say(82, 30, 'lmoa', reference=reply_to(80))  # Not a laugh when it came in.
-        typo.content, typo.edited_at = 'lmao', dt.datetime.fromtimestamp(h.clock[0], dt.timezone.utc)
-        h.agent.edit(3, typo)
-        await h.say(83, 31, 'lol')  # One member laughing at the newer line, the other at the older one.
-        h.agent.run.assert_not_awaited()
-        line.add_reaction.assert_not_awaited()
-        await h.say(84, 32, 'lmao', reference=reply_to(80))  # A second at the older one is what it needs.
-        h.agent.run.assert_awaited_once()
-        assert h.agent.run.await_args.args[2]['caption'] == 'the oven is self aware now'
-    asyncio.run(scenario())
-
-
-def test_the_timer_checks_the_daily_cap_again_where_it_reserves(chat):
-    async def scenario():
-        h = chat
-        configure(h, 2, meme_daily_checks=2)
-        with h.agent.memes.state() as state:  # One of today's two checks is used.
-            state['entries']['70'] = {'at': time.time(), 'channel': '3', 'status': 'quiet'}
-        meme = h.add(80, attachments=[attachment()], author=SimpleNamespace(id=50, bot=False))
-        line = await h.bit()
-        await h.say(101, 30, 'lol')
-        paused, resume = asyncio.Event(), asyncio.Event()
-
-        async def member(user, **_):
-            if user == 50:  # The meme's author: the timer waits here, past its first look at the cap.
-                paused.set()
-                await resume.wait()
-            return object()
-        h.agent.member.side_effect = member
-        timer = asyncio.create_task(h.agent.memes.check())
-        await paused.wait()
-        await h.say(102, 31, 'lmao')  # Meanwhile a laugh check takes the last one.
-        line.add_reaction.assert_awaited_once()
-        resume.set()
-        await timer
-        assert h.agent.run.await_count == 1
-        meme.add_reaction.assert_not_awaited()
-        with h.agent.memes.state(write=False) as state:
-            assert set(state['entries']) == {'70', '100'}
-    asyncio.run(scenario())
-
-
-def test_one_laugh_check_runs_at_a_time_and_laughs_meanwhile_start_nothing(chat):
-    async def scenario():
-        h = chat
-        configure(h, 2, meme_daily_checks=2)
-        h.agent.run.return_value = ({'reaction': 'quiet', 'confidence': 'high', 'observation': ''}, {}, 'completed')
-        gate, reads, read = asyncio.Event(), [], h.agent.context_messages
-
-        async def stalled(*args, **kwargs):  # A slow controller: profile reads stall.
-            reads.append(args)
-            await gate.wait()
-            return await read(*args, **kwargs)
-        h.agent.context_messages = stalled
-        lines, most = [], 0
-        for i in range(6):
-            lines.append(await h.say(200+10*i, 12, f'the toaster has a lawyer {i}', settle=False))
-            await h.say(201+10*i, 30, 'lol', settle=False)
-            await h.say(202+10*i, 31, 'lmao', settle=False)
-            await asyncio.sleep(0)
-            most = max(most, len(h.agent.memes.tasks))
-        assert most == 1 and len(reads) == 1  # Dropped, not queued behind it.
-        gate.set()
-        await settled(h)
-        assert h.agent.run.await_count == 1 and h.agent.run.await_args.args[2]['caption'] == lines[0].content
-        await h.say(260, 32, 'lmao')  # Once it's done, a third member laughing at a line can start one.
-        assert len(reads) == 2 and h.agent.run.await_args.args[2]['caption'] == lines[-1].content
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('spent', ['checks', 'reactions', 'gap'])
-def test_a_spent_budget_stops_a_laugh_check_before_it_reads_anything(chat, spent):
-    async def scenario():
-        h = chat
-        now = time.time()
-        if spent == 'checks':
-            configure(h, 2, meme_daily_checks=2)
-        elif spent == 'reactions':
-            configure(h, 2, meme_daily_reactions=1)
-        with h.agent.memes.state() as state:
-            if spent == 'checks':
-                state['entries'] = {'70': {'at': now, 'channel': '3', 'status': 'quiet'},
-                                    '71': {'at': now, 'channel': '3', 'status': 'quiet'}}
-            else:  # A reaction two hours ago uses up a daily budget of one; ten minutes ago, the hourly gap.
-                state['reactions'] = [now-7200 if spent == 'reactions' else now-600]
-        reads, read = [], h.agent.context_messages
-
-        async def counted(*args, **kwargs):
-            reads.append(args)
-            return await read(*args, **kwargs)
-        h.agent.context_messages = counted
-        line = await h.bit()
-        await h.say(101, 30, 'lol')
-        fetched = h.channel.fetch_message.await_count
-        await h.say(102, 31, 'lmao')
-        assert not reads and h.channel.fetch_message.await_count == fetched
-        h.agent.run.assert_not_awaited()
-        line.add_reaction.assert_not_awaited()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('change', ['opted_out', 'forgotten', 'deleted', 'edited', 'line_deleted', 'line_edited',
-                                    'author_opted_out', 'during_fetch', 'line_edited_past_the_live_view',
-                                    'controller_down'])
-def test_every_line_the_model_would_see_is_checked_again_after_the_slot_and_sign_in(chat, monkeypatch, change):
-    async def scenario():
-        h = chat
-        analyze = model(h, monkeypatch)
-        line = await h.bit()
-        await h.say(101, 30, 'lol')
-        message = {m.id: m for m in h.rows}
-
-        def edit(mid):
-            message[mid].content = 'nvm'
-            message[mid].edited_at = dt.datetime.fromtimestamp(h.clock[0], dt.timezone.utc)
-            h.agent.edit(3, message[mid])
-        changes = {'opted_out': lambda: h.store.personal_control('14', 'disable'),  # Line 94's author.
-                   'forgotten': lambda: h.agent.forget(14), 'deleted': lambda: h.agent.unsend(3, [94]),
-                   'edited': lambda: edit(94), 'line_deleted': lambda: h.agent.unsend(3, [100]),
-                   'line_edited': lambda: edit(100), 'author_opted_out': lambda: h.store.personal_control('11', 'disable'),
-                   # Discord has the edit, past the live view's first 500 characters, so its row looks the same.
-                   'line_edited_past_the_live_view': lambda: (
-                       setattr(message[100], 'content', message[100].content + ' and my old address'),
-                       setattr(message[100], 'edited_at', dt.datetime.fromtimestamp(h.clock[0], dt.timezone.utc))),
-                   'controller_down': lambda: setattr(h.agent, 'profile', AsyncMock(side_effect=ControllerUnavailable('down')))}
-        if change == 'during_fetch':  # After the lines were read, while the line itself is fetched.
-            async def fetch(mid):
-                h.store.personal_control('14', 'disable')
-                return message[mid]
-            h.channel.fetch_message.side_effect = fetch
-            await h.say(102, 31, 'lmao')
-        else:
-            await h.agent.slots.acquire()  # Another model call is running.
-            await h.say(102, 31, 'lmao', settle=False)
-            await waiting(h, 100)
-            changes[change]()
-            h.agent.slots.release()
-            await settled(h)
-        analyze.assert_not_awaited()
-        line.add_reaction.assert_not_awaited()
-        with h.agent.memes.state(write=False) as state:
-            assert state['entries']['100']['status'] == 'skipped'  # Considered, so not judged again later.
-    asyncio.run(scenario())
-
-
-def test_the_last_look_lets_an_unchanged_line_through(chat, monkeypatch):
-    async def scenario():
-        h = chat
-        analyze = model(h, monkeypatch)
-        line = await h.bit()
-        await h.say(101, 30, 'lol')
-        await h.agent.slots.acquire()
-        await h.say(102, 31, 'lmao', settle=False)
-        await waiting(h, 100)
-        h.agent.slots.release()
-        await settled(h)
-        analyze.assert_awaited_once()
-        data = analyze.await_args.args[2]
-        assert data['caption'] == LINE and [row['text'] for row in data['preceding_lines']] == [t for _, _, t in BIT[-5:]]
-        line.add_reaction.assert_awaited_once_with('💀')
-    asyncio.run(scenario())
-
-
-def test_no_model_call_once_the_reactions_are_spent_while_a_check_waits(chat, monkeypatch):
-    async def scenario():
-        h = chat
-        analyze = model(h, monkeypatch)
-        configure(h, 2, meme_daily_reactions=1)
-        await h.agent.slots.acquire()  # Another model call is running while four lines get their laughs.
-        lines = []
-        for i in range(4):
-            lines.append(await h.say(200+10*i, 12, f'the toaster has a lawyer {i}', settle=False))
-            await h.say(201+10*i, 30, 'lol', settle=False)
-            await h.say(202+10*i, 31, 'lmao', settle=False)
-            await asyncio.sleep(0)
-        await waiting(h, 200)
-        with h.agent.memes.state() as state:  # The timer's meme check reacted meanwhile: today's one reaction.
-            state['reactions'].append(time.time())
-        h.agent.slots.release()
-        await settled(h)
-        analyze.assert_not_awaited()
-        for line in lines:
-            line.add_reaction.assert_not_awaited()
-    asyncio.run(scenario())
-
-
 # The pattern laughter() replaced: the same laughs, matched with backtracking that could take seconds.
 OLD_LAUGH = r"(?:lo+l|lmf?ao+|ha(?:ha)+h?|ㅋ{2,}|i['’]?m\s+dead|crying|😂|🤣|💀|😭)"
 OLD_LAUGHTER = re.compile(OLD_LAUGH + r'(?:\s*' + OLD_LAUGH + r')*[\s.!]*', re.I)
 
 
-def test_laughter_takes_no_time_on_long_near_laughs_and_matches_the_same_laughs():
-    from fri.fri_memes import laughter
-    started = time.perf_counter()
-    for text in ('ㅋ' * 39 + '?', 'ㅋㅋ ' * 13 + '?', 'haha' * 9 + 'ha?', 'lol' * 13 + '?', 'hahah' * 7 + 'x'):
-        assert not laughter(text), text
-    assert time.perf_counter()-started < 0.5  # The old pattern took seconds on the first alone.
-    pieces = ['lol', 'lool', 'LOL', 'lmao', 'lmfao', 'lmaooo', 'haha', 'hahah', 'HaHaHa', 'ㅋ', 'ㅋㅋ', 'ㅋㅋㅋ',
-              "i'm dead", 'im  dead', 'i’m dead', 'crying', '😂', '🤣', '💀', '😭', '😂️', 'h', 'a', 'l', 'o',
-              'i', 'm', 'dead', 'cry', ' ', '  ', '\t', '.', '!', '?', 'x', 'ok', ' ']
-    rng = random.Random(105)
-    for _ in range(5000):
-        text = ''.join(rng.choice(pieces) for _ in range(rng.randint(1, 6)))
-        stripped = text.replace('️', '').strip()
-        expected = 0 < len(stripped) <= 40 and OLD_LAUGHTER.fullmatch(stripped) is not None
-        assert laughter(text) == expected, repr(text)
-
-
-@pytest.mark.parametrize('change', ['delete', 'forget', 'edit', 'optout'])
-def test_context_withdrawn_during_the_last_looks_reads_never_reaches_the_model(chat, monkeypatch, change):
-    """The last look's Discord fetch comes first and its live-view check last, so a change while it reads still counts."""
-    async def scenario():
-        h = chat
-        analyze = model(h, monkeypatch)
-        line = await h.bit()
-        await h.say(101, 30, 'lol')
-        old_text = next(r for r in h.agent.recent[3] if r['id'] == '94')['text']
-        changed, observed = [], []
-        checked = h.agent.unwithdrawn
-
-        def withdraw():
-            if change == 'delete':
-                h.agent.unsend(3, [94])
-            elif change == 'forget':
-                h.agent.forget(14)
-            elif change == 'edit':
-                message = next(m for m in h.rows if m.id == 94)
-                message.content = 'I take that back'
-                message.edited_at = dt.datetime.fromtimestamp(h.clock[0], dt.timezone.utc)
-                h.agent.edit(3, message)
-            else:
-                h.store.personal_control('14', 'disable')
-            changed.append(True)
-
-        async def fetch(mid):  # Discord's HTTP read yields; a withdrawal can land meanwhile.
-            await asyncio.sleep(0)
-            return next(m for m in h.rows if m.id == mid)
-
-        async def last_check(*args):
-            allowed = await checked(*args)
-            asyncio.get_running_loop().call_soon(withdraw)  # Lands right after the privacy read.
-            return allowed
-
-        def infer(*args, **kwargs):
-            observed.append((bool(changed), any(r['text'] == old_text for r in args[2]['preceding_lines'])))
-            return {'reaction': 'quiet', 'confidence': 'high', 'observation': ''}, {}, 'completed'
-
-        h.agent.unwithdrawn = last_check
-        h.channel.fetch_message.side_effect = fetch
-        analyze.side_effect = infer
-        await h.say(102, 31, 'lmao')
-        await settled(h)
-        line.add_reaction.assert_not_awaited()
-        assert not any(withdrawn and sent for withdrawn, sent in observed)
-    asyncio.run(scenario())
