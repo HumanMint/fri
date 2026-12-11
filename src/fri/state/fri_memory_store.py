@@ -6,13 +6,15 @@ everyone in the server could read it, which follows them into every conversation
 
 import hashlib
 import json
+import re
 import time
 
+from . import fri_memory
 from .fri_context import ChatSource
 from .fri_memory import CATEGORIES, MAX_NOTES, PER_CATEGORY, TTL, personal_note
 
 SERVER = 'server'
-PROFILE_NOTES = 15  # Every learned category full, at PER_CATEGORY each. Projects get there only by the member's Share.
+PROFILE_NOTES = 21  # Every category but projects full, at PER_CATEGORY each. Projects get there only by the member's Share.
 HORIZON = 5000*86400  # The deepest archive search (exploration_days); see removed().
 
 
@@ -430,10 +432,15 @@ def entries(store, guild, conversation, user, profiles=True, summaries=False, so
         return listed
 
 
-def edit(store, guild, conversation, user, identifier, revision, source, action, evidence='', *, profiles=True):
+def fresh(source, guild, conversation, user):
     source = ChatSource.model_validate(source).check(guild, conversation, user)
     if not -5 <= time.time()-source.timestamp().timestamp() <= 300:
         raise ValueError('Use a fresh memory control')
+    return source
+
+
+def edit(store, guild, conversation, user, identifier, revision, source, action, evidence='', *, profiles=True):
+    source = fresh(source, guild, conversation, user)
     if action not in ('remove', 'replace', 'share', 'keep') or (action != 'replace' and evidence):
         raise ValueError('Choose Remove or Replace for one saved preference')
     if action in ('share', 'keep') and not (profiles and conversation.startswith('private:')):
@@ -460,10 +467,12 @@ def edit(store, guild, conversation, user, identifier, revision, source, action,
             if scope != SERVER:
                 raise ValueError('That preference already stays where you said it')
             moved(db, guild, conversation, user, row, 'Your list here')
-        note = personal_note({'category': row['category'], 'evidence': evidence}, evidence) if action == 'replace' else None
+        explicit = row['category'] in ('preferences', 'avoid')  # The member's own words, not a first-person disclosure.
+        note = (fri_memory.explicit_note(row['category'], evidence) if explicit else
+                personal_note({'category': row['category'], 'evidence': evidence}, evidence)) if action == 'replace' else None
         if action == 'replace' and not note:
-            raise ValueError('Say what you’re doing, such as I’m working on a mod.'
-                             if row['category'] == 'projects' else
+            raise ValueError('Use a short plain note, such as no spoilers.' if explicit else
+                             'Say what you’re doing, such as I’m working on a mod.' if row['category'] == 'projects' else
                              'Use a short first-person preference, such as I like chess.')
         before, stamp = removal_on_discord(db, guild, scope, user), time.time()
         for fence in fences():  # See removed(). Never earlier than it was, even with Gene's clock stepped back.
@@ -556,3 +565,69 @@ def share(store, db, guild, conversation, user, row, profiles):
         raise ValueError('That preference can’t be shared now. Open My memory again.')
     db.commit()
     return entries(store, guild, conversation, user, profiles)
+
+
+def checked(store, db, guild, conversation, user, revision, source):
+    """A memory tool call's start, as edit's: a fresh message of the member's own, memory on, nothing changed since."""
+    source = fresh(source, guild, conversation, user)
+    db.execute('BEGIN IMMEDIATE')
+    revised, on = store._privacy_state(db, user)
+    if revision != revised or not on:
+        raise ValueError('Memory changed or is off. Start again.')
+    if store.someone_elses_in(db, source.id, user):
+        raise ValueError('Discord source does not match the conversation author or channel')
+    return source
+
+
+def stale(store, db, guild, conversation, user, source, parent):
+    """The message this call came from, taken back, deleted, in a withdrawn channel or from before the member's last erasure."""
+    from .fri_channel_withdrawal import turn_withdrawn
+    if (store.taken_back(db, guild, user, [source.id]) or store.deleted_anywhere(db, guild, [source.id]) or
+            turn_withdrawn(db, guild, conversation, source.model_dump(), parent=parent) or before_erasure(db, user, source)):
+        raise ValueError('That message was edited or deleted, or came before memory was cleared')
+
+
+def remember_direct(store, guild, conversation, user, revision, source, category, note, request_text, *, audience='conversation', summary_generation=None,
+                    summary_dependencies=(), parent=None):
+    """A note the member asked Fri to keep, in their own words (the request must say them): kept where said, or in their profile if they asked."""
+    with store.connection() as db:
+        source = checked(store, db, guild, conversation, user, revision, source)
+        valid = fri_memory.explicit_note(category, note)
+        if not valid or not fri_memory.own_words_grounded(valid[1], request_text):
+            raise ValueError('Say the note in your own words, briefly, with no links or sensitive details')
+        stale(store, db, guild, conversation, user, source, parent)
+        store._summary_unchanged(db, guild, user, summary_generation)
+        store._dependencies_unchanged(db, guild, summary_dependencies)
+        shared = audience == 'server' and conversation.startswith('public:') and category not in fri_memory.CONVERSATION_ONLY
+        target = SERVER if shared else conversation
+        if predates(db, guild, target, user, source):
+            raise ValueError('That message came before a removal you made')
+        if not save(db, guild, target, user, valid, time.time(), conversation if shared else None, (), [source.id], fenced=False):
+            raise ValueError('That note can’t be kept now')
+        return {'id': db.execute('SELECT id FROM personal_notes WHERE guild_id=? AND channel_id=? AND user_id=? AND category=? AND evidence=?',
+                                 (guild, target, user, *valid)).fetchone()[0], 'category': valid[0], 'evidence': valid[1], 'scope': 'server' if shared else 'here'}
+
+
+def forget_direct(store, guild, conversation, user, revision, source, query, category='', request_text='', parent=None):
+    """The one note the member named, removed as My memory's Remove does; none or several changes nothing. They must ask in their own words."""
+    if category not in ('', *CATEGORIES):
+        raise ValueError('Unknown note category')
+    if not (re.search(r"(?i)\b(?:forget|remove|delete|drop|clear|stop|don['’]?t|dont|no\s+longer|never\s+bring|not\s+anymore)\b", request_text)
+            and fri_memory.own_words_grounded(query, request_text)):
+        raise ValueError('Ask directly in your own words to forget that note')
+    with store.connection() as db:
+        source = checked(store, db, guild, conversation, user, revision, source)
+        stale(store, db, guild, conversation, user, source, parent)
+        store._drop_stale_notes(db, guild, user)
+        want = query.strip().casefold()
+        rows = [r for r in db.execute('SELECT * FROM personal_notes WHERE guild_id=? AND user_id=?', (guild, user))
+                if manageable(conversation, r['channel_id']) and category in ('', r['category'])]
+        hits = [r for r in rows if r['evidence'].casefold() == want] or [r for r in rows if want and want in r['evidence'].casefold()]
+    if not hits:
+        return {'blocked': 'No matching saved note was found here.'}
+    if len(hits) > 1:
+        return {'blocked': 'More than one saved note matched. Name the exact one or remove it in My memory.', 'matches': [r['evidence'] for r in hits[:5]]}
+    hit = hits[0]
+    edit(store, guild, conversation, user, hit['id'], revision, source.model_dump(), 'remove')  # As the press does.
+    return {'removed': {'id': hit['id'], 'category': hit['category'], 'evidence': hit['evidence'], 'scope': 'server' if hit['channel_id'] == SERVER else 'here'},
+            'new_revision': revision+1}

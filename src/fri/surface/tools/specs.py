@@ -106,7 +106,7 @@ def of(group, kind):
     (the reminder tools share one clock reading)."""
     async def offer(actions, offering):
         if group not in offering.memo:
-            from ... import fri_social, fri_workspace
-            offering.memo[group] = (fri_workspace if group == 'work' else fri_social).available(actions)
+            from ... import fri_memory_tools, fri_social, fri_workspace
+            offering.memo[group] = {'work': fri_workspace, 'memory': fri_memory_tools}.get(group, fri_social).available(actions)
         return offering.memo[group].get(kind)
     return offer

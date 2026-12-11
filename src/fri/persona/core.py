@@ -369,7 +369,7 @@ Never turn a style preference into a
 feature/coding request. If preview_voice is unavailable, direct the owner to their private settings.
 Personal memory: propose at most three small notes only when the CURRENT message explicitly states
 a stable, harmless personal preference, or what they're working on, in the first person. Allowed
-categories: nickname, games, music, hobbies, conversation, projects. Each evidence MUST be a short
+categories: nickname, games, music, hobbies, conversation, projects, preferences, avoid (an avoid note is a topic not to bring up). Each evidence MUST be a short
 EXACT substring from the current message, starting with "I like/love/prefer/enjoy/play/usually/mostly"
 (one of really/also/kinda/lowkey/mostly/still/just may sit after "I"), "My favorite/favourite/fav/fave"
 (plurals too), "My nickname" or "Call me". Projects evidence starts with "I'm working on", "I'm building",
@@ -387,6 +387,10 @@ For memory questions you cannot handle, explain the supported phrases:
 are separate from personal notes; conversation memory never goes to the coding worker.
 For editing or removing one preference, direct the member to My memory in DMs, or the Edit my memory
 button after asking what you remember.
+'''),
+    Piece('search_memory', ('search_memory',), 'Use search_memory for what they or the server said before; say what it finds in your own words, for this reply only.\n'),
+    Piece('memory_tools', ('remember', 'forget'), 'Use remember or forget only when the CURRENT message asks for it; say it is kept or gone only after the receipt.\n'),
+    Piece('core', (), '''\
 Voice check before you answer: casual by default; help mode only for functions and projects.
 Result first, one or two short lines, deadpan, no cheer or exclamation marks, no unasked advice,
 no sign-off, no question unless you need the answer. The rules above shape what you do, not how
@@ -462,7 +466,7 @@ Return the whole post as Discord text in `notes`.'''
 
 HASHES = {
     'VOICE': '81f74154d672b7dac26cb059a5f065640a3c59a89b8119fc7511fb4982a639c9',
-    'INSTRUCTIONS': '6fad35f7ad64d7fc6a5cc5c8a607da7c61a2cdd3066f790904f97ffbc5da9c3b',
+    'INSTRUCTIONS': 'ec4e8347063ab156405da5212d5f49ad6bb566a8c00818b6a65183088cdab766',
     'PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
 }

@@ -42,8 +42,10 @@ from .fri_memory import (
     note_place,
     place_notes,
     profiled,
+    rank_memory,
     server_wide,
 )
+from .fri_memory_tools import schedule_reflect
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_panel import DraftView, HomeView, authorized, card, reply, sessions
 from .fri_protocol import PROTOCOL, contract
@@ -101,7 +103,7 @@ READ_CHANGED = 'that chat changed while i was reading it. ask again.'
 CHANNELS_MOVED = 'something i was reading changed while i was on it. ask again.'  # See chat_once (fri #372).
 REREADS = 2  # How often a request's saved context is read again past a channel's withdrawal (see chat_once).
 # What a request reads again then: what ChannelWithdrawals.drop takes that the controller's chat context holds.
-REREAD = ('turns', 'pending', 'elsewhere', 'personal_memory', 'note_sources', 'profile_origins', 'member_summary')
+REREAD = ('turns', 'pending', 'elsewhere', 'personal_memory', 'note_sources', 'profile_origins', 'member_summary', 'server_lore', 'self_model')
 WITHDRAWN_FIXED = ('the message i was answering got edited or deleted while i was on it. ask again if you still want it.')
 WITHDRAWN = WITHDRAWN_FIXED
 # A /fri panel turn that stopped, as a DM's goes quiet: the panel says so rather than keep thinking (fri #288).
@@ -109,7 +111,7 @@ PANEL_SKIPPED_FIXED = ('skipped that one, something changed while i was on it. a
 PANEL_SKIPPED = PANEL_SKIPPED_FIXED
 CLOSED ='a channel i was pulling from just went private while i was replying, so that stays unsaid. ask again.'
 # Reads of other channels, archives, learning reports or diagnostics stay neutral breadcrumbs.
-PRIVATE_READS = frozenset({'read_recent', 'history_search', 'learning_overview', 'run_learning', 'gene_diagnose'})
+PRIVATE_READS = frozenset({'read_recent', 'history_search', 'learning_overview', 'run_learning', 'gene_diagnose', 'search_memory'})
 
 
 def linked_elsewhere(context, source):
@@ -145,7 +147,8 @@ def carried(context):
     what it looked at or read, and the saved context left after withholding (see chat_once)."""
     turn = ((context.get('fence') or {}).get('turn') or {})
     own = [turn.get('source', {}).get('id'), *(row['source']['id'] for row in context.get('message_burst', []))]
-    return sorted({str(i) for i in [*own, *(context.get('fence') or {}).get('messages', ())] if str(i).isdigit()}, key=int)
+    lore = [i for key in ('server_lore', 'self_model') for row in context.get(key) or () for i in row['source_ids']]
+    return sorted({str(i) for i in [*own, *(context.get('fence') or {}).get('messages', ()), *lore] if str(i).isdigit()}, key=int)
 
 
 async def noop(stage):
@@ -193,6 +196,8 @@ def turn_provenance(context, speaker, actions=None):
                   for item in note.get('provenance', [])]
     # And Fri's own summary of the member, built from their words, which can repeat someone else's.
     inherited += (context.get('member_summary') or {}).get('provenance', [])
+    inherited += [{'user_id': u, 'revision': r} for key in ('server_lore', 'self_model') for row in context.get(key) or ()  # Lore and self-model, from members' words.
+                  for u, r in row['author_revisions'].items()]
     for item in inherited:
         add(item['user_id'], item['revision'])
     for row in context.get('recent', []):
@@ -669,6 +674,8 @@ class Fri(discord.Client):
             # can read.
             destination = (fence or {}).get('turn') or {}
             here, guild_id = destination.get('conversation_id', ''), destination.get('guild_id', 0)
+            for key in ('server_lore', 'self_model'):  # Their channels may have gone private while Fri gathered context.
+                context[key] = [r for r in context.get(key) or () if self.readable('public:'+r['channel_id'], guild_id)]
             if context.get('member_summary'):
                 context['member_summary'] = self.member_summary(context['member_summary'], guild_id, here.startswith(
                     'private:') or (self.readable(here, guild_id) is not None and not (fence or {}).get('restricted')))
@@ -740,6 +747,7 @@ class Fri(discord.Client):
             seen.update(attempt_messages)
             if fence := context.get('fence'):
                 fence['shown'].update(row['conversation_id'] for row in context['elsewhere'])
+                fence['shown'].update('public:'+row['channel_id'] for key in ('server_lore', 'self_model') for row in context.get(key) or ())
                 fence['shown'].update(origin for origin in (context.get('profile_origins') or {}).values()
                                       if str(origin).startswith('public:') and str(origin)[7:].isdigit())
                 if summary := context.get('member_summary'):
@@ -841,7 +849,7 @@ class Fri(discord.Client):
                     context['audience'] = ('server' if visibility == 'public' and heard and all(heard) and
                                            server_wide(getattr(event, 'channel', None) or channel) else 'conversation')
                 summarized = visibility == 'private' or context.get('audience') == 'server'
-                self.shaped(context, guild_id, summarized)
+                self.shaped(context, guild_id, summarized, text)
 
                 async def reread(into):
                     """What drop takes, read again into the request's context, as above, after a channel's withdrawal
@@ -850,7 +858,7 @@ class Fri(discord.Client):
                     generation = self.agent.channel_withdrawals.generation  # Before the read, as above.
                     fresh = self.shaped(place_notes(self.get_channel, attributed(await self.api(
                         'POST', '/chat/context', profiled(self, scope, True))), scope['conversation_id']),
-                        guild_id, summarized)
+                        guild_id, summarized, text)
                     if fresh.get('claude_spend_guard') is True:
                         context['claude_spend_guard'] = into['claude_spend_guard'] = True
                     fresh = {key: fresh.get(key) for key in REREAD}
@@ -1114,6 +1122,7 @@ class Fri(discord.Client):
                         return ChatResult(reply=unrecorded(receipts, reason='I couldn’t recheck conversation access to show the details.'), status='completed')
                     if current['revision'] != context['revision'] or not await actions.valid(sending=True):
                         return ChatResult(reply=unrecorded(receipts, reason='Access or memory changed before I could safely show the details.'), status='completed')
+                    fb = context['fence'].get('forgotten_baseline')  # Only past the revision check: a concurrent erasure still fails closed.
                     result.notes = []
                     diagnosis = (receipt if action_kind == 'gene_diagnose'
                                  else receipt.get('gene_result', receipt).get('diagnostic', {}))
@@ -1129,7 +1138,7 @@ class Fri(discord.Client):
                         proposal = link_posts(proposal, {'action_result': diagnosis}, empty='')
                         if not submittable(proposal):
                             return ChatResult(reply=unrecorded(receipts, reason='Fri received an unreadable reply.'),
-                                              status='completed')
+                                              status='completed', forgotten_baseline=fb)
                         result.draft = proposal
                     if research or receipt.get('sources'):
                         from .fri_web import cite_reply
@@ -1160,7 +1169,7 @@ class Fri(discord.Client):
                         provenance = ([] if result.clarification and actions.private_evidence
                                       else turn_provenance(context, user_id, actions))
                     except commands.UserFeedbackCheckFailure:
-                        return ChatResult(reply=unrecorded(receipts), status='completed')
+                        return ChatResult(reply=unrecorded(receipts), status='completed', forgotten_baseline=fb)
                     result.turn = {**scope, 'revision': context['revision'], 'source': source.model_dump(),
                         'input': clean(event.content, 4000) if result.clarification or context.get('message_burst') else text,
                         'reply': stored, 'model': result.model or context['model'],
@@ -1173,12 +1182,12 @@ class Fri(discord.Client):
                         **({'audience': audience(context)} if context.get('audience') else {})}
                     if len(result.turn['provenance']) > MAX_PROVENANCE:
                         return ChatResult(reply=unrecorded(receipts, reason='too many people were in that context to '
-                                                           'track safely.'), status='completed')
+                                                           'track safely.'), status='completed', forgotten_baseline=fb)
                     try:
                         result.turn.update(self.drawn_on(context))
                     except commands.UserFeedbackCheckFailure:
                         return ChatResult(reply=unrecorded(receipts, reason='that drew on too many messages to track '
-                                                           'safely.'), status='completed')
+                                                           'safely.'), status='completed', forgotten_baseline=fb)
                     if context.get('unattributed_reference'):
                         result.turn.update(reply=UNATTRIBUTED, verbatim=False)
                     elif not private and not crossed and not recalled:
@@ -1190,8 +1199,9 @@ class Fri(discord.Client):
                         await self.api('POST', '/chat/turn/check', result.turn)
                         self.still_open(context)
                     except commands.UserFeedbackCheckFailure:
-                        return ChatResult(reply=unrecorded(receipts), status='completed')
+                        return ChatResult(reply=unrecorded(receipts), status='completed', forgotten_baseline=fb)
                     result.read_actions = actions
+                    result.forgotten_baseline = fb  # A forget tool's own erasure (see Agent.reply_once).
                     return result
                 if context.get('gene_receipts') and not await actions.valid(outage=True, sending=True):
                     raise commands.UserFeedbackCheckFailure('my access changed mid-check. ask again.')
@@ -1253,7 +1263,7 @@ class Fri(discord.Client):
                                                                              turn=self.agent.rechecks(fence)):
             raise commands.UserFeedbackCheckFailure(CONVERSATION_CHANGED)
 
-    def shaped(self, context, guild_id, summarized):
+    def shaped(self, context, guild_id, summarized, text=''):
         """A chat context as read, as a request uses it: other channels' only while everyone can read them, and Fri's
         own summary of the member (`summarized`: their private chat, or a channel everyone can read) where it may show."""
         if self.profiles:
@@ -1262,6 +1272,11 @@ class Fri(discord.Client):
                 context['member_summary'] = self.member_summary(context.get('member_summary'), guild_id, summarized)
         else:
             context['elsewhere'] = []
+        saved = self.agent.saved_turns if self.agent else None  # Server lore and Fri's self-model, from channels still open to all.
+        for key in ('server_lore', 'self_model'):
+            rows = [r for r in context.pop(key, None) or [] if saved and not saved.closed() and self.readable('public:'+r['channel_id'], guild_id)
+                    and not saved.withheld(r['source_ids'])]
+            context.update({key: rank_memory(rows, text)} if rows else {})
         return context
 
     def still_open(self, context):
@@ -1507,6 +1522,7 @@ class Fri(discord.Client):
                 tracker.inflight.pop(token, None)
         if self.agent:  # So its messages taken back later take it with them (fri #129).
             self.agent.saved_turns.kept(payload, saved, began, erasure, unknown)
+            schedule_reflect(self, payload, saved)
         if saved.get('first_memory') and sent is not None and payload.get('response_kind', 'reply') == 'reply':
             notice = self.first_memory(saved)
             content = (sent.content or '')+notice

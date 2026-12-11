@@ -9,7 +9,7 @@ from .fri_notices import notice_text
 from .privacy import clean
 
 LIMIT = 1800  # UTF-16 units, as Discord counts a message's length.
-SAVED = ('work_save', 'schedule_task', 'cancel_task')  # Completed steps a fallback still says happened.
+SAVED = ('work_save', 'schedule_task', 'cancel_task', 'remember', 'forget')  # Completed steps a fallback still says happened.
 GAP, WORD = re.compile(f'[{SPACE}]'), re.compile(f'[^{SPACE}]*')
 
 
@@ -104,6 +104,8 @@ def one(last):
         return f"scheduled that {last.get('task_kind', 'task')} for {last.get('due_discord', 'then')}."
     if kind == 'cancel_task' and last.get('state') == 'cancelled':
         return 'task cancelled.'
+    if kind in ('remember', 'forget'):
+        return 'noted.' if kind == 'remember' else 'forgot that one.'
     if kind in ('web_search', 'web_refine', 'web_sources') and last.get('answer'):
         return clean(str(last['answer']), 1700)
     if kind == 'image_search' and last.get('image_status') == 'prepared':
@@ -125,6 +127,8 @@ def unrecorded(receipts, *, reason='i couldn’t save this chat record.'):
             lines.append('your task was scheduled.')
         elif item['outcome'] == Outcome.COMPLETED and item['kind'] == 'cancel_task':
             lines.append('the task was cancelled.')
+        elif item['outcome'] == Outcome.COMPLETED and item['kind'] in ('remember', 'forget'):
+            lines.append(f"that note was {'saved' if item['kind'] == 'remember' else 'removed'}.")
     last = receipts[-1]
     if last['outcome'] == Outcome.COMPLETED:
         if last['kind'] == 'gene_command':

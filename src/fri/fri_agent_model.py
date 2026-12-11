@@ -19,6 +19,7 @@ from .fri_chat import (
     events,
     usage,
 )
+from .fri_memory import CATEGORIES
 from .fri_provider import Failover, call, cost_micros, route
 from .privacy import model_json
 from .subscription import RESOURCE, SubscriptionError
@@ -55,7 +56,7 @@ STRING = {'type': 'string'}
 ATTENTION = obj({'action': {'type': 'string', 'enum': ['quiet', 'reply', 'investigate']},
                  'source_id': STRING, 'reason': STRING})
 SUMMARY = obj({'summary': STRING, 'notes': {'type': 'array', 'items': obj({
-    'source_id': STRING, 'category': {'type': 'string', 'enum': ['nickname', 'games', 'music', 'hobbies', 'conversation', 'projects']},
+    'source_id': STRING, 'category': {'type': 'string', 'enum': list(CATEGORIES)},
     'evidence': STRING})}})
 SETTINGS = obj({'explanation': STRING, 'changes': {'type': 'array', 'items': obj({'key': STRING, 'json_value': STRING})}})
 SETTINGS_GATE = obj({'answer': {'type': 'string', 'enum': ['settings_change', 'other']}})

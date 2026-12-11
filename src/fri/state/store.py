@@ -238,6 +238,8 @@ class Store:
             initialize_channel_withdrawals(db)  # Once every table and column its triggers name exists.
             from .fri_social_store import task_triggers
             task_triggers(db)  # Tasks' own, once everything they name exists: they act for an older controller too.
+            from .fri_memory_search import initialize as initialize_memory_search
+            initialize_memory_search(db)  # Additive search indexes, lore and self-model: last, over every table.
             # Existing queued requests have never received intake approval. Fail closed
             # during migration; completed/running jobs and release approvals retain their history.
             db.execute('UPDATE jobs SET state="awaiting_owner" WHERE state="queued" '
@@ -334,7 +336,8 @@ class Store:
                     ('mention_grants', 'expires', 600), ('chat_turn_withdrawals', 'at', WITHDRAWN_SECONDS),
                     ('chat_turn_deletions', 'at', WITHDRAWN_SECONDS), ('chat_message_fences', 'at', WITHDRAWN_SECONDS),
                     ('agent_summaries', 'at', 2 * 86400), ('gene_controls', 'created', 86400),
-                    ('gene_control_origins', 'created', 86400)):
+                    ('gene_control_origins', 'created', 86400), ('fri_server_lore', 'updated', TTL),
+                    ('fri_self_model', 'updated', TTL)):
                 db.execute(f'DELETE FROM {table} WHERE {column}<?', (now - age,))
             # A removal that holds no words lasts as long as archive search reaches back; older per-phrase fences go.
             wide = fences()
@@ -868,6 +871,7 @@ class Store:
                     'kind': 'legacy_unverified', 'recorded_at': recorded}
             facts = [row[0] for row in db.execute('SELECT body FROM memories WHERE guild_id=? '
                                                   'ORDER BY created DESC LIMIT 20', (guild_id,))]
+            from .fri_memory_search import context_memory
             from .fri_pending import read as read_pending
             pending = read_pending(db, guild_id, channel_id, user_id, revision[0] if revision else 0)
             if pending and self._held_question(db, guild_id, channel_id, user_id, pending):
@@ -881,7 +885,7 @@ class Store:
                     'web_research': [json.loads(row[0]) for row in db.execute(
                         'SELECT receipt FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? AND created>=? '
                         'ORDER BY id DESC LIMIT 3', (guild_id, channel_id, user_id, time.time() - 86400))],
-                    'personal_memory': profile,
+                    'personal_memory': profile, **context_memory(db, guild_id),
                     **({'profile_origins': origins} if profiles else {}),
                     **({'note_sources': learned} if sources else {}),
                     **({'member_summary': summary} if summaries else {}),
@@ -1145,6 +1149,8 @@ class Store:
         Other members' turns, notes, pending questions and requests built from this member's earlier
         words go with it, so nothing derived outlives the change.
         """
+        from .fri_memory_search import erase as erase_lore
+        erase_lore(db, user_id)
         db.execute("DELETE FROM chat_turns WHERE id IN (SELECT t.id FROM chat_turns t, json_each(t.provenance) p "
                    "WHERE json_extract(p.value, '$.user_id')=?)", (user_id,))
         db.execute("DELETE FROM chat_pending WHERE EXISTS (SELECT 1 FROM json_each(chat_pending.body, '$.provenance') p "
@@ -1479,6 +1485,8 @@ class Store:
                 erase_social(db, user_id)
                 db.execute('DELETE FROM web_research WHERE user_id=?', (user_id,))
                 db.execute('DELETE FROM personal_notes WHERE user_id=?', (user_id,))
+                from .fri_memory_search import erase as erase_lore
+                erase_lore(db, user_id)
                 # Their removals' latest cutoff first, which the erasure's keeps (Sol round 2 of #213): a request that
                 # arrives late, dated before a removal, mustn't let what was said before that removal back.
                 removals = db.execute('SELECT max(at) FROM personal_note_removals WHERE user_id=?',
@@ -1578,6 +1586,8 @@ class Store:
         from .fri_research import withdraw as withdraw_research
         withdraw_research(db, guild_id, sources, user_id)
         Store._withdraw_notes(db, guild_id, user_id, conversation_id, message_id)
+        from .fri_memory_search import withdraw_messages
+        withdraw_messages(db, guild_id, sources)  # Lore and self-model resting on it.
         from .fri_learning_sources import withdraw as withdraw_learning
         # A learning report, channel summary or archive observation that read it (gene #244), said in this
         # conversation: a public channel's, or none that learning reads (a DM).
@@ -1717,19 +1727,22 @@ class Store:
         from .fri_learning_sources import withdraw as withdraw_learning
         from .fri_member_summary import naming as summaries_naming
         from .fri_member_summary import taken as summaries_taken
+        from .fri_memory_search import naming as lore_naming
+        from .fri_memory_search import withdraw_messages
         from .fri_research import naming as research_naming
         from .fri_research import withdraw as withdraw_research
         from .fri_social_store import tasks_naming, withdraw_tasks
         with self.connection() as db:
             if not (deleted or self._learning(db) is not None or held(db) or noted(db)
                     or tasks_naming(db, guild_id, json.loads(ids)) or naming(db, json.loads(ids)) or summaries_naming(db, guild_id, json.loads(ids))
-                    or research_naming(db, guild_id, json.loads(ids))):
+                    or lore_naming(db, guild_id, json.loads(ids)) or research_naming(db, guild_id, json.loads(ids))):
                 return {'ok': True, 'removed': 0}
             db.execute('BEGIN IMMEDIATE')  # Read again once locked: a save may have landed in between.
             # A learning report, channel summary or archive observation that read one, whatever else holds it (gene
             # #244). By ID, with no channel to go by: one with no record of what it read is only held back.
             withdraw_learning(db, json.loads(ids))
             summaries_taken(db, guild_id, json.loads(ids))  # And a member summary or a build in flight (gene #249).
+            withdraw_messages(db, guild_id, json.loads(ids))  # And lore or self-model resting on one.
             withdraw_tasks(db, guild_id, json.loads(ids))
             holding = held(db)
             removed = sum(self._withdraw_turn(db, guild_id, conversation, user, message, deleted=deleted)
