@@ -26,7 +26,7 @@ flowchart TB
     red <-->|"HTTP, service token"| allow
     allow --> controller
     fri --> claude
-    fri -.->|"auth/billing failover"| openai
+    fri -.->|"failover"| openai
 ```
 
 <details>
@@ -44,7 +44,7 @@ Fri process (HumanMint/fri)
         └── HTTP with a service token ── Gene / Red
 
 Fri runtime → Claude Messages API (primary)
-Fri runtime ⇢ ChatGPT plan, OpenAI Responses API (automatic failover on auth/billing failure)
+Fri runtime ⇢ ChatGPT plan, OpenAI Responses API (fallback, automatic failover)
 ```
 
 </details>
@@ -80,18 +80,20 @@ A Python 3.11 package with one process per installation (`fri`, or `python -m fr
   two read steps: web search if enabled, or the last messages of that public channel, never in a DM; no
   writes or commands) and `checkin` (30 minutes to 14 days ahead, cooldown-gated, never a cold DM). Caps and
   cooldowns are enforced by the controller (`state/fri_social_store.py`). Members see and cancel their tasks
-  in `/fri` → **My Memory**. Tasks are cancelled by erasure, memory-off, a privacy-revision change or a
+  in `/fri` → **My memory**. Tasks are cancelled by erasure, memory-off, a privacy-revision change or a
   message or channel withdrawal. They are delivered serially by the heartbeat's `tasks` stage. Game-night
   plans (`plan_prepare`) and owner-DM post previews (`fri_workspace.py`) still use confirm cards.
-- **Memory.** Eight personal note categories, plus `search_memory` (own turns, notes and summary over local
-  SQLite FTS5 tables; it never searches DMs), `remember` and `forget`. Public-only **server lore** and a
+- **Memory.** Eight personal note categories, plus `search_memory` (public turns, meaning the speaker's own turns in the
+  current public channel and other members' server-wide turns across everyone-readable public channels, never
+  DM turns; personal notes, including DM-scoped notes when used in a DM; and member summaries, over local
+  SQLite FTS5 tables), `remember` and `forget`. Public-only **server lore** and a
   **self-model** are extracted off the hot path after public replies, injected after the persona core,
   tracked against their sources so the same erasure sweeps remove them, and owner-inspectable by DM
-  command. Members see and erase their own memory in `/fri` → **My Memory**.
+  command. Members see and erase their own memory in `/fri` → **My memory**.
 - **Background.** A 30-second heartbeat reads the controller's state, then runs each enabled stage on
-  its own: channel-withdrawal settlement, scheduled posts, reminders and tasks (at 30-second delivery
-  checkpoints between the other stages), then status, owner reports, learning, ambient attention, Gene
-  fixes, meme reactions, reply checks and member summaries. A separate watch tells the owner once per
+  its own: status (presence), then channel-withdrawal settlement, scheduled posts, reminders and tasks (at 30-second
+  delivery checkpoints between the other stages), then owner reports, learning, ambient attention, Gene
+  fixes, meme reactions, reply checks, member summaries and summary rechecks. A separate watch tells the owner once per
   outage when Gene or Red is down.
 - **Model access.** `fri_chat.Chat` talks to Claude first on fresh installs (the key file is
   `FRI_ANTHROPIC_KEY_FILE`; the controller's `model_provider` setting picks the primary) and keeps the
@@ -116,8 +118,8 @@ through `state/embed.py`, and it is the authority for everything Fri may remembe
 
 - conversations (a short window of recent turns), notes, member profiles and summaries, each tied to
   a member's privacy revision, so "forget me" and memory opt-outs erase what depends on them;
-- behavior settings, versioned, changed only by the owner through a preview and Apply, including the
-  model provider;
+- behavior settings, versioned, changed only by the owner through a preview and Apply; the `model_provider`
+  setting is changed by the owner through `/fri` → **Chat model** (also a versioned settings update);
 - the configured server, owner and channels, which scope every Fri call;
 - member requests, owner approvals, Gene's command queue, usage receipts and scheduled tasks.
 
@@ -127,16 +129,16 @@ through `state/embed.py`, and it is the authority for everything Fri may remembe
   calls the app at `http://local` with its bearer token (`GENE_FRI_TOKEN`) and `X-Fri-Contract: gene-fri/1`.
   No socket is involved.
 - *Red, outside.* One listener (`FRI_CONTROLLER_LISTEN`, default `0.0.0.0:8787`) is wrapped in a
-  default-deny allowlist (`state/serve.py`). It passes only `/health`, `/status`, `/privacy/erase`,
-  `/runtime/health`, `/runtime/controls/poll` and `/runtime/controls/<id>/start|finish`, each still
-  authenticated with `GENE_RUNTIME_TOKEN`. Everything else, including `/fri/contract`, `/chat/*` and
+  default-deny allowlist (`state/serve.py`). It passes unauthenticated `/health` plus Red's six
+  authenticated routes (`/status`, `/privacy/erase`, `/runtime/health`, `/runtime/controls/poll` and `/runtime/controls/<id>/start|finish`), authenticated
+  with `GENE_RUNTIME_TOKEN`. Everything else, including `/fri/contract`, `/chat/*` and
   `/agent/*`, is in process only and answers `404` outside.
 - *Tokens.* `GENE_FRI_TOKEN` and `GENE_RUNTIME_TOKEN` are distinct and at least 32 characters. The
   controller's worker and deploy tokens are generated fresh at startup and held by nobody, so those routes
   are inert.
-- *Legacy mode.* `GENE_CONTROLLER_URL` (a separately deployed controller) is still understood by
-  `fri_eval.py`, `fri_patch_notes.py` and the compatibility client when `GENE_DB` is unset. It is a
-  rollback path, not the 1.1.0 default.
+- *Legacy mode.* The `fri` process always requires `GENE_DB` at startup. `GENE_CONTROLLER_URL` (a separately deployed
+  controller) is still understood by `local_client()` (used by `fri_eval.py` and `fri_patch_notes.py`) when
+  `GENE_DB` is unset, and for compatibility and rollback paths. It is not the 1.1.0 default.
 
 ## Gene (HumanMint/gene)
 

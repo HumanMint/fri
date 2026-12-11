@@ -5,7 +5,7 @@
 > `channel_withdrawals`, `posts`, `reminders` and `tasks`, in that order, and the heartbeat also has a
 > `summary_rechecks` stage. The proof file named under "Proof",
 > `integration/compat_tests/test_fri_delivery_checkpoints.py`, was removed in later test consolidation; the
-> behavior is still in `Fri.heartbeat` (`checkpoint()` in `src/fri/fri_agent.py`) and the figures in
+> behavior is still in `Agent.heartbeat` (nested `checkpoint()` in `src/fri/fri_agent.py`) and the figures in
 > "Proof" describe the original run, not today's suite.
 
 Base: `8fba1adf9c36158055daaf0551cdb84c4937c213` (Fri main).

@@ -3,8 +3,8 @@
 **Topology (1.1.0).** Fri embeds its controller. `src/fri/state/` (FastAPI + SQLite, WAL) runs inside the
 Fri process: Fri calls it in process through an ASGI transport (`TimedASGITransport`, base URL
 `http://local`), and the one outside listener (`FRI_CONTROLLER_LISTEN`) is a default-deny allowlist that
-passes only Red's authenticated routes (`/health`, `/status`, `/privacy/erase`, `/runtime/health`,
-`/runtime/controls/poll`, `/runtime/controls/<id>/start|finish`). `GENE_DB` (required) holds the database in
+passes unauthenticated `/health` plus Red's six authenticated routes (`/status`, `/privacy/erase`,
+`/runtime/health`, `/runtime/controls/poll`, `/runtime/controls/<id>/start|finish`). `GENE_DB` (required) holds the database in
 its own directory, apart from `FRI_DATA`. The legacy mode, a separately deployed controller reached over
 `GENE_CONTROLLER_URL`, remains for evals, patch notes and rollback, and several sections below
 (existing-installation migration, rollback) describe that layout. Replies go to Claude first (key file
@@ -979,7 +979,7 @@ due reminder or task back. `tasks` is the delivery of scheduled tasks (`remind`,
 Besides the heartbeat, `fri-health.json` carries: `agent_heartbeat.current` (the stage running now),
 `withdrawals` (saved-turn withdrawals) and `channel_withdrawals` (channel and thread withdrawals waiting to settle),
 `claude_skipped` (why and until when Claude is being skipped after a billing or auth failover; null when
-it isn't), `jpcall_budget` (the voice-call budget, or `disabled`), `rejected_usage`, `guild_connected`, the
+it isn't), `jpcall_budget` (the voice-call budget, or `{"admission": "disabled"}`), `rejected_usage`, `guild_connected`, the
 release `sha` and `presence`.
 
 Attention waits up to 5 s on its own Discord work, then moves on and never cancels it, since
@@ -1119,9 +1119,11 @@ Overrides:
 - `FRI_VENV`: Fri venv, for a fresh review checkout without `.venv`;
 - `OFFLINE_ISOLATION=python`: accept the Python guard alone (best effort) inside an outer network-denied sandbox.
 
-The equivalent manual command for the integration suites is
-`PYTHONPATH="$PWD/src:$PWD/integration:<gene>/src:<gene>" <gene venv>/bin/python -m pytest -q
--p no:cacheprovider integration/compat_tests integration/replay`.
+The equivalent manual commands for the integration suites are
+`PYTHONPATH="$PWD/src:$PWD/integration" .venv/bin/python -m pytest -q -p no:cacheprovider -m 'not red'
+integration/compat_tests integration/replay` in Fri's venv, which needs no Gene, and, for the red leg only,
+`FRI_RED_LEG=1 PYTHONPATH="$PWD/src:$PWD/integration:<gene>/src:<gene>" <gene venv>/bin/python -m pytest -q
+-p no:cacheprovider -m red integration/compat_tests integration/state`.
 
 ### Replay harness
 

@@ -27,7 +27,7 @@ of the controller's allowlisted routes, so the pin matters when a change touches
 | `minimum_controller_commit` | The oldest Gene this Fri needs. Usually the same commit. |
 | `baseline_fixture_commit` | The Gene commit Fri was extracted from ([extraction.json](extraction.json)). It doesn't change. |
 
-When a Fri change needs a controller change:
+When a Fri change needs a Gene / Red change (it touches the allowlisted Red routes or the contract shared with Gene's Red bot):
 
 1. Make the Gene change first, in its own PR on [HumanMint/gene](https://github.com/HumanMint/gene).
 2. Point both commit fields at that Gene PR's head and run the offline checks against it.
