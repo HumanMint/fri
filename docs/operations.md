@@ -1,5 +1,17 @@
 # Fri operations
 
+**Topology (1.1.0).** Fri embeds its controller. `src/fri/state/` (FastAPI + SQLite, WAL) runs inside the
+Fri process: Fri calls it in process through an ASGI transport (`TimedASGITransport`, base URL
+`http://local`), and the one outside listener (`FRI_CONTROLLER_LISTEN`) is a default-deny allowlist that
+passes unauthenticated `/health` plus Red's six authenticated routes (`/status`, `/privacy/erase`,
+`/runtime/health`, `/runtime/controls/poll`, `/runtime/controls/<id>/start|finish`). `GENE_DB` (required) holds the database in
+its own directory, apart from `FRI_DATA`. The legacy mode, a separately deployed controller reached over
+`GENE_CONTROLLER_URL`, remains for evals, patch notes and rollback, and several sections below
+(existing-installation migration, rollback) describe that layout. Replies go to Claude first (key file
+`FRI_ANTHROPIC_KEY_FILE`) with the ChatGPT plan as the fallback; the model uses native tools, and members'
+one-shot tasks are delivered by the heartbeat's `tasks` stage. [architecture.md](architecture.md) has the
+diagram.
+
 ## Explicit mention invitations
 
 The `event-mention-chat` controller capability is required. A real, visible Discord
@@ -660,16 +672,20 @@ Calls whose result can't change what members see are skipped before inference.
 
 ## Deployment boundary
 
-The companion runs in its own `fri` Compose project using `fri-runtime:<full Fri SHA>`.
-It connects to Gene's private Docker network and exposes no public ports. It receives
-only its Discord token, existing Fri controller credential and subscription directory.
-There is no Docker socket, source checkout, SSH key, GitHub credential or controller
-SQLite mount inside the companion.
+The companion runs in its own `fri` Compose project using `fri-runtime:<full Fri SHA>`. It exposes no
+public ports. In the 1.1.0 embedded topology Gene's `ops/fri-embedded.yml` runs Fri with its controller
+inside the process, and `ops/red-embedded.yml` runs Red against the controller's allowlisted outside
+listener. Fri receives its Discord token, the two service tokens (`GENE_FRI_TOKEN`, `GENE_RUNTIME_TOKEN`),
+the model credentials (an Anthropic key file and/or the subscription directory), `FRI_DATA`, and a
+**separate** `GENE_DB` mount for the controller's SQLite database. There is no Docker socket, source
+checkout, SSH key or GitHub credential inside the companion.
 
-The trusted release coordinator is `gene.fri_release` in the Gene repository. The
-copy of `ops/compose.yml` here documents the runtime; the coordinator uses its own
-reviewed `Gene/ops/fri-compose.yml`. Fri's feature code cannot select service mounts.
-The Gene feature deployer still activates only Red and does not read Fri release pins.
+The trusted release coordinator is Gene's maintainer tooling (`ops/maintainer/batch-release.sh`), which
+uses its own reviewed Compose files; this repository's `ops/` holds only the runtime image's
+`ops/Dockerfile`. The earlier layout, a separate controller container with Fri in its own project
+(`gene.fri_release` with Gene's `ops/fri-compose.yml`), is the legacy rollback context for the sections
+below. Fri's feature code cannot select service mounts. The Gene feature deployer still activates only Red
+and does not read Fri release pins.
 
 ## Watching Gene and the controller
 
@@ -951,11 +967,20 @@ but not pinned, with Discord's reason (the post stands, and a rerun only tries t
 ## Background work and health
 
 The 30-second heartbeat fetches controller state first, and defers the whole tick
-when that fails. Every later stage (presence, posts, reminders, owner reports,
-learning, attention, gene fixes, memes, reply checks, member summaries) runs on its own: a failure is logged with
+when that fails. Every later stage (presence, channel-withdrawal settlement, posts, reminders, tasks, owner
+reports, learning, attention, gene fixes, memes, reply checks, member summaries, summary rechecks) runs on its own: a failure is logged with
 the stage and exception class only, and never skips the stages after it. `fri-health.json` keeps
 `agent_heartbeat.running/failed/status` for the release coordinator and adds
-`agent_heartbeat.stages`, one `{at, last_ok, error}` entry per enabled stage.
+`agent_heartbeat.stages`, one `{at, last_ok, error}` entry per enabled stage. Settlement, posts, reminders and
+tasks run at serial 30-second delivery checkpoints between the other stages, so a long stage doesn't hold a
+due reminder or task back. `tasks` is the delivery of scheduled tasks (`remind`, `agent_task`, `checkin`);
+`summary_rechecks` rechecks kept member summaries even with learning off.
+
+Besides the heartbeat, `fri-health.json` carries: `agent_heartbeat.current` (the stage running now),
+`withdrawals` (saved-turn withdrawals) and `channel_withdrawals` (channel and thread withdrawals waiting to settle),
+`claude_skipped` (why and until when Claude is being skipped after a billing or auth failover; null when
+it isn't), `jpcall_budget` (the voice-call budget, or `{"admission": "disabled"}`), `rejected_usage`, `guild_connected`, the
+release `sha` and `presence`.
 
 Attention waits up to 5 s on its own Discord work, then moves on and never cancels it, since
 discord.py can't recover from a cancel inside its global rate-limit wait. That covers an ambient
@@ -992,9 +1017,14 @@ status, so no receipt is set aside.
 
 ## New installations
 
-Install a compatible Gene controller first. Create a private Fri environment file
-from `.env.example` and directories owned by runtime UID/GID `10001:10001`. Obtain
-subscription authorization on a trusted machine only if supported for the account;
+Create a private Fri environment file from `.env.example` and directories owned by runtime UID/GID
+`10001:10001`. In the embedded topology also set `GENE_DB` to a database file in its own mounted
+directory (never inside or around `FRI_DATA`), plus `GENE_FRI_TOKEN` and `GENE_RUNTIME_TOKEN` (distinct,
+at least 32 characters); no separate Gene controller is needed, though Gene's Red bot must be configured
+for the outside listener. For legacy installs, install a compatible Gene controller first. For model
+access, place an Anthropic API key in a `0600` file owned by `10001:10001` and point
+`FRI_ANTHROPIC_KEY_FILE` at it (the default `/auth/anthropic-key` sits in the auth directory); and/or
+obtain subscription authorization on a trusted machine only if supported for the account and
 transfer the entire identity/session bundle securely. Set `legacy_container` to an
 empty string in the installation JSON when no earlier companion exists. Adapt all
 paths/network names to the installation; do not expose controller access publicly.
@@ -1028,8 +1058,10 @@ and visibility when ready. The bot's Discord permissions alone do not enable acc
 Maintainers and review agents run the same script:
 
 ```sh
-scripts/offline-checks.sh setup   # once per paired Gene commit; the only networked step
-scripts/offline-checks.sh         # credential-free, network-denied checks
+scripts/offline-checks.sh setup fri   # Fri's venv only; enough for unit, state, integration and ruff
+scripts/offline-checks.sh setup       # once per paired Gene commit (for the red leg); the only networked step
+scripts/offline-checks.sh             # credential-free, network-denied checks, every leg
+scripts/offline-checks.sh check unit state integration ruff   # no Gene checkout needed
 ```
 
 `setup` reads `verified_controller_commit` from the integration pairing file. It extracts that
@@ -1038,11 +1070,19 @@ from that commit's `uv.lock` (`uv sync --frozen --extra red`). Both live under
 `~/.cache/fri-offline/<gene-sha>/`, so an unrelated Gene branch or venv is never borrowed. Gene
 and Red are **test-only** dependencies; the Fri wheel and runtime image contain neither.
 
-`check` runs with a cleared environment (no tokens, temporary home/config):
+`check` runs with a cleared environment (no tokens, temporary home/config), one leg at a time (each test
+runs in exactly one):
 
-- Fri's `tests`;
-- `integration/compat_tests` and `integration/replay` against the pinned controller;
+- `unit`: Fri's `tests`;
+- `state`: Gene's controller tests, ported to `integration/state`, against `fri.state`;
+- `integration`: `integration/compat_tests` and `integration/replay` against the in-repo controller;
+- `red`: only the tests marked `red`, in the pinned Gene's venv (they need a real Red bot), with the
+  controller still coming from `fri.state`;
 - `ruff`.
+
+Only the `red` leg and a plain `setup` need a Gene checkout. A leg that runs past
+`FRI_OFFLINE_LEG_TIMEOUT` is stopped. CI runs the legs as the `runtime`, `integration`, `state-shard` and
+`state` jobs ([contributing.md](contributing.md#ci)).
 
 The guarantee comes from an OS layer. On macOS, `sandbox-exec` denies outbound IP and the
 `mDNSResponder` resolver socket; an IP-only rule still let names resolve. On Linux, `unshare -rn`
@@ -1073,12 +1113,17 @@ Overrides:
 - `GENE_SHA`: another controller commit, such as `minimum_controller_commit`;
 - `GENE_REPO`: Gene repository path (default `../gene`);
 - `FRI_OFFLINE_CACHE`: cache location;
+- `FRI_OFFLINE_KEEP`: how many other prepared Gene commits `setup` keeps besides the current one (default 10;
+  older ones unused for 7 days are removed);
+- `FRI_OFFLINE_LEG_TIMEOUT`: a per-leg `timeout` duration (default `45m`);
 - `FRI_VENV`: Fri venv, for a fresh review checkout without `.venv`;
 - `OFFLINE_ISOLATION=python`: accept the Python guard alone (best effort) inside an outer network-denied sandbox.
 
-The equivalent manual command for the integration suites is
-`PYTHONPATH="$PWD/src:$PWD/integration:<gene>/src:<gene>" <gene venv>/bin/python -m pytest -q
--p no:cacheprovider integration/compat_tests integration/replay`.
+The equivalent manual commands for the integration suites are
+`PYTHONPATH="$PWD/src:$PWD/integration" .venv/bin/python -m pytest -q -p no:cacheprovider -m 'not red'
+integration/compat_tests integration/replay` in Fri's venv, which needs no Gene, and, for the red leg only,
+`FRI_RED_LEG=1 PYTHONPATH="$PWD/src:$PWD/integration:<gene>/src:<gene>" <gene venv>/bin/python -m pytest -q
+-p no:cacheprovider -m red integration/compat_tests integration/state`.
 
 ### Replay harness
 

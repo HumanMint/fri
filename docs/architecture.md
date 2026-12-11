@@ -1,84 +1,161 @@
 # How Fri works
 
-Fri is split across two repositories. This one, **HumanMint/fri**, is the runtime that lives in
-Discord. **[HumanMint/gene](https://github.com/HumanMint/gene)** holds the trusted controller that
-stores everything durable, plus Gene's own Red-DiscordBot for music and server commands.
+Fri 1.1.0 is one process. **HumanMint/fri** (this repo) holds the Discord runtime *and* the controller
+that stores everything durable, embedded as `src/fri/state/`. **[HumanMint/gene](https://github.com/HumanMint/gene)**
+runs Gene's Red-DiscordBot (music, server commands) and the maintainer release tooling, and is the only
+deployment authority.
 
 ```mermaid
 flowchart TB
     members(["Discord members"])
-    subgraph fri_repo ["HumanMint/fri (this repo)"]
-        fri["<b>Fri runtime</b><br/>Discord client, model calls, personality,<br/>context gathering, tools, background attention"]
-        data[("data directory<br/>health file, receipts, run lock")]
+    subgraph fri_proc ["Fri process (HumanMint/fri)"]
+        fri["<b>Fri runtime</b><br/>Discord client, native tool loop, persona,<br/>context, memory, scheduled tasks, heartbeat"]
+        controller["<b>Embedded controller</b> (src/fri/state)<br/>FastAPI + SQLite, WAL"]
+        allow["Allowlist (serve.py)<br/>default-deny outside listener"]
     end
-    subgraph gene_repo ["HumanMint/gene"]
-        controller["<b>Gene controller</b> (FastAPI + SQLite)<br/>conversations, memory, privacy, settings,<br/>requests, approvals, jobs, releases"]
-        red["<b>Gene / Red</b><br/>music and server commands"]
-    end
-    model["ChatGPT plan<br/>(OpenAI Responses API)"]
+    data[("FRI_DATA<br/>health file, receipts, run lock")]
+    db[("GENE_DB<br/>controller SQLite, separate directory")]
+    red["<b>Gene / Red</b> (HumanMint/gene)<br/>music and server commands"]
+    claude["Claude Messages API (primary)"]
+    openai["ChatGPT plan, OpenAI Responses API (fallback)"]
     members <--> fri
     members <--> red
-    fri <-->|"authenticated HTTP API, contract gene-fri/1"| controller
-    controller <--> red
-    fri --> model
+    fri <-->|"in process: httpx + ASGI transport,<br/>X-Fri-Contract gene-fri/1"| controller
+    controller --- db
     fri --- data
+    red <-->|"HTTP, service token"| allow
+    allow --> controller
+    fri --> claude
+    fri -.->|"failover"| openai
 ```
+
+<details>
+<summary>Plain-text version</summary>
+
+```text
+Discord members ↔ Fri runtime            Discord members ↔ Gene / Red (HumanMint/gene)
+
+Fri process (HumanMint/fri)
+  Fri runtime ── in process (httpx + ASGI transport, X-Fri-Contract: gene-fri/1) ── Embedded controller (src/fri/state)
+  Fri runtime ── FRI_DATA (health file, receipts, run lock)
+  Embedded controller ── GENE_DB (SQLite, separate directory from FRI_DATA)
+  Allowlist (serve.py, default-deny) ── Embedded controller
+        ↑
+        └── HTTP with a service token ── Gene / Red
+
+Fri runtime → Claude Messages API (primary)
+Fri runtime ⇢ ChatGPT plan, OpenAI Responses API (fallback, automatic failover)
+```
+
+</details>
 
 ## Fri runtime (`src/fri/`)
 
 A Python 3.11 package with one process per installation (`fri`, or `python -m fri.fri`).
 
-- **Discord.** A discord.py client with the guild, guild-message, DM and message-content intents only.
-  It keeps no message cache, so edits and deletes arrive as raw events, and it checks access afresh
-  instead of trusting a member cache.
+- **Discord.** A discord.py client with the guild, guild-message, DM and message-content intents (plus
+  voice states only when the optional [voice-call feature](jpcall.md) is on). It keeps no message
+  cache, so edits and deletes arrive as raw events, and it checks access afresh instead of trusting a
+  member cache.
 - **A turn.** A message that names Fri ("fri"), mentions them, replies to them or follows up shortly
   after is gathered into a burst (1.5 s, or 8 s after a bare "fri"). The controller admits it
   (configured channel, allowance, privacy revision). Fri then builds the context: its live view of the
   channel (the last 15 minutes, at most 30 messages), saved turns and notes from the controller, the
-  replied-to post, linked posts and images. The model answers or calls one of Fri's tools, up to four
-  steps (`fri_runner.py`); tools return typed evidence, never more authority. Before sending, Fri
-  checks access, privacy revisions and edits or deletes again. Only after Discord accepts the reply
-  is the turn saved to the controller, with the members whose messages shaped it.
+  replied-to post, linked posts and images. Normal banter is one model call.
+- **Native tool loop.** The model calls tools natively: `tool_use` on the Claude Messages API,
+  `function_call` on the OpenAI Responses API, one tool per step, up to four steps and a 300 s turn
+  timeout (`fri_runner.py`). Tools are registered in `src/fri/agent/tools/` (`registry.py`, `schema.py`,
+  `specs.py`, `executor.py`). They return typed evidence, never more authority. The final reply is a
+  small structured JSON object (`REPLY_SCHEMA` in `fri_chat.py`: response kind, reaction, reply, request
+  draft, notes). English phrasing-regex gates no longer decide routine tool dispatch; the hard fences
+  below still run in Python when a tool executes.
+- **Fences at execution time.** Privacy revisions, channel readability, DM ownership, withdrawal epochs,
+  anti-injection checks and the audited command catalog stay enforced. A turn that read private evidence
+  (for example `search_memory`) is tainted: tools that could persist or copy it are revoked for the rest
+  of the turn. Before sending, Fri checks access, privacy revisions and edits or deletes again. Only after
+  Discord accepts the reply is the turn saved, with the members whose messages shaped it.
+- **Scheduled tasks.** `schedule_task`, `list_tasks` and `cancel_task` (`fri_social.py`) handle one-shot
+  tasks in allowed guild channels and verified member DMs (not on outside mentions):
+  `remind` (1 minute to 30 days ahead, back to where it was asked), `agent_task` (a bounded wake with up to
+  two read steps: web search if enabled, or the last messages of that public channel, never in a DM; no
+  writes or commands) and `checkin` (30 minutes to 14 days ahead, cooldown-gated, never a cold DM). Caps and
+  cooldowns are enforced by the controller (`state/fri_social_store.py`). Members see and cancel their tasks
+  in `/fri` → **My memory**. Tasks are cancelled by erasure, memory-off, a privacy-revision change or a
+  message or channel withdrawal. They are delivered serially by the heartbeat's `tasks` stage. Game-night
+  plans (`plan_prepare`) and owner-DM post previews (`fri_workspace.py`) still use confirm cards.
+- **Memory.** Eight personal note categories, plus `search_memory` (public turns, meaning the speaker's own turns in the
+  current public channel and other members' server-wide turns across everyone-readable public channels, never
+  DM turns; personal notes, including DM-scoped notes when used in a DM; and member summaries, over local
+  SQLite FTS5 tables), `remember` and `forget`. Public-only **server lore** and a
+  **self-model** are extracted off the hot path after public replies, injected after the persona core,
+  tracked against their sources so the same erasure sweeps remove them, and owner-inspectable by DM
+  command. Members see and erase their own memory in `/fri` → **My memory**.
 - **Background.** A 30-second heartbeat reads the controller's state, then runs each enabled stage on
-  its own: status, scheduled posts and reminders, owner reports, learning, ambient attention, Gene
-  fixes, meme reactions, reply checks and member summaries. A separate watch tells the owner once per
-  outage when Gene or the controller is down.
-- **Model access.** `fri_chat.Chat` calls the Responses API with a Sign in with ChatGPT plan token
-  (`subscription.py` renews and rotates it under a file lock). There is no API-key path. The models are
-  controller settings: conversation uses the owner-selected chat model (`gpt-6.2-sol` at high effort on a
-  fresh install with a current Gene), `gpt-6-luna` for background work. Fri's own diagnosis and owner
-  settings previews use `gpt-6.2-sol`.
-- **Voice.** `VOICE` and `INSTRUCTIONS` in `fri_chat.py` define the persona: casual, lowercase,
-  deadpan, sassy; earnest and result-first when someone is working on a project; serious when the
-  moment is. The owner can add voice notes as a controller setting, through a preview and Apply.
-- **No database.** The data directory (`FRI_DATA`) holds only the health file, receipts waiting to
-  reach the controller, small status, meme and watch state, and the lock that keeps a second process
-  off the same directory.
+  its own: status (presence), then channel-withdrawal settlement, scheduled posts, reminders and tasks (at 30-second
+  delivery checkpoints between the other stages), then owner reports, learning, ambient attention, Gene
+  fixes, meme reactions, reply checks, member summaries and summary rechecks. A separate watch tells the owner once per
+  outage when Gene or Red is down.
+- **Model access.** `fri_chat.Chat` talks to Claude first on fresh installs (the key file is
+  `FRI_ANTHROPIC_KEY_FILE`; the controller's `model_provider` setting picks the primary) and keeps the
+  ChatGPT plan (`subscription.py`, `FRI_CHATGPT_AUTH`) as the fallback. A billing or auth failure on Claude
+  fails over to the plan, skips Claude for 15 minutes and tells the owner once a day. A monthly soft spend
+  guard also moves traffic to the plan. Model tiers map between providers in `fri_provider.py`.
+- **Voice.** `src/fri/persona/` (`core.py`, `assemble.py`, `rules.py`) defines the persona: casual,
+  lowercase, deadpan, sassy; earnest and result-first when someone is working on a project; serious when
+  the moment is. `fri_chat.py` re-exports `VOICE` and `INSTRUCTIONS`. The owner can add voice notes as a
+  controller setting, through a preview and Apply.
+- **Two data directories.** `FRI_DATA` holds the health file, receipts waiting to be delivered, small
+  status, meme and watch state and the lock that keeps a second process off it. `GENE_DB` points at the
+  controller's SQLite file, in a *different* directory (neither the same nor nested), so the two can be
+  mounted and backed up independently.
 
 See the [README's layout table](../README.md#whats-where) for which module does what.
 
-## Gene controller (HumanMint/gene)
+## The embedded controller (`src/fri/state/`)
 
-A FastAPI service with SQLite. It is the authority for everything Fri may remember or do:
+A FastAPI app with SQLite (WAL mode, `synchronous=NORMAL`, foreign keys on). `Fri.setup_hook()` starts it
+through `state/embed.py`, and it is the authority for everything Fri may remember or do:
 
 - conversations (a short window of recent turns), notes, member profiles and summaries, each tied to
   a member's privacy revision, so "forget me" and memory opt-outs erase what depends on them;
-- behavior settings, versioned, changed only by the owner through a preview and Apply;
+- behavior settings, versioned, changed only by the owner through a preview and Apply; the `model_provider`
+  setting is changed by the owner through `/fri` → **Chat model** (also a versioned settings update);
 - the configured server, owner and channels, which scope every Fri call;
-- member requests, owner approvals, Gene's command queue, usage receipts, jobs and releases.
+- member requests, owner approvals, Gene's command queue, usage receipts and scheduled tasks.
 
-Fri authenticates with its own bearer token (`GENE_FRI_TOKEN`), one of four distinct service
-credentials; the controller accepts it only on Fri's routes. Gene's Red bot, worker and deployer
-have their own. Gene is the only deployment authority.
+**How it is reached.**
+
+- *Fri, in process.* An `httpx.AsyncClient` with a timeout-wrapped ASGI transport (`TimedASGITransport`)
+  calls the app at `http://local` with its bearer token (`GENE_FRI_TOKEN`) and `X-Fri-Contract: gene-fri/1`.
+  No socket is involved.
+- *Red, outside.* One listener (`FRI_CONTROLLER_LISTEN`, default `0.0.0.0:8787`) is wrapped in a
+  default-deny allowlist (`state/serve.py`). It passes unauthenticated `/health` plus Red's six
+  authenticated routes (`/status`, `/privacy/erase`, `/runtime/health`, `/runtime/controls/poll` and `/runtime/controls/<id>/start|finish`), authenticated
+  with `GENE_RUNTIME_TOKEN`. Everything else, including `/fri/contract`, `/chat/*` and
+  `/agent/*`, is in process only and answers `404` outside.
+- *Tokens.* `GENE_FRI_TOKEN` and `GENE_RUNTIME_TOKEN` are distinct and at least 32 characters. The
+  controller's worker and deploy tokens are generated fresh at startup and held by nobody, so those routes
+  are inert.
+- *Legacy mode.* The `fri` process always requires `GENE_DB` at startup. `GENE_CONTROLLER_URL` (a separately deployed
+  controller) is still understood by `local_client()` (used by `fri_eval.py` and `fri_patch_notes.py`) when
+  `GENE_DB` is unset, and for compatibility and rollback paths. It is not the 1.1.0 default.
+
+## Gene (HumanMint/gene)
+
+Gene runs Red-DiscordBot (music through Lavalink, meme highlights, `/gene menu`, command execution for
+Fri's catalog) and holds the maintainer batch-release and rollback tooling. It connects to the embedded
+controller's allowlisted Red routes. Gene is the only deployment authority: Fri has no shell, SSH, Docker
+socket, GitHub or deployment credential, and a message never grants any.
 
 ## The contract
 
 The wire contract is `gene-fri/1` ([`fri_protocol.py`](../src/fri/fri_protocol.py)):
 
 - Every request carries `X-Fri-Contract: gene-fri/1`; the controller answers another version with 409.
-- Fri starts its embedded controller and uses the capabilities shipped with it. `/fri/contract` remains available to external consumers.
+- Fri starts its embedded controller and uses the capabilities shipped with it (for example
+  [`saved-answer-ids`](saved-answer-ids.md)). `/fri/contract` serves in-process callers.
 
-Contract changes land in Gene first. A Fri change that needs them pins the Gene commit in
+Contract changes that Red needs land in Gene first. A Fri change that needs them pins the Gene commit in
 [`integration-pair.json`](integration-pair.json); see [contributing.md](contributing.md).
 
 ## Trust boundaries
@@ -88,6 +165,7 @@ Contract changes land in Gene first. A Fri change that needs them pins the Gene 
   approval.
 - Fri reaches Gene's commands only through a small audited catalog ([`gene_controls.py`](../src/fri/gene_controls.py)):
   music playback and status reads, with Red's normal member, voice and DJ checks.
+- The controller's outside surface is the allowlisted Red routes above and nothing else.
 - Owner-only actions, such as settings changes and approvals, go through previews and buttons that
   the controller checks again.
 - DMs stay private. Context from other members keeps its author and privacy revision, and a change

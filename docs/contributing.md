@@ -1,8 +1,9 @@
 # Contributing to Fri
 
 Fri's checks run offline and need no credentials. [AGENTS.md](../AGENTS.md) holds the repository's
-standing rules; this page explains the parts a newcomer trips over: the integration pin and the
-offline checks.
+standing rules; this page explains the parts a newcomer trips over: the integration pin, the
+offline checks, CI and how changes are reviewed. Fri 1.1.0 embeds its controller (`src/fri/state/`), so
+most changes touch only this repository.
 
 ## Quick checks
 
@@ -16,7 +17,8 @@ uv run --no-sync ruff check .
 
 Fri's controller (`fri.state`) is in this repository, so the unit, state, integration and replay suites need no
 Gene checkout. Only what needs Red (the tests marked `red`, run as the `red` leg) uses one exact Gene commit,
-recorded in [`docs/integration-pair.json`](integration-pair.json):
+recorded in [`docs/integration-pair.json`](integration-pair.json). Gene's Red bot is the only outside consumer
+of the controller's allowlisted routes, so the pin matters when a change touches them:
 
 | Field | Meaning |
 | --- | --- |
@@ -25,7 +27,7 @@ recorded in [`docs/integration-pair.json`](integration-pair.json):
 | `minimum_controller_commit` | The oldest Gene this Fri needs. Usually the same commit. |
 | `baseline_fixture_commit` | The Gene commit Fri was extracted from ([extraction.json](extraction.json)). It doesn't change. |
 
-When a Fri change needs a controller change:
+When a Fri change needs a Gene / Red change (it touches the allowlisted Red routes or the contract shared with Gene's Red bot):
 
 1. Make the Gene change first, in its own PR on [HumanMint/gene](https://github.com/HumanMint/gene).
 2. Point both commit fields at that Gene PR's head and run the offline checks against it.
@@ -41,48 +43,72 @@ A Fri change that doesn't touch the contract leaves the pin alone.
 `scripts/offline-checks.sh` is what maintainers and reviewers run before a merge:
 
 ```sh
-git clone https://github.com/HumanMint/gene.git ../gene     # once; any checkout that has the pinned commit
-scripts/offline-checks.sh setup    # once per pinned Gene commit; the only step that uses the network
-scripts/offline-checks.sh check    # every leg, network denied; `check unit state integration ruff` needs no Gene
+scripts/offline-checks.sh setup fri   # Fri's venv only; enough for every leg except red
+scripts/offline-checks.sh check unit state integration ruff
+
+git clone https://github.com/HumanMint/gene.git ../gene     # only for the red leg; any checkout that has the pinned commit
+scripts/offline-checks.sh setup       # once per pinned Gene commit; the only step that uses the network
+scripts/offline-checks.sh check       # every leg, network denied
 ```
 
-- `setup` syncs Fri's `.venv`, then extracts the pinned Gene commit with `git archive` from `GENE_REPO`
-  (default `../gene`) into `~/.cache/fri-offline/<gene sha>/`, with its own venv built from that
-  commit's `uv.lock`. Your Gene checkout's branch and venv are never used. If the commit is missing,
-  `git -C ../gene fetch origin` first.
+- `setup` syncs Fri's `.venv`. Unless you pass `fri`, it also extracts the pinned Gene commit with
+  `git archive` from `GENE_REPO` (default `../gene`) into `~/.cache/fri-offline/<gene sha>/`, with its own
+  venv built from that commit's `uv.lock`. Your Gene checkout's branch and venv are never used. If the
+  commit is missing, `git -C ../gene fetch origin` first.
 - `check` clears the environment (no tokens, a temporary home), proves the network is denied with
-  canaries, then runs the legs: `unit` (`tests/`), `state` (Gene's controller tests, ported
-  to `integration/state`), `integration` (`integration/compat_tests/`, `integration/replay/`), `red` (only the tests marked
-  `red`, in the Gene venv, with the controller still coming from `fri.state`) and `ruff`. Each test runs in one leg. Network denial comes from `sandbox-exec` on macOS or `unshare -rn` on
+  canaries, then runs the legs: `unit` (`tests/`), `state` (Gene's controller tests, ported to
+  `integration/state`), `integration` (`integration/compat_tests/`, `integration/replay/`), `red` (only the
+  tests marked `red`, in the Gene venv, with the controller still coming from `fri.state`) and `ruff`.
+  Each test runs in one leg. Network denial comes from `sandbox-exec` on macOS or `unshare -rn` on
   Linux, plus a Python socket guard.
-- Expect several minutes: the integration suites are a few thousand tests.
+- Expect several minutes: the suites are a few thousand tests. A leg that runs past `FRI_OFFLINE_LEG_TIMEOUT`
+  (default 45 minutes) is stopped.
+- Every setup keeps the current Gene commit plus the `FRI_OFFLINE_KEEP` (default 10) most recently used
+  ones in the cache and removes older ones.
 
 Every scenario uses invented members and messages, and Discord, the model provider and the network
 are substituted. Passing checks don't prove live Discord rendering, audible music or how the real
 model answers. The [operator runbook](operations.md#integration-checks) has the details and the
-overrides (`GENE_SHA`, `GENE_REPO`, `FRI_VENV`, `FRI_OFFLINE_CACHE`, `OFFLINE_ISOLATION`).
+overrides (`GENE_SHA`, `GENE_REPO`, `FRI_VENV`, `FRI_OFFLINE_CACHE`, `FRI_OFFLINE_KEEP`,
+`FRI_OFFLINE_LEG_TIMEOUT`, `OFFLINE_ISOLATION`).
 
 ## CI
 
-GitHub Actions ([`checks.yml`](../.github/workflows/checks.yml)) runs three jobs and skips Markdown-only
-changes. `runtime` runs the unit tests and ruff, then builds the runtime image and imports every module
-in it as UID 10001 with no network, checking that neither Gene nor Red is inside. `integration` runs the
-offline checks above except `state`: it fetches the Gene commit pinned in `docs/integration-pair.json` for the
-red leg (Gene is public, so no credentials are needed), and only setup uses the network. `state` runs the
-ported controller tests with no Gene checkout.
+GitHub Actions ([`checks.yml`](../.github/workflows/checks.yml)) runs on pull requests and on pushes to
+`main` and skips Markdown-only changes. Four jobs:
+
+- `runtime` runs the unit tests and ruff, then builds the runtime image and imports every module in it as
+  UID 10001 with no network, checking that neither Gene nor Red is inside, and that a source-only rebuild
+  shares the dependency layers.
+- `integration` runs the offline checks `unit integration red ruff`. It fetches the Gene commit pinned in
+  `docs/integration-pair.json` for the red leg (Gene is public, so no credentials are needed); only setup
+  uses the network.
+- `state-shard` runs the ported controller tests (`state` leg) in four parallel shards, split per test by
+  `integration/shard.py`, with no Gene checkout.
+- `state` is one summary check that is green only when every shard passed.
 
 ## Live model checks
 
 `python -m fri.fri_eval --suite <name>` (suites such as `voice`, `controls`, `requests`, `sass`) asks
-the real model about fictional conversations and scores the answers. It reads the same controller and
-ChatGPT settings as Fri, makes real model calls on that plan and records their usage, but never posts
-to Discord or creates member conversation history. It isn't part of the offline checks.
+the real model about fictional conversations and scores the answers. It reads the same controller settings as Fri
+(the embedded controller when `GENE_DB` is set, otherwise `GENE_CONTROLLER_URL`), makes real model calls
+on whichever provider is configured (an Anthropic key file or the ChatGPT plan) and records their usage,
+but never posts to Discord or creates member conversation history. It isn't part of the offline checks.
 
 ## Pull requests
 
-- Branch from `main` and keep commits small, with imperative subjects.
-- Every change gets an independent review of its exact head before it merges. Findings are reproduced
+- Branch from `main` and keep commits small, with imperative subjects. Any branch prefix works.
+- Every change gets an independent, fresh-context review of its exact head before it merges; the reviewer
+  can be any capable model or person. Reviews run offline without credentials. Findings are reproduced
   before they're fixed; narrower ones become issues labelled `edge-case`.
+- Credit AI co-authors in the commit message with the trailers each one uses, and never rewrite history
+  solely to add attribution. Record review-only assistance in the PR's review record instead:
+
+  ```text
+  Co-Authored-By: Gemini <200291788+gemini-code-assist@users.noreply.github.com>
+  Co-Authored-By: Claude <noreply@anthropic.com>
+  Co-authored-by: Codex <noreply@openai.com>
+  ```
 - Maintainers' PR bodies end with a hidden block that the daily release reads:
 
   ```text
@@ -99,6 +125,6 @@ to Discord or creates member conversation history. It isn't part of the offline 
 
 ## Keep it public-safe
 
-This repository is public. Never commit or paste tokens, ChatGPT session files, `.env` files, real
+This repository is public. Never commit or paste tokens, Anthropic key files, ChatGPT session files, `.env` files, real
 Discord IDs or member messages, in code, tests, docs, commits, PRs, issues or logs. Tests use
 invented data. Never send test dialogue into a live server's conversations; use `fri.fri_eval`.
