@@ -675,15 +675,16 @@ def test_a_forget_delivers_when_a_recent_summarized_echo_of_the_speaker_was_carr
 
 
 def test_a_failed_save_check_after_a_forget_tells_the_member_and_an_outside_erasure_still_drops_it(tmp_path, monkeypatch):
-    async def scenario(env):
-        env.post.content = 'fri forget that I want no spoilers'
-        for outside in (False, True):
+    for outside in (False, True):
+        async def scenario(env, outside=outside):
             await kept_avoid(env)
-            env.post.reply.reset_mock() if hasattr(env.post.reply, 'reset_mock') else None
-            real = env.fri.api
+            env.post.content = 'fri forget that I want no spoilers'
+            real, tripped = env.fri.api, False
 
             async def api(method, path, payload=None):
+                nonlocal tripped
                 if path == '/chat/turn/check' and env.agent.forgotten.get(SPEAKER, 0):  # After the forget tool ran.
+                    tripped = True
                     if outside:
                         env.agent.forget(SPEAKER)  # "forget me" lands at the same moment.
                     raise UserFeedbackCheckFailure('the save changed')
@@ -691,8 +692,11 @@ def test_a_failed_save_check_after_a_forget_tells_the_member_and_an_outside_eras
             env.fri.api = api
             await delivering(env, monkeypatch, {'kind': 'forget', 'note': 'no spoilers'})
             env.fri.api = real
+            assert tripped and ('avoid', 'no spoilers') not in await saved_notes(env)
             assert (len(said_out(env)), bool(said_out(env) and 'that note was removed' in said_out(env)[0])) == ((0, False) if outside else (1, True)), outside
-    run(tmp_path, monkeypatch, scenario, text='fri remember I want no spoilers')
+        case = tmp_path / str(outside)
+        case.mkdir()
+        run(case, monkeypatch, scenario, text='fri remember I want no spoilers')
 
 
 WITHHELD = 'things changed while i was typing. ping me again and i’ll catch up.'
