@@ -674,6 +674,8 @@ class Fri(discord.Client):
             # can read.
             destination = (fence or {}).get('turn') or {}
             here, guild_id = destination.get('conversation_id', ''), destination.get('guild_id', 0)
+            for key in ('server_lore', 'self_model'):  # Their channels may have gone private while Fri gathered context.
+                context[key] = [r for r in context.get(key) or () if self.readable('public:'+r['channel_id'], guild_id)]
             if context.get('member_summary'):
                 context['member_summary'] = self.member_summary(context['member_summary'], guild_id, here.startswith(
                     'private:') or (self.readable(here, guild_id) is not None and not (fence or {}).get('restricted')))
@@ -1198,6 +1200,7 @@ class Fri(discord.Client):
                     except commands.UserFeedbackCheckFailure:
                         return ChatResult(reply=unrecorded(receipts), status='completed')
                     result.read_actions = actions
+                    result.forgotten_baseline = context['fence'].get('forgotten_baseline')  # A forget tool's own erasure (see Agent.reply_once).
                     return result
                 if context.get('gene_receipts') and not await actions.valid(outage=True, sending=True):
                     raise commands.UserFeedbackCheckFailure('my access changed mid-check. ask again.')

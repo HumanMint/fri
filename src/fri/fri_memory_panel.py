@@ -456,7 +456,7 @@ class EditMemory(discord.ui.Modal):
             'projects': 'What you’re doing, e.g. I’m working on a mod', 'avoid': 'What not to bring up, e.g. no spoilers',
             'preferences': 'A preference, e.g. call me Dan or I’m EST'}.get(view.selected['category'],
                                                                              'A first-person preference, e.g. I like chess'),
-            default=view.selected['evidence'], min_length=5, max_length=180)
+            default=view.selected['evidence'], min_length=3 if view.selected['category'] in ('preferences', 'avoid') else 5, max_length=180)
         self.add_item(self.preference)
 
     async def interaction_check(self, interaction):

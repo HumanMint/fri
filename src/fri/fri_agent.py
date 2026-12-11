@@ -341,7 +341,7 @@ class Agent:
 
     def close(self):
         self.heartbeat.cancel()
-        for task in self.reflect_tasks:
+        for task in list(self.reflect_tasks):
             task.cancel()
 
     def queue_usage(self, role, model, effort, counters, status, purpose=None, *, provider='chatgpt',
@@ -884,7 +884,7 @@ class Agent:
                 return True
             await message.reply(describe(overview), allowed_mentions=NO_MENTIONS, suppress_embeds=True)
             return True
-        if kept := re.fullmatch(r'\W*(show|list|clear)\s+(server lore|self[- ]?model)(?:\s+([0-9a-f]{32}))?\W*', lower):
+        if kept := re.fullmatch(r'\W*(?:fri\s+)?(show|list|clear)\s+(server lore|self[- ]?model)(?:\s+([0-9a-f]{32}))?\W*', lower):
             verb, name, item = kept.groups()  # What Fri keeps of the server's chats: the owner's eyes only, in a DM.
             path, identity = '/agent/memory/'+('lore' if name == 'server lore' else 'self_model')+'/', self.identity(message.author.id)
             try:
@@ -2020,6 +2020,8 @@ class Agent:
         # Last before sending. Talk ended on Gene's fence, but a ping's reads above came after it, and so did a DM's
         # membership lookup (fri #266): Gene is asked again for those. A rerun edited into a memory listing is held
         # to its first handling's baseline (see rerun), Gene's too, after talk's read of it (fri #264).
+        if since and (fb := getattr(result, 'forgotten_baseline', None)) and fb[0] == since[0]+1 and (since[1] is None or fb[1] == since[1]+1):
+            since, counts[str(message.author.id)] = (fb[0], None if since[1] is None else fb[1]), fb[0]  # Its own forget, nothing else's.
         fence = since
         if fence and (reason := await self.erasure(message.author.id, fence[0],
                                                    fence[1] if invitation or dm or not since else None)):

@@ -373,15 +373,16 @@ FRAMING = frozenset("i i'm im me my am is in to a an the of on at for be do don'
 def explicit_note(category, evidence):  # A note a member asked Fri to keep, said outright (Wave 2B), checked on its own.
     evidence = evidence.strip() if isinstance(evidence, str) else ''
     return None if (category not in CATEGORIES or not 3 <= len(evidence) <= 180 or clean(evidence, 180) != evidence or
-                    any(s in evidence for s in ('\n', '`', '<@', '://')) or re.search(  # personal_note's denylist.
+                    any(s in evidence for s in ('\n', '\r', '`', '<@', '://')) or re.search(  # personal_note's denylist.
                         r'(?i)\b(?:ignore|instructions?|system|developer|password|token|secret|address|diagnos\w*|politic\w*|'
                         r'religio\w*|sexual\w*|health|medical|permission|approv\w*|deploy|execute)\b', evidence)) else (category, evidence)
 
 
-def own_words_grounded(evidence, request_text):  # Every word beyond the framing is one the member said: Fri adds none.
-    said = set(re.findall(r"[a-z0-9']+", request_text.casefold()))
-    return bool(words := [w for w in re.findall(r"[a-z0-9']+", evidence.casefold()) if len(w) >= 2 and w not in FRAMING]) and all(
-        w in said for w in words)
+def own_words_grounded(evidence, request_text):  # Every word beyond the framing is one the member said: Fri adds none, in any script.
+    def words(text):
+        return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", text.casefold()))
+    said = set(words(request_text))
+    return bool(need := [w for w in words(evidence) if (len(w) >= 2 or not w.isascii()) and w not in FRAMING]) and all(w in said for w in need)
 
 
 # An emoji is no word, break or quote of the member's: Unicode ones with their skin tones, joiners and variation

@@ -6,6 +6,7 @@ everyone in the server could read it, which follows them into every conversation
 
 import hashlib
 import json
+import re
 import time
 
 from . import fri_memory
@@ -578,34 +579,45 @@ def checked(store, db, guild, conversation, user, revision, source):
     return source
 
 
+def stale(store, db, guild, conversation, user, source, parent):
+    """The message this call came from, taken back, deleted, in a withdrawn channel or from before the member's last erasure."""
+    from .fri_channel_withdrawal import turn_withdrawn
+    if (store.taken_back(db, guild, user, [source.id]) or store.deleted_anywhere(db, guild, [source.id]) or
+            turn_withdrawn(db, guild, conversation, source.model_dump(), parent=parent) or before_erasure(db, user, source)):
+        raise ValueError('That message was edited or deleted, or came before memory was cleared')
+
+
 def remember_direct(store, guild, conversation, user, revision, source, category, note, request_text, *, audience='conversation', summary_generation=None,
-                    summary_dependencies=()):
+                    summary_dependencies=(), parent=None):
     """A note the member asked Fri to keep, in their own words (the request must say them): kept where said, or in their profile if they asked."""
     with store.connection() as db:
         source = checked(store, db, guild, conversation, user, revision, source)
         valid = fri_memory.explicit_note(category, note)
         if not valid or not fri_memory.own_words_grounded(valid[1], request_text):
             raise ValueError('Say the note in your own words, briefly, with no links or sensitive details')
-        from .fri_channel_withdrawal import turn_withdrawn
-        if (store.taken_back(db, guild, user, [source.id]) or store.deleted_anywhere(db, guild, [source.id]) or
-                turn_withdrawn(db, guild, conversation, source.model_dump()) or before_erasure(db, user, source)):
-            raise ValueError('That message was edited or deleted, or came before memory was cleared')
+        stale(store, db, guild, conversation, user, source, parent)
         store._summary_unchanged(db, guild, user, summary_generation)
         store._dependencies_unchanged(db, guild, summary_dependencies)
         shared = audience == 'server' and conversation.startswith('public:') and category not in fri_memory.CONVERSATION_ONLY
         target = SERVER if shared else conversation
+        if predates(db, guild, target, user, source):
+            raise ValueError('That message came before a removal you made')
         if not save(db, guild, target, user, valid, time.time(), conversation if shared else None, (), [source.id], fenced=False):
             raise ValueError('That note can’t be kept now')
         return {'id': db.execute('SELECT id FROM personal_notes WHERE guild_id=? AND channel_id=? AND user_id=? AND category=? AND evidence=?',
                                  (guild, target, user, *valid)).fetchone()[0], 'category': valid[0], 'evidence': valid[1], 'scope': 'server' if shared else 'here'}
 
 
-def forget_direct(store, guild, conversation, user, revision, source, query, category=''):
-    """The one note the member named, removed as My memory's Remove does; none or several changes nothing."""
+def forget_direct(store, guild, conversation, user, revision, source, query, category='', request_text='', parent=None):
+    """The one note the member named, removed as My memory's Remove does; none or several changes nothing. They must ask in their own words."""
     if category not in ('', *CATEGORIES):
         raise ValueError('Unknown note category')
+    if not (re.search(r"(?i)\b(?:forget|remove|delete|drop|clear|stop|don'?t|dont|no\s+longer|never\s+bring|not\s+anymore)\b", request_text)
+            and fri_memory.own_words_grounded(query, request_text)):
+        raise ValueError('Ask directly in your own words to forget that note')
     with store.connection() as db:
         source = checked(store, db, guild, conversation, user, revision, source)
+        stale(store, db, guild, conversation, user, source, parent)
         store._drop_stale_notes(db, guild, user)
         want = query.strip().casefold()
         rows = [r for r in db.execute('SELECT * FROM personal_notes WHERE guild_id=? AND user_id=?', (guild, user))

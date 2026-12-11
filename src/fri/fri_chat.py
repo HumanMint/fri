@@ -179,6 +179,7 @@ class ChatResult:
     # The channel withdrawals' generation its saved context was read at: one accepted since withholds it (see
     # ChannelWithdrawals.moved, Sol round 3 of #372). None: nothing saved was read for it.
     channels: int | None = None
+    forgotten_baseline: tuple | None = None  # (erasures, revision) once the turn's own forget tool erased: the one change it absorbs.
     # The model and effort that actually answered, when not the configured ones (the Claude fallback).
     model: str | None = None
     effort: str | None = None
