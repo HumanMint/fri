@@ -1,5 +1,13 @@
 # Serial reminder checkpoints
 
+> Historical validation record. The SHAs below are from the change that introduced the checkpoints. Since
+> then the checkpoint has gained a `tasks` stage (scheduled tasks, `deliver_task`), so it now runs
+> `channel_withdrawals`, `posts`, `reminders` and `tasks`, in that order, and the heartbeat also has a
+> `summary_rechecks` stage. The proof file named under "Proof",
+> `integration/compat_tests/test_fri_delivery_checkpoints.py`, was removed in later test consolidation; the
+> behavior is still in `Fri.heartbeat` (`checkpoint()` in `src/fri/fri_agent.py`) and the figures in
+> "Proof" describe the original run, not today's suite.
+
 Base: `8fba1adf9c36158055daaf0551cdb84c4937c213` (Fri main).
 Controller: `2336d2d59f79d8a35b8ba96bbe5f64b94c4b43f1`, the integration pin.
 
@@ -19,10 +27,10 @@ still delay delivery. A stage can itself contain several model calls. The existi
 
 ## Proof
 
-`integration/compat_tests/test_fri_delivery_checkpoints.py` uses virtual elapsed
+At the time, `integration/compat_tests/test_fri_delivery_checkpoints.py` used virtual elapsed
 time and event barriers, real pinned-controller claims, and synthetic Discord
-sends. It covers all seven potentially long stage positions, verifies delivery
-before the next stage and exactly once across later checkpoints/ticks, and verifies
+sends. It covered all seven potentially long stage positions, verified delivery
+before the next stage and exactly once across later checkpoints/ticks, and verified
 the idle tick's complete controller-call list. Thirty seconds of optional work
 permits just one extra poll of each delivery queue.
 
