@@ -244,7 +244,7 @@ def manifest(payload, kind):
               'input_chars': characters(payload.get('input', []))}
     if kind != 'conversation':
         return result
-    messages = payload['input']
+    messages = [item for item in payload['input'] if 'role' in item]  # Tool items after a call carry no role.
     content, images = messages[-1]['content'], 0
     if isinstance(content, list):
         images = sum(part.get('type') == 'input_image' for part in content)
@@ -277,7 +277,7 @@ def classify(request, payload):
 
 def reply(text, *, allow_closing=False, draft=None, notes=()):
     return {'response_kind': 'reply', 'allow_closing': allow_closing, 'reaction': None, 'reply': text,
-            'request_draft': draft, 'notes': list(notes), 'action': None}
+            'request_draft': draft, 'notes': list(notes)}
 
 
 def react(emoji='👍'):
@@ -288,8 +288,8 @@ def quiet():
     return {**reply(''), 'response_kind': 'quiet'}
 
 
-def act(kind, **fields):
-    return {**reply(''), 'action': {'kind': kind, **fields}}
+def act(kind, **fields):  # A native tool call: the harness emits it as a function_call item, not in the reply text.
+    return {'tool': kind, 'arguments': fields}
 
 
 def web(answer, url):
@@ -332,6 +332,9 @@ class ModelTransport(httpx.AsyncBaseTransport):
                             {'id': 'msg_1', 'type': 'message', 'content': [{
                                 'type': 'output_text', 'text': row['answer'],
                                 'annotations': [{'type': 'url_citation', 'url': row['url']}]}]}], payload)
+        if isinstance(row, dict) and 'tool' in row:
+            return _stream([{'type': 'function_call', 'call_id': f'call_{self.calls}', 'name': row['tool'],
+                             'arguments': json.dumps(row['arguments'])}], payload)
         return _stream([{'type': 'message', 'content': [{'type': 'output_text', 'text': json.dumps(row)}]}],
                        payload)
 
@@ -636,7 +639,7 @@ class Replay:
                             fri_token=TOKEN, agent_channels=f'{CONFIGURED},{GAMING}', web_search_enabled=True)
         self.client = TestClient(create_app(settings), raise_server_exceptions=False)
         self.store = self.client.app.state.store
-        AgentStore(self.store, settings).update({'enabled': True}, 0, str(OWNER))
+        AgentStore(self.store, settings).update({'enabled': True, 'learning_enabled': False}, 0, str(OWNER))
         self.fri = fri = Fri()
         fri._connection.user = SimpleNamespace(id=FRI, display_name='Fri', bot=True, name='fri')
         fri.session = ControllerSession(self.client, self.steps)

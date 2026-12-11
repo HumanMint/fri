@@ -805,7 +805,7 @@ def test_provider_response_has_text_only_schema_and_honest_fallback(response_kin
             payload = json.loads(request.content)
             captured.append(payload)
             reply = {'response_kind': response_kind, 'reaction': '👍' if response_kind == 'react' else None,
-                     'reply': '', 'request_draft': None, 'action': None, 'notes': [], 'allow_closing': False}
+                     'reply': '', 'request_draft': None, 'notes': [], 'allow_closing': False}
             return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(reply)))+'\n\n')
         chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(transport))
         result = await chat.respond('what do you think?', {**CONTEXT, 'force_text_reply': True})
@@ -826,7 +826,7 @@ def test_current_message_secrets_are_redacted_before_real_provider_request(monke
         def transport(request):
             captured.append(json.loads(request.content))
             reply = {'response_kind': 'reply', 'reaction': None, 'reply': 'check the key locally',
-                     'request_draft': None, 'action': None, 'notes': [], 'allow_closing': False}
+                     'request_draft': None, 'notes': [], 'allow_closing': False}
             return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(reply)))+'\n\n')
         chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(transport))
         fri.chat_once.side_effect = chat.respond

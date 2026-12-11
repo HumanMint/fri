@@ -9,6 +9,7 @@ from .fri_notices import notice_text
 from .privacy import clean
 
 LIMIT = 1800  # UTF-16 units, as Discord counts a message's length.
+SAVED = ('work_save', 'schedule_task', 'cancel_task', 'remember', 'forget')  # Completed steps a fallback still says happened.
 GAP, WORD = re.compile(f'[{SPACE}]'), re.compile(f'[^{SPACE}]*')
 
 
@@ -22,10 +23,10 @@ class Outcome(str, Enum):
 def receipt(kind, value):
     """Keep existing evidence fields while making completion semantics explicit."""
     result = {**value, 'kind': kind}
-    if kind == 'reminder_cancel' and result.get('state') not in (None, 'cancelled'):
+    if kind == 'cancel_task' and result.get('state') not in (None, 'cancelled'):
         state = result['state']
-        result['blocked'] = ("The reminder is already being sent; cancellation cannot undo that send."
-                             if state == 'sending' else f'The reminder is already {state}; it was not cancelled.')
+        result['blocked'] = ("The task is already being sent; cancellation cannot undo that send."
+                             if state == 'sending' else f'The task is already {state}; it was not cancelled.')
     if result.get('blocked'):
         outcome = Outcome.REJECTED
     elif result.get('uncertain'):
@@ -61,7 +62,7 @@ def fallback(receipts):
     """Never infer playback, publish a private read, or repeat a side effect. A post link in it (Gene's output, a search
     answer) goes out only if the receipts showed it as a source, as with the model's own reply (see fri_links)."""
     earlier = [one(r) for r in receipts[:-1] if r['outcome'] == Outcome.COMPLETED
-               and r['kind'] in ('work_save', 'reminder_cancel')]
+               and r['kind'] in SAVED]
     evidence = {'action_results': receipts}
     return fit(link_posts('\n'.join([*earlier, one(receipts[-1])]), evidence), evidence)
 
@@ -99,8 +100,12 @@ def one(last):
         return 'gene returned:\n'+clean(str(last['output']), 1600)
     if kind == 'work_save':
         return f"saved your work at version {last.get('version', 'confirmed')} ({last.get('state', 'saved')})."
-    if kind == 'reminder_cancel' and last.get('state') == 'cancelled':
-        return 'reminder cancelled.'
+    if kind == 'schedule_task':
+        return f"scheduled that {last.get('task_kind', 'task')} for {last.get('due_discord', 'then')}."
+    if kind == 'cancel_task' and last.get('state') == 'cancelled':
+        return 'task cancelled.'
+    if kind in ('remember', 'forget'):
+        return 'noted.' if kind == 'remember' else 'forgot that one.'
     if kind in ('web_search', 'web_refine', 'web_sources') and last.get('answer'):
         return clean(str(last['answer']), 1700)
     if kind == 'image_search' and last.get('image_status') == 'prepared':
@@ -118,13 +123,17 @@ def unrecorded(receipts, *, reason='i couldn’t save this chat record.'):
     for item in receipts:
         if item['outcome'] == Outcome.COMPLETED and item['kind'] == 'work_save':
             lines.append(f"your work was saved at version {item['version']}.")
-        elif item['outcome'] == Outcome.COMPLETED and item['kind'] == 'reminder_cancel':
-            lines.append('the reminder was cancelled.')
+        elif item['outcome'] == Outcome.COMPLETED and item['kind'] == 'schedule_task':
+            lines.append('your task was scheduled.')
+        elif item['outcome'] == Outcome.COMPLETED and item['kind'] == 'cancel_task':
+            lines.append('the task was cancelled.')
+        elif item['outcome'] == Outcome.COMPLETED and item['kind'] in ('remember', 'forget'):
+            lines.append(f"that note was {'saved' if item['kind'] == 'remember' else 'removed'}.")
     last = receipts[-1]
     if last['outcome'] == Outcome.COMPLETED:
         if last['kind'] == 'gene_command':
             lines.append('gene returned a confirmed command result.')
-        elif last['kind'] not in ('work_save', 'reminder_cancel'):
+        elif last['kind'] not in SAVED:
             lines.append('that check completed.')
     else:
         lines.append({'rejected': 'that step was rejected.', 'failed': 'that check failed.',

@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .control_store import source_key, source_used
 from .fri_context import ChatSource, addressed_content
-from .gene_controls import arguments, requested
+from .gene_controls import arguments
 from .privacy import clean
 from .web_policy import public_query
 
@@ -34,10 +34,7 @@ def initialize(db):
 
 
 def cancelled(text):
-    # Song titles are data, including "Hold On" or "Nevermind". Existing explicit
-    # controls keep their normal path; only a standalone cancellation aborts early.
-    if any(requested(text, verb) for verb in ('play', 'volume', 'pause', 'resume', 'skip', 'stop')):
-        return False
+    # Song titles are data, including "Hold On" or "Nevermind": only a standalone cancellation aborts.
     return bool(re.fullmatch(
         r"\s*(?:(?:<@!?\d+>|fri|hey|yo|bro|ok|okay|actually|wait|nah|no|please)[,\s]+)*"
         r"(?:never\s?mind|nvm|cancel(?: (?:it|that|this|my request|the request))?|"
@@ -121,8 +118,8 @@ def save(db, guild, conversation, user, revision, text, source, clarification, p
     if value['goal'] == 'web':
         if not public_query(value['topic'], text):
             raise ValueError('A research clarification needs a public topic from this request')
-    elif not requested(text, value['goal']) or value['topic']:
-        raise ValueError('A music clarification needs an explicit original command')
+    elif value['topic']:
+        raise ValueError('A music clarification holds no topic')
     if db.execute("SELECT 1 FROM chat_turns WHERE user_id=? AND json_extract(NULLIF(source,''),'$.id')=?",
                   (user, source.id)).fetchone():
         raise ValueError('This message already has a reply')
@@ -146,7 +143,6 @@ def completion(pending, text, action, argument, source, guild, conversation, use
                 and 0 < int(current.id)-int(origin.id) and pending['revision'] == revision
                 and -5 <= time.time()-origin.timestamp().timestamp() <= TTL
                 and -5 <= time.time()-current.timestamp().timestamp() <= TTL
-                and requested(pending['request_text'], action)
                 and ' '.join(argument.split()).casefold() == answer_text(text, bot_id).casefold()
                 and bool(arguments(action, argument)))
     except (ValueError, KeyError, TypeError):

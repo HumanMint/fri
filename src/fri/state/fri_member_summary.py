@@ -45,7 +45,7 @@ DEPENDS = ("summary_dependencies IS NOT NULL AND EXISTS (SELECT 1 FROM json_each
            "WHERE json_extract(d.value,'$.user_id')=?)")
 # Saved work and reminders the model wrote that may repeat another member's summary (fri #216): their dependencies'
 # tables, and the column naming the item.
-WRITES = (('fri_work_dependencies', 'work_id'), ('fri_reminder_dependencies', 'reminder_id'))
+WRITES = (('fri_work_dependencies', 'work_id'), ('fri_reminder_dependencies', 'reminder_id'), ('fri_task_dependencies', 'task_id'))
 # What such a draft keeps once one of those summaries goes, instead of its title and words.
 WORK_TITLE = 'Withdrawn draft'
 WORK_RETIRED = 'A draft drawing on what Fri remembered about someone, since withdrawn. Nothing from it is retained here.'
@@ -169,10 +169,16 @@ def advance(db, guild, user, covered=False):
         for table, _ in writes(db):  # And saved work and reminders that did (fri #216).
             db.execute(f'UPDATE {table} SET generation=? WHERE guild_id=? AND user_id=?',
                        (generation(db, guild, user), guild, user))
+            if table == 'fri_task_dependencies':  # Tasks drawn on their own summary move with it.
+                db.execute('UPDATE fri_tasks SET own_summary_gen=? WHERE guild_id=? AND user_id=? AND own_summary_gen IS NOT NULL',
+                           (generation(db, guild, user), guild, user))
     else:
         retire(db, 'guild_id=? AND user_id=?', (guild, user))
         retire_dependents(db, "chat_turns.guild_id=? AND json_extract(d.value,'$.user_id')=?", (guild, user))
         retire_writes(db, 'd.guild_id=? AND d.user_id=?', (guild, user))
+        if 'fri_task_dependencies' in dict(writes(db)):  # And tasks that drew on their own summary.
+            db.execute("UPDATE fri_tasks SET state=CASE WHEN state IN ('scheduled','claimed') THEN 'cancelled' ELSE state END,"
+                       "body='',result_note='' WHERE guild_id=? AND user_id=? AND own_summary_gen IS NOT NULL", (guild, user))
 
 
 def retire(db, where, args=()):
@@ -242,6 +248,9 @@ def retire_writes(db, where, args=()):
                        (WORK_TITLE, WORK_RETIRED, *args))
             db.execute("UPDATE fri_posts SET state=CASE WHEN state IN ('pending','authorized','claimed') THEN 'cancelled' "
                        f"ELSE state END,body='' WHERE work_id IN {items}", args)
+        elif table == 'fri_task_dependencies':
+            db.execute("UPDATE fri_tasks SET state=CASE WHEN state IN ('scheduled','claimed') THEN 'cancelled' ELSE state END,"
+                       f"body='',result_note='' WHERE id IN {items}", args)
         else:
             db.execute("UPDATE fri_reminders SET state=CASE WHEN state IN ('pending','scheduled','claimed') THEN "
                        f"'cancelled' ELSE state END,body='' WHERE id IN {items}", args)
@@ -420,6 +429,15 @@ def expiry_triggers(db):
         db.commit()
 
 
+# A rebuild that keeps the old summary's words, revision, origins and provenance (see summary_triggers).
+COVERED = ("NEW.body<>'' AND NEW.revision=OLD.revision AND NEW.through>=OLD.through AND json_valid(OLD.origins) "
+           "AND json_valid(NEW.origins) AND json_valid(OLD.provenance) AND json_valid(NEW.provenance) AND NOT EXISTS "
+           "(SELECT 1 FROM json_each(OLD.origins) o WHERE NOT EXISTS (SELECT 1 FROM json_each(NEW.origins) n "
+           "WHERE n.value IS o.value)) AND NOT EXISTS (SELECT 1 FROM json_each(OLD.provenance) p WHERE NOT EXISTS "
+           "(SELECT 1 FROM json_each(NEW.provenance) q WHERE json_extract(q.value,'$.user_id') IS "
+           "json_extract(p.value,'$.user_id') AND json_extract(q.value,'$.revision') IS json_extract(p.value,'$.revision')))")
+
+
 def summary_triggers(db):
     """A member's summary goes (a withdrawal, an expiry, a privacy change, another member's through its provenance) or
     is replaced by a rebuild that wasn't sent it, and an older controller in a rollback window does that without knowing
@@ -452,7 +470,7 @@ def summary_triggers(db):
         def depending(table, key, item):  # One of their items depends on the summary.
             return (f'EXISTS (SELECT 1 FROM {table} d WHERE d.{key}={item} AND d.guild_id=OLD.guild_id AND '
                     f'd.user_id=OLD.user_id{f" AND d.generation IS NOT {now}" if stale else ""})')
-        work, reminders = WRITES
+        work, reminders, _ = WRITES
         # Correlated EXISTS throughout: SQLite 3.53 skipped a row-value IN in this body under the rebuild trigger's WHEN.
         return f"""
         DELETE FROM chat_pending WHERE EXISTS (SELECT 1 FROM chat_turns WHERE chat_turns.guild_id=chat_pending.guild_id
@@ -468,16 +486,10 @@ def summary_triggers(db):
         UPDATE fri_reminders SET state=CASE WHEN state IN ('pending','scheduled','claimed') THEN 'cancelled'
             ELSE state END,body='' WHERE {depending(*reminders, 'fri_reminders.id')};
         DELETE FROM fri_reminder_dependencies WHERE {depending(*reminders, 'fri_reminder_dependencies.reminder_id')};"""
-    covered = ("NEW.body<>'' AND NEW.revision=OLD.revision AND NEW.through>=OLD.through AND json_valid(OLD.origins) "
-               "AND json_valid(NEW.origins) AND json_valid(OLD.provenance) AND json_valid(NEW.provenance) AND NOT EXISTS "
-               "(SELECT 1 FROM json_each(OLD.origins) o WHERE NOT EXISTS (SELECT 1 FROM json_each(NEW.origins) n "
-               "WHERE n.value IS o.value)) AND NOT EXISTS (SELECT 1 FROM json_each(OLD.provenance) p WHERE NOT EXISTS "
-               "(SELECT 1 FROM json_each(NEW.provenance) q WHERE json_extract(q.value,'$.user_id') IS "
-               "json_extract(p.value,'$.user_id') AND json_extract(q.value,'$.revision') IS json_extract(p.value,'$.revision')))")
     triggers = (('member_summary_gone', 'AFTER DELETE ON fri_member_summaries FOR EACH ROW', body(False)),
-                ('member_summary_replaced', f'AFTER UPDATE ON fri_member_summaries FOR EACH ROW WHEN NOT ({covered})',
+                ('member_summary_replaced', f'AFTER UPDATE ON fri_member_summaries FOR EACH ROW WHEN NOT ({COVERED})',
                  body(False)),
-                ('member_summary_carried', f'AFTER UPDATE ON fri_member_summaries FOR EACH ROW WHEN {covered}',
+                ('member_summary_carried', f'AFTER UPDATE ON fri_member_summaries FOR EACH ROW WHEN {COVERED}',
                  body(True)))
     # Replaced, so a body changed since an earlier controller made them takes effect, in one transaction, so a start cut
     # off between them, or an older controller starting meanwhile, never finds one missing (as erasure_triggers does).

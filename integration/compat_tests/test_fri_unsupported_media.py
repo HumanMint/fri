@@ -330,7 +330,7 @@ def outside(monkeypatch, tmp_path, text):
     def handler(request):
         sent.append(json.loads(request.content))
         answer = {'response_kind': 'reply', 'reaction': None, 'reply': '144. gifs are beyond me though',
-                  'request_draft': None, 'action': None, 'notes': [], 'allow_closing': False}
+                  'request_draft': None, 'notes': [], 'allow_closing': False}
         return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(answer)))+'\n\n')
     fri.chat = Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(handler))
     return fri, agent, event, load, sent

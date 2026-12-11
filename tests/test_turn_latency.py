@@ -28,7 +28,7 @@ GUILD, CHANNEL, BOT, SPEAKER = 123456789012345678, 223456789012345678, 323456789
 PEOPLE = [SPEAKER + 1000 + i for i in range(9)]  # With the speaker, ten distinct participants.
 TOKENS = {'GENE_RUNTIME_TOKEN': 'r' * 32, 'GENE_FRI_TOKEN': 'f' * 32}
 READS = ('/chat/context', '/agent/state', '/agent/context', '/agent/contexts', '/status', '/controls/recent',
-         '/controls/catalog')
+         '/controls/catalog', '/chat/memory/search', '/agent/memory/lore/list', '/agent/memory/self_model/list')
 WRITES = {sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE}
 ids = itertools.count(1)
 
@@ -165,8 +165,14 @@ def test_a_ten_person_turn_stays_light(tmp_path, monkeypatch, caplog):
             world.path = ''
             for method, path, body in (('GET', '/agent/state', None), ('GET', '/status', None), ('GET', '/controls/catalog', None),
                                        ('POST', '/agent/context', {'guild_id': str(GUILD), 'user_id': str(PEOPLE[0]),
-                                                                    'channel_id': str(CHANNEL)})):
+                                                                    'channel_id': str(CHANNEL)}),
+                                      ('POST', '/chat/memory/search', {'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL),
+                                                                       'conversation_id': f'public:{CHANNEL}', 'query': 'show'}),
+                                      *(('POST', f'/agent/memory/{kind}/list', {'guild_id': str(GUILD), 'user_id': str(SPEAKER+1)})
+                                        for kind in ('lore', 'self_model'))):
+                started = time.monotonic()
                 await fri.api(method, path, body)  # The read endpoints the turn doesn't reach itself.
+                assert path not in READS[-3:] or time.monotonic()-started < 0.25
             return result, (asked[0]-began)*1000, turn + world.writes
         finally:
             await ready.__aexit__(None, None, None)

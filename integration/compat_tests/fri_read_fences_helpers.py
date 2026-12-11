@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 import discord
 import httpx
 
-from compat_tests.test_fri_chat import response_event
+from compat_tests.test_fri_chat import call_event, response_event
 from compat_tests.test_fri_member_profiles import GENERAL, world
 from fri.fri import Fri
 from fri.fri_chat import Chat
@@ -22,11 +22,11 @@ def model(sent, channel_id, reply):
     """A model that reads the channel first, then answers; every request it gets lands in `sent`."""
     def handler(request):
         sent.append(json.loads(request.content))
+        if len(sent) == 1:  # The first call is a native read; the answer comes after its result.
+            return httpx.Response(200, text='data: '+json.dumps(call_event('read_recent',
+                {'channel_id': str(channel_id), 'window': 'recent'}))+'\n\n')
         answer = {'response_kind': 'reply', 'reaction': None, 'reply': reply,
-                  'request_draft': None, 'action': None, 'notes': [], 'allow_closing': False}
-        if len(sent) == 1:
-            answer['reply'] = ''
-            answer['action'] = {'kind': 'read_recent', 'channel_id': str(channel_id), 'window': 'recent'}
+                  'request_draft': None, 'notes': [], 'allow_closing': False}
         return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(answer)))+'\n\n')
     return Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(handler))
 

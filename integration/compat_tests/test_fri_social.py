@@ -12,11 +12,16 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from compat_tests.fri_actions_helpers import harness
-from fri.fri_chat import ChatResult
 from fri.fri_context import ChatSource
 from fri.fri_errors import ControllerRejected
-from fri.fri_social import SocialButton, component, deliver_one, execute, render, show_preview
+from fri.fri_social import (
+    SocialButton,
+    available,
+    deliver_one,
+    execute,
+    render,
+    show_preview,
+)
 from fri.fri_workspace import send_once
 from fri.state.api import create_app
 from fri.state.config import Settings
@@ -143,41 +148,37 @@ def test_delivery_attempts_once_restarts_and_does_not_resurrect_erased_reminders
     asyncio.run(scenario())
 
 
-def test_tools_prepare_preview_then_explicit_bound_button_schedules_without_model(api, tmp_path):
+def test_schedule_task_runs_at_once_without_a_preview_and_blocks_after_private_evidence(api, tmp_path):
     async def scenario():
         client, call = api
         event = source()
         message = Mock(spec=discord.Message, id=int(event.id), content='remind me tomorrow to update the mods',
             author=SimpleNamespace(id=10, display_name='Member'), guild=None, webhook_id=None)
         message.channel = Mock(spec=discord.DMChannel, id=999, fetch_message=AsyncMock(return_value=message))
-        message.reply = AsyncMock(return_value=SimpleNamespace(id=888))
         agent = SimpleNamespace(config={'enabled': True, 'support_dms': True}, member=AsyncMock(return_value=SimpleNamespace(id=10)),
             **UNTOUCHED)
         fri = SimpleNamespace(api=call, data=tmp_path, agent=agent, guild_id=123, workshop_id=456, user=SimpleNamespace(id=50))
         actions = SimpleNamespace(event=message, public=False, guild=123, user=10, agent=agent, fri=fri,
             scope=DM, revision=0, private_evidence=False, message=message.content, conversation={},
             summary_generation=dict)  # No summary in this turn (fri #171).
-        action = {'kind': 'reminder_prepare', 'body': 'update the mods', 'local_time': future(), 'timezone': 'UTC'}
+        assert set(available(actions)) == {'schedule_task', 'list_tasks', 'cancel_task'}
+        assert set(available(actions)['schedule_task']) == {'utc_now', 'server_default_timezone'}
+        action = {'kind': 'schedule_task', 'task_kind': 'remind', 'body': 'update the mods', 'local_time': future(), 'timezone': 'UTC'}
         result = await execute(actions, action)
-        await show_preview(fri, message, result['social_preview'])
+        assert result['state'] == 'scheduled' and result['scope'] == 'this DM' and result['task_kind'] == 'remind'
+        assert result['due_discord'] == f"<t:{int(result['due'])}:F>" and 'social_preview' not in result
         social = Social(client.app.state.store)
-        row = social.reminder_list(DM)['items'][0]
-        assert row['state'] == 'pending' and social.reminder_claim() is None
-        button = SocialButton('reminder', row['id'], 'confirm')
-        interaction = Mock(spec=discord.Interaction, client=fri, id=int(source(2, interaction=True).id),
-            user=SimpleNamespace(id=10, bot=False, display_name='Member'), guild_id=None, channel_id=999,
-            channel=message.channel, message=SimpleNamespace(id=888, author=fri.user),
-            data={'custom_id': button.item.custom_id}, response=SimpleNamespace(defer=AsyncMock()),
-            edit_original_response=AsyncMock(), followup=SimpleNamespace(send=AsyncMock()))
-        await button.callback(interaction)
-        assert social.reminder_list(DM)['items'][0]['state'] == 'scheduled'
-        assert interaction.edit_original_response.await_count == 1
-        assert not interaction.followup.send.await_count
-        assert component(interaction, 50)
-        interaction.message.author.id = 51
-        assert not component(interaction, 50)
+        assert social.task_list(DM)['items'][0]['body'] == 'update the mods'
+        assert (await execute(actions, {'kind': 'list_tasks', 'include_recent': False}))['items'][0]['id'] == result['id']
+        for bad in ('../x', 'A'*32):
+            assert 'blocked' in await execute(actions, {'kind': 'cancel_task', 'task_id': bad})
+        cancelled = await execute(actions, {'kind': 'cancel_task', 'task_id': result['id']})
+        assert (cancelled['state'], cancelled['detail']) == ('cancelled', '')
+        assert set(available(SimpleNamespace(**{**vars(actions), 'private_evidence': True}))) == {'list_tasks', 'cancel_task'}
         actions.private_evidence = True
         assert 'blocked' in await execute(actions, action)
+        actions.event = SimpleNamespace(**{**vars(message), 'channel': message.channel, 'content': 'x'})
+        assert available(actions) == {}  # Not a Discord message: nothing offered.
     asyncio.run(scenario())
 
 
@@ -192,61 +193,6 @@ def test_cards_use_bounded_persistent_buttons_and_disabled_pings(store):
     assert all(len(child.item.custom_id) < 100 for child in view.children)
     with store.connection() as db:
         assert db.execute('SELECT COUNT(*) FROM fri_plan_votes').fetchone()[0] == 0
-
-
-@pytest.mark.parametrize('failure', ['', 'edit', 'delete', 'expired', 'privacy', 'user', 'channel', 'cancel'])
-def test_reminder_short_clarification_through_real_fri_talk(api, tmp_path, monkeypatch, failure):
-    async def scenario():
-        client, call = api
-        fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        fri.api = call
-        event = source()
-        original = Mock(spec=discord.Message, id=int(event.id), content='remind me tomorrow at 7 to update the mods',
-            author=SimpleNamespace(id=10, display_name='Member'), guild=None, webhook_id=None,
-            attachments=[], embeds=[], edited_at=None)
-        dm = Mock(spec=discord.DMChannel, id=999, history=Mock(return_value=AsyncMock()))
-        original.channel = dm
-        answer = Mock(spec=discord.Message, id=int(source(3).id), content='7 pm',
-            author=original.author, guild=None, webhook_id=None, channel=dm, attachments=[], embeds=[], edited_at=None)
-        if failure == 'expired':
-            original.id -= 301000 << 22
-        dm.fetch_message = AsyncMock(side_effect=lambda mid: original if mid == original.id else answer)
-        action = {'kind': 'reminder_prepare', 'body': 'update the mods', 'local_time': future(), 'timezone': 'UTC'}
-        fri.chat_once = AsyncMock(side_effect=[ChatResult(reply='7 am or 7 pm?', status='completed'),
-            ChatResult(action=action, status='completed'), ChatResult(reply='Ask again with the reminder details.', status='completed')])
-        try:
-            first = await fri.talk(123, 999, 10, original.content, 'private', event=original)
-            await fri.record_turn(first)  # The delivered question arms the clarification.
-            assert first.reply == '7 am or 7 pm?'
-            if failure == 'edit':
-                original.content = 'changed request'
-            elif failure == 'delete':
-                async def fetch(mid):
-                    if mid == original.id:
-                        raise discord.NotFound(SimpleNamespace(status=404, reason='deleted'), 'deleted')
-                    return answer
-                dm.fetch_message.side_effect = fetch
-            elif failure == 'privacy':
-                client.app.state.store.personal_control('10', 'disable')
-            elif failure == 'user':
-                answer.author = SimpleNamespace(id=11, display_name='Other member')
-            elif failure == 'channel':
-                dm = Mock(spec=discord.DMChannel, id=1000, fetch_message=AsyncMock(return_value=answer),
-                          history=Mock(return_value=AsyncMock()))
-                answer.channel = dm
-            elif failure == 'cancel':
-                answer.content = 'cancel'
-            result = await fri.talk(123, dm.id, answer.author.id, answer.content, 'private', event=answer)
-            rows = Social(client.app.state.store).reminder_list(DM)['items']
-            if not failure:
-                assert result.social_preview['kind'] == 'reminder'
-                assert rows[0]['state'] == 'pending'
-                assert Social(client.app.state.store).reminder_claim() is None
-            else:
-                assert result.social_preview is None and rows == []
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
 
 
 def test_game_night_tool_publish_availability_and_rsvp_buttons_use_real_controller(api, tmp_path):

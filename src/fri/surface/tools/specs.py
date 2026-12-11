@@ -6,6 +6,9 @@ import discord
 from ...fri_image_request import MAX_REQUEST as MAX_REQUEST
 from ...privacy import clean
 from .text import (
+    CANCEL_TASK as CANCEL_TASK,
+)
+from .text import (
     CHANNEL_CAPABILITIES as CHANNEL_CAPABILITIES,
 )
 from .text import (
@@ -18,19 +21,16 @@ from .text import (
     IMAGE_SEARCH as IMAGE_SEARCH,
 )
 from .text import (
+    LIST_TASKS as LIST_TASKS,
+)
+from .text import (
     PLAN_PREPARE as PLAN_PREPARE,
 )
 from .text import (
     PREPARE_POST as PREPARE_POST,
 )
 from .text import (
-    REMINDER_CANCEL as REMINDER_CANCEL,
-)
-from .text import (
-    REMINDER_LIST as REMINDER_LIST,
-)
-from .text import (
-    REMINDER_PREPARE as REMINDER_PREPARE,
+    SCHEDULE_TASK as SCHEDULE_TASK,
 )
 from .text import (
     WINDOWS as WINDOWS,
@@ -72,9 +72,9 @@ async def read_recent(actions, offering):
 
 
 async def image_search(actions, offering):
-    from ...fri_image_share import descriptor, requested
+    from ...fri_image_share import descriptor
     if (actions.agent.state.get('web_search_enabled') and actions.media_allowed and not actions.private_evidence
-            and isinstance(actions.event, discord.Message) and requested(actions.message)):
+            and isinstance(actions.event, discord.Message)):
         return descriptor()
 
 
@@ -96,12 +96,17 @@ async def gene_command(actions, offering):
     return {'commands': commands, 'description': GENE_COMMAND} if commands else None
 
 
+def valid_command(args, context):
+    from ...gene_controls import arguments
+    arguments(args['action'], args['argument'])
+
+
 def of(group, kind):
     """One tool's offer out of a module's available(), which builds a whole group; the group is made once per pass
     (the reminder tools share one clock reading)."""
     async def offer(actions, offering):
         if group not in offering.memo:
-            from ... import fri_social, fri_workspace
-            offering.memo[group] = (fri_workspace if group == 'work' else fri_social).available(actions)
+            from ... import fri_memory_tools, fri_social, fri_workspace
+            offering.memo[group] = {'work': fri_workspace, 'memory': fri_memory_tools}.get(group, fri_social).available(actions)
         return offering.memo[group].get(kind)
     return offer

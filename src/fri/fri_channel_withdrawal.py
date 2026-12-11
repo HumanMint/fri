@@ -348,6 +348,7 @@ class ChannelWithdrawals:
             if context.get(key) is not None:
                 context[key] = {}
         context['member_summary'] = None
+        context.pop('server_lore', None), context.pop('self_model', None)  # Lore and self-model, which a channel's words may be in.
         # And what a tool read for its follow-up request (an owner's report, say): it can hold the channel's words as
         # well, and can't be read again (Sol round 3 of #372).
         context['action_result'], context['action_results'] = None, []

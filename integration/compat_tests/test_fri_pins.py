@@ -9,8 +9,9 @@ import pytest
 
 from compat_tests.test_fri_looking import loads, picture, read_harness
 from fri.fri_actions import PINS, Actions
-from fri.fri_chat import INSTRUCTIONS, WINDOWS
+from fri.fri_chat import INSTRUCTIONS
 from fri.fri_images import details
+from fri.surface.tools.text import WINDOWS
 
 
 def pinned(monkeypatch, tmp_path):

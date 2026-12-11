@@ -9,9 +9,9 @@ import time
 import discord
 
 from . import feedback as commands
+from .agent.tools import TOOLS
 from .fri_agent_model import ATTENTION, DIAGNOSIS, routing_enabled
 from .fri_context import discord_source
-from .fri_conversation import PERSISTENT_MODEL_WRITES
 from .fri_errors import (
     UNREACHABLE,
     AuthorErased,
@@ -20,21 +20,13 @@ from .fri_errors import (
     GateClosed,
     TurnUnreachable,
 )
-from .fri_history_search import READ_ONLY_AFTER_HISTORY, HistorySearch
+from .fri_history_search import HistorySearch, valid_action
 from .fri_images import details, image_context, look, lookable, media, started_a_thread
 from .fri_memes import carried, reacted
 from .fri_pending import Clarification, completion, research_query
 from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
-from .gene_controls import (
-    arguments,
-    correction,
-    grounded,
-    just_played,
-    music_control_intent,
-    own_words,
-    requested,
-)
+from .gene_controls import arguments, grounded, own_words
 from .privacy import clean
 from .web_policy import public_query
 
@@ -79,9 +71,9 @@ class Actions:
         self.research = None
         self.earlier = None  # The speaker's earlier exchange a lookup searches (see said_earlier), rechecked at its fence.
         self.search_count = 0
+        self.executed = 0  # Steps this turn has run, to keep an own-DM search a fresh turn's only one.
         self.image_context = {}
         self.music_receipts = []  # This member's Gene receipts here, as the controller has them.
-        self.music_correctable = None  # The controller: a play of theirs a correction could put right now.
         self.media_allowed = False
         self.invitation = None
         self.turn_context = None
@@ -92,27 +84,7 @@ class Actions:
         from .fri_image_share import ImageShare
         self.image_share = ImageShare(self)
         self.history = HistorySearch(self)
-
-    def command_requested(self, action):
-        if not music_control_intent(self.message, action.get('action'),
-                                  music_context=getattr(self, 'music_context', False)):
-            return False
-        continuation_only = getattr(self, 'continuation_only', None)
-        if continuation_only and action.get('action') != continuation_only:
-            return False
-        if not continuation_only and (requested(self.message, action.get('action')) or self.correcting(action)):
-            return True
-        if self.burst_permission(action):
-            return True
-        return bool(self.event and completion(self.pending, self.message, action.get('action'),
-            action.get('argument'), discord_source(self.event).model_dump(),
-            str(self.guild), self.scope.get('conversation_id', ''), str(self.user), self.revision,
-            str(getattr(getattr(self.fri, 'user', None), 'id', ''))))
-
-    def correcting(self, action):
-        """Putting right the song Gene just played for them: "not that one, X" with X in their own words."""
-        recent = self.music_correctable if self.music_correctable is not None else just_played(self.music_receipts)
-        return action.get('action') == 'play' and correction(self.message, action.get('argument') or '') and recent
+        self.live, self.dm = {}, False  # This call's fresh channels and DM mode, for the tool being run (see execute).
 
     def observe(self, scope, user, revision):
         # Keep the first revision read this turn: a later read must not relabel earlier evidence,
@@ -309,35 +281,32 @@ class Actions:
         return channels
 
     async def available(self):
-        """What this turn offers, each tool's offer in today's order (the registry's, fri.agent.tools)."""
-        from .agent.tools import TOOLS, Offering
-        from .agent.tools.legacy import OFFER
-        specs = TOOLS
+        """What this turn offers, each tool's offer in registration order (fri.agent.tools)."""
+        from .agent.tools import Offering
         outside = bool(self.invitation and self.invitation.outside)
         if outside:
             if not await self.invitation.current():
                 return {}
-            order, channels = ('web_search', 'web_sources'), {}
+            order, channels = [name for name, spec in TOOLS.items() if spec.outside_allowed], {}
         else:
-            if self.history.dm_candidate():
-                if not await self.history.dm_offer() or self.history.pages:
-                    return {}
-                offer = await specs['history_search'].offer(self, Offering({}, {}, {}))
-                return {'history_search': offer} if offer else {}
             channels = await self.channels()
             if not channels:
-                return {}
-            order = OFFER
+                if not self.history.dm_candidate() or self.history.pages or not await self.history.dm_offer():
+                    return {}
+                offer = await TOOLS['history_search'].offer(self, Offering({}, {}, {}))
+                return {'history_search': offer} if offer else {}
+            order = list(TOOLS)
         offering = Offering({}, channels, {})
         for name in order:
-            if (offer := await specs[name].offer(self, offering)) is not None:
+            if (offer := await TOOLS[name].offer(self, offering)) is not None:
                 offering.offered[name] = offer
         actions = offering.offered
         if outside:
             return actions
         if self.private_evidence:
-            for kind in PERSISTENT_MODEL_WRITES:
-                actions.pop(kind, None)
+            for name, spec in TOOLS.items():
+                if spec.persistent_write:
+                    actions.pop(name, None)
             if 'clarify' in actions:
                 goals = [goal for goal in actions['clarify']['goals'] if goal in ('play', 'volume')]
                 if goals:
@@ -356,16 +325,25 @@ class Actions:
             'history_channels': [c for c in overview['history_channels'] if c in channels]}
 
     async def execute(self, action):
-        dm = self.history.dm_candidate() or self.history.dm_request is not None
+        kind = action.get('kind')
+        # A DM search is the model's own pick (a blank channel), and only a fresh turn's first step; every other DM tool
+        # stays as on any turn. The turn is reserved last (see below), so a refusal never leaves a request held.
+        if self.history.dm_request is not None:
+            return {'blocked': 'This private history request permits one search only.'}
+        dm = kind == 'history_search' and not action.get('channel_id') and self.history.dm_candidate()
         if dm:
-            if action.get('kind') != 'history_search' or self.history.dm_request is not None:
-                return {'blocked': 'This private history request permits one search only.'}
-            self.history.dm_reserve()
+            if (self.executed or self.private_evidence or self.sources or self.revisions or self.overview
+                    or self.reads or self.history.pages or self.search_count):
+                return {'blocked': 'Ask for private DM history search in a fresh message.'}
+            if not valid_action(action) or any(action[k] for k in ('channel_id', 'cursor', 'author', 'has')):
+                return {'blocked': 'This private history search is unavailable.'}
+            if not await self.history.dm_bound():
+                return {'blocked': 'This private history request changed or is unavailable.'}
         if self.invitation:
             await self.invitation.require_current()
             if self.invitation.outside:
                 return await self.invited_web(action)
-        if self.private_evidence and action.get('kind') in PERSISTENT_MODEL_WRITES:
+        if self.private_evidence and getattr(TOOLS.get(action.get('kind')), 'persistent_write', False):
             return {'blocked': 'Read member evidence cannot be copied into a persistent draft, post or setting. '
                     'Provide the request in a fresh message.'}
         if self.conversation and (self.conversation.get('message_burst') or self.conversation.get('reply_target')):
@@ -374,7 +352,6 @@ class Actions:
                 return {'blocked': 'The conversation evidence changed. Send a fresh request.'}
         from .fri_images import require_current
         await require_current(self.image_context, self.event)  # Fresh: the conversation check above awaited.
-        kind = action.get('kind')
         channels = {} if dm else await self.channels(fresh=True, around=kind == 'read_recent')
         if not channels and not dm:
             return {'blocked': 'No approved channels are currently readable.'}
@@ -384,117 +361,118 @@ class Actions:
             raise AuthorErased()
         if fence.get('dms') and not fence['dms']():  # And a DM's switch, as before the model request.
             raise GateClosed('dms off')
-        if self.history.pages and kind not in READ_ONLY_AFTER_HISTORY:
+        spec = TOOLS.get(kind)
+        if self.history.pages and not getattr(spec, 'read_only_after_history', False):
             return {'blocked': 'Archive evidence cannot authorize another action. Ask for that action in a fresh message.'}
-        if kind == 'history_search':
-            return await self.history.execute(action, channels, dm=dm)
-        from .fri_social import KINDS as SOCIAL_KINDS
-        from .fri_social import execute as social_execute
-        if kind in SOCIAL_KINDS:
-            return await social_execute(self, action)
-        from .fri_workspace import KINDS, execute
-        if kind in KINDS:
-            return await execute(self, action)
-        if kind == 'preview_voice':
-            if not self.owner or self.settings_version is None:
-                return {'blocked': 'Voice settings are available only to the verified owner in private.'}
-            notes = action.get('voice_notes')
-            if not isinstance(notes, str) or not notes.strip() or len(notes) > 1500 or clean(notes, 1500) != notes:
-                return {'blocked': 'Keep voice preferences within 1500 characters without secrets.'}
-            state = await self.fri.api('GET', '/agent/state')
-            if state['version'] != self.settings_version:
-                self.agent.state = state
-                return {'blocked': 'Settings changed while preparing this preview. Ask again for a fresh preview.'}
-            return {'kind': kind, 'settings_preview': {'changes': {'voice_notes': notes},
-                    'version': state['version']}}
-        if kind == 'web_sources':
-            matches = [r for r in self.web_research if not action.get('query') or r['query'] == action['query']]
-            return {'kind': kind, **matches[0]} if matches else {'blocked': 'That search is no longer retained here. Ask for a fresh lookup.'}
-        if kind == 'image_search':
-            return await self.image_share.execute(action.get('query'))
-        if kind == 'gene_command':
-            return await self.control(action, channels)
-        if kind == 'gene_diagnose':
-            return await self.diagnose(channels)
-        if kind == 'clarify':
-            value = Clarification.model_validate({k: v for k, v in action.items() if k != 'kind'}).model_dump()
-            if self.private_evidence:
-                if value['goal'] not in ('play', 'volume') or value['topic'] or not requested(self.message, value['goal']):
-                    return {'blocked': 'Read member evidence cannot be persisted in a clarification.'}
-                original = await self.event.channel.fetch_message(self.event.id)
-                if (original.author.id != self.user or original.webhook_id or original.content != self.event.content):
-                    return {'blocked': 'Your current request changed. Send a fresh complete request.'}
-                value['question'] = ('what song do you want?' if value['goal'] == 'play'
-                                     else 'what volume from 0 to 100?')
-            if (value['goal'] == 'web' and public_query(value['topic'], self.message) or
-                    value['goal'] in ('play', 'volume') and requested(self.message, value['goal']) and not value['topic']):
-                return {'clarification': value}
-            return {'blocked': 'That question cannot extend an earlier command. Ask for a fresh complete request.'}
-        if kind == 'web_refine':
-            if (not self.agent.state.get('web_search_enabled') or not self.research or
-                    self.search_count != 1 or action.get('query') not in ('', self.research['query'])):
-                return {'blocked': 'There is no current public lookup to refine.'}
-            self.search_count += 1
-            result, status = await self.lookup_public(self.research['query'], self.research)
-            if status == 'completed' and result.get('answer') and result.get('sources'):
-                result['query'] = self.research['query']
-            return result
-        if kind == 'web_search':
-            query = research_query(action.get('query'), self.message, self.pending)
-            earlier = None if query else self.said_earlier(action.get('query'))
-            query = action.get('query') if earlier else query
-            if not self.agent.state.get('web_search_enabled') or not query or self.search_count:
-                return self.no_topic()
-            if not public_query(query, self.message) and not earlier and not await self.pending_unchanged():
-                return {'blocked': 'The earlier question changed. Ask briefly which topic they mean.'}
-            if earlier:
-                self.earlier = earlier  # Before any wait: fenced rechecks it right before the search.
-                if not await self.still_said(earlier, query) or self.taken_back(exchange(earlier)):
-                    return self.no_topic()
-            if not public_query(query, self.message):
-                # Validate provenance before searching; a later command or timeout can
-                # consume the pending question without losing the completed research.
-                try:
-                    await self.fri.api('POST', '/chat/research/start', {**self.scope,
-                        'revision': self.revision, 'source': discord_source(self.event).model_dump(),
-                        'input': self.message, 'query': query})
-                except ControllerRejected:
-                    if not earlier:
-                        raise
-                    return self.no_topic()  # Taken back, or memory changed, since the context was read.
-            self.search_count += 1
-            result, status = await self.lookup_public(query)
-            if status == 'completed' and result.get('answer') and result.get('sources'):
-                result['query'] = query
-                self.research = {k: result[k] for k in ('query', 'answer', 'sources', 'checked_at')}
-            return result
-        if kind in ('learning_overview', 'run_learning'):
-            self.private_evidence = True
-            if not self.owner:
-                return {'blocked': 'Learning administration is available only to the verified owner in private.'}
-            receipt = None
-            if kind == 'run_learning':
-                if not set(self.agent.state['history_channels']) <= set(channels):
-                    return {'blocked': 'Some configured learning channels are not currently readable.'}
-                if self.agent.saved_turns.closed():  # Its batch couldn't be sent anyway (see Agent.learn, fri #335).
-                    # Why, as fri health says it, as far as it's known: not always an unreadable record (fri #361).
-                    from .fri_watch import held_for
-                    why = held_for(self.agent.saved_turns.status()['closed_for'])
-                    return {'blocked': 'Learning is paused while saved context is held back'
-                                       + (': ' + ' and '.join(why) if why else '') + '. fri health says until when.'}
-                claim = await self.fri.api('POST', '/agent/learning/request', self.agent.identity(self.user))
-                if 'blocked' in claim:
-                    return claim
-                receipt = await self.agent.learn(claim)
-            overview = await self.fri.api('POST', '/agent/learning/overview', self.agent.identity(self.user))
-            self.overview = self.scoped_overview(overview, channels)
-            self.sources.update(self.overview['history_channels'])
-            # A retained report can come from a channel that is no longer a learning channel.
-            self.sources.update(row['channel_id'] for key in ('reports', 'summaries', 'historical_notes')
-                                for row in self.overview[key] if row.get('channel_id'))
-            return {'kind': kind, 'completion': receipt, 'evidence': self.overview}
-        if kind != 'read_recent':
+        if spec is None or spec.execute is None:
             return {'blocked': 'That action is not available.'}
+        self.live, self.dm = channels, dm
+        self.executed += 1
+        if dm:
+            self.history.dm_reserve()
+        return await spec.execute(self, action)
+
+    async def preview_voice(self, action):
+        if not self.owner or self.settings_version is None:
+            return {'blocked': 'Voice settings are available only to the verified owner in private.'}
+        notes = action.get('voice_notes')
+        if not isinstance(notes, str) or not notes.strip() or len(notes) > 1500 or clean(notes, 1500) != notes:
+            return {'blocked': 'Keep voice preferences within 1500 characters without secrets.'}
+        state = await self.fri.api('GET', '/agent/state')
+        if state['version'] != self.settings_version:
+            self.agent.state = state
+            return {'blocked': 'Settings changed while preparing this preview. Ask again for a fresh preview.'}
+        return {'kind': 'preview_voice', 'settings_preview': {'changes': {'voice_notes': notes},
+                'version': state['version']}}
+
+    async def web_sources(self, action):
+        matches = [r for r in self.web_research if not action.get('query') or r['query'] == action['query']]
+        return {'kind': 'web_sources', **matches[0]} if matches else {'blocked': 'That search is no longer retained here. Ask for a fresh lookup.'}
+
+    async def clarify(self, action):
+        value = Clarification.model_validate({k: v for k, v in action.items() if k != 'kind'}).model_dump()
+        if self.private_evidence:
+            if value['goal'] not in ('play', 'volume') or value['topic']:
+                return {'blocked': 'Read member evidence cannot be persisted in a clarification.'}
+            original = await self.event.channel.fetch_message(self.event.id)
+            if (original.author.id != self.user or original.webhook_id or original.content != self.event.content):
+                return {'blocked': 'Your current request changed. Send a fresh complete request.'}
+            value['question'] = ('what song do you want?' if value['goal'] == 'play'
+                                 else 'what volume from 0 to 100?')
+        if (value['goal'] == 'web' and public_query(value['topic'], self.message) or
+                value['goal'] in ('play', 'volume') and not value['topic']):
+            return {'clarification': value}
+        return {'blocked': 'That question cannot extend an earlier command. Ask for a fresh complete request.'}
+
+    async def web_refine(self, action):
+        if (not self.agent.state.get('web_search_enabled') or not self.research or
+                self.search_count != 1 or action.get('query') not in ('', self.research['query'])):
+            return {'blocked': 'There is no current public lookup to refine.'}
+        self.search_count += 1
+        result, status = await self.lookup_public(self.research['query'], self.research)
+        if status == 'completed' and result.get('answer') and result.get('sources'):
+            result['query'] = self.research['query']
+        return result
+
+    async def web_search(self, action):
+        query = research_query(action.get('query'), self.message, self.pending)
+        earlier = None if query else self.said_earlier(action.get('query'))
+        query = action.get('query') if earlier else query
+        if not self.agent.state.get('web_search_enabled') or not query or self.search_count:
+            return self.no_topic()
+        if not public_query(query, self.message) and not earlier and not await self.pending_unchanged():
+            return {'blocked': 'The earlier question changed. Ask briefly which topic they mean.'}
+        if earlier:
+            self.earlier = earlier  # Before any wait: fenced rechecks it right before the search.
+            if not await self.still_said(earlier, query) or self.taken_back(exchange(earlier)):
+                return self.no_topic()
+        if not public_query(query, self.message):
+            # Validate provenance before searching; a later command or timeout can
+            # consume the pending question without losing the completed research.
+            try:
+                await self.fri.api('POST', '/chat/research/start', {**self.scope,
+                    'revision': self.revision, 'source': discord_source(self.event).model_dump(),
+                    'input': self.message, 'query': query})
+            except ControllerRejected:
+                if not earlier:
+                    raise
+                return self.no_topic()  # Taken back, or memory changed, since the context was read.
+        self.search_count += 1
+        result, status = await self.lookup_public(query)
+        if status == 'completed' and result.get('answer') and result.get('sources'):
+            result['query'] = query
+            self.research = {k: result[k] for k in ('query', 'answer', 'sources', 'checked_at')}
+        return result
+
+    async def learning(self, action):
+        kind, channels = action['kind'], self.live
+        self.private_evidence = True
+        if not self.owner:
+            return {'blocked': 'Learning administration is available only to the verified owner in private.'}
+        receipt = None
+        if kind == 'run_learning':
+            if not set(self.agent.state['history_channels']) <= set(channels):
+                return {'blocked': 'Some configured learning channels are not currently readable.'}
+            if self.agent.saved_turns.closed():  # Its batch couldn't be sent anyway (see Agent.learn, fri #335).
+                # Why, as fri health says it, as far as it's known: not always an unreadable record (fri #361).
+                from .fri_watch import held_for
+                why = held_for(self.agent.saved_turns.status()['closed_for'])
+                return {'blocked': 'Learning is paused while saved context is held back'
+                                   + (': ' + ' and '.join(why) if why else '') + '. fri health says until when.'}
+            claim = await self.fri.api('POST', '/agent/learning/request', self.agent.identity(self.user))
+            if 'blocked' in claim:
+                return claim
+            receipt = await self.agent.learn(claim)
+        overview = await self.fri.api('POST', '/agent/learning/overview', self.agent.identity(self.user))
+        self.overview = self.scoped_overview(overview, channels)
+        self.sources.update(self.overview['history_channels'])
+        # A retained report can come from a channel that is no longer a learning channel.
+        self.sources.update(row['channel_id'] for key in ('reports', 'summaries', 'historical_notes')
+                            for row in self.overview[key] if row.get('channel_id'))
+        return {'kind': kind, 'completion': receipt, 'evidence': self.overview}
+
+    async def read_recent(self, action):
+        channels, kind = self.live, 'read_recent'
         self.private_evidence = True
         channel_id = action.get('channel_id') or next(iter(channels))
         if channel_id not in channels:
@@ -637,11 +615,14 @@ class Actions:
             arguments(verb, argument)
         except ValueError as exc:
             return {'blocked': str(exc)}
-        if not self.command_requested(action):
+        burst = self.burst_permission(action)
+        answered = not burst and bool(completion(self.pending, self.message, verb, argument,
+            discord_source(self.event).model_dump(), str(self.guild), self.scope.get('conversation_id', ''), str(self.user),
+            self.revision, str(getattr(getattr(self.fri, 'user', None), 'id', ''))))
+        continued = bool(burst or answered)
+        continuation_only = getattr(self, 'continuation_only', None)
+        if continuation_only and (verb != continuation_only or not (continued or (argument and own_words(argument, self.message)))):
             return {'blocked': 'That music request expired or needs a fresh instruction. Ask me to play it with the song included.'}
-        correcting = not requested(self.message, verb) and self.correcting(action)
-        continued = not requested(self.message, verb) and not correcting  # Gene checks a correction itself.
-        burst = self.burst_permission(action) if continued else None
         if continued and not burst and not await self.pending_unchanged():
             return {'blocked': 'The earlier music request changed. Ask again with the song included.'}
         # A command receipt outlives erasure and returns as context, so it may hold only the
@@ -663,7 +644,6 @@ class Actions:
             target = (await controls_catalog(self.fri)).get('dm_channel_id', '')
             if target not in channels:
                 return {'blocked': 'The configured bot commands channel is not accessible. Ask there instead.'}
-        from .fri_context import discord_source
         self.sources.add(target)
         submitted = await self.fri.api('POST', '/controls', {**self.scope, 'source': discord_source(self.event).model_dump(),
             'target_channel_id': target, 'request_text': clean(self.event.content, 4000),
@@ -686,9 +666,6 @@ class Actions:
         if result.get('uncertain') and not getattr(self, 'operational', False):
             # The command-wait deadline must not cancel diagnosis and cause a second model run.
             result['diagnostic'] = await self.diagnose(channels)
-        if correcting and result.get('done') and not result.get('blocked') and not result.get('uncertain'):
-            result['note'] = ('This put right the earlier song, which is still queued or playing; Gene runs one '
-                              'command per message. Saying "skip" drops it.')
         return {'kind': 'gene_command', 'action': verb, **result}
 
     async def diagnose(self, channels):
@@ -787,7 +764,10 @@ class Actions:
             if not await self.reads_unchanged():
                 return False
             if self.history.dm_request is not None:
-                return await self.history.dm_valid()
+                if not await self.history.dm_valid():
+                    return False
+                if not (self.sources or self.revisions or self.overview or self.reads or self.history.evidence):
+                    return True
             if self.history.evidence and not await self.history.valid(await self.channels(around=True)):
                 return False
             # Access after those Discord waits, so a channel restricted during the refetches still counts.
@@ -882,7 +862,7 @@ class Actions:
         kind = action.get('kind')
         if kind == 'web_sources':
             matches = [r for r in self.web_research if not action.get('query') or r['query'] == action['query']]
-            return {'kind': kind, **matches[0]} if matches else {'blocked': 'That search is no longer retained here. Ask for a fresh lookup.'}
+            return {'kind': 'web_sources', **matches[0]} if matches else {'blocked': 'That search is no longer retained here. Ask for a fresh lookup.'}
         if not self.agent.state.get('web_search_enabled'):
             return {'blocked': 'Public lookup is currently disabled.'}
         if kind == 'web_search':

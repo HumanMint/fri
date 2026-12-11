@@ -158,7 +158,7 @@ def test_ineligible_metadata_never_downloaded(monkeypatch, tmp_path, changes):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('change', ['ambient', 'private_evidence', 'not_requested', 'not_current', 'edited', 'deleted', 'disabled', 'not_member', 'revision'])
+@pytest.mark.parametrize('change', ['ambient', 'private_evidence', 'not_current', 'edited', 'deleted', 'disabled', 'not_member', 'revision'])
 def test_no_fetch_for_unapproved_or_stale_request(monkeypatch, tmp_path, change):
     async def scenario():
         fri, agent, event, a = setup(monkeypatch, tmp_path)
@@ -169,8 +169,6 @@ def test_no_fetch_for_unapproved_or_stale_request(monkeypatch, tmp_path, change)
             a.media_allowed = False
         elif change == 'private_evidence':
             a.private_evidence = True
-        elif change == 'not_requested':
-            a.message = query = 'i once saw a miku picture'
         elif change == 'not_current':
             a.message = 'what did another member like'
         elif change == 'edited':

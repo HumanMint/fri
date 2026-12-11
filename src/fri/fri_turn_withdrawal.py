@@ -703,6 +703,7 @@ class SavedTurns:
                 if context.get(key) is not None:
                     context[key] = {}
             context['member_summary'] = None
+            context['server_lore'] = context['self_model'] = []
             return set()
         found = held(context)
         gone = self.withheld(found)
@@ -745,6 +746,8 @@ class SavedTurns:
             context['pending'] = None
         context['elsewhere'] = [row for row in context.get('elsewhere', [])
                                 if not {str(i) for i in row.get('messages') or ()} & gone]
+        for key in ('server_lore', 'self_model'):
+            context[key] = [r for r in context.get(key) or () if not {str(i) for i in r['source_ids']} & gone]
         sources, memory = context.get('note_sources'), context.get('personal_memory') or {}
         if sources is not None and memory.get('notes'):
             from .fri_memory import note_key
@@ -1045,6 +1048,8 @@ def held(context):
                 found.setdefault(str(item['id']), 'turns')
     if str(((context.get('pending') or {}).get('source') or {}).get('id', '')).isdigit():
         found.setdefault(str(context['pending']['source']['id']), 'pending')
+    found.update((str(i), key) for key in ('server_lore', 'self_model') for row in context.get(key) or ()  # They name the messages they rest on.
+                 for i in row['source_ids'] if str(i).isdigit())
     for row in context.get('elsewhere', []):
         found.update((str(i), 'elsewhere') for i in row.get('messages') or () if str(i).isdigit())
     sources = context.get('note_sources') or {}

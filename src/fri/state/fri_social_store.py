@@ -7,6 +7,8 @@ import time
 import uuid
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import fri_member_summary as fms
+from .fri_channel_withdrawal import channel_of, withdrawn
 from .fri_member_summary import HELD_WRITE, current_writes, held_writes
 from .fri_workspace_store import Workspace
 from .privacy import redact
@@ -14,6 +16,12 @@ from .store import LOOP_SETTLED_SECONDS, Held
 
 ACTIVE = ('pending', 'scheduled', 'claimed', 'sending')
 REMINDERS = 'fri_reminder_dependencies'
+# One-shot scheduled tasks (remind, agent_task, checkin) have their own tables, so Gene main and Fri v1.0.9 keep working on a rollback.
+TASK_KINDS, TASKS_DEP, LIVE = ('remind', 'agent_task', 'checkin'), 'fri_task_dependencies', f'state IN {ACTIVE}'
+CHECKIN_MIN_LEAD, CHECKIN_MAX_LEAD, MEMBER_CHECKIN_COOLDOWN, CHANNEL_CHECKIN_COOLDOWN = 1800, 14*86400, 48*3600, 24*3600
+MAX_MEMBER_TASKS, MAX_MEMBER_AGENT_TASKS, MAX_SERVER_TASKS, MAX_SERVER_AGENT_TASKS, MAX_CHANNEL_CHECKINS = 10, 3, 200, 50, 2
+SUPPRESS = "state='suppressed',body='',result_note=''"
+CANCEL = "state=CASE WHEN state IN ('scheduled','claimed') THEN 'cancelled' ELSE state END,body='',result_note=''"
 
 
 def local_timestamp(value, timezone, *, now=None):
@@ -69,7 +77,73 @@ def initialize(db):
             reminder_id TEXT NOT NULL REFERENCES fri_reminders(id) ON DELETE CASCADE, guild_id TEXT NOT NULL,
             user_id TEXT NOT NULL, generation INTEGER NOT NULL, revision INTEGER, PRIMARY KEY(reminder_id, user_id)
         );
+        CREATE TABLE IF NOT EXISTS fri_tasks (
+            id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, user_id TEXT NOT NULL, channel_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+            kind TEXT NOT NULL, body TEXT NOT NULL, local_time TEXT NOT NULL, timezone TEXT NOT NULL, due REAL NOT NULL, state TEXT NOT NULL,
+            revision INTEGER NOT NULL, own_summary_gen INTEGER, source_id TEXT NOT NULL, source_digest TEXT NOT NULL DEFAULT '',
+            payload TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL, lease TEXT NOT NULL DEFAULT '', lease_until REAL NOT NULL DEFAULT 0,
+            message_id TEXT NOT NULL DEFAULT '', result_note TEXT NOT NULL DEFAULT '', UNIQUE(source_id, kind)
+        );
+        CREATE INDEX IF NOT EXISTS fri_tasks_due ON fri_tasks(state, due); CREATE INDEX IF NOT EXISTS fri_tasks_owner ON fri_tasks(guild_id, user_id, state);
+        CREATE INDEX IF NOT EXISTS fri_tasks_source ON fri_tasks(guild_id, source_id); CREATE INDEX IF NOT EXISTS fri_tasks_checkin_cd ON fri_tasks(guild_id, kind, channel_id, due);
+        CREATE TABLE IF NOT EXISTS fri_task_dependencies (
+            task_id TEXT NOT NULL REFERENCES fri_tasks(id) ON DELETE CASCADE, guild_id TEXT NOT NULL,
+            user_id TEXT NOT NULL, generation INTEGER NOT NULL, revision INTEGER, PRIMARY KEY(task_id, user_id)
+        );
     ''')
+
+
+def task_triggers(db):
+    """Whatever an older controller in a rollback window writes that ends a task (memory off, a revision move, a message or channel withdrawn, a summary gone or replaced) cancels it and wipes its words."""
+    cancel = f'UPDATE fri_tasks SET {CANCEL} WHERE '
+
+    def depends(where):
+        return f'EXISTS (SELECT 1 FROM {TASKS_DEP} d WHERE d.task_id=fri_tasks.id AND {where})'
+    revised = (f'{cancel}(user_id=NEW.user_id AND revision IS NOT NEW.revision) OR '
+               + depends('d.user_id=NEW.user_id AND d.revision IS NOT NEW.revision')
+               + f'; DELETE FROM {TASKS_DEP} WHERE user_id=NEW.user_id AND revision IS NOT NEW.revision;')
+    said = f'{cancel}guild_id=NEW.guild_id AND source_id=NEW.message_id;'
+    now = 'coalesce((SELECT generation FROM fri_member_summary_generations g WHERE g.guild_id=OLD.guild_id AND g.user_id=OLD.user_id),0)'
+
+    def summary(goes):  # goes: when a task at this generation goes (a rebuild sent the old summary carries the rest on)
+        mine = 'guild_id=OLD.guild_id AND user_id=OLD.user_id AND '
+        return (f"{cancel}guild_id=OLD.guild_id AND ((user_id=OLD.user_id AND own_summary_gen IS NOT NULL AND {goes.format('own_summary_gen')}) OR "
+                + depends('d.' + mine + goes.format('d.generation')) + f"); DELETE FROM {TASKS_DEP} WHERE {mine}{goes.format('generation')};")
+    off = 'DELETE FROM fri_tasks WHERE user_id=NEW.user_id;'
+    triggers = (('fri_tasks_memory_off_ins', 'AFTER INSERT ON personal_preferences WHEN NEW.enabled=0', off),
+                ('fri_tasks_memory_off_upd', 'AFTER UPDATE OF enabled ON personal_preferences WHEN NEW.enabled=0', off),
+                ('fri_tasks_rev_ins', 'AFTER INSERT ON chat_revisions', revised),
+                ('fri_tasks_rev_upd', 'AFTER UPDATE OF revision ON chat_revisions', revised),
+                ('fri_tasks_turn_withdrawn', 'AFTER INSERT ON chat_turn_withdrawals', said),
+                ('fri_tasks_fence_withdrawn', 'AFTER INSERT ON chat_message_fences', said),
+                ('fri_tasks_channel_withdrawn', 'AFTER INSERT ON chat_channel_withdrawals', f"{cancel}guild_id=NEW.guild_id AND conversation_id='public:'||NEW.channel_id;"),
+                ('fri_tasks_summary_gone', 'AFTER DELETE ON fri_member_summaries', summary('1')),
+                ('fri_tasks_summary_replaced', 'AFTER UPDATE ON fri_member_summaries', summary(f'(NOT ({fms.COVERED}) OR {{}} IS NOT {now})')),
+                ('fri_tasks_own_writes_gone', 'AFTER DELETE ON fri_tasks', f"DELETE FROM fri_own_summary_writes WHERE kind='{TASKS_DEP}' AND item=OLD.id;"))
+    began = not db.in_transaction  # In one transaction, as summary_triggers does, so no start finds one missing.
+    if began:
+        db.execute('BEGIN IMMEDIATE')
+    for name, event, body in triggers:
+        db.execute(f'DROP TRIGGER IF EXISTS {name}')
+        db.execute(f'CREATE TRIGGER {name} {event} BEGIN {body} END')
+    if began:
+        db.commit()
+    settle_tasks(db)  # And what an older controller left meanwhile (or before these triggers existed) ends the task too.
+
+
+def settle_tasks(db):
+    for row in db.execute("SELECT * FROM fri_tasks WHERE body<>''").fetchall():
+        if Social._void(db, row):
+            db.execute(f'UPDATE fri_tasks SET {CANCEL} WHERE id=?', (row['id'],))
+
+
+def tasks_naming(db, guild_id, message_ids):
+    return bool(db.execute('SELECT 1 FROM fri_tasks WHERE guild_id=? AND source_id IN (SELECT value FROM json_each(?))', (guild_id, json.dumps(sorted(map(str, message_ids))))).fetchone())
+
+
+def withdraw_tasks(db, guild_id, ids, column='source_id'):
+    """Tasks scheduled from these messages (or, by column, in these conversations) are cancelled, their words wiped."""
+    db.execute(f'UPDATE fri_tasks SET {CANCEL} WHERE guild_id=? AND {column} IN (SELECT value FROM json_each(?))', (guild_id, json.dumps(sorted(map(str, ids)))))
 
 
 def erase(db, user):
@@ -78,6 +152,7 @@ def erase(db, user):
     db.execute('DELETE FROM fri_reminders WHERE user_id=?', (user,))
     db.execute('DELETE FROM fri_plans WHERE user_id=?', (user,))
     db.execute('DELETE FROM fri_plan_votes WHERE user_id=?', (user,))
+    db.execute('DELETE FROM fri_tasks WHERE user_id=?', (user,))
 
 
 def fresh(source, scope, *, interaction=False):
@@ -98,11 +173,10 @@ class Social:
     def prune(db):
         now = time.time()
         db.execute("UPDATE fri_reminders SET state='expired' WHERE state='pending' AND created<?", (now-900,))
-        # A crash before the sending fence cannot post; after it, never replay. Settled, it keeps its day in open loops.
-        db.execute("UPDATE fri_reminders SET state=CASE WHEN state='sending' THEN 'uncertain' ELSE 'failed' END,expires=max(expires,lease_until+?) WHERE state IN ('claimed','sending') AND lease_until<?", (LOOP_SETTLED_SECONDS, now))
-        # Never mid-send: once its lease runs out it settles above and keeps its day; deleting it now loses Fri's report.
-        db.execute("DELETE FROM fri_reminders WHERE expires<? AND NOT (state IN ('claimed','sending') AND lease_until>=?)",
-                   (now, now))
+        for table in ('fri_reminders', 'fri_tasks'):
+            # A crash before the sending fence cannot post; after it, never replay. Never deleted mid-send: it settles first and keeps its day.
+            db.execute(f"UPDATE {table} SET state=CASE WHEN state='sending' THEN 'uncertain' ELSE 'failed' END,expires=max(expires,lease_until+?) WHERE state IN ('claimed','sending') AND lease_until<?", (LOOP_SETTLED_SECONDS, now))
+            db.execute(f"DELETE FROM {table} WHERE expires<? AND NOT (state IN ('claimed','sending') AND lease_until>=?)", (now, now))
         db.execute('DELETE FROM fri_plans WHERE expires<?', (now,))
         db.execute("UPDATE fri_plans SET state='expired' WHERE state='pending' AND created<?", (now-900,))
         db.execute('DELETE FROM fri_social_events WHERE created<?', (now-31*86400,))
@@ -119,6 +193,9 @@ class Social:
         db.execute("UPDATE fri_reminders SET revision=? WHERE user_id=? "
                    "AND revision=? AND state IN ('scheduled','claimed','sending')",
                    (revision+1, user, revision))
+        # A check-in is never carried: it was the member's to refuse once, and a changed setting is a refusal.
+        db.execute("UPDATE fri_tasks SET revision=? WHERE user_id=? AND revision=? AND kind!='checkin' AND state IN ('scheduled','claimed','sending')",
+                   (revision+1, user, revision))
 
     @staticmethod
     def reminder_row(db, item, scope=None):
@@ -131,7 +208,6 @@ class Social:
                          summary_dependencies=()):
         """summary_generation: as for saved work, refused once it moved (fri #171), and kept out of the digest. So are
         summary_dependencies, which are also kept with it (fri #216)."""
-        from .fri_member_summary import depend_write
         from .store import Store
         fresh(source, scope)
         if source.guild_id is not None or not scope['conversation_id'].startswith('private:'):
@@ -160,7 +236,7 @@ class Social:
             item, now = uuid.uuid4().hex, time.time()
             db.execute('INSERT INTO fri_reminders(id,guild_id,user_id,dm_id,body,local_time,timezone,due,state,revision,source_id,payload,created,expires) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                        (item, scope['guild_id'], scope['user_id'], source.channel_id, body, local_time, timezone, due, 'pending', revision, source.id, payload, now, due+7*86400))
-            depend_write(db, 'fri_reminder_dependencies', item, scope, summary_dependencies,
+            fms.depend_write(db, 'fri_reminder_dependencies', item, scope, summary_dependencies,
                          own=summary_generation is not None)
             return self.reminder_row(db, item)
 
@@ -268,6 +344,196 @@ class Social:
             # A late send (Fri down most of a week) would otherwise expire before its day in open loops is up.
             db.execute('UPDATE fri_reminders SET state=?,message_id=?,expires=max(expires,lease_until+?) WHERE id=?',
                        (state, message_id, LOOP_SETTLED_SECONDS, item))
+            return {'state': state}
+
+    @staticmethod
+    def _task(db, item):
+        row = db.execute('SELECT * FROM fri_tasks WHERE id=?', (item,)).fetchone()
+        if not row:
+            raise KeyError('Task unavailable')
+        return dict(row)
+
+    @staticmethod
+    def _void(db, row):
+        """Whether a task may no longer go: memory or the privacy revision moved, the own summary it drew on went, or its message or channel was withdrawn."""
+        from .store import Store
+        guild, user, source, gen = row['guild_id'], row['user_id'], row['source_id'], row['own_summary_gen']
+        here = channel_of(row['conversation_id'])  # Its thread's channel too, as known when it was scheduled.
+        above = db.execute('SELECT parent_id FROM chat_thread_parents WHERE guild_id=? AND thread_id=?', (guild, here)).fetchone()
+        return (Store._privacy_state(db, user) != (row['revision'], True) or withdrawn(db, guild, [here, above and above[0]])
+                or (gen is not None and (fms.generation(db, guild, user) != gen or fms.kept(db, guild, user) is None))  # kept: not lapsed
+                or bool(db.execute('SELECT 1 FROM chat_turn_withdrawals WHERE guild_id=?1 AND message_id=?2 UNION ALL SELECT 1 '
+                                   'FROM chat_message_fences WHERE guild_id=?1 AND message_id=?2', (guild, source)).fetchone()))
+
+    @staticmethod
+    def _cooling(db, row, now):
+        """A check-in just went to this member (48 hours) or, in a channel, to anyone there (24 hours)."""
+        sql = "SELECT 1 FROM fri_tasks WHERE guild_id=? AND {}=? AND kind='checkin' AND state IN ('sent','uncertain') AND max(due,lease_until)>?"
+        return (bool(db.execute(sql.format('user_id'), (row['guild_id'], row['user_id'], now-MEMBER_CHECKIN_COOLDOWN)).fetchone())
+                or row['conversation_id'].startswith('public:') and bool(db.execute(sql.format('channel_id'), (row['guild_id'], row['channel_id'], now-CHANNEL_CHECKIN_COOLDOWN)).fetchone()))
+
+    @classmethod
+    def _stop(cls, db, row, now):  # What ends a task about to go out, if anything.
+        return CANCEL if cls._void(db, row) else SUPPRESS if row['kind'] == 'checkin' and cls._cooling(db, row, now) else None
+
+    def task_schedule(self, scope, source, revision, kind, body, local_time, timezone, *, source_digest='',
+                      summary_generation=None, summary_dependencies=(), request_text=''):
+        """A one-shot task back to this conversation (the model never picks where); summary arguments as for reminder_prepare."""
+        from .store import Store
+        fresh(source, scope)
+        public = source.guild_id is not None
+        if kind not in TASK_KINDS or not scope['conversation_id'].startswith('public:' if public else 'private:'):
+            raise ValueError('Schedule from your own DM or an allowed server channel, as a reminder, task or check-in.')
+        if (not body.strip() or len(body) > (200 if kind == 'checkin' else 600) or redact(body) != body
+                or any(ping in body.casefold() for ping in ('@everyone', '@here', '<@&'))):
+            raise ValueError('Keep it short, without credentials or role pings.')
+        if public and ' '.join(body.casefold().split()) not in ' '.join(request_text.casefold().split()):  # As plan_prepare: only their own current message goes to the channel.
+            raise ValueError('In a public channel, task text must come from your own current message rather than other members’ context.')
+        due, now = local_timestamp(local_time, timezone), time.time()
+        if kind == 'checkin' and not now+CHECKIN_MIN_LEAD <= due <= now+CHECKIN_MAX_LEAD:
+            raise ValueError('A check-in goes out between 30 minutes and 14 days from now.')
+        payload = digest(scope, revision, kind, body, local_time, timezone, source_digest)
+        row = {**scope, 'channel_id': source.channel_id, 'revision': revision, 'source_id': source.id, 'own_summary_gen': summary_generation}
+        guild, user = scope['guild_id'], scope['user_id']
+        with self.store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.prune(db)
+            if public and scope['channel_id'] != source.channel_id:  # A thread: its channel's withdrawal takes it too.
+                db.execute('INSERT INTO chat_thread_parents VALUES (?,?,?,?) ON CONFLICT(guild_id,thread_id) DO UPDATE SET '
+                           'parent_id=excluded.parent_id,at=excluded.at', (guild, source.channel_id, scope['channel_id'], now))
+            fms.current_writes(db, TASKS_DEP, 'SELECT id FROM fri_tasks WHERE source_id=? AND kind=?', (source.id, kind))
+            Store._summary_unchanged(db, guild, user, summary_generation)
+            Store._dependencies_unchanged(db, guild, summary_dependencies)
+            if self._void(db, row):
+                raise ValueError('Memory changed or is off, or that message was withdrawn. Ask again.')
+            old = db.execute('SELECT * FROM fri_tasks WHERE source_id=? AND kind=?', (source.id, kind)).fetchone()
+            if old:
+                if old['payload'] != payload:
+                    raise ValueError('This message already scheduled another task. Send a new message to change it.')
+                return dict(old)
+            member, server, agent, server_agent, checkin, channel = db.execute(
+                f"SELECT COUNT(*) FILTER (WHERE kind!='checkin' AND user_id=?), COUNT(*) FILTER (WHERE kind!='checkin'), "
+                f"COUNT(*) FILTER (WHERE kind='agent_task' AND user_id=?), COUNT(*) FILTER (WHERE kind='agent_task'), "
+                f"COUNT(*) FILTER (WHERE kind='checkin' AND user_id=?), COUNT(*) FILTER (WHERE kind='checkin' AND channel_id=?) "
+                f"FROM fri_tasks WHERE guild_id=? AND {LIVE}", (user, user, user, source.channel_id, guild)).fetchone()
+            over = ((checkin or self._cooling(db, row, now) or public and channel >= MAX_CHANNEL_CHECKINS) if kind == 'checkin'
+                    else member >= MAX_MEMBER_TASKS or server >= MAX_SERVER_TASKS or kind == 'agent_task' and (
+                        agent >= MAX_MEMBER_AGENT_TASKS or server_agent >= MAX_SERVER_AGENT_TASKS))
+            if over:
+                raise ValueError('Task limit reached, or too soon after a check-in (one per member every 48 hours, one per channel a day).')
+            item = uuid.uuid4().hex
+            db.execute('INSERT INTO fri_tasks(id,guild_id,user_id,channel_id,conversation_id,kind,body,local_time,timezone,due,state,revision,'
+                       'own_summary_gen,source_id,source_digest,payload,created,expires) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                       (item, guild, user, source.channel_id, scope['conversation_id'], kind, body, local_time, timezone, due, 'scheduled',
+                        revision, summary_generation, source.id, source_digest, payload, now, due+7*86400))
+            fms.depend_write(db, TASKS_DEP, item, scope, summary_dependencies, own=summary_generation is not None)
+            return self._task(db, item)
+
+    def task_list(self, scope, *, include_recent=False):
+        """What the member scheduled: from a server channel only what was scheduled there, from their DM everything (legacy reminders too)."""
+        now, public = time.time(), scope['conversation_id'].startswith('public:')
+        key = (scope['guild_id'], scope['user_id'])
+        recent = (int(include_recent), now-LOOP_SETTLED_SECONDS)
+        with self.store.connection() as db:
+            self.prune(db)
+            settle_tasks(db)  # What a lapsed summary or a withdrawal ended is wiped before it's listed.
+
+            def read(table, deps, columns, where, args):
+                ids = (f'SELECT id FROM {table} WHERE {where}', args)
+                current_writes(db, deps, *ids, held_back=False)
+                held = held_writes(db, deps, *ids)
+                key = 'task_id' if deps == TASKS_DEP else 'reminder_id'  # Whose words each may repeat, for the panel's rechecks.
+                def derived(row):  # Drawn on a member summary (theirs or others'): hidden while summaries can't be shown.
+                    users = sorted(r[0] for r in db.execute(f'SELECT user_id FROM {deps} WHERE {key}=?', (row['id'],)))
+                    return {**row, 'dep_users': users, 'summary_derived': bool(row.get('summary_derived') or users or db.execute(
+                        'SELECT 1 FROM fri_own_summary_writes WHERE kind=? AND item=?', (deps, row['id'])).fetchone())}
+                return [derived(row)
+                        for row in map(dict, db.execute(f'SELECT {columns} FROM {table} WHERE {where} AND ({LIVE} OR (?=1 AND max(due,lease_until)>?))',
+                                                        (*args, *recent))) if row['id'] not in held]
+            rows = read('fri_tasks', TASKS_DEP, 'id,kind,body,due,local_time,timezone,state,message_id,result_note,source_id,conversation_id,own_summary_gen IS NOT NULL AS summary_derived',
+                        'guild_id=? AND user_id=?' + ' AND conversation_id=?' * public, (*key, *[scope['conversation_id']] * public))
+            if not public:
+                rows += [{**row, 'legacy': True, 'kind': 'remind'} for row in read('fri_reminders', REMINDERS, 'id,body,due,local_time,timezone,state,message_id,source_id',
+                                                                                'guild_id=? AND user_id=? AND dm_id=?', (*key, scope['conversation_id'][8:]))]
+            return {'items': sorted(rows, key=lambda row: (row['state'] not in ACTIVE, row['due'] * (1 if row['state'] in ACTIVE else -1)))[:25]}
+
+    def task_cancel(self, item, scope, source, revision, *, interaction=False):
+        """Cancel one of their tasks: a server channel's from there, any from their DM (and a legacy reminder). One going out now isn't."""
+        fresh(source, scope, interaction=interaction)
+        public = scope['conversation_id'].startswith('public:')
+        with self.store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.prune(db)
+            Workspace.revision(db, scope['user_id'], revision)
+            row = db.execute('SELECT * FROM fri_tasks WHERE id=?', (item,)).fetchone()
+            if row and (row['guild_id'], row['user_id']) == (scope['guild_id'], scope['user_id']) and (
+                    not public or row['conversation_id'] == scope['conversation_id']):
+                if row['state'] in ('scheduled', 'claimed'):
+                    db.execute(f'UPDATE fri_tasks SET {CANCEL} WHERE id=?', (item,))
+                return self._task(db, item)
+            if public:
+                raise KeyError('Task unavailable in this channel')
+            if self.reminder_row(db, item, scope)['state'] in ('pending', 'scheduled', 'claimed'):  # From before tasks.
+                db.execute("UPDATE fri_reminders SET state='cancelled',body='' WHERE id=?", (item,))
+            return {'id': item, 'kind': 'remind', 'legacy': True, 'state': self.reminder_row(db, item, scope)['state']}
+
+    def task_claim(self):
+        with self.store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.prune(db)
+            now = time.time()
+            due = ("SELECT id FROM fri_tasks WHERE state='scheduled' AND due<=?", (now,))
+            current_writes(db, TASKS_DEP, *due, held_back=False)
+            held = held_writes(db, TASKS_DEP, *due)
+            for row in db.execute("SELECT * FROM fri_tasks WHERE state='scheduled' AND due<=? ORDER BY due", (now,)).fetchall():
+                if row['id'] in held:
+                    continue
+                if stop := self._stop(db, row, now):
+                    db.execute(f'UPDATE fri_tasks SET {stop} WHERE id=?', (row['id'],))
+                else:
+                    lease, until = uuid.uuid4().hex, now+(180 if row['kind'] == 'agent_task' else 120)
+                    db.execute("UPDATE fri_tasks SET state='claimed',lease=?,lease_until=? WHERE id=?", (lease, until, row['id']))
+                    return {**dict(row), 'state': 'claimed', 'lease': lease, 'lease_until': until}
+            return None
+
+    def task_ready(self, item, lease):
+        """Whether it may still go (the controller's own checks, as before sending), before anything is asked of a provider."""
+        return self.task_sending(item, lease, sending=False)
+
+    def task_sending(self, item, lease, sending=True):
+        with self.store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self.prune(db)
+            current_writes(db, TASKS_DEP, 'SELECT ?', (item,), held_back=False)
+            row, now = self._task(db, item), time.time()
+            if row['state'] != 'claimed' or row['lease'] != lease:
+                raise ValueError('Task delivery is no longer authorized.')
+            if held_writes(db, TASKS_DEP, 'SELECT ?', (item,)):
+                db.execute("UPDATE fri_tasks SET state='scheduled',lease='',lease_until=0 WHERE id=?", (item,))
+                db.commit()
+                raise Held(HELD_WRITE)
+            if stop := self._stop(db, row, now):
+                db.execute(f'UPDATE fri_tasks SET {stop} WHERE id=?', (item,))
+                db.commit()  # Settled for good, though the refusal undoes the rest.
+                raise ValueError('Task delivery is no longer authorized.')
+            if not sending:
+                return {'ok': True}
+            db.execute("UPDATE fri_tasks SET state='sending',lease_until=? WHERE id=?", (now+120, item))
+            return {**row, 'state': 'sending'}
+
+    def task_finish(self, item, lease, state, message_id='', result_note=''):
+        if state not in ('sent', 'failed', 'uncertain', 'cancelled', 'suppressed') or (state == 'sent' and not message_id):
+            raise ValueError('A successful delivery needs its exact Discord message ID.')
+        with self.store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = self._task(db, item)
+            if row['lease'] != lease or row['state'] not in ('claimed', 'sending', 'uncertain', state):
+                raise ValueError('This task delivery is closed.')
+            if state == 'sent' and row['message_id'] and row['message_id'] != message_id:
+                raise ValueError('A successful delivery needs its exact Discord message ID.')
+            wipe = state in ('cancelled', 'suppressed')
+            db.execute('UPDATE fri_tasks SET state=?,message_id=?,body=?,result_note=?,expires=max(expires,lease_until+?) WHERE id=?',
+                       (state, message_id, '' if wipe else row['body'], '' if wipe else redact(result_note)[:200], LOOP_SETTLED_SECONDS, item))
             return {'state': state}
 
     @staticmethod

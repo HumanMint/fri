@@ -174,9 +174,9 @@ TOOL_CONTINUITY = Scenario(
            lambda r: r.step('ask').deliveries[0].text in [turn['reply'] for turn in r.stored(BO)['turns']])])
 
 
-def recap_from_read(replay):
-    shown = json.loads(replay.transport.last_payload['input'][-1]['content'])
-    replay.inspections['caught_up'] = shown['action_result_untrusted']
+def recap_from_read(replay):  # The read's receipt comes back as the tool call's output item.
+    output = next(item['output'] for item in replay.transport.last_payload['input'] if item.get('type') == 'function_call_output')
+    replay.inspections['caught_up'] = json.loads(output)['receipt']
     return reply('ash found a modpack that runs and kit blamed lag again. so, nothing')
 
 

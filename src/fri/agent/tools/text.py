@@ -10,6 +10,8 @@ HISTORY_SEARCH = ('Search old server messages for the current question. Choose a
                 'cursor and unchanged fields for older matches, or refine the query with cursor="". '
                 'Only listed channels; public queries stay in the current channel. Ask which channel '
                 'in a DM if unclear. Old bot replies are excluded; never save archive discoveries.')
+HISTORY_SEARCH_DM = (' A blank channel_id searches this DM instead, once, with author, has and cursor blank, '
+                     'for the past 30 days.')
 WEB_SEARCH_HEAD = ('Look up current public facts with live web access and sources. '
                    'query is a short exact public question from the current message or pending web topic')
 WEB_SEARCH_AGAIN = ", or the speaker's own earlier message here when they ask to look again. "
@@ -34,3 +36,7 @@ CLARIFY = ('Ask ONE necessary question and hold this request for 5 minutes. '
            'question is the short reply shown to the member. Do not ask again when their answer resolves it.')
 CLARIFY_PRIVATE = ('Ask for the song or numeric volume explicitly requested in the current member message. '
                    'The harness supplies a fixed question; no referenced text may be retained. topic="".')
+SEARCH_MEMORY = ('Search what you remember: past exchanges here or in channels everyone can read, the speaker\'s notes and your summary '
+                 'of them. query is a few words; scope is all, turns, notes or summary. Never a DM. For this reply only: never save or post it.')
+REMEMBER = 'Save one note the speaker just asked you to keep, in their own words; note is under 180 characters.'
+FORGET = 'Remove the one saved note the speaker just asked you to forget; note is it or its exact words, category may be empty.'

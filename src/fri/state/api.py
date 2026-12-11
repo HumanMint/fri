@@ -369,6 +369,8 @@ def create_app(settings: Settings):
     register_social(app, store, settings, auth, chat_scope)
     from .fri_mentions import register as register_mentions
     register_mentions(app, store, settings, auth)
+    from .fri_memory_search import register as register_memory
+    register_memory(app, store, settings, auth, actor, chat_scope)
 
     @app.exception_handler(Conflict)
     async def conflict_handler(_, exc):

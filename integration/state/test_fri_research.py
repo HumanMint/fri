@@ -66,10 +66,13 @@ def test_normal_answers_hide_sources_without_losing_readable_labels():
     reply = ('check the [release](https://www.python.org/downloads/) and [docs](https://docs.python.org/3/). '
              'this [invented link](https://example.com/fake) is invalid.\n\n'
              'Sources:\n[source 1](https://www.python.org/downloads/) · [source 2](https://docs.python.org/3/)')
-    result = cite_reply(reply, receipt)
-    assert 'check the release and docs' in result and 'https://' not in result
-    assert 'source 1' not in result and 'Sources:' not in result and 'example.com' not in result
+    result = cite_reply(reply, receipt)  # Verified inline links stay; the invented one and the footer do not.
+    assert '[release](<https://www.python.org/downloads/>)' in result and '[docs](<https://docs.python.org/3/>)' in result
+    assert 'invented link is invalid.' in result and 'example.com' not in result
+    assert 'source 1' not in result and 'Sources:' not in result
     assert result.endswith('invalid.')
+    plain = cite_reply(reply, receipt, allow_inline_links=False)
+    assert 'check the release and docs' in plain and 'https://' not in plain
     assert 'http' not in cite_reply('https://unverified.example/fake', receipt)
     assert cite_reply('plain answer', receipt) == 'plain answer'
 

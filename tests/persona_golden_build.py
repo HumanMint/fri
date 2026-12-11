@@ -39,7 +39,7 @@ def build(name, variant, raw=False):
     payload = fri_chat.Chat(None).payload(case['text'], context)
     if variant != 'chatgpt':
         payload = fri_chat.claude_request(payload, context, HAIKU_MODEL if variant == 'claude_haiku' else CLAUDE_MODEL,
-                                          CLAUDE_EFFORT, flat=variant == 'claude_flat')
+                                          CLAUDE_EFFORT)
     return payload if raw else tokenize(payload)
 
 
