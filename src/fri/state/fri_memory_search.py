@@ -133,7 +133,7 @@ def search(store, body):
                     continue
                 drew = summaries_of(row)
                 kept = own and row['verbatim'] and not (row['answer_retired'] or row['answer_messages_unknown'] or not references_current(db, guild, drew))
-                if not kept and not db.execute('SELECT 1 FROM fri_turns_fts WHERE rowid=? AND fri_turns_fts MATCH ?', (row['id'], 'input : ('+match+')')).fetchone():
+                if own and not kept and not db.execute('SELECT 1 FROM fri_turns_fts WHERE rowid=? AND fri_turns_fts MATCH ?', (row['id'], 'input : ('+match+')')).fetchone():
                     continue  # Matched on a reply it can't show: that it matched at all would tell.
                 found['turns'].append({
                     'channel_id': row['channel_id'][7:], 'conversation_id': row['channel_id'], 'user_id': who, 'at': row['at'], 'author_revision': row['speaker_revision'],
