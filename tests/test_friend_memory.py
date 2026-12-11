@@ -563,7 +563,7 @@ class NoTyping:
         return False
 
 
-def delivering(env, monkeypatch, *steps):
+def delivering(env, monkeypatch, *steps, seed=None):
     """Drives one turn through Agent.reply_once and fri_runner.run: the model asks for each of `steps`' tools in turn."""
     env.post.channel.typing = lambda: NoTyping()
     env.post.reply = AsyncMock(return_value=SimpleNamespace(id=snowflake(-5), content='x', edit=AsyncMock(), channel=env.post.channel, guild=env.post.guild))
@@ -571,6 +571,8 @@ def delivering(env, monkeypatch, *steps):
 
     async def respond(self, text, context, *, ready=None):
         await ready()
+        if seed:
+            seed(context)
         step = asked.pop(0) if asked else None  # Then the follow-up request, which answers.
         if callable(step):
             await step(context['fence']['actions'], context)
@@ -622,6 +624,77 @@ def test_an_erasure_around_a_discord_forget_still_drops_the_reply(tmp_path, monk
     run(tmp_path, monkeypatch, scenario, text='fri remember I want no spoilers')
 
 
+def just_before_the_tool(fill):
+    """`fill(turn_context)` runs right before the model's tool does: what an earlier request of the turn carried, after the pre-tool check."""
+    def seed(context):
+        actions = context['fence']['actions']
+        real = actions.execute
+
+        async def execute(action):
+            fill(actions.turn_context)
+            return await real(action)
+        actions.execute = execute
+    return seed
+
+
+def summary_backed(context):
+    """A turn that read the speaker's summary (generation 1) in an earlier request: the save names it, so the controller would refuse."""
+    fence = context['fence']
+    fence['summary_dependencies'] = {(str(SPEAKER), 1)}
+    fence['dependencies'] = {'messages': set(), 'unknown': False, 'summary': {'refreshed': time.time(), 'generation': 1}}
+    fence['carried_answers'] = {str(snowflake(80))}
+
+
+def test_a_forget_delivers_when_the_turn_drew_on_the_speakers_summary(tmp_path, monkeypatch):
+    async def scenario(env):
+        await kept_avoid(env)
+        store = env.fri.controller.app.state.store  # Their summary has been through one withdrawal (generation 1), and a saved turn drew on it.
+        with store.connection() as db:
+            db.execute('INSERT INTO fri_member_summary_generations VALUES (?,?,1)', (str(GUILD), str(SPEAKER)))
+        revision = (await env.fri.api('POST', '/chat/context', {'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}'}))['revision']
+        store.save_chat(str(GUILD), f'public:{CHANNEL}', str(SPEAKER), revision, 'earlier', 'earlier reply', 'm', 'high', verbatim=True, provenance=[], summary_generation=1, source={
+            'kind': 'discord_message', 'id': str(snowflake(30)), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL), 'guild_id': str(GUILD), 'display_name': 'friend'})
+        env.post.content = 'fri forget that I want no spoilers'
+        await delivering(env, monkeypatch, {'kind': 'forget', 'note': 'no spoilers'}, seed=just_before_the_tool(summary_backed))
+        assert said_out(env) == ['ok'] and ('avoid', 'no spoilers') not in await saved_notes(env)
+    run(tmp_path, monkeypatch, scenario, text='fri remember I want no spoilers')
+
+
+def test_a_forget_delivers_when_a_recent_summarized_echo_of_the_speaker_was_carried(tmp_path, monkeypatch):
+    async def scenario(env):
+        await kept_avoid(env)
+        env.post.content = 'fri forget that I want no spoilers'
+        echo = str(snowflake(81))
+        env.agent.summarized[echo] = time.time()  # Gene doesn't hold it as said, so reusing it would stop the turn.
+
+        def carried_echo(context):
+            context['recent'] = [{'id': echo, 'fri': True, 'user_id': '1', 'provenance': [{'user_id': str(SPEAKER), 'revision': 0}], 'text': 'x'}]
+        await delivering(env, monkeypatch, {'kind': 'forget', 'note': 'no spoilers'}, seed=just_before_the_tool(carried_echo))
+        assert said_out(env) == ['ok'] and ('avoid', 'no spoilers') not in await saved_notes(env)
+    run(tmp_path, monkeypatch, scenario, text='fri remember I want no spoilers')
+
+
+def test_a_failed_save_check_after_a_forget_tells_the_member_and_an_outside_erasure_still_drops_it(tmp_path, monkeypatch):
+    async def scenario(env):
+        env.post.content = 'fri forget that I want no spoilers'
+        for outside in (False, True):
+            await kept_avoid(env)
+            env.post.reply.reset_mock() if hasattr(env.post.reply, 'reset_mock') else None
+            real = env.fri.api
+
+            async def api(method, path, payload=None):
+                if path == '/chat/turn/check' and env.agent.forgotten.get(SPEAKER, 0):  # After the forget tool ran.
+                    if outside:
+                        env.agent.forget(SPEAKER)  # "forget me" lands at the same moment.
+                    raise UserFeedbackCheckFailure('the save changed')
+                return await real(method, path, payload)
+            env.fri.api = api
+            await delivering(env, monkeypatch, {'kind': 'forget', 'note': 'no spoilers'})
+            env.fri.api = real
+            assert (len(said_out(env)), bool(said_out(env) and 'that note was removed' in said_out(env)[0])) == ((0, False) if outside else (1, True)), outside
+    run(tmp_path, monkeypatch, scenario, text='fri remember I want no spoilers')
+
+
 WITHHELD = 'things changed while i was typing. ping me again and i’ll catch up.'
 
 
@@ -648,6 +721,34 @@ def test_a_search_or_lore_message_edited_or_deleted_mid_turn_withholds_the_reply
         env.agent.revised.clear()
         await delivering(env, monkeypatch, delete_lore)
         assert said_out(env) == [WITHHELD]  # The message a server-lore line rests on, deleted.
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_search_hit_keeps_what_its_reply_drew_on_so_a_mid_turn_edit_of_it_withholds_the_reply(tmp_path, monkeypatch):
+    async def scenario(env):
+        gone, ours = str(snowflake(90)), str(snowflake(91))
+        env.agent.saved_turns.drawn[int(ours)] = (0, 0, {gone}, False)  # Fri's saved reply, which drew on an earlier message.
+        canned(env, {'turns': [hit(message_ids=[ours])]})
+
+        async def edit_ancestor(actions, context):
+            assert int(gone) in context['fence']['messages'] and gone in context['fence']['dependencies']['messages']
+            env.agent.revised[int(gone)] = time.time()
+        await delivering(env, monkeypatch, {'kind': 'search_memory', 'query': 'alien'}, edit_ancestor)
+        assert said_out(env) == [WITHHELD]
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_search_hit_whose_reply_quoted_a_summary_with_a_source_taken_back_is_left_out(tmp_path, monkeypatch):
+    async def scenario(env):
+        env.agent.summaries_rechecked = True
+        env.agent.saved_turns.marked[str(snowflake(92))] = time.time()  # One of the speaker's own messages, taken back.
+        canned(env, {'turns': [hit(message_ids=[str(snowflake(93))], summaries=[{'user_id': str(SPEAKER), 'generation': 1}])]})
+        seen = {}
+
+        async def work(actions, context):
+            seen['receipt'] = await actions.execute({'kind': 'search_memory', 'query': 'alien'})
+        await env.talk(work)
+        assert seen['receipt']['turns'] == []
     run(tmp_path, monkeypatch, scenario)
 
 

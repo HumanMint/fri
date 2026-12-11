@@ -1122,6 +1122,7 @@ class Fri(discord.Client):
                         return ChatResult(reply=unrecorded(receipts, reason='I couldn’t recheck conversation access to show the details.'), status='completed')
                     if current['revision'] != context['revision'] or not await actions.valid(sending=True):
                         return ChatResult(reply=unrecorded(receipts, reason='Access or memory changed before I could safely show the details.'), status='completed')
+                    fb = context['fence'].get('forgotten_baseline')  # Only past the revision check: a concurrent erasure still fails closed.
                     result.notes = []
                     diagnosis = (receipt if action_kind == 'gene_diagnose'
                                  else receipt.get('gene_result', receipt).get('diagnostic', {}))
@@ -1137,7 +1138,7 @@ class Fri(discord.Client):
                         proposal = link_posts(proposal, {'action_result': diagnosis}, empty='')
                         if not submittable(proposal):
                             return ChatResult(reply=unrecorded(receipts, reason='Fri received an unreadable reply.'),
-                                              status='completed')
+                                              status='completed', forgotten_baseline=fb)
                         result.draft = proposal
                     if research or receipt.get('sources'):
                         from .fri_web import cite_reply
@@ -1168,7 +1169,7 @@ class Fri(discord.Client):
                         provenance = ([] if result.clarification and actions.private_evidence
                                       else turn_provenance(context, user_id, actions))
                     except commands.UserFeedbackCheckFailure:
-                        return ChatResult(reply=unrecorded(receipts), status='completed')
+                        return ChatResult(reply=unrecorded(receipts), status='completed', forgotten_baseline=fb)
                     result.turn = {**scope, 'revision': context['revision'], 'source': source.model_dump(),
                         'input': clean(event.content, 4000) if result.clarification or context.get('message_burst') else text,
                         'reply': stored, 'model': result.model or context['model'],
@@ -1181,12 +1182,12 @@ class Fri(discord.Client):
                         **({'audience': audience(context)} if context.get('audience') else {})}
                     if len(result.turn['provenance']) > MAX_PROVENANCE:
                         return ChatResult(reply=unrecorded(receipts, reason='too many people were in that context to '
-                                                           'track safely.'), status='completed')
+                                                           'track safely.'), status='completed', forgotten_baseline=fb)
                     try:
                         result.turn.update(self.drawn_on(context))
                     except commands.UserFeedbackCheckFailure:
                         return ChatResult(reply=unrecorded(receipts, reason='that drew on too many messages to track '
-                                                           'safely.'), status='completed')
+                                                           'safely.'), status='completed', forgotten_baseline=fb)
                     if context.get('unattributed_reference'):
                         result.turn.update(reply=UNATTRIBUTED, verbatim=False)
                     elif not private and not crossed and not recalled:
@@ -1198,9 +1199,9 @@ class Fri(discord.Client):
                         await self.api('POST', '/chat/turn/check', result.turn)
                         self.still_open(context)
                     except commands.UserFeedbackCheckFailure:
-                        return ChatResult(reply=unrecorded(receipts), status='completed')
+                        return ChatResult(reply=unrecorded(receipts), status='completed', forgotten_baseline=fb)
                     result.read_actions = actions
-                    result.forgotten_baseline = context['fence'].get('forgotten_baseline')  # A forget tool's own erasure (see Agent.reply_once).
+                    result.forgotten_baseline = fb  # A forget tool's own erasure (see Agent.reply_once).
                     return result
                 if context.get('gene_receipts') and not await actions.valid(outage=True, sending=True):
                     raise commands.UserFeedbackCheckFailure('my access changed mid-check. ask again.')

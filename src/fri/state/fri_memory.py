@@ -382,7 +382,8 @@ def own_words_grounded(evidence, request_text):  # Every word beyond the framing
     def words(text):
         return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", text.casefold()))
     said = set(words(request_text))
-    return bool(need := [w for w in words(evidence) if (len(w) >= 2 or not w.isascii()) and w not in FRAMING]) and all(w in said for w in need)
+    need = [w for w in words(evidence) if w not in FRAMING]
+    return any(len(w) >= 2 or not w.isascii() for w in need) and all(w in said for w in need)
 
 
 # An emoji is no word, break or quote of the member's: Unicode ones with their skin tones, joiners and variation

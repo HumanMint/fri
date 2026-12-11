@@ -612,7 +612,7 @@ def forget_direct(store, guild, conversation, user, revision, source, query, cat
     """The one note the member named, removed as My memory's Remove does; none or several changes nothing. They must ask in their own words."""
     if category not in ('', *CATEGORIES):
         raise ValueError('Unknown note category')
-    if not (re.search(r"(?i)\b(?:forget|remove|delete|drop|clear|stop|don'?t|dont|no\s+longer|never\s+bring|not\s+anymore)\b", request_text)
+    if not (re.search(r"(?i)\b(?:forget|remove|delete|drop|clear|stop|don['’]?t|dont|no\s+longer|never\s+bring|not\s+anymore)\b", request_text)
             and fri_memory.own_words_grounded(query, request_text)):
         raise ValueError('Ask directly in your own words to forget that note')
     with store.connection() as db:
