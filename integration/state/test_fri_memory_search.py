@@ -235,7 +235,7 @@ def test_the_indexes_never_keep_a_ghost_through_upserts_updates_and_deletes(worl
                    "user_id) DO UPDATE SET body='newsummary'", (G, '41', time.time(), time.time()))
         db.execute("DELETE FROM personal_notes WHERE evidence LIKE '%newname0'")
         db.execute("DELETE FROM fri_member_summaries WHERE user_id='gone'")
-        for name in ('fri_turns_fts', 'fri_notes_fts', 'fri_summaries_fts'):
+        for name in ('fri_turns_fts', 'fri_turn_inputs_fts', 'fri_notes_fts', 'fri_summaries_fts'):
             db.execute(f"INSERT INTO {name}({name}, rank) VALUES ('integrity-check', 1)")
             assert db.execute(f"SELECT count(*) FROM {name} WHERE {name} MATCH 'ghostword0 OR replaced0 OR oldname0 OR "
                               f"newname0 OR oldsummary'").fetchone()[0] == 0
@@ -583,8 +583,49 @@ def test_a_reply_it_cannot_show_never_ranks_or_admits_a_turn(world, monkeypatch)
     sql(store, "UPDATE chat_turns SET reply='a much longer secret that no search may feel '||reply WHERE input LIKE '%6'")
     assert said(ask(store, 'anchor zebrareply')) == plain and said(ask(store, 'anchor narwhal')) == plain
     monkeypatch.undo()  # Shown replies still match and rank on their own words.
-    sql(store, 'UPDATE chat_turns SET answer_retired=0')
+    sql(store, 'UPDATE chat_turns SET answer_retired=0')  # (Editing a reply retired it, above.)
     assert said(ask(store, 'zebrareply')) == ['anchor chatter 6']
+
+
+def withhold(store, text, reply):
+    """An own turn whose reply Fri can't show any more (retired), with the words that reply now holds."""
+    sql(store, 'UPDATE chat_turns SET verbatim=0, answer_retired=1, reply=? WHERE input=?', reply, text)
+
+
+def test_a_withheld_replys_length_never_moves_the_turns_a_strict_search_keeps(world):
+    _, store = world
+    for n in range(1, 6):
+        say(store, f'anchor shown {n}', 'okay', verbatim=True, age=7-n)
+    say(store, 'anchor withheld', 'ok', verbatim=True, age=1)
+    withhold(store, 'anchor withheld', 'ok')
+    before = ask(store, 'anchor')
+    withhold(store, 'anchor withheld', 'secret '*200)  # Its length moves the index's average, and the top five with it.
+    assert ask(store, 'anchor') == before and len(before['turns']) == 5
+
+
+@pytest.mark.parametrize('strict', [True, False])
+def test_a_withheld_replys_words_never_reorder_the_turns_a_search_shows(world, strict):
+    _, store = world
+    for n in range(12):  # Enough turns for a word's rarity to count.
+        say(store, f'filler {n}', user=str(100+n), audience='server')
+    say(store, 'alpha alpha beta' if strict else 'alpha only', 'okay', verbatim=True, age=3)
+    say(store, 'alpha beta beta' if strict else 'beta only', 'okay', verbatim=True, age=2)
+    say(store, 'hidden chatter', 'okay', verbatim=True, age=1)
+    results = []
+    for hidden in ('alpha', 'beta'):  # Which word's rarity the retired reply would shift, strict AND or the any-word fallback.
+        withhold(store, 'hidden chatter', hidden)
+        results.append(ask(store, 'alpha beta'))
+    assert results[0] == results[1] and len(results[0]['turns']) == 2
+
+
+def test_withheld_replies_never_crowd_a_shown_one_out_of_the_search(world):
+    _, store = world
+    say(store, 'saw a zebra at the park today with some friends', 'okay', verbatim=True, age=6)
+    with store.connection() as db:  # More own turns than Gene keeps, as an older controller left them.
+        for n in range(30):
+            db.execute("INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,attributed,audience,speaker_revision,verbatim,answer_retired) "
+                       "VALUES (?,'public:51','20',?,'zebra','m','h',?,1,'server',0,0,1)", (G, f'x{n}', time.time()-n))
+    assert said(ask(store, 'zebra')) == ['saw a zebra at the park today with some friends']
 
 
 def test_notes_and_summaries_from_withdrawn_places_or_sources_are_not_searched(world):
