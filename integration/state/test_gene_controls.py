@@ -240,3 +240,33 @@ def test_a_poll_whose_client_hung_up_while_parked_claims_nothing(tmp_path):
             claim = (await client.post('/runtime/controls/poll', headers=headers('runtime'), json=poll)).json()
             assert claim and claim['action'] == 'play'  # Still queued for a poller that is there.
     asyncio.run(scenario())
+
+
+def test_a_poll_whose_client_was_already_gone_claims_nothing(tmp_path):
+    settings = Settings(tmp_path/'api.sqlite3', '123', '10',
+        'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,
+        workshop_channel_id='456', command_channel_id='2', agent_channels='1,2', test_guild_id='777', test_channel_id='7')
+
+    async def scenario():
+        app = create_app(settings)
+        poll, sent, asked = {'actions': list(COMMANDS)}, [], []
+
+        async def receive():  # The body, then straight away a hang-up.
+            if not asked:
+                asked.append(1)
+                return {'type': 'http.request', 'body': json.dumps(poll).encode(), 'more_body': False}
+            return {'type': 'http.disconnect'}
+
+        async def send(message):
+            sent.append(message)
+        scope = {'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1', 'method': 'POST', 'scheme': 'http', 'path': '/runtime/controls/poll',
+                 'raw_path': b'/runtime/controls/poll', 'query_string': b'', 'root_path': '', 'server': ('controller', 80), 'client': ('red', 1),
+                 'headers': [(k.lower().encode(), v.encode()) for k, v in {**headers('runtime'), 'content-type': 'application/json'}.items()]}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://controller') as client:
+            assert (await client.post('/runtime/controls/poll', headers=headers('runtime'), json=poll)).json() is None  # Offers the catalog.
+            assert (await client.post('/controls', headers=headers('fri'), json=control_body())).status_code == 200  # Already queued.
+            await app(scope, receive, send)
+            assert b'null' in b''.join(m.get('body', b'') for m in sent)
+            claim = (await client.post('/runtime/controls/poll', headers=headers('runtime'), json=poll)).json()
+            assert claim and claim['action'] == 'play'  # Still queued for a poller that is there.
+    asyncio.run(scenario())

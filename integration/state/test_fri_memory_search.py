@@ -235,7 +235,7 @@ def test_the_indexes_never_keep_a_ghost_through_upserts_updates_and_deletes(worl
                    "user_id) DO UPDATE SET body='newsummary'", (G, '41', time.time(), time.time()))
         db.execute("DELETE FROM personal_notes WHERE evidence LIKE '%newname0'")
         db.execute("DELETE FROM fri_member_summaries WHERE user_id='gone'")
-        for name in ('fri_turns_fts', 'fri_turn_inputs_fts', 'fri_notes_fts', 'fri_summaries_fts'):
+        for name in ('fri_turns_fts', 'fri_notes_fts', 'fri_summaries_fts'):
             db.execute(f"INSERT INTO {name}({name}, rank) VALUES ('integrity-check', 1)")
             assert db.execute(f"SELECT count(*) FROM {name} WHERE {name} MATCH 'ghostword0 OR replaced0 OR oldname0 OR "
                               f"newname0 OR oldsummary'").fetchone()[0] == 0
@@ -626,6 +626,41 @@ def test_withheld_replies_never_crowd_a_shown_one_out_of_the_search(world):
             db.execute("INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,attributed,audience,speaker_revision,verbatim,answer_retired) "
                        "VALUES (?,'public:51','20',?,'zebra','m','h',?,1,'server',0,0,1)", (G, f'x{n}', time.time()-n))
     assert said(ask(store, 'zebra')) == ['saw a zebra at the park today with some friends']
+
+
+@pytest.mark.parametrize(('query', 'expected'), [('anchor wombat', 1), ('anchor zebrareply', 5)])  # Strict AND, then the any-word fallback.
+def test_a_hidden_reply_never_changes_a_search_on_a_long_legacy_history(world, monkeypatch, query, expected):
+    _, store = world
+    say(store, 'anchor older', 'wombat', verbatim=True, age=20)  # Shown, and found by its reply on strict AND.
+    sql(store, "UPDATE chat_turns SET at=at-20 WHERE input='anchor older'")
+    with store.connection() as db:  # More own turns than Gene keeps, as an older controller left them, each drawing on a summary now held back.
+        for n in range(1, 9):
+            db.execute("INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,attributed,audience,speaker_revision,verbatim,"
+                       "answer_retired,answer_messages_unknown,summary_generation) VALUES (?,'public:51','20',?,'wombat','m','h',?,1,'server',0,1,0,0,0)",
+                       (G, f'anchor chatter {n}', time.time()-10+n))
+        db.execute("INSERT INTO fri_member_summaries VALUES (?,'20','likes anchors',0,'[]','[]',?,?)", (G, time.time(), time.time()))
+        db.execute("INSERT INTO fri_member_summary_generations VALUES (?,'20',0)", (G,))
+        db.execute("INSERT INTO fri_member_summary_rechecks(guild_id,user_id,through,checked,held) SELECT guild_id,user_id,through,refreshed,1 FROM fri_member_summaries")
+    results = []
+    for hidden in ('anchor wombat', 'anchor zebrareply'):
+        sql(store, "UPDATE chat_turns SET reply=? WHERE input='anchor chatter 8'", hidden)
+        sql(store, 'UPDATE chat_turns SET verbatim=1, answer_retired=0, answer_messages_unknown=0')
+        restarted = Store(store.path)  # A controller restart settles nothing here.
+        watcher = sqlite3.connect(store.path)
+        try:
+            before = watcher.execute('PRAGMA data_version').fetchone()[0]
+            with monkeypatch.context() as patch:
+                denied = read_only(restarted, patch)
+                results.append(ask(restarted, query))
+            assert not denied and watcher.execute('PRAGMA data_version').fetchone()[0] == before
+        finally:
+            watcher.close()
+    assert results[0] == results[1] and len(results[0]['turns']) == expected
+    if expected == 1:
+        assert said(results[0]) == ['anchor older'] and results[0]['turns'][0]['reply'] == 'wombat'
+    else:
+        assert all(r['reply'] == '' for r in results[0]['turns'] if r['input'] != 'anchor older')
+    assert not sql(store, "SELECT 1 FROM sqlite_master WHERE name='fri_turn_inputs_fts'")
 
 
 def test_notes_and_summaries_from_withdrawn_places_or_sources_are_not_searched(world):

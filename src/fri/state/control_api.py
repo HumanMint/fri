@@ -155,6 +155,8 @@ def register(app, store, settings, auth, poll_wait=0.0):
 
     @app.post('/runtime/controls/poll', dependencies=[auth('runtime')])
     async def poll(body: Poll, request: Request):
+        if await request.is_disconnected():
+            return None
         with signals.watch('queued') as woke:
             found = await run_in_threadpool(controls.poll, body.actions)
             if found is None and poll_wait and not signals.closing:  # Long poll: Red hears of work as it is queued.
