@@ -94,6 +94,21 @@ def test_the_loop_keeps_turning_through_a_burst(tmp_path):
     assert gap < 0.5
 
 
+def test_stopping_the_controller_frees_a_parked_poll_at_once(tmp_path):
+    async def go():
+        controller = await Controller.start(environment(tmp_path))
+        poll = asyncio.create_task(controller.client.post('/runtime/controls/poll', json={'actions': ['play']},
+                                                          headers={'Authorization': 'Bearer ' + TOKENS['GENE_RUNTIME_TOKEN']}))
+        await asyncio.sleep(0.3)
+        assert not poll.done()  # Long-polling: it waits for work.
+        began = time.perf_counter()
+        await controller.stop()
+        return poll, time.perf_counter()-began
+    poll, took = asyncio.run(go())
+    assert took < 2 and poll.done()  # Not the eight seconds the poll would have waited.
+    assert poll.result().status_code == 200 and poll.result().json() is None
+
+
 def test_outside_listener_serves_only_reds_routes(tmp_path):
     async def go():
         async with embedded(tmp_path) as fri:

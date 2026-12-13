@@ -347,7 +347,7 @@ def test_lore_and_self_model_reach_the_prompt_ranked_and_bound_to_what_they_rest
         env.post.channel.permissions_for = lambda _: SimpleNamespace(view_channel=False, read_message_history=False)
         with pytest.raises(UserFeedbackCheckFailure):  # The channel it came from closed before delivery.
             env.fri.still_open(context)
-    run(tmp_path, monkeypatch, scenario)
+    run(tmp_path, monkeypatch, scenario, text='fri when is movie night')
 
 
 def test_lore_is_dropped_when_unreadable_withheld_or_every_saved_context_is_held_back(tmp_path, monkeypatch):
@@ -359,13 +359,18 @@ def test_lore_is_dropped_when_unreadable_withheld_or_every_saved_context_is_held
                    'self_model': [rows()], 'elsewhere': []}
         env.agent.saved_turns.pending['2'] = {}
         shaped = env.fri.shaped(context, GUILD, False, 'chess')
-        assert len(shaped['server_lore']) == 5 and shaped['server_lore'][0]['topic'].startswith('chess')  # Best match first.
-        assert {r['topic'] for r in shaped['server_lore']} <= {'movie night', *(f'chess {n}' for n in range(7))}
+        assert len(shaped['server_lore']) == 3 and shaped['server_lore'][0]['topic'].startswith('chess')  # Best match first.
+        assert {r['topic'] for r in shaped['server_lore']} <= {f'chess {n}' for n in range(7)}  # Lore sharing no word stays out.
+        assert 'server_lore' not in env.fri.shaped({'server_lore': [rows()], 'self_model': [rows()]}, GUILD, False, 'x')  # No shared word.
+        assert env.fri.shaped({'server_lore': [], 'self_model': [rows()]}, GUILD, False, 'x')['self_model'][0]['topic'] == 'movie night'  # Newest.
         env.agent.saved_turns.closed_until = time.time() + 60
         closed = env.fri.shaped({'server_lore': [rows()], 'self_model': [rows()], 'elsewhere': []}, GUILD, False, 'x')
         assert 'server_lore' not in closed and 'self_model' not in closed
         assert carried({'server_lore': None, 'self_model': None}) == [] and turn_provenance({'server_lore': None}, 1) == []  # As a reread leaves them.
         assert [r['topic'] for r in rank_memory([{'topic': 'a', 'body': 'x'}, {'topic': 'b c', 'body': 'y'}], 'c', limit=1)] == ['b c']
+        tied = [{'topic': 'a', 'body': 'x', 'channel_id': '1'}, {'topic': 'b', 'body': 'x', 'channel_id': '2'}]
+        assert [r['topic'] for r in rank_memory(tied, 'zzz', channel_id='2')] == ['b', 'a']  # This channel's first among ties.
+        assert rank_memory(tied, 'zzz', min_overlap=1, channel_id='2') == [] == rank_memory([{'topic': 'the', 'body': 'and'}], 'the and', min_overlap=1)
     run(tmp_path, monkeypatch, scenario)
 
 
@@ -896,4 +901,78 @@ def test_lore_and_self_model_leave_the_request_when_their_channel_closes_or_a_so
         context = {'server_lore': [row], 'self_model': [row], 'personal_memory': None}
         ChannelWithdrawals.drop(context)
         assert 'server_lore' not in context and 'self_model' not in context
+    run(tmp_path, monkeypatch, scenario, text='fri when is movie night')
+
+
+def turn_contexts(env, monkeypatch):
+    """`await turn(visibility, **kwargs)` runs one turn on the post and returns the context the model was given."""
+    seen = []
+
+    async def respond(self, text, context, *, ready=None):
+        await ready()
+        seen.append(context['fence']['actions'].turn_context)
+        return ChatResult(status='completed', reply='ok', response_kind='reply')
+    monkeypatch.setattr(Chat, 'respond', respond)
+
+    async def typing(stage):
+        return True
+
+    async def turn(visibility='public', **kwargs):
+        await env.fri.talk(GUILD, CHANNEL, SPEAKER, env.post.content, visibility, event=env.post, typing=typing, **kwargs)
+        return seen[-1]
+    return turn
+
+
+def test_lore_is_steered_only_by_this_turns_scrubbed_recent_lines_never_a_private_turns_or_an_erased_ones(tmp_path, monkeypatch):
+    async def scenario(env):
+        asked, shaped = [], env.fri.shaped
+        env.fri.shaped = lambda context, guild, summarized, text='', channel_id='': (
+            asked.append((text, channel_id)), shaped(context, guild, summarized, text, channel_id))[1]
+        line = lambda n, text, **kw: {'id': str(snowflake(90-n)), 'user_id': str(SPEAKER), 'name': 'x', 'text': text,  # noqa: E731
+                                      'at': time.time(), 'revision': 0, 'gene_error': False, **kw}
+        env.agent.recent[CHANNEL].extend([line(1, 'zebra'), line(2, 'erased words', revision=9), line(3, 'bear', gene_error=True)])
+        turn = turn_contexts(env, monkeypatch)
+        await turn('private')  # A /fri panel: the channel's buffer isn't theirs to steer anything, nor to fill.
+        assert 'zebra' not in asked[-1][0] and asked[-1][1] == '' and len(env.agent.recent[CHANNEL]) == 3
+        await turn()
+        assert 'zebra' in asked[-1][0] and str(asked[-1][1]) == str(CHANNEL)
+        assert 'erased' not in asked[-1][0] and 'bear' not in asked[-1][0]  # Dropped by the privacy check, or an error row.
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_lore_is_not_steered_by_a_summary_echo_an_unsent_row_or_a_withheld_turn(tmp_path, monkeypatch):
+    async def scenario(env):
+        asked, shaped, api = [], env.fri.shaped, env.fri.api
+        env.fri.shaped = lambda context, guild, summarized, text='', channel_id='': (
+            asked.append(text), shaped(context, guild, summarized, text, channel_id))[1]
+
+        async def with_turns(method, path, *args, **kwargs):
+            result = await api(method, path, *args, **kwargs)
+            turn = lambda word, i: {'input': word, 'source': {'id': i}, 'burst': []}  # noqa: E731
+            return {**result, 'turns': [turn('wombat', '76'), turn('quokka', '77')]} if path == '/chat/context' else result
+        monkeypatch.setattr(env.fri, 'api', with_turns)
+        line = lambda n, text: {'id': str(snowflake(90-n)), 'user_id': str(SPEAKER), 'name': 'x', 'text': text,  # noqa: E731
+                                'at': time.time(), 'revision': 0, 'gene_error': False}
+        rows = [line(n, word) for n, word in enumerate(['zebra', 'lemur', 'okapi', 'tapir'], 1)]
+        env.agent.recent[CHANNEL].extend(rows)
+        env.agent.summarized[rows[1]['id']] = time.time()
+        env.agent.unsent[int(rows[2]['id'])] = time.monotonic()
+        env.agent.saved_turns.marked['77'] = time.time()
+        await turn_contexts(env, monkeypatch)()
+        assert all(word in asked[-1] for word in ('zebra', 'tapir', 'wombat'))
+        assert not any(word in asked[-1] for word in ('lemur', 'okapi', 'quokka'))
+    run(tmp_path, monkeypatch, scenario)
+
+
+def test_a_pending_clarification_turn_gets_no_unaddressed_followup_flag(tmp_path, monkeypatch):
+    async def scenario(env):
+        turn, api = turn_contexts(env, monkeypatch), env.fri.api
+
+        async def pending(method, path, *args, **kwargs):
+            result = await api(method, path, *args, **kwargs)
+            return {**result, 'pending': {'goal': 'x', 'provenance': [], 'revision': 0, 'request_text': 'x', 'source': {'id': '1', 'user_id': '0', 'channel_id': '0'}}} if path == '/chat/context' else result
+        assert (await turn(unaddressed_followup=True)).get('unaddressed_followup') is True
+        env.fri.api = pending
+        context = await turn(unaddressed_followup=True)
+        assert context.get('pending') and 'unaddressed_followup' not in context  # Quiet or a react isn't allowed with it.
     run(tmp_path, monkeypatch, scenario)

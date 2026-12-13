@@ -1,6 +1,7 @@
 """A bounded turn: tools return evidence, never authority for more tools."""
 
 import asyncio
+import re
 
 import discord
 
@@ -50,12 +51,11 @@ async def _run(fri, actions, text, context, result, progress):
 
     def history():
         return {'action_result': steps[-1], 'action_results': list(steps)}
-    last_action = {}
+    continued = bool(getattr(actions, 'pending', None) or len((getattr(actions, 'conversation', None) or {}).get('message_burst', [])) > 1)
     for _ in range(MAX_STEPS):
         action = result.action
         if not action:
             break
-        last_action = action
         kind = action['kind']
         actions.web_attribution = None
         spec = TOOLS.get(kind)
@@ -124,6 +124,8 @@ async def _run(fri, actions, text, context, result, progress):
         trace.append({'call_id': result.tool_call_id, 'name': kind, 'args': {k: v for k, v in action.items() if k != 'kind'},
                       'receipt': receipt, 'remaining_actions': dict(offered), 'new_images': looked})
         await recheck(actions, context)
+        if not offered and queued_ack(steps) and not continued:  # Nothing left to word: the receipt is the reply.
+            return ChatResult(reply=fallback(steps), status='completed'), steps, research
         try:
             result = await fri.chat_once(text, {**context, 'actions': offered, 'tool_trace': list(trace),
                                                 'initial_tools': tuple(initial), 'initial_actions': initial, **history()})
@@ -134,17 +136,7 @@ async def _run(fri, actions, text, context, result, progress):
             return ChatResult(reply=fallback(steps), status='completed'), steps, research
     if result.action:
         return ChatResult(reply=fallback(steps), status='completed'), steps, research
-    pin_ack = False
-    if len(steps) == 2 and getattr(actions, 'public', False):
-        read, play = steps
-        argument = last_action.get('argument')
-        pin_ack = (read.get('kind') == 'read_recent' and read.get('outcome') == Outcome.COMPLETED
-                   and read.get('channel_id') == str(actions.channel) and read.get('window') == 'pins'
-                   and any(row.get('pinned') is True for row in read.get('messages', []))
-                   and isinstance(argument, str) and bool(argument.strip()) and queued_ack([play])
-                   and control_text(actions.message) == control_text(f'play {argument} from the pinned post'))
-    continued = bool(getattr(actions, 'pending', None) or len((getattr(actions, 'conversation', None) or {}).get('message_burst', [])) > 1)
     if (result.status == 'completed' and result.response_kind == 'reply' and result.reply
-            and (pin_ack or queued_ack(steps)) and not continued):
-        result.reply = fallback(steps)
+            and steps and queued_ack([steps[-1]]) and re.search(r'\bnow playing\b', result.reply, re.I)):
+        result.reply = fallback(steps)  # Queued isn't playing.
     return result, steps, research

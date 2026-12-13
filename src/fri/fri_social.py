@@ -452,8 +452,10 @@ async def deliver_task(fri):
             return None  # Put back, or settled by the controller: nothing to record.
         if channel is None:
             return 'cancelled'
-        if kind == 'checkin' and (last := [post async for post in channel.history(limit=5)]) and last[0].author.id == fri.user.id:
-            return 'suppressed'
+        if (kind == 'checkin' and not private and (last := [post async for post in channel.history(limit=1)])
+                and last[0].author.id == fri.user.id
+                and str(getattr(getattr(last[0], 'reference', None), 'message_id', '')) != row['source_id']):
+            return 'suppressed'  # Fri spoke last, and not as the answer to the very message that asked for this.
         escaped = discord.utils.escape_mentions(row['body'])
         if kind == 'remind':
             when = f"<t:{int(row['due'])}:F>"

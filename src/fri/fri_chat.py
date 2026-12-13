@@ -462,6 +462,7 @@ def legacy_turn(text, context):
         'response_options': {'quiet': acknowledgment_allowed(context),
                              'reactions': list(REACTIONS) if acknowledgment_allowed(context) else []},
         'pending_request': context.get('pending'),
+        **({'unaddressed_followup': True} if context.get('unaddressed_followup') else {}),
         'requests_enabled': context.get('requests_enabled', True),
         'requester_is_owner': context.get('requester_is_owner', False),
         'recent_gene_receipts_untrusted': context.get('gene_receipts', []),

@@ -21,6 +21,8 @@ from .store import Conflict, messages_of, summaries_of
 FTS = (('fri_turns_fts', 'chat_turns', 'id', 'input, reply'), ('fri_notes_fts', 'personal_notes', 'id', 'category, evidence'),
        ('fri_summaries_fts', 'fri_member_summaries', 'rowid', 'body'))
 TABLES = {'lore': 'fri_server_lore', 'self_model': 'fri_self_model'}  # Fri's self-model rests on its sources and authors exactly as lore does.
+CAPS = {'fri_server_lore': 40, 'fri_self_model': 25}  # Rows kept a guild, and so all the context read can hold.
+STOP = frozenset('a an and are as at be but by do for from had has have he her him his i in is it me my no not of on or our she so that the their them they this to us was we were what when where which who why will with you your'.split())
 SCHEMA = ''.join(f'''
 CREATE TABLE IF NOT EXISTS {t} (id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL, kind TEXT NOT NULL,
     topic TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(guild_id, topic));
@@ -28,7 +30,7 @@ CREATE TABLE IF NOT EXISTS {t}_sources (item_id TEXT NOT NULL REFERENCES {t}(id)
     message_id TEXT NOT NULL, PRIMARY KEY(item_id, message_id));
 CREATE TABLE IF NOT EXISTS {t}_authors (item_id TEXT NOT NULL REFERENCES {t}(id) ON DELETE CASCADE, guild_id TEXT NOT NULL,
     user_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(item_id, user_id));
-''' for t in TABLES.values())
+''' for t in TABLES.values()) + 'CREATE INDEX IF NOT EXISTS chat_turn_withdrawals_by_message ON chat_turn_withdrawals(guild_id, message_id);'
 # Gone: its channel ({c}) or a parent deleted; a message withdrawn, deleted or fenced; an author opted out, erased since row {t}, or moved on.
 WITHDRAWN = ('EXISTS (SELECT 1 FROM chat_channel_withdrawals w WHERE w.guild_id={g} AND (w.channel_id={c} OR w.channel_id IN '
              '(SELECT parent_id FROM chat_thread_parents p WHERE p.guild_id={g} AND p.thread_id={c})))')
@@ -96,7 +98,7 @@ def context_memory(db, guild):
     found = {key: [{**row, 'source_ids': json.loads(row['source_ids']), 'author_revisions': json.loads(row['author_revisions'])}
                    for row in db.execute(f'SELECT kind,topic,body,channel_id,(SELECT json_group_array(message_id) FROM {t}_sources WHERE item_id=id) AS source_ids,'
                                          f'(SELECT json_group_object(user_id, revision) FROM {t}_authors WHERE item_id=id) AS author_revisions FROM {t} '
-                                         f'WHERE guild_id=? AND updated>=? AND NOT ({GONE[t]}) ORDER BY updated DESC LIMIT 8', (guild, time.time()-TTL))]
+                                         f'WHERE guild_id=? AND updated>=? AND NOT ({GONE[t]}) ORDER BY updated DESC LIMIT {CAPS[t]}', (guild, time.time()-TTL))]
              for key, t in (('server_lore', TABLES['lore']), ('self_model', TABLES['self_model']))}
     return {key: rows for key, rows in found.items() if rows}
 
@@ -114,15 +116,25 @@ TURNS = RANKED.format('fri_turns_fts', 'chat_turns', 'id', IN_CHANNEL + " AND x.
 
 
 def search(store, body):
+    """Every word must match; a section that finds nothing that way tries any of its first six (the same fences, on the same expression)."""
+    tokens = [t for t in re.findall(r"[\w']+", body.query) if t.strip("'")]
+    terms = ([t for t in tokens if t.casefold() not in STOP] or tokens)[:8]
+    found = _search(store, body, ' '.join(f'"{t}"' for t in terms), body.scope) if terms else {'turns': [], 'notes': [], 'summary': []}
+    for section in found if len(terms) > 1 else ():
+        if not found[section] and body.scope in ('all', section):
+            found[section] = _search(store, body, ' OR '.join(f'"{t}"' for t in terms[:6]), section)[section]
+    return found
+
+
+def _search(store, body, match, scope):
     """Never a DM's words. A reply only where the speaker said it, saved verbatim; elsewhere what members said where all can read."""
     found = {'turns': [], 'notes': [], 'summary': []}
-    tokens = [t for t in re.findall(r"[\w']+", body.query) if t.strip("'")][:8]
     guild, user, conv, now = body.guild_id, body.user_id, body.conversation_id, time.time()
     with store.connection() as db:
-        if not tokens or not store._privacy_state(db, user)[1]:
+        if not store._privacy_state(db, user)[1]:
             return found
-        match, public = ' '.join(f'"{t}"' for t in tokens), [f'public:{c}' for c in body.public_channel_ids]
-        if body.scope in ('all', 'turns'):
+        public = [f'public:{c}' for c in body.public_channel_ids]
+        if scope in ('all', 'turns'):
             rows = [(r, True) for r in db.execute(TURNS.format('x.user_id=? AND x.channel_id=?'), (match, guild, now-7*86400, user, conv))]
             rows += [(r, False) for r in db.execute(TURNS.format(f"x.audience='server' AND x.channel_id IN ({','.join('?'*len(public))}) AND NOT "
                                                                  '(x.user_id=? AND x.channel_id=?)'), ('input : ('+match+')', guild, now-7*86400, *public, user, conv))] if public else []
@@ -141,16 +153,18 @@ def search(store, body):
                     'reply': clean(row['reply'], 400) if kept else '', **({'summaries': drew} if kept else {})})
                 if len(found['turns']) == 5:
                     break
-        if body.scope in ('all', 'notes'):
+        if scope in ('all', 'notes'):
             where = sorted({SERVER, conv, *(public if conv.startswith('private:') else ())})
             for row in db.execute(RANKED.format('fri_notes_fts', 'personal_notes', 'id', IN_CHANNEL + f" AND x.user_id=? AND x.at>=? AND x.channel_id IN ({','.join('?'*len(where))}) AND NOT "
                                                 + WITHDRAWN.format(g='x.guild_id', c="substr(coalesce(x.origin,''),8)")), (match, guild, user, now-TTL, *where)):
-                if store._provenance_current(db, row['provenance']) and len(found['notes']) < 5 and not fenced(db, guild, learned(row) or ()):
+                if store._provenance_current(db, row['provenance']) and not fenced(db, guild, learned(row) or ()):
                     found['notes'].append({
                         'id': row['id'], 'category': row['category'], 'evidence': row['evidence'], 'origin': row['origin'], 'sources': learned(row), 'at': row['at'],
                         'scope': 'server' if row['channel_id'] == SERVER else 'here' if row['channel_id'] == conv else row['channel_id'],
                         'provenance': json.loads(row['provenance'] or '[]')})
-        if body.scope in ('all', 'summary'):
+                    if len(found['notes']) == 5:
+                        break
+        if scope in ('all', 'summary'):
             row = db.execute('SELECT x.* FROM fri_member_summaries x JOIN fri_summaries_fts f ON f.rowid=x.rowid WHERE x.guild_id=? AND x.user_id=? '
                              'AND fri_summaries_fts MATCH ?', (guild, user, match)).fetchone()  # One row a member: no ranking to starve.
             origins = json.loads(row['origins']) if row else []
@@ -200,14 +214,14 @@ def reflect(store, settings, body):
             raise Conflict('A message it rests on was edited or deleted')
         if any(store._privacy_state(db, user) != (revision, True) for user, revision in body.author_revisions.items()):
             raise Conflict('Someone in that context changed their privacy settings')
-        for t, entries, most in ((TABLES['lore'], body.lore, 40), (TABLES['self_model'], body.self_model, 25)):
+        for t, entries in ((TABLES['lore'], body.lore), (TABLES['self_model'], body.self_model)):
             for e in entries:  # A topic's row is replaced, its sources and authors with it.
                 topic, item = e.topic.strip().casefold(), uuid.uuid4().hex
                 db.execute(f'DELETE FROM {t} WHERE guild_id=? AND topic=?', (guild, topic))
                 db.execute(f'INSERT INTO {t} VALUES (?,?,?,?,?,?,?,?)', (item, guild, body.channel_id, e.kind, topic, e.body, now, now))
                 db.executemany(f'INSERT INTO {t}_sources VALUES (?,?,?)', [(item, guild, m) for m in set(body.source_ids)])
                 db.executemany(f'INSERT INTO {t}_authors VALUES (?,?,?,?)', [(item, guild, u, r) for u, r in body.author_revisions.items()])
-            db.execute(f'DELETE FROM {t} WHERE guild_id=? AND id NOT IN (SELECT id FROM {t} WHERE guild_id=? ORDER BY updated DESC, rowid DESC LIMIT ?)', (guild, guild, most))
+            db.execute(f'DELETE FROM {t} WHERE guild_id=? AND id NOT IN (SELECT id FROM {t} WHERE guild_id=? ORDER BY updated DESC, rowid DESC LIMIT ?)', (guild, guild, CAPS[t]))
     return {'ok': True, 'lore': len(body.lore), 'self_model': len(body.self_model)}
 
 

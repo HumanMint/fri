@@ -1,5 +1,10 @@
+import asyncio
+import contextlib
+import threading
+
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from .control_store import Controls
 from .fri_context import ChatSource
@@ -51,6 +56,37 @@ class Heartbeat(BaseModel):
     controls_running: bool
 
 
+class ControlSignals:
+    """Wakes what waits on the controls (Red's poll, Fri's command): handlers run in threads, so through the waiter's loop."""
+
+    def __init__(self):
+        self.lock, self.closing, self.started, self.waiters = threading.Lock(), False, 0.0, {}
+
+    def notify(self, key=None):  # No key: everyone.
+        with self.lock:
+            woken = [w for k, ws in self.waiters.items() if key in (None, k) for w in ws]
+        for loop, event in woken:
+            with contextlib.suppress(RuntimeError):  # Its loop has closed.
+                loop.call_soon_threadsafe(event.set)
+
+    @contextlib.contextmanager
+    def watch(self, key):
+        waiter = (asyncio.get_running_loop(), asyncio.Event())  # Registered before the caller looks: no wake is lost.
+        with self.lock:
+            self.waiters.setdefault(key, []).append(waiter)
+        try:
+            yield waiter[1]
+        finally:
+            with self.lock:
+                self.waiters[key].remove(waiter)
+                if not self.waiters[key]:
+                    del self.waiters[key]
+
+    def close(self):
+        self.closing = True
+        self.notify()
+
+
 def check_controls_scope(settings, body):
     if (body.guild_id != settings.guild_id or body.guild_id != (settings.runtime_guild_id or settings.guild_id)
             or not settings.chat_channel_allowed(body.guild_id, body.channel_id)):
@@ -61,8 +97,9 @@ def read_recent_controls(controls, body):
     return controls.recent_state(body.user_id, body.guild_id, body.conversation_id)
 
 
-def register(app, store, settings, auth):
-    controls = Controls(store)
+def register(app, store, settings, auth, poll_wait=0.0):
+    controls, signals = Controls(store), ControlSignals()
+    app.state.control_signals = signals
 
     def scope(body):
         check_controls_scope(settings, body)
@@ -81,6 +118,10 @@ def register(app, store, settings, auth):
         if body.guild_id != (settings.runtime_guild_id or settings.guild_id):
             raise HTTPException(403, 'Wrong runtime server')
         controls.heartbeat(body.model_dump())
+        with signals.lock:
+            restarted, signals.started = body.started > signals.started, max(body.started, signals.started)
+        if restarted:  # Gene restarted: what waits on a result may now be answered.
+            signals.notify()
         return {'ok': True}
 
     @app.post('/controls/recent', dependencies=[auth('fri')])
@@ -103,7 +144,9 @@ def register(app, store, settings, auth):
             raise HTTPException(403, 'DM commands require the configured bot commands channel')
         if body.action not in controls.catalog():
             raise ValueError('Gene is not currently offering that command')
-        return controls.enqueue(body.model_dump())
+        queued = controls.enqueue(body.model_dump())
+        signals.notify('queued')
+        return queued
 
     @app.post('/controls/{identifier}/result', dependencies=[auth('fri')])
     def result(identifier: str, body: Scope):
@@ -111,8 +154,15 @@ def register(app, store, settings, auth):
         return controls.result(identifier, body.user_id, body.guild_id, body.conversation_id)
 
     @app.post('/runtime/controls/poll', dependencies=[auth('runtime')])
-    def poll(body: Poll):
-        return controls.poll(body.actions)
+    async def poll(body: Poll):
+        with signals.watch('queued') as woke:
+            found = await run_in_threadpool(controls.poll, body.actions)
+            if found is None and poll_wait and not signals.closing:  # Long poll: Red hears of work as it is queued.
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(woke.wait(), poll_wait)
+                if woke.is_set() and not signals.closing:
+                    found = await run_in_threadpool(controls.poll, body.actions)
+        return found
 
     @app.post('/runtime/controls/{identifier}/start', dependencies=[auth('runtime')])
     def start(identifier: str, body: Lease):
@@ -122,4 +172,5 @@ def register(app, store, settings, auth):
     @app.post('/runtime/controls/{identifier}/finish', dependencies=[auth('runtime')])
     def finish(identifier: str, body: Result):
         controls.finish(identifier, body.lease, body.model_dump(exclude={'lease'}))
+        signals.notify(identifier)
         return {'ok': True}

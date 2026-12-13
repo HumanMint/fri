@@ -97,6 +97,88 @@ def test_followups_work_without_name_but_dont_follow_someone_elses_reply():
     asyncio.run(scenario())
 
 
+def test_a_followup_window_ends_after_two_other_messages_but_not_for_their_own_a_clarification_or_a_pending_answer():
+    async def scenario():
+        fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, hear=lambda message: False,
+                              user=SimpleNamespace(id=99), api=AsyncMock(return_value={'pending': False}))
+        agent = Agent(fri)
+        agent.state['config']['enabled'] = True
+        agent.respond = AsyncMock()
+
+        async def profile(channel, user):
+            return {'enabled': user != 12, 'revision': 0}  # 12 opted out: their chatter still crowds the room.
+        agent.profile = profile
+        ids = iter(range(1, 100))
+
+        async def say(user):
+            await agent.handle(SimpleNamespace(id=next(ids), guild=SimpleNamespace(id=123), channel=SimpleNamespace(id=456),
+                author=SimpleNamespace(id=user, bot=False, display_name='x'), content='lol', mentions=[], reference=None, webhook_id=None))
+
+        def window(clarification=False):
+            agent.active[(456, 11)] = time.time()+120
+            agent.active_origin.pop((456, 11), None) if clarification else agent.active_origin.update({(456, 11): agent.channel_seq[456]})
+        with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
+            window()
+            await say(11); await say(11); await say(11)  # noqa: E702 — their own lines never end it.
+            assert agent.respond.await_count == 3
+            await say(12); await say(13)  # noqa: E702
+            await say(11)
+            assert agent.respond.await_count == 3  # Two others spoke: not a follow-up any more.
+            fri.api.return_value = {'pending': True}
+            await say(11)
+            assert agent.respond.await_count == 4  # Unless a confirmation is still waiting on them.
+            fri.api.return_value = {'pending': False}
+            window(clarification=True)
+            await say(12); await say(13); await say(12)  # noqa: E702
+            await say(11)
+            assert agent.respond.await_count == 5  # A clarification's window stays open for its answer.
+    asyncio.run(scenario())
+
+
+def test_an_expired_window_is_no_owner_control_and_a_deleted_bare_fri_restores_the_window_it_replaced():
+    async def scenario():
+        fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, hear=lambda message: False,
+                              user=SimpleNamespace(id=99), api=AsyncMock(return_value={'pending': False}))
+        agent = Agent(fri)
+        agent.state['config']['enabled'] = True
+        agent.respond, agent.owner_control = AsyncMock(), AsyncMock(return_value=None)
+
+        async def profile(channel, user):
+            return {'enabled': True, 'revision': 0}
+        agent.profile = profile
+        ids = iter(range(1, 100))
+
+        def post(user):
+            return SimpleNamespace(id=next(ids), guild=SimpleNamespace(id=123), channel=SimpleNamespace(id=456),
+                author=SimpleNamespace(id=user, bot=False, display_name='x'), content='lol', mentions=[], reference=None, webhook_id=None)
+        key = (456, 10)
+
+        def window():
+            agent.active[key], agent.active_origin[key] = time.time()+120, agent.channel_seq[456]
+        with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
+            window()
+            await agent.handle(post(10))
+            assert agent.owner_control.await_count == 1  # Open: the owner's follow-up is addressed to Fri.
+            await agent.handle(post(11)); await agent.handle(post(12))  # noqa: E702
+            await agent.handle(post(10))
+            assert agent.owner_control.await_count == 1 and not agent.window_open(456, 10, time.time())  # Two others spoke.
+            window()  # A bare "fri" over it, then deleted: the window is back as it was, with its count of others.
+            bare = post(10)
+            await agent.rest_of(key, bare)
+            assert key not in agent.active_origin
+            agent.unsend(456, [bare.id])
+            assert key in agent.active_origin and agent.window_open(456, 10, time.time())
+            await agent.handle(post(11)); await agent.handle(post(12))  # noqa: E702
+            assert not agent.window_open(456, 10, time.time())
+            window()
+            bare = post(10)
+            await agent.rest_of(key, bare)
+            agent.active_origin[key] = 0
+            agent.unsend(456, [bare.id])
+            assert key in agent.active_origin and agent.active_origin[key] != 0  # Not the bare "fri"'s own.
+    asyncio.run(scenario())
+
+
 def test_private_context_never_receives_public_buffer_and_nonmembers_cannot_dm():
     async def scenario():
         fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, user=SimpleNamespace(id=99))

@@ -96,6 +96,8 @@ def test_reaction_delivery_once_no_timer_extension_and_banter_still_replies():
         await agent.respond(message, 'you always get me')
         assert message.reply.await_args.args[0] == 'unfortunately, so did the car door.'
         assert agent.active[(456, 20)] > expires
+        assert agent.active_origin[(456, 20)] == agent.channel_seq[456]  # Where the room stood when the window opened.
+        assert fri.talk.await_args.kwargs['unaddressed_followup'] is True  # Nobody named Fri for this one.
     asyncio.run(scenario())
 
 

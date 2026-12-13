@@ -773,7 +773,7 @@ class Fri(discord.Client):
         result.channels = (context.get('fence') or {}).get('channels')  # As its last read was (see ready).
         return result
 
-    async def talk(self, guild_id, channel_id, user_id, text, visibility, display_name='', *, event=None, burst=(), inspect_images=True, invitation=None, revision=None, forgotten=None, typing=None, last_look=None, addressed=False):
+    async def talk(self, guild_id, channel_id, user_id, text, visibility, display_name='', *, event=None, burst=(), inspect_images=True, invitation=None, revision=None, forgotten=None, typing=None, last_look=None, addressed=False, unaddressed_followup=False):
         # `revision`: the author's privacy revision as their message came in, if known. Gene fences the
         # reply against the one read below, so an erasure before that read must stop it here. `forgotten`: their
         # local erasures then (see Agent.erasure), which the turn's fence carries beside it (fri #265).
@@ -849,16 +849,21 @@ class Fri(discord.Client):
                     context['audience'] = ('server' if visibility == 'public' and heard and all(heard) and
                                            server_wide(getattr(event, 'channel', None) or channel) else 'conversation')
                 summarized = visibility == 'private' or context.get('audience') == 'server'
-                self.shaped(context, guild_id, summarized, text)
+
+                def memory_query(ctx, recent):  # The recent lines are already scrubbed, and only a public turn has any.
+                    a = self.agent  # Not what a summary-drawn echo, an unsent row or a withheld turn said.
+                    out = lambda r: r.get('gene_error') or a and (r.get('id') in a.summarized or str(r.get('id')) in map(str, a.unsent))  # noqa: E731
+                    return ' '.join([text, *(r.get('text', '') for r in context.get('reply_target', [])), *[t['input'] for t in ctx.get('turns', [])
+                                     if not (a and a.saved_turns.withheld(exchange(t)))][-2:], *[r['text'] for r in recent if not out(r)][-3:]])
 
                 async def reread(into):
                     """What drop takes, read again into the request's context, as above, after a channel's withdrawal
                     was accepted past the read it came from (Sol round 3 of #372). Its fences run again (see ready)."""
                     settled = self.agent.saved_turns.settlements
                     generation = self.agent.channel_withdrawals.generation  # Before the read, as above.
-                    fresh = self.shaped(place_notes(self.get_channel, attributed(await self.api(
+                    fresh = self.shaped(fresh := place_notes(self.get_channel, attributed(await self.api(
                         'POST', '/chat/context', profiled(self, scope, True))), scope['conversation_id']),
-                        guild_id, summarized, text)
+                        guild_id, summarized, memory_query(fresh, into.get('recent', [])), channel_id if visibility == 'public' else '')
                     if fresh.get('claude_spend_guard') is True:
                         context['claude_spend_guard'] = into['claude_spend_guard'] = True
                     fresh = {key: fresh.get(key) for key in REREAD}
@@ -878,6 +883,8 @@ class Fri(discord.Client):
                     context.update(conversation)
                     await self.resolve_references(scope, context)
                 context['source'] = source.evidence()
+                if unaddressed_followup and not context.get('pending'):
+                    context['unaddressed_followup'] = True
                 from .fri_addressing import explicit_mention
                 context['force_text_reply'] = bool(source.kind == 'discord_message' and
                     (explicit_mention(event, getattr(self.user, 'id', 0)) or
@@ -998,6 +1005,7 @@ class Fri(discord.Client):
                     image_source = invitation.image or image_source
                 if self.agent:
                     context.update(await self.agent.extra_context(channel_id, user_id, visibility == 'public'))
+                self.shaped(context, guild_id, summarized, memory_query(context, context.get('recent', [])), channel_id if visibility == 'public' else '')
                 actions = Actions(self.agent, user_id, channel_id, visibility == 'public') if self.agent else None
                 if actions:
                     actions.invitation = invitation
@@ -1263,7 +1271,7 @@ class Fri(discord.Client):
                                                                              turn=self.agent.rechecks(fence)):
             raise commands.UserFeedbackCheckFailure(CONVERSATION_CHANGED)
 
-    def shaped(self, context, guild_id, summarized, text=''):
+    def shaped(self, context, guild_id, summarized, text='', channel_id=''):
         """A chat context as read, as a request uses it: other channels' only while everyone can read them, and Fri's
         own summary of the member (`summarized`: their private chat, or a channel everyone can read) where it may show."""
         if self.profiles:
@@ -1276,7 +1284,9 @@ class Fri(discord.Client):
         for key in ('server_lore', 'self_model'):
             rows = [r for r in context.pop(key, None) or [] if saved and not saved.closed() and self.readable('public:'+r['channel_id'], guild_id)
                     and not saved.withheld(r['source_ids'])]
-            context.update({key: rank_memory(rows, text)} if rows else {})
+            lore = key == 'server_lore'  # Lore must share a word; the self-model is ever-present, so it falls back to the newest.
+            if ranked := rank_memory(rows, text, 3 if lore else 5, min_overlap=lore, channel_id=str(channel_id)):
+                context[key] = ranked
         return context
 
     def still_open(self, context):

@@ -339,7 +339,7 @@ def service_ready(settings, role, authorization=None):
     return bool(token) and (authorization is None or hmac.compare_digest(authorization, 'Bearer ' + token))
 
 
-def create_app(settings: Settings):
+def create_app(settings: Settings, *, poll_wait: float = 0.0):
     store = Store(settings.db)
     app = FastAPI(title='Gene controller', docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
@@ -358,7 +358,7 @@ def create_app(settings: Settings):
     from .fri_agent_api import register
     register(app, store, settings, auth, actor)
     from .control_api import register as register_controls
-    register_controls(app, store, settings, auth)
+    register_controls(app, store, settings, auth, poll_wait)
     from .repair_api import register as register_repairs
     register_repairs(app, store, settings, auth)
     from .fri_workspace_api import register as register_workspace
