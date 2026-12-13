@@ -666,6 +666,8 @@ class Actions:
                         if result.get('done'):
                             break
                         if woke is not None:
+                            if signals.closing:
+                                break  # Shutting down: don't park again on a command nothing will finish.
                             with contextlib.suppress(TimeoutError):
                                 await asyncio.wait_for(woke.wait(), 5)
         except TimeoutError:

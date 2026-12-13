@@ -384,3 +384,21 @@ def test_the_image_eval_carries_an_unseen_clip_case():
             pass
         assert any(context.get('own_media_not_inspected') for context in recorder.contexts)
     asyncio.run(scenario())
+
+
+def test_an_outside_mention_carries_no_lore_or_self_model(monkeypatch, tmp_path):
+    async def scenario():
+        fri, agent, _, _, channel, post, _, _ = environment(monkeypatch, tmp_path)
+        fri.data, real = tmp_path, fri.api
+        row = {'kind': 'inside_joke', 'topic': 't', 'body': 'b', 'channel_id': str(channel.id), 'source_ids': ['1'], 'author_revisions': {}}
+
+        async def crowded(method, path, payload=None):  # A full guild's worth, which ready() would drop whole anyway.
+            found = await real(method, path, payload)
+            return {**found, 'server_lore': [row]*40, 'self_model': [row]*25} if path == '/chat/context' else found
+        fri.api = crowded
+        try:
+            await fri.invited_talk(await Invitation.create(agent, post('<@99> thoughts?')), 'thoughts?')
+            assert not {'server_lore', 'self_model'} & fri.chat_once.await_args.args[1].keys()
+        finally:
+            await fri.close()
+    asyncio.run(scenario())

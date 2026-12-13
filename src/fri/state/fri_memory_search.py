@@ -18,7 +18,7 @@ from .fri_memory_store import SERVER, forget_direct, last_removal, learned, reme
 from .privacy import clean, redact
 from .store import Conflict, messages_of, summaries_of
 
-FTS = (('fri_turns_fts', 'chat_turns', 'id', 'input, reply'), ('fri_notes_fts', 'personal_notes', 'id', 'category, evidence'),
+FTS = (('fri_turns_fts', 'chat_turns', 'id', 'input, reply'), ('fri_turn_inputs_fts', 'chat_turns', 'id', 'input'), ('fri_notes_fts', 'personal_notes', 'id', 'category, evidence'),
        ('fri_summaries_fts', 'fri_member_summaries', 'rowid', 'body'))
 TABLES = {'lore': 'fri_server_lore', 'self_model': 'fri_self_model'}  # Fri's self-model rests on its sources and authors exactly as lore does.
 CAPS = {'fri_server_lore': 40, 'fri_self_model': 25}  # Rows kept a guild, and so all the context read can hold.
@@ -111,7 +111,7 @@ def fenced(db, guild, ids):
 RANKED = ('WITH m AS MATERIALIZED (SELECT rowid, bm25({0}) AS rank FROM {0} WHERE {0} MATCH ? ORDER BY rank LIMIT 200) '
           'SELECT x.*, m.rank FROM m JOIN {1} x ON x.{2}=m.rowid WHERE {3} ORDER BY m.rank LIMIT 25')
 IN_CHANNEL = 'x.guild_id=? AND NOT ' + WITHDRAWN.format(g='x.guild_id', c='substr(x.channel_id,8)')
-TURNS = RANKED.format('fri_turns_fts', 'chat_turns', 'id', IN_CHANNEL + " AND x.at>=? AND x.attributed=1 AND x.response_kind='reply' "
+TURNS = RANKED.format('{f}', 'chat_turns', 'id', IN_CHANNEL + " AND x.at>=? AND x.attributed=1 AND x.response_kind='reply' "
                       "AND x.channel_id LIKE 'public:%' AND ({})")
 
 
@@ -135,18 +135,20 @@ def _search(store, body, match, scope):
             return found
         public = [f'public:{c}' for c in body.public_channel_ids]
         if scope in ('all', 'turns'):
-            rows = [(r, True) for r in db.execute(TURNS.format('x.user_id=? AND x.channel_id=?'), (match, guild, now-7*86400, user, conv))]
-            rows += [(r, False) for r in db.execute(TURNS.format(f"x.audience='server' AND x.channel_id IN ({','.join('?'*len(public))}) AND NOT "
-                                                                 '(x.user_id=? AND x.channel_id=?)'), ('input : ('+match+')', guild, now-7*86400, *public, user, conv))] if public else []
-            for row, own in sorted(rows, key=lambda pair: pair[0]['rank']):
+            # A reply Fri can't show never ranks or admits a turn: those come from the index of inputs alone.
+            rows = [(r, True) for r in db.execute(TURNS.format('x.user_id=? AND x.channel_id=?', f='fri_turns_fts'), (match, guild, now-7*86400, user, conv))]
+            rows += [(r, False) for r in db.execute(TURNS.format(f"(x.user_id=? AND x.channel_id=?) OR (x.audience='server' AND x.channel_id IN ({','.join('?'*len(public))}))",
+                                                                 f='fri_turn_inputs_fts'), (match, guild, now-7*86400, user, conv, *public))]
+            for row, full in sorted(rows, key=lambda found: found[0]['rank']):
                 who, ids = row['user_id'], messages_of(row)
                 if (store._privacy_state(db, who) != (row['speaker_revision'], True) or fenced(db, guild, ids) or not store._provenance_current(db, row['provenance'])
                         or min((((int(i) >> 22) + 1420070400000) / 1000 for i in ids if i.isdigit()), default=row['at']) <= last_removal(db, guild, who, True)):
                     continue
                 drew = summaries_of(row)
+                own = row['user_id'] == user and row['channel_id'] == conv
                 kept = own and row['verbatim'] and not (row['answer_retired'] or row['answer_messages_unknown'] or not references_current(db, guild, drew))
-                if own and not kept and not db.execute('SELECT 1 FROM fri_turns_fts WHERE rowid=? AND fri_turns_fts MATCH ?', (row['id'], 'input : ('+match+')')).fetchone():
-                    continue  # Matched on a reply it can't show: that it matched at all would tell.
+                if own and bool(kept) != full:
+                    continue  # A shown reply matches on the whole turn, any other on what was asked alone.
                 found['turns'].append({
                     'channel_id': row['channel_id'][7:], 'conversation_id': row['channel_id'], 'user_id': who, 'at': row['at'], 'author_revision': row['speaker_revision'],
                     'provenance': json.loads(row['provenance']), 'message_ids': ids, 'input': clean(row['input'], 400),

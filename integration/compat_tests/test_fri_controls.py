@@ -136,6 +136,31 @@ def test_an_embedded_controller_wakes_the_command_wait_the_moment_the_result_lan
     asyncio.run(scenario())
 
 
+def test_a_closing_controller_ends_the_command_wait_instead_of_parking_again(monkeypatch, tmp_path):
+    async def scenario():
+        from types import SimpleNamespace
+
+        from fri.state.control_api import ControlSignals
+        fri, agent, _, _ = harness(monkeypatch, tmp_path)
+        actions = Actions(agent, 20, 1, True)
+        actions.event = event(user=20, channel=1, content='fri play Sad Machine')
+        actions.event.webhook_id = None
+        actions.event.channel.fetch_message = AsyncMock(return_value=actions.event)
+        actions.message = actions.event.content
+        actions.scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'}
+        actions.diagnose = AsyncMock(return_value={})
+        signals = ControlSignals()
+        fri.controller = SimpleNamespace(signals=signals, stop=AsyncMock())
+        fri.api = AsyncMock(side_effect=lambda method, path, body=None: {'revision': 0} if path == '/chat/context' else
+                            {'id': 'one'} if path == '/controls' else {'done': False})
+        task = asyncio.create_task(actions.execute({'kind': 'gene_command', 'action': 'play', 'argument': 'Sad Machine'}))
+        await asyncio.sleep(0.2)
+        signals.close()
+        assert 'uncertain' in await asyncio.wait_for(task, 1)  # Not five seconds parked again.
+        await fri.close()
+    asyncio.run(scenario())
+
+
 def test_uncertain_receipt_diagnosis_runs_once_outside_command_wait_deadline(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)

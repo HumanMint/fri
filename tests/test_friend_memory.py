@@ -964,6 +964,32 @@ def test_lore_is_not_steered_by_a_summary_echo_an_unsent_row_or_a_withheld_turn(
     run(tmp_path, monkeypatch, scenario)
 
 
+@pytest.mark.parametrize('reread', [False, True])
+def test_lore_is_not_steered_by_a_row_edited_after_the_context_was_read(tmp_path, monkeypatch, reread):
+    async def scenario(env):
+        await env.fri.api('POST', '/agent/memory/reflect', {**seeded(), 'lore': [{'kind': 'inside_joke', 'topic': 'quokka club', 'body': 'weekly'}], 'self_model': []})
+        row = {'id': str(snowflake(90)), 'user_id': str(SPEAKER), 'name': 'x', 'text': 'quokka', 'at': time.time(), 'revision': 0, 'gene_error': False}
+        env.agent.recent[CHANNEL].append(row)
+        env.post.content, shaped, seen = 'fri hello', env.fri.shaped, {}
+
+        async def work(actions, context):
+            seen.update(lore=[r['topic'] for r in context.get('server_lore', [])], recent=context['recent'])
+        await env.talk(work)
+        assert seen['lore'] == ['quokka club'] and seen['recent']  # A clean replay: the row steers.
+
+        def edited(*args):  # Read, then edited (a new version under the same ID) before the checks.
+            out = shaped(*args)
+            if not seen.get('edited'):
+                seen['edited'] = True
+                env.agent.recent[CHANNEL][-1] = {**row, 'at': row['at']+1}
+                env.agent.channel_withdrawals.generation += reread
+            return out
+        env.fri.shaped = edited
+        await env.talk(work)
+        assert seen['lore'] == [] and not seen['recent']
+    run(tmp_path, monkeypatch, scenario)
+
+
 def test_a_pending_clarification_turn_gets_no_unaddressed_followup_flag(tmp_path, monkeypatch):
     async def scenario(env):
         turn, api = turn_contexts(env, monkeypatch), env.fri.api

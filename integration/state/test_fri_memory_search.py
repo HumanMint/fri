@@ -573,6 +573,20 @@ def test_a_search_drops_stop_words_and_falls_back_to_any_word_without_telling_a_
     assert said(ask(store, 'giraffe zebra', scope='notes')) == []
 
 
+def test_a_reply_it_cannot_show_never_ranks_or_admits_a_turn(world, monkeypatch):
+    _, store = world
+    for n in range(1, 7):
+        say(store, f'anchor chatter {n}', 'zebrareply '*40 if n == 6 else 'okay', verbatim=True, age=7-n)
+    monkeypatch.setattr(fms, 'references_current', lambda *args: False)  # Every reply withheld.
+    plain = said(ask(store, 'anchor narwhal'))
+    assert len(plain) == 5 and said(ask(store, 'anchor zebrareply')) == plain  # Its reply neither joins nor moves a turn.
+    sql(store, "UPDATE chat_turns SET reply='a much longer secret that no search may feel '||reply WHERE input LIKE '%6'")
+    assert said(ask(store, 'anchor zebrareply')) == plain and said(ask(store, 'anchor narwhal')) == plain
+    monkeypatch.undo()  # Shown replies still match and rank on their own words.
+    sql(store, 'UPDATE chat_turns SET answer_retired=0')
+    assert said(ask(store, 'zebrareply')) == ['anchor chatter 6']
+
+
 def test_notes_and_summaries_from_withdrawn_places_or_sources_are_not_searched(world):
     _, store = world
     mid = say(store, 'chess talk', user='20')
