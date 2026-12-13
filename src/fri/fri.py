@@ -850,9 +850,11 @@ class Fri(discord.Client):
                                            server_wide(getattr(event, 'channel', None) or channel) else 'conversation')
                 summarized = visibility == 'private' or context.get('audience') == 'server'
 
-                def memory_query(ctx):  # The recent lines are already scrubbed, and only a public turn has any.
-                    return ' '.join([text, *(r.get('text', '') for r in context.get('reply_target', [])), *(t['input'] for t in ctx.get('turns', [])[-2:]),
-                                     *[r['text'] for r in context.get('recent', []) if not (r.get('gene_error') or r.get('summarized'))][-3:]])
+                def memory_query(ctx, recent):  # The recent lines are already scrubbed, and only a public turn has any.
+                    a = self.agent  # Not what a summary-drawn echo, an unsent row or a withheld turn said.
+                    out = lambda r: r.get('gene_error') or a and (r.get('id') in a.summarized or str(r.get('id')) in map(str, a.unsent))  # noqa: E731
+                    return ' '.join([text, *(r.get('text', '') for r in context.get('reply_target', [])), *[t['input'] for t in ctx.get('turns', [])
+                                     if not (a and a.saved_turns.withheld(exchange(t)))][-2:], *[r['text'] for r in recent if not out(r)][-3:]])
 
                 async def reread(into):
                     """What drop takes, read again into the request's context, as above, after a channel's withdrawal
@@ -861,7 +863,7 @@ class Fri(discord.Client):
                     generation = self.agent.channel_withdrawals.generation  # Before the read, as above.
                     fresh = self.shaped(fresh := place_notes(self.get_channel, attributed(await self.api(
                         'POST', '/chat/context', profiled(self, scope, True))), scope['conversation_id']),
-                        guild_id, summarized, memory_query(fresh), channel_id if visibility == 'public' else '')
+                        guild_id, summarized, memory_query(fresh, into.get('recent', [])), channel_id if visibility == 'public' else '')
                     if fresh.get('claude_spend_guard') is True:
                         context['claude_spend_guard'] = into['claude_spend_guard'] = True
                     fresh = {key: fresh.get(key) for key in REREAD}
@@ -1003,7 +1005,7 @@ class Fri(discord.Client):
                     image_source = invitation.image or image_source
                 if self.agent:
                     context.update(await self.agent.extra_context(channel_id, user_id, visibility == 'public'))
-                self.shaped(context, guild_id, summarized, memory_query(context), channel_id if visibility == 'public' else '')
+                self.shaped(context, guild_id, summarized, memory_query(context, context.get('recent', [])), channel_id if visibility == 'public' else '')
                 actions = Actions(self.agent, user_id, channel_id, visibility == 'public') if self.agent else None
                 if actions:
                     actions.invitation = invitation

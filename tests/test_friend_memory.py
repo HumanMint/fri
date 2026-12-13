@@ -940,6 +940,30 @@ def test_lore_is_steered_only_by_this_turns_scrubbed_recent_lines_never_a_privat
     run(tmp_path, monkeypatch, scenario)
 
 
+def test_lore_is_not_steered_by_a_summary_echo_an_unsent_row_or_a_withheld_turn(tmp_path, monkeypatch):
+    async def scenario(env):
+        asked, shaped, api = [], env.fri.shaped, env.fri.api
+        env.fri.shaped = lambda context, guild, summarized, text='', channel_id='': (
+            asked.append(text), shaped(context, guild, summarized, text, channel_id))[1]
+
+        async def with_turns(method, path, *args, **kwargs):
+            result = await api(method, path, *args, **kwargs)
+            turn = lambda word, i: {'input': word, 'source': {'id': i}, 'burst': []}  # noqa: E731
+            return {**result, 'turns': [turn('wombat', '76'), turn('quokka', '77')]} if path == '/chat/context' else result
+        monkeypatch.setattr(env.fri, 'api', with_turns)
+        line = lambda n, text: {'id': str(snowflake(90-n)), 'user_id': str(SPEAKER), 'name': 'x', 'text': text,  # noqa: E731
+                                'at': time.time(), 'revision': 0, 'gene_error': False}
+        rows = [line(n, word) for n, word in enumerate(['zebra', 'lemur', 'okapi', 'tapir'], 1)]
+        env.agent.recent[CHANNEL].extend(rows)
+        env.agent.summarized[rows[1]['id']] = time.time()
+        env.agent.unsent[int(rows[2]['id'])] = time.monotonic()
+        env.agent.saved_turns.marked['77'] = time.time()
+        await turn_contexts(env, monkeypatch)()
+        assert all(word in asked[-1] for word in ('zebra', 'tapir', 'wombat'))
+        assert not any(word in asked[-1] for word in ('lemur', 'okapi', 'quokka'))
+    run(tmp_path, monkeypatch, scenario)
+
+
 def test_a_pending_clarification_turn_gets_no_unaddressed_followup_flag(tmp_path, monkeypatch):
     async def scenario(env):
         turn, api = turn_contexts(env, monkeypatch), env.fri.api
