@@ -177,9 +177,6 @@ def test_dm_target_cannot_fall_back_to_workshop_or_an_arbitrary_channel(controls
         assert client.post('/controls', headers=headers('fri'), json={**body, 'target_channel_id': channel}).status_code == 403
 
 
-
-
-
 def test_a_parked_poll_wakes_on_enqueue_and_a_finish_wakes_its_waiter_and_nothing_leaks(tmp_path):
     settings = Settings(tmp_path/'api.sqlite3', '123', '10',
         'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,

@@ -117,8 +117,8 @@ TURNS = RANKED.format('fri_turns_fts', 'chat_turns', 'id', IN_CHANNEL + " AND x.
 
 def search(store, body):
     """Every word must match; a section that finds nothing that way tries any of its first six (the same fences, on the same expression)."""
-    tokens = [t for t in re.findall(r"[\w']+", body.query) if t.strip("'")][:8]
-    terms = [t for t in tokens if t.casefold() not in STOP] or tokens
+    tokens = [t for t in re.findall(r"[\w']+", body.query) if t.strip("'")]
+    terms = ([t for t in tokens if t.casefold() not in STOP] or tokens)[:8]
     found = _search(store, body, ' '.join(f'"{t}"' for t in terms), body.scope) if terms else {'turns': [], 'notes': [], 'summary': []}
     for section in found if len(terms) > 1 else ():
         if not found[section] and body.scope in ('all', section):

@@ -164,12 +164,9 @@ def units(text):
 
 def rank_memory(rows, query, limit=5, *, min_overlap=0, channel_id=''):
     """The rows sharing most words with the query, at least `min_overlap`; newest first among ties (this channel's first), as the controller sends them."""
-    def words(text):
-        return set(re.findall(r'\w+', text.casefold())) - STOP
-    asked = words(query)
-    overlap = {id(row): len(asked & words(f"{row['topic']} {row['body']}")) for row in rows}
-    return sorted((row for row in rows if overlap[id(row)] >= min_overlap),
-                  key=lambda row: (-overlap[id(row)], row.get('channel_id') != channel_id))[:limit]
+    asked, ch = set(re.findall(r'\w+', query.casefold())) - STOP, str(channel_id)
+    scored = [(len(asked & (set(re.findall(r'\w+', f"{r['topic']} {r['body']}".casefold())) - STOP)), r) for r in rows]
+    return [r for _, r in sorted((s for s in scored if s[0] >= min_overlap), key=lambda s: (-s[0], s[1].get('channel_id') != ch))[:limit]]
 
 
 def clip(text, limit):

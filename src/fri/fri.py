@@ -850,14 +850,18 @@ class Fri(discord.Client):
                                            server_wide(getattr(event, 'channel', None) or channel) else 'conversation')
                 summarized = visibility == 'private' or context.get('audience') == 'server'
 
+                def memory_query(ctx):  # The recent lines are already scrubbed, and only a public turn has any.
+                    return ' '.join([text, *(r.get('text', '') for r in context.get('reply_target', [])), *(t['input'] for t in ctx.get('turns', [])[-2:]),
+                                     *[r['text'] for r in context.get('recent', []) if not (r.get('gene_error') or r.get('summarized'))][-3:]])
+
                 async def reread(into):
                     """What drop takes, read again into the request's context, as above, after a channel's withdrawal
                     was accepted past the read it came from (Sol round 3 of #372). Its fences run again (see ready)."""
                     settled = self.agent.saved_turns.settlements
                     generation = self.agent.channel_withdrawals.generation  # Before the read, as above.
-                    fresh = self.shaped(place_notes(self.get_channel, attributed(await self.api(
+                    fresh = self.shaped(fresh := place_notes(self.get_channel, attributed(await self.api(
                         'POST', '/chat/context', profiled(self, scope, True))), scope['conversation_id']),
-                        guild_id, summarized, memory_query, channel_id)
+                        guild_id, summarized, memory_query(fresh), channel_id if visibility == 'public' else '')
                     if fresh.get('claude_spend_guard') is True:
                         context['claude_spend_guard'] = into['claude_spend_guard'] = True
                     fresh = {key: fresh.get(key) for key in REREAD}
@@ -876,12 +880,8 @@ class Fri(discord.Client):
                         raise commands.UserFeedbackCheckFailure(str(exc)) from None
                     context.update(conversation)
                     await self.resolve_references(scope, context)
-                memory_query = ' '.join([text, *(r.get('text', '') for r in context.get('reply_target', [])),
-                                         *(t['input'] for t in context.get('turns', [])[-2:]),
-                                         *(r['text'] for r in (self.agent.messages(channel_id)[-3:] if self.agent else []))])
-                self.shaped(context, guild_id, summarized, memory_query, channel_id)
                 context['source'] = source.evidence()
-                if unaddressed_followup:
+                if unaddressed_followup and not context.get('pending'):
                     context['unaddressed_followup'] = True
                 from .fri_addressing import explicit_mention
                 context['force_text_reply'] = bool(source.kind == 'discord_message' and
@@ -1003,6 +1003,7 @@ class Fri(discord.Client):
                     image_source = invitation.image or image_source
                 if self.agent:
                     context.update(await self.agent.extra_context(channel_id, user_id, visibility == 'public'))
+                self.shaped(context, guild_id, summarized, memory_query(context), channel_id if visibility == 'public' else '')
                 actions = Actions(self.agent, user_id, channel_id, visibility == 'public') if self.agent else None
                 if actions:
                     actions.invitation = invitation

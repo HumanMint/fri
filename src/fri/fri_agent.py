@@ -673,15 +673,18 @@ class Agent:
         for summoned in [i for i in ids if self.windows.get(i, ((None,),))[0][0] == channel]:
             # A bare "fri" taken back: what's said next isn't let in through it, even once its wait is over, as a
             # message that came in during it may still be coming in. A window it didn't open stays.
-            key, until, replaced = self.windows.pop(summoned)
-            for later, (other, opened, kept) in self.windows.items():
+            key, until, replaced, replaced_origin = self.windows.pop(summoned)
+            for later, (other, opened, kept, _) in self.windows.items():
                 if other == key and kept == until:  # A later bare "fri" kept this one's window: not any more.
-                    self.windows[later] = (key, opened, replaced)
+                    self.windows[later] = (key, opened, replaced, replaced_origin)
             if self.active.get(key) == until:
+                self.active_origin.pop(key, None)
                 if replaced is None:
                     del self.active[key]
                 else:
                     self.active[key] = replaced
+                    if replaced_origin is not None:
+                        self.active_origin[key] = replaced_origin
         self.bursts.unsend(channel, ids)
         # Their saved exchanges too, so their words don't come back as history, and what carried them (gene #141). Who
         # wrote one the live view held is known, so its withdrawal goes with their "forget me" (fri #224 r2).
@@ -1600,7 +1603,7 @@ class Agent:
         dedicated = channel == self.dedicated and (not self.calling(channel) or self.memory_control(message, None))
         if started_a_thread(message):  # Its text is the thread's name, not their words: not for the live view,
             return self.miss(message, 'thread notice')  # attention or a reply (fri #179).
-        if not message.author.bot:  # Everyone counts, opted out or not; only a number is kept.
+        if not bot and not dm:  # Everyone counts, opted out or not; only a number is kept.
             self.channel_seq[channel] += 1
             if (channel, message.author.id) in self.active_origin:
                 self.active_origin[channel, message.author.id] += 1  # Their own lines never expire their window.
@@ -1625,7 +1628,7 @@ class Agent:
             self.forward_dropped(message, 'no text')
             return self.miss(message, 'no text')
         directed = text if dm else await addressed_text(message, self.fri.user.id, self.call_posts(message))
-        owner_addressed = directed is not None or dedicated or self.active.get((channel, message.author.id), 0) > time.time()
+        owner_addressed = directed is not None or dedicated or self.window_open(channel, message.author.id, time.time())
         control = (owner_addressed and message.author.id == self.fri.owner_id and
                    await self.owner_control(message, directed or text, erasures))
         if control == ERASED:
@@ -1722,9 +1725,7 @@ class Agent:
         # Open when it came in, even if the reads above outlasted it: a question sent just before a bare
         # "fri" stopped waiting. A window withdrawn since (a privacy change, a deleted bare "fri") is gone.
         gathering = self.bursts.gathering(channel, message.author.id)
-        origin = self.active_origin.get((channel, message.author.id))  # Not a clarification's, nor a bare "fri"'s.
-        other_msgs = self.channel_seq[channel]-origin if origin is not None else 0
-        active = ((self.active.get((channel, message.author.id), 0) > sent and other_msgs < 2) or
+        active = (self.window_open(channel, message.author.id, sent) or
                   # One a line they added began takes another without Fri's name only on the same terms.
                   gathering is not None)
         if not active and directed is None and not dm and not bot:
@@ -1810,15 +1811,17 @@ class Agent:
         return bool(directed and not privacy and not message.author.bot and not getattr(message, 'reference', None) and
                     SUMMONS.fullmatch(directed.strip()))
 
+    def window_open(self, channel, user, at):  # No origin: a clarification's window, or a bare "fri"'s.
+        return self.active.get((channel, user), 0) > at and ((o := self.active_origin.get((channel, user))) is None or self.channel_seq[channel]-o < 2)
+
     async def rest_of(self, key, message):
         """Wait up to REST_SECONDS for the member's next message here, letting it in without "fri". True
         if it came."""
         came = asyncio.Event()
         if message.guild:  # In a DM every message is already to Fri.
-            earlier = self.active.get(key)
-            self.active_origin.pop(key, None)
+            earlier, earlier_origin = self.active.get(key), self.active_origin.pop(key, None)
             self.active[key] = max(earlier or 0, time.time()+REST_SECONDS)
-            self.windows[message.id] = (key, self.active[key], earlier)
+            self.windows[message.id] = (key, self.active[key], earlier, earlier_origin)
             while time.time()-next(iter(self.windows.values()))[1] > REDELIVERY_SECONDS:
                 del self.windows[next(iter(self.windows))]  # Long over: nothing still coming in came during it.
         self.summons[key] = (message.id, came)

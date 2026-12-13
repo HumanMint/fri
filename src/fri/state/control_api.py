@@ -118,8 +118,9 @@ def register(app, store, settings, auth, poll_wait=0.0):
         if body.guild_id != (settings.runtime_guild_id or settings.guild_id):
             raise HTTPException(403, 'Wrong runtime server')
         controls.heartbeat(body.model_dump())
-        if body.started > signals.started:  # Gene restarted: what waits on a result may now be answered.
-            signals.started = body.started
+        with signals.lock:
+            restarted, signals.started = body.started > signals.started, max(body.started, signals.started)
+        if restarted:  # Gene restarted: what waits on a result may now be answered.
             signals.notify()
         return {'ok': True}
 
