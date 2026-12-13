@@ -573,6 +573,96 @@ def test_a_search_drops_stop_words_and_falls_back_to_any_word_without_telling_a_
     assert said(ask(store, 'giraffe zebra', scope='notes')) == []
 
 
+def test_a_reply_it_cannot_show_never_ranks_or_admits_a_turn(world, monkeypatch):
+    _, store = world
+    for n in range(1, 7):
+        say(store, f'anchor chatter {n}', 'zebrareply '*40 if n == 6 else 'okay', verbatim=True, age=7-n)
+    monkeypatch.setattr(fms, 'references_current', lambda *args: False)  # Every reply withheld.
+    plain = said(ask(store, 'anchor narwhal'))
+    assert len(plain) == 5 and said(ask(store, 'anchor zebrareply')) == plain  # Its reply neither joins nor moves a turn.
+    sql(store, "UPDATE chat_turns SET reply='a much longer secret that no search may feel '||reply WHERE input LIKE '%6'")
+    assert said(ask(store, 'anchor zebrareply')) == plain and said(ask(store, 'anchor narwhal')) == plain
+    monkeypatch.undo()  # Shown replies still match and rank on their own words.
+    sql(store, 'UPDATE chat_turns SET answer_retired=0')  # (Editing a reply retired it, above.)
+    assert said(ask(store, 'zebrareply')) == ['anchor chatter 6']
+
+
+def withhold(store, text, reply):
+    """An own turn whose reply Fri can't show any more (retired), with the words that reply now holds."""
+    sql(store, 'UPDATE chat_turns SET verbatim=0, answer_retired=1, reply=? WHERE input=?', reply, text)
+
+
+def test_a_withheld_replys_length_never_moves_the_turns_a_strict_search_keeps(world):
+    _, store = world
+    for n in range(1, 6):
+        say(store, f'anchor shown {n}', 'okay', verbatim=True, age=7-n)
+    say(store, 'anchor withheld', 'ok', verbatim=True, age=1)
+    withhold(store, 'anchor withheld', 'ok')
+    before = ask(store, 'anchor')
+    withhold(store, 'anchor withheld', 'secret '*200)  # Its length moves the index's average, and the top five with it.
+    assert ask(store, 'anchor') == before and len(before['turns']) == 5
+
+
+@pytest.mark.parametrize('strict', [True, False])
+def test_a_withheld_replys_words_never_reorder_the_turns_a_search_shows(world, strict):
+    _, store = world
+    for n in range(12):  # Enough turns for a word's rarity to count.
+        say(store, f'filler {n}', user=str(100+n), audience='server')
+    say(store, 'alpha alpha beta' if strict else 'alpha only', 'okay', verbatim=True, age=3)
+    say(store, 'alpha beta beta' if strict else 'beta only', 'okay', verbatim=True, age=2)
+    say(store, 'hidden chatter', 'okay', verbatim=True, age=1)
+    results = []
+    for hidden in ('alpha', 'beta'):  # Which word's rarity the retired reply would shift, strict AND or the any-word fallback.
+        withhold(store, 'hidden chatter', hidden)
+        results.append(ask(store, 'alpha beta'))
+    assert results[0] == results[1] and len(results[0]['turns']) == 2
+
+
+def test_withheld_replies_never_crowd_a_shown_one_out_of_the_search(world):
+    _, store = world
+    say(store, 'saw a zebra at the park today with some friends', 'okay', verbatim=True, age=6)
+    with store.connection() as db:  # More own turns than Gene keeps, as an older controller left them.
+        for n in range(30):
+            db.execute("INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,attributed,audience,speaker_revision,verbatim,answer_retired) "
+                       "VALUES (?,'public:51','20',?,'zebra','m','h',?,1,'server',0,0,1)", (G, f'x{n}', time.time()-n))
+    assert said(ask(store, 'zebra')) == ['saw a zebra at the park today with some friends']
+
+
+@pytest.mark.parametrize(('query', 'expected'), [('anchor wombat', 1), ('anchor zebrareply', 5)])  # Strict AND, then the any-word fallback.
+def test_a_hidden_reply_never_changes_a_search_on_a_long_legacy_history(world, monkeypatch, query, expected):
+    _, store = world
+    say(store, 'anchor older', 'wombat', verbatim=True, age=20)  # Shown, and found by its reply on strict AND.
+    sql(store, "UPDATE chat_turns SET at=at-20 WHERE input='anchor older'")
+    with store.connection() as db:  # More own turns than Gene keeps, as an older controller left them, each drawing on a summary now held back.
+        for n in range(1, 9):
+            db.execute("INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,attributed,audience,speaker_revision,verbatim,"
+                       "answer_retired,answer_messages_unknown,summary_generation) VALUES (?,'public:51','20',?,'wombat','m','h',?,1,'server',0,1,0,0,0)",
+                       (G, f'anchor chatter {n}', time.time()-10+n))
+        db.execute("INSERT INTO fri_member_summaries VALUES (?,'20','likes anchors',0,'[]','[]',?,?)", (G, time.time(), time.time()))
+        db.execute("INSERT INTO fri_member_summary_generations VALUES (?,'20',0)", (G,))
+        db.execute("INSERT INTO fri_member_summary_rechecks(guild_id,user_id,through,checked,held) SELECT guild_id,user_id,through,refreshed,1 FROM fri_member_summaries")
+    results = []
+    for hidden in ('anchor wombat', 'anchor zebrareply'):
+        sql(store, "UPDATE chat_turns SET reply=? WHERE input='anchor chatter 8'", hidden)
+        sql(store, 'UPDATE chat_turns SET verbatim=1, answer_retired=0, answer_messages_unknown=0')
+        restarted = Store(store.path)  # A controller restart settles nothing here.
+        watcher = sqlite3.connect(store.path)
+        try:
+            before = watcher.execute('PRAGMA data_version').fetchone()[0]
+            with monkeypatch.context() as patch:
+                denied = read_only(restarted, patch)
+                results.append(ask(restarted, query))
+            assert not denied and watcher.execute('PRAGMA data_version').fetchone()[0] == before
+        finally:
+            watcher.close()
+    assert results[0] == results[1] and len(results[0]['turns']) == expected
+    if expected == 1:
+        assert said(results[0]) == ['anchor older'] and results[0]['turns'][0]['reply'] == 'wombat'
+    else:
+        assert all(r['reply'] == '' for r in results[0]['turns'] if r['input'] != 'anchor older')
+    assert not sql(store, "SELECT 1 FROM sqlite_master WHERE name='fri_turn_inputs_fts'")
+
+
 def test_notes_and_summaries_from_withdrawn_places_or_sources_are_not_searched(world):
     _, store = world
     mid = say(store, 'chess talk', user='20')

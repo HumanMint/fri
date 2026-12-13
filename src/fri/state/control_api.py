@@ -2,7 +2,7 @@ import asyncio
 import contextlib
 import threading
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -154,13 +154,15 @@ def register(app, store, settings, auth, poll_wait=0.0):
         return controls.result(identifier, body.user_id, body.guild_id, body.conversation_id)
 
     @app.post('/runtime/controls/poll', dependencies=[auth('runtime')])
-    async def poll(body: Poll):
+    async def poll(body: Poll, request: Request):
+        if await request.is_disconnected():
+            return None
         with signals.watch('queued') as woke:
             found = await run_in_threadpool(controls.poll, body.actions)
             if found is None and poll_wait and not signals.closing:  # Long poll: Red hears of work as it is queued.
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(woke.wait(), poll_wait)
-                if woke.is_set() and not signals.closing:
+                if woke.is_set() and not signals.closing and not await request.is_disconnected():  # Never claim into a dead socket.
                     found = await run_in_threadpool(controls.poll, body.actions)
         return found
 

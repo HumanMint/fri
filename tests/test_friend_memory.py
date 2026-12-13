@@ -3,6 +3,7 @@ server lore and the self-model in the prompt, and the owner's inspect and clear.
 and the model stubbed (the harness of test_turn_latency)."""
 import asyncio
 import contextlib
+import json
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -23,6 +24,7 @@ from fri import fri_chat, fri_memory_tools
 from fri.feedback import UserFeedbackCheckFailure
 from fri.fri import PRIVATE_READS, carried, private_read, turn_provenance
 from fri.fri_chat import Chat, ChatResult
+from fri.fri_errors import ControllerRejected
 from fri.fri_memory import CATEGORIES, rank_memory
 from fri.persona import rules
 from fri.persona.assemble import system_parts
@@ -961,6 +963,151 @@ def test_lore_is_not_steered_by_a_summary_echo_an_unsent_row_or_a_withheld_turn(
         await turn_contexts(env, monkeypatch)()
         assert all(word in asked[-1] for word in ('zebra', 'tapir', 'wombat'))
         assert not any(word in asked[-1] for word in ('lemur', 'okapi', 'quokka'))
+    run(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('reread', [False, True])
+def test_lore_is_not_steered_by_a_row_edited_after_the_context_was_read(tmp_path, monkeypatch, reread):
+    async def scenario(env):
+        await env.fri.api('POST', '/agent/memory/reflect', {**seeded(), 'lore': [{'kind': 'inside_joke', 'topic': 'quokka club', 'body': 'weekly'}], 'self_model': []})
+        row = {'id': str(snowflake(90)), 'user_id': str(SPEAKER), 'name': 'x', 'text': 'quokka', 'at': time.time(), 'revision': 0, 'gene_error': False}
+        env.agent.recent[CHANNEL].append(row)
+        env.post.content, shaped, seen = 'fri hello', env.fri.shaped, {}
+
+        async def work(actions, context):
+            seen.update(lore=[r['topic'] for r in context.get('server_lore', [])], recent=context['recent'])
+        await env.talk(work)
+        assert seen['lore'] == ['quokka club'] and seen['recent']  # A clean replay: the row steers.
+
+        def edited(*args):  # Read, then edited (a new version under the same ID) before the checks.
+            out = shaped(*args)
+            if not seen.get('edited'):
+                seen['edited'] = True
+                env.agent.recent[CHANNEL][-1] = {**row, 'at': row['at']+1}
+                env.agent.channel_withdrawals.generation += reread
+            return out
+        env.fri.shaped = edited
+        await env.talk(work)
+        assert seen['lore'] == [] and not seen['recent']
+    run(tmp_path, monkeypatch, scenario)
+
+
+async def promotable(env, monkeypatch, erased=False, hooked=True):
+    """Three of the speaker's lore rows outrank one of OTHER's by the word a live row brings. Once the context is read, that
+    row is edited (and OTHER may erase themselves): dropping it promotes OTHER's row from the rows as read. Returns the race
+    itself, for a test that runs it later (hooked=False)."""
+    api, shaped = env.fri.api, env.fri.shaped
+    for n, topic in enumerate(('a', 'b', 'c')):
+        await api('POST', '/agent/memory/reflect', {**seeded(n), 'lore': [{'kind': 'inside_joke', 'topic': f'quokka zebra {topic}', 'body': 'club'}], 'self_model': []})
+    await api('POST', '/agent/memory/reflect', {**seeded(9), 'user_id': str(OTHER), 'author_revisions': {str(OTHER): 0}, 'self_model': [],
+                                                'lore': [{'kind': 'inside_joke', 'topic': 'quokka', 'body': 'SECRET FROM OTHER'}]})
+    row = {'id': str(snowflake(90)), 'user_id': str(SPEAKER), 'name': 'x', 'text': 'zebra', 'at': time.time(), 'revision': 0, 'gene_error': False}
+    env.agent.recent[CHANNEL].append(row)
+
+    async def erase():
+        if erased:
+            await api('POST', '/privacy/erase', {'guild_id': str(GUILD), 'user_id': str(OTHER)})
+
+    def edit():  # A new version under the same ID.
+        env.agent.recent[CHANNEL][-1] = {**row, 'at': row['at']+1}
+
+    async def race():
+        edit()
+        await erase()
+    if hooked:
+        async def racing(method, path, *args, **kwargs):
+            result = await api(method, path, *args, **kwargs)
+            if path == '/chat/context':
+                await erase()
+            return result
+
+        def edited(*args):
+            out = shaped(*args)
+            edit()
+            return out
+        monkeypatch.setattr(env.fri, 'api', racing)
+        env.fri.shaped = edited
+    return race
+
+
+@pytest.mark.parametrize('erased', [True, False])
+def test_lore_a_dropped_row_promotes_is_checked_before_the_model_reads_it(tmp_path, monkeypatch, erased):
+    async def scenario(env):
+        await promotable(env, monkeypatch, erased)
+        seen = []
+
+        async def work(actions, context):
+            seen.append((json.dumps(context.get('server_lore', [])), turn_provenance(context, SPEAKER)))
+        if erased:
+            with pytest.raises(ControllerRejected):  # Their erasure is in the turn's check, which covers the lore as shown.
+                await env.talk(work)
+            assert not seen
+        else:
+            await env.talk(work)
+            assert 'SECRET FROM OTHER' in seen[0][0] and {'user_id': str(OTHER), 'revision': 0} in seen[0][1]
+    run(tmp_path, monkeypatch, scenario, text='fri quokka')
+
+
+@pytest.mark.parametrize('erased', [True, False])
+def test_lore_a_tool_follow_up_promotes_is_checked_and_kept_in_the_turns_provenance(tmp_path, monkeypatch, erased):
+    async def scenario(env):
+        race = await promotable(env, monkeypatch, erased, hooked=False)
+        seen = []
+
+        async def respond(self, text, context, *, ready=None):
+            await ready()
+            if not seen:
+                seen.append('first')
+                await race()  # During the tool.
+                return await env.fri.chat_once(text, {**context})  # As fri_runner's follow-up copies it.
+            seen.append(json.dumps(context.get('server_lore', [])))
+            return ChatResult(status='completed', reply='ok', response_kind='reply')
+        monkeypatch.setattr(Chat, 'respond', respond)
+
+        async def typing(stage):
+            return True
+        talk = env.fri.talk(GUILD, CHANNEL, SPEAKER, env.post.content, 'public', event=env.post, typing=typing)
+        if erased:
+            with pytest.raises(ControllerRejected):
+                await talk
+            assert seen == ['first']  # The follow-up never reached the model.
+        else:
+            result = await talk
+            assert 'SECRET FROM OTHER' in seen[1] and {'user_id': str(OTHER), 'revision': 0} in result.turn['provenance']
+    run(tmp_path, monkeypatch, scenario, text='fri quokka')
+
+
+@pytest.mark.parametrize('how', ['marked', 'unknown ancestry'])
+def test_lore_is_not_steered_by_a_turn_withheld_after_the_context_was_read(tmp_path, monkeypatch, how):
+    async def scenario(env):
+        await env.fri.api('POST', '/agent/memory/reflect', {**seeded(), 'lore': [{'kind': 'inside_joke', 'topic': 'quokka club', 'body': 'weekly'}], 'self_model': []})
+        api, shaped, seen, saved = env.fri.api, env.fri.shaped, {}, env.agent.saved_turns
+        if how == 'unknown ancestry':  # A live row too, as most turns have one.
+            env.agent.recent[CHANNEL].append({'id': str(snowflake(90)), 'user_id': str(SPEAKER), 'name': 'x', 'text': 'zebra', 'at': time.time(), 'revision': 0, 'gene_error': False})
+
+        async def with_turns(method, path, *args, **kwargs):
+            result = await api(method, path, *args, **kwargs)
+            turn = {'input': 'quokka', 'reply': 'club night', 'source': {'id': '77'}, 'burst': []}
+            return {**result, 'turns': [turn]} if path == '/chat/context' else result
+
+        def withdrawn(*args):  # Read, then a withdrawal lands (for this turn's message, or any one a reply's ancestry can't clear).
+            out = shaped(*args)
+            if seen.get('late'):
+                if how == 'marked':
+                    saved.marked['77'] = time.time()
+                else:
+                    saved.pending['99'] = {}
+            return out
+
+        async def work(actions, context):
+            seen['lore'] = [r['topic'] for r in context.get('server_lore', [])]
+        monkeypatch.setattr(env.fri, 'api', with_turns)
+        env.fri.shaped = withdrawn
+        await env.talk(work)
+        assert seen['lore'] == ['quokka club']  # A clean replay: the saved turn steers.
+        seen['late'] = True
+        await env.talk(work)
+        assert seen['lore'] == []
     run(tmp_path, monkeypatch, scenario)
 
 

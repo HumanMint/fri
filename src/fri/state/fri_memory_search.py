@@ -1,9 +1,11 @@
 """Scoped search, server lore and Fri's self-model (Wave 2B, area 3), additive to the schema. SWEEP is the triggers' body and the
 start's settling; GONE, every read's."""
 import json
+import math
 import re
 import sqlite3
 import time
+import unicodedata
 import uuid
 from typing import Annotated, Literal
 
@@ -111,8 +113,15 @@ def fenced(db, guild, ids):
 RANKED = ('WITH m AS MATERIALIZED (SELECT rowid, bm25({0}) AS rank FROM {0} WHERE {0} MATCH ? ORDER BY rank LIMIT 200) '
           'SELECT x.*, m.rank FROM m JOIN {1} x ON x.{2}=m.rowid WHERE {3} ORDER BY m.rank LIMIT 25')
 IN_CHANNEL = 'x.guild_id=? AND NOT ' + WITHDRAWN.format(g='x.guild_id', c='substr(x.channel_id,8)')
-TURNS = RANKED.format('fri_turns_fts', 'chat_turns', 'id', IN_CHANNEL + " AND x.at>=? AND x.attributed=1 AND x.response_kind='reply' "
-                      "AND x.channel_id LIKE 'public:%' AND ({})")
+TURNS = ('WITH m AS MATERIALIZED (SELECT rowid FROM fri_turns_fts WHERE fri_turns_fts MATCH ?) SELECT x.* FROM m JOIN chat_turns x ON x.id=m.rowid WHERE ' + IN_CHANNEL + " AND x.at>=? AND x.attributed=1 AND x.response_kind='reply' "
+         "AND x.channel_id LIKE 'public:%' AND ({}) ORDER BY x.at DESC, x.id DESC")
+
+
+def bm25(texts, match):
+    fold = lambda t: re.findall(r'\w+', ''.join(c for c in unicodedata.normalize('NFKD', t.casefold()) if not unicodedata.combining(c)))  # noqa: E731
+    docs, terms = [fold(t) for t in texts], set(fold(' '.join(re.findall(r'"([^"]+)"', match))))
+    avg, df = (sum(map(len, docs)) / (len(docs) or 1)) or 1, {t: sum(t in d for d in docs) for t in terms}
+    return [sum(math.log(1 + (len(docs)-df[t]+.5) / (df[t]+.5)) * d.count(t) * 2.2 / (d.count(t) + 1.2 * (.25 + .75 * len(d) / avg)) for t in terms) for d in docs]
 
 
 def search(store, body):
@@ -135,24 +144,24 @@ def _search(store, body, match, scope):
             return found
         public = [f'public:{c}' for c in body.public_channel_ids]
         if scope in ('all', 'turns'):
-            rows = [(r, True) for r in db.execute(TURNS.format('x.user_id=? AND x.channel_id=?'), (match, guild, now-7*86400, user, conv))]
-            rows += [(r, False) for r in db.execute(TURNS.format(f"x.audience='server' AND x.channel_id IN ({','.join('?'*len(public))}) AND NOT "
-                                                                 '(x.user_id=? AND x.channel_id=?)'), ('input : ('+match+')', guild, now-7*86400, *public, user, conv))] if public else []
-            for row, own in sorted(rows, key=lambda pair: pair[0]['rank']):
+            at, own = now-7*86400, 'x.user_id=? AND x.channel_id=?'
+            whole = {r['id']: r for r in db.execute(TURNS.format(own + ' AND x.verbatim=1 AND x.answer_retired=0 AND x.answer_messages_unknown=0'), (match, guild, at, user, conv))}
+            inputs = {r['id']: r for r in db.execute(TURNS.format(f"{own} OR (x.audience='server' AND x.channel_id IN ({','.join('?'*len(public))}))") + ' LIMIT 8', (f'input : ({match})', guild, at, user, conv, *public))}
+            shown = []
+            for row in {**inputs, **whole}.values():
                 who, ids = row['user_id'], messages_of(row)
                 if (store._privacy_state(db, who) != (row['speaker_revision'], True) or fenced(db, guild, ids) or not store._provenance_current(db, row['provenance'])
                         or min((((int(i) >> 22) + 1420070400000) / 1000 for i in ids if i.isdigit()), default=row['at']) <= last_removal(db, guild, who, True)):
                     continue
-                drew = summaries_of(row)
-                kept = own and row['verbatim'] and not (row['answer_retired'] or row['answer_messages_unknown'] or not references_current(db, guild, drew))
-                if own and not kept and not db.execute('SELECT 1 FROM fri_turns_fts WHERE rowid=? AND fri_turns_fts MATCH ?', (row['id'], 'input : ('+match+')')).fetchone():
-                    continue  # Matched on a reply it can't show: that it matched at all would tell.
+                kept = row['id'] in whole and references_current(db, guild, summaries_of(row))
+                if kept or row['id'] in inputs:  # Else it matched on a reply it can't show: that it matched at all would tell.
+                    shown.append((row, kept))
+            for _, (row, kept) in sorted(zip(bm25([row['input'] + (' ' + row['reply'] if kept else '') for row, kept in shown], match), shown),
+                                         key=lambda c: (-c[0], -c[1][0]['id']))[:5]:
                 found['turns'].append({
-                    'channel_id': row['channel_id'][7:], 'conversation_id': row['channel_id'], 'user_id': who, 'at': row['at'], 'author_revision': row['speaker_revision'],
-                    'provenance': json.loads(row['provenance']), 'message_ids': ids, 'input': clean(row['input'], 400),
-                    'reply': clean(row['reply'], 400) if kept else '', **({'summaries': drew} if kept else {})})
-                if len(found['turns']) == 5:
-                    break
+                    'channel_id': row['channel_id'][7:], 'conversation_id': row['channel_id'], 'user_id': row['user_id'], 'at': row['at'], 'author_revision': row['speaker_revision'],
+                    'provenance': json.loads(row['provenance']), 'message_ids': messages_of(row), 'input': clean(row['input'], 400),
+                    'reply': clean(row['reply'], 400) if kept else '', **({'summaries': summaries_of(row)} if kept else {})})
         if scope in ('all', 'notes'):
             where = sorted({SERVER, conv, *(public if conv.startswith('private:') else ())})
             for row in db.execute(RANKED.format('fri_notes_fts', 'personal_notes', 'id', IN_CHANNEL + f" AND x.user_id=? AND x.at>=? AND x.channel_id IN ({','.join('?'*len(where))}) AND NOT "

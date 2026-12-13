@@ -704,6 +704,7 @@ class SavedTurns:
                     context[key] = {}
             context['member_summary'] = None
             context['server_lore'] = context['self_model'] = []
+            context.pop('lore_pool', None)
             return set()
         found = held(context)
         gone = self.withheld(found)

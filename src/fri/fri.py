@@ -103,7 +103,7 @@ READ_CHANGED = 'that chat changed while i was reading it. ask again.'
 CHANNELS_MOVED = 'something i was reading changed while i was on it. ask again.'  # See chat_once (fri #372).
 REREADS = 2  # How often a request's saved context is read again past a channel's withdrawal (see chat_once).
 # What a request reads again then: what ChannelWithdrawals.drop takes that the controller's chat context holds.
-REREAD = ('turns', 'pending', 'elsewhere', 'personal_memory', 'note_sources', 'profile_origins', 'member_summary', 'server_lore', 'self_model')
+REREAD = ('turns', 'pending', 'elsewhere', 'personal_memory', 'note_sources', 'profile_origins', 'member_summary', 'server_lore', 'self_model', 'lore_pool')
 WITHDRAWN_FIXED = ('the message i was answering got edited or deleted while i was on it. ask again if you still want it.')
 WITHDRAWN = WITHDRAWN_FIXED
 # A /fri panel turn that stopped, as a DM's goes quiet: the panel says so rather than keep thinking (fri #288).
@@ -198,6 +198,7 @@ def turn_provenance(context, speaker, actions=None):
     inherited += (context.get('member_summary') or {}).get('provenance', [])
     inherited += [{'user_id': u, 'revision': r} for key in ('server_lore', 'self_model') for row in context.get(key) or ()  # Lore and self-model, from members' words.
                   for u, r in row['author_revisions'].items()]
+    inherited += (context.get('fence') or {}).get('lore_provenance', [])  # Every call of the turn's tool steps, not only this one's.
     for item in inherited:
         add(item['user_id'], item['revision'])
     for row in context.get('recent', []):
@@ -544,11 +545,24 @@ class Fri(discord.Client):
                      if me and row.get('source', {}).get('user_id') == me and str(row['source'].get('id', '')).isdigit()]
             if self.agent:  # Before the checks below refetch them: a delete after that is marked (see unsend).
                 self.agent.saw(carried, ours)
+
+            def screened():
+                """The rows, saved turns and then lore (ranked from what's left) the request may carry now; the lore's authors."""
+                if self.agent and context.get('recent'):
+                    where = ((fence or {}).get('turn') or {}).get('conversation_id', '')
+                    live = self.agent.versions(int(where[7:]) if where.startswith('public:') and where[7:].isdigit() else None)
+                    context['recent'] = [row for row in context['recent'] if self.agent.current(row, live) and (
+                        row.get('gene_error') or int(row['id']) not in self.agent.unsent)]
+                if self.agent:
+                    self.agent.saved_turns.withhold(context, member=((fence or {}).get('turn') or {}).get('user_id'))
+                (fence or {}).get('lore', lambda ctx: ctx)(context)
+                return {(u, r) for key in ('server_lore', 'self_model') for row in context.get(key) or () for u, r in row['author_revisions'].items()}
+
             # Fri's own replies in view that drew on a member's summary, while Gene still holds them as said: it
             # retires one once that summary goes (fri #187). First, so nothing waits between the checks below and
             # the request. Reading the context didn't ask (see Agent.extra_context): this does, with the turn's
             # budget (fri #193).
-            retired = set()
+            retired, covered = set(), None  # covered: the lore authors the turn's check saw, if it ran.
             if self.agent and context.get('recent'):
                 retired = await self.agent.retired(context['recent'], ((fence or {}).get('turn') or {}).get('guild_id'),
                                                    turn=self.agent.rechecks(fence))
@@ -601,6 +615,7 @@ class Fri(discord.Client):
                 if self.agent and (self.agent.channel_withdrawals.moved(fence.get('channels')) or
                                    fence.get('settlements', self.agent.saved_turns.settlements) != self.agent.saved_turns.settlements):
                     return await refreshed()
+                covered = screened()  # So the check below covers the exact lore the model will read.
                 prospective = self.dependencies(self.standing(context))
                 try:
                     await self.api('POST', '/chat/turn/check', {**fence['turn'], 'provenance': turn_provenance(
@@ -626,10 +641,8 @@ class Fri(discord.Client):
             # A row read again after that, as an edited message answered again is, holds what it says now.
             # So does one the live view no longer holds as copied: pushed out by newer lines while the turn
             # waited, an edit or delete of it marks nothing, and the copy keeps what it said before (fri #141).
-            if self.agent and context.get('recent'):
-                where = ((fence or {}).get('turn') or {}).get('conversation_id', '')
-                live = self.agent.versions(int(where[7:]) if where.startswith('public:') and where[7:].isdigit() else None)
-                context['recent'] = [row for row in context['recent'] if self.agent.current(row, live)]
+            if (now := screened()) and covered is not None and now-covered:  # Lore chosen since the turn's check: read again.
+                return await refreshed()
             # Saved context holding a message its author took back since it was read, or whose withdrawal the
             # controller hasn't taken yet (a timeout, a restart): its words stay out. What's left counts as carried, so
             # a take-back from here on withholds the answer, and keeps nothing at the save (fri #215).
@@ -695,8 +708,6 @@ class Fri(discord.Client):
                 # so a live-view row dropped just below (deleted before this request) doesn't count.
                 attempt_messages.update([*looked, *quoted, *read])
                 if 'recent' in context:
-                    context['recent'] = [row for row in context['recent']
-                                         if row.get('gene_error') or int(row['id']) not in self.agent.unsent]
                     attempt_messages.update(int(row['id']) for row in context['recent'] if not row.get('gene_error'))
             if actions and not await actions.history.dm_valid():
                 raise GateClosed('read changed')
@@ -748,6 +759,8 @@ class Fri(discord.Client):
             if fence := context.get('fence'):
                 fence['shown'].update(row['conversation_id'] for row in context['elsewhere'])
                 fence['shown'].update('public:'+row['channel_id'] for key in ('server_lore', 'self_model') for row in context.get(key) or ())
+                fence.setdefault('lore_provenance', []).extend({'user_id': u, 'revision': r} for key in ('server_lore', 'self_model')
+                                                               for row in context.get(key) or () for u, r in row['author_revisions'].items())
                 fence['shown'].update(origin for origin in (context.get('profile_origins') or {}).values()
                                       if str(origin).startswith('public:') and str(origin)[7:].isdigit())
                 if summary := context.get('member_summary'):
@@ -1062,7 +1075,8 @@ class Fri(discord.Client):
                                     'actions': actions, 'shown': set(), 'began': began, 'started': started,
                                     'channels': channels,
                                     'settlements': settlements,
-                                    'reread': reread if self.agent else None}
+                                    'reread': reread if self.agent else None,
+                                    'lore': lambda ctx: self.lore(ctx, guild_id, memory_query(ctx, ctx.get('recent', [])), channel_id if visibility == 'public' else '')}
                 if self.agent and forgotten is not None:
                     # Why it can't go on, from their own erasures here: a "forget me" Fri took in counts at once,
                     # before Gene has it, so Gene's turn check can't see it. Asked after every wait (see chat_once).
@@ -1280,10 +1294,15 @@ class Fri(discord.Client):
                 context['member_summary'] = self.member_summary(context.get('member_summary'), guild_id, summarized)
         else:
             context['elsewhere'] = []
-        saved = self.agent.saved_turns if self.agent else None  # Server lore and Fri's self-model, from channels still open to all.
+        return self.lore(context, guild_id, text, channel_id)
+
+    def lore(self, context, guild_id, text, channel_id=''):
+        """Server lore and Fri's self-model, from channels still open to all, ranked from the rows as read (kept in `lore_pool`)."""
+        saved, pool = self.agent.saved_turns if self.agent else None, context.setdefault('lore_pool', {})
         for key in ('server_lore', 'self_model'):
-            rows = [r for r in context.pop(key, None) or [] if saved and not saved.closed() and self.readable('public:'+r['channel_id'], guild_id)
+            rows = [r for r in pool.setdefault(key, context.pop(key, None) or []) if saved and not saved.closed() and self.readable('public:'+r['channel_id'], guild_id)
                     and not saved.withheld(r['source_ids'])]
+            context.pop(key, None)
             lore = key == 'server_lore'  # Lore must share a word; the self-model is ever-present, so it falls back to the newest.
             if ranked := rank_memory(rows, text, 3 if lore else 5, min_overlap=lore, channel_id=str(channel_id)):
                 context[key] = ranked
@@ -1588,6 +1607,7 @@ class Fri(discord.Client):
                 await (typing or noop)('admitted')
                 scope = invitation.granted_scope()
                 context = attributed(await self.api('POST', '/chat/context', scope))
+                context.pop('server_lore', None), context.pop('self_model', None)  # Outside, never shown (see ready); not even their sources count.
                 await invitation.collect()
                 context.update(invitation.context())
                 context.update(source=discord_source(event).evidence(), requests_enabled=False,
