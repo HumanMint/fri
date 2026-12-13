@@ -79,6 +79,19 @@ def test_history_precedes_the_turn_and_ends_in_a_breakpoint(name):
     assert rest[-2].cache == bool(isinstance(rest[-2].content, str) and rest[-2].content)
 
 
+@pytest.mark.parametrize('name', list(CONTEXTS)[:3])
+def test_an_unaddressed_followup_adds_its_flag_and_rule_and_other_turns_stay_byte_identical(name):
+    case, text = CONTEXTS[name], clean(CONTEXTS[name]['text'], 4000)
+    plain_turn, flagged = (fri_chat.legacy_turn(text, {**copy.deepcopy(case['context']), **extra})
+                           for extra in ({}, {'unaddressed_followup': True}))
+    assert 'unaddressed_followup' not in plain_turn.data and flagged.data['unaddressed_followup'] is True
+    assert {k: v for k, v in flagged.data.items() if k != 'unaddressed_followup'} == plain_turn.data
+    before, after = (assemble(Step.single, t, provider='chatgpt') for t in (plain_turn, flagged))
+    assert rules.FOLLOWUP is rules.FOLLOWUP_RULE and rules.FOLLOWUP not in [p.content for p in before]
+    assert [p.content for p in after if p.content != rules.FOLLOWUP][:len(before)-1] == [p.content for p in before][:-1]
+    assert after[0].content is CORE and rules.FOLLOWUP in [p.content for p in after[1:] if p.role is Role.system]
+
+
 def test_a_tool_step_has_the_core_and_the_turn_but_no_voice_notes_rules_or_images():
     assert turn('voice_notes').context['voice_notes'] and turn('attached_image').context['images']
     for name in ('voice_notes', 'attached_image', 'link_cards'):

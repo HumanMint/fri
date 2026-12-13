@@ -236,6 +236,7 @@ class Agent:
         # the live view once any of them is taken back (see withdrawn_from).
         self.drawn = {}
         self.active = {}
+        self.channel_seq, self.active_origin = Counter(), {}  # Room messages per channel; a window's count when it opened.
         self.replying = set()  # Discord message IDs whose reply isn't delivered and recorded yet.
         self.handling = Counter()  # Discord message IDs being handled now, burst members included.
         self.delivered = {}  # Discord message ID -> when it first arrived, oldest first.
@@ -810,6 +811,7 @@ class Agent:
         for key in list(self.active):
             if key[1] == user:
                 del self.active[key]
+                self.active_origin.pop(key, None)
         self.receipts.forget(user)  # Fri's outside answers drawing on them too.
 
     async def extra_context(self, channel, user, public):
@@ -1168,13 +1170,11 @@ class Agent:
             return False
 
     async def take_turn(self, message, text, dm, *, burst=(), invitation=None, forgotten=None, revision=None,
-                        waited=False, addressed=False, alone=False):
+                        waited=False, addressed=False):
         """One direct reply per member at a time, in the order their messages were sent. A message that
         comes in mid-reply waits through that reply's delivery and save, then is answered, unless its
         author erased since it came in: since `forgotten` local erasures and privacy `revision`. One
-        that `waited` already, for a reply to be saved, is held to the same deadline. One answered `alone`
-        after all (see answer_alone), edited since, is answered again as it reads now, as if it had never
-        given way (see unjoin)."""
+        that `waited` already, for a reply to be saved, is held to the same deadline."""
         from .fri_pending import cancelled
         user = message.author.id
         events = [message, *(event for _, event, _ in burst if event is not message)]
@@ -1221,7 +1221,6 @@ class Agent:
             recheck = True
         while True:
             if not self.turns.ready(user, message.id):
-                # Not for a line they added without Fri's name (see Continuation): the turn before it is theirs.
                 if not noticed and user in self.fri.busy:
                     noticed, refusal, erasure, exclusion = True, None, None, None  # Why not, if the checks before the notice fail.
                     async def eligible():  # Run just before the notice posts.
@@ -1246,7 +1245,6 @@ class Agent:
                         return await self.dropped(message, events, erasure, invitation, since, burst)
                 try:
                     async with asyncio.timeout(until-time.time()):
-                        # Or until it gave way (see unjoin): a question answered alone may be queued ahead of it.
                         while not self.turns.ready(user, message.id):
                             await self.turns.changed(user)
                 except TimeoutError:
@@ -1602,6 +1600,10 @@ class Agent:
         dedicated = channel == self.dedicated and (not self.calling(channel) or self.memory_control(message, None))
         if started_a_thread(message):  # Its text is the thread's name, not their words: not for the live view,
             return self.miss(message, 'thread notice')  # attention or a reply (fri #179).
+        if not message.author.bot:  # Everyone counts, opted out or not; only a number is kept.
+            self.channel_seq[channel] += 1
+            if (channel, message.author.id) in self.active_origin:
+                self.active_origin[channel, message.author.id] += 1  # Their own lines never expire their window.
         raw = message.content
         if bot:
             if message.author.id != self.gene_id or message.guild.id != self.fri.guild_id:
@@ -1720,7 +1722,9 @@ class Agent:
         # Open when it came in, even if the reads above outlasted it: a question sent just before a bare
         # "fri" stopped waiting. A window withdrawn since (a privacy change, a deleted bare "fri") is gone.
         gathering = self.bursts.gathering(channel, message.author.id)
-        active = (self.active.get((channel, message.author.id), 0) > sent or
+        origin = self.active_origin.get((channel, message.author.id))  # Not a clarification's, nor a bare "fri"'s.
+        other_msgs = self.channel_seq[channel]-origin if origin is not None else 0
+        active = ((self.active.get((channel, message.author.id), 0) > sent and other_msgs < 2) or
                   # One a line they added began takes another without Fri's name only on the same terms.
                   gathering is not None)
         if not active and directed is None and not dm and not bot:
@@ -1786,12 +1790,9 @@ class Agent:
         addressed = any(self.called.pop(event.id, None) is not None for _, event, _ in burst)
         self.handling.update(event.id for event in earlier)  # Until this reply answers for them too.
         try:
-            if len(burst) > 1:
-                await self.respond(message, directed or text, dm, burst=burst, forgotten=forgotten, revision=observed,
-                                   waited=waited, addressed=addressed, **({'invitation': invitation} if invitation else {}))
-            else:
-                await self.respond(message, directed or text, dm, forgotten=forgotten, revision=observed,
-                                   waited=waited, addressed=addressed, **({'invitation': invitation} if invitation else {}))
+            await self.respond(message, directed or text, dm, forgotten=forgotten, revision=observed, waited=waited,
+                               addressed=addressed, **({'burst': burst} if len(burst) > 1 else {}),
+                               **({'invitation': invitation} if invitation else {}))
         except BaseException as exc:
             for event in earlier:
                 self.miss(event, type(exc).__name__)
@@ -1815,6 +1816,7 @@ class Agent:
         came = asyncio.Event()
         if message.guild:  # In a DM every message is already to Fri.
             earlier = self.active.get(key)
+            self.active_origin.pop(key, None)
             self.active[key] = max(earlier or 0, time.time()+REST_SECONDS)
             self.windows[message.id] = (key, self.active[key], earlier)
             while time.time()-next(iter(self.windows.values()))[1] > REDELIVERY_SECONDS:
@@ -1891,7 +1893,7 @@ class Agent:
 
     def ambient_ready(self, channel, user):
         """Nothing of theirs is being answered: no reply to them running, no burst gathering here, and nothing they
-        said to Fri still being handled or waiting to be answered alone (see unjoin), even before its turn starts
+        said to Fri still being handled, even before its turn starts
         (fri #210). Nor one edited to be answered again, from then until that rerun ends, its fetch included, when
         it's in no queue (fri #228). And Fri hasn't spoken here for a while."""
         return (user not in self.fri.busy and (channel, user) not in self.pending and
@@ -1980,7 +1982,9 @@ class Agent:
                     text, 'private' if dm else 'public', message.author.display_name, event=message,
                     burst=burst, inspect_images=not ambient, typing=typing, **({'invitation': invitation} if invitation else {}),
                     **({'revision': since[1], 'forgotten': since[0]} if since else {}),
-                    **({'last_look': room} if ambient else {}))
+                    **({'last_look': room} if ambient else {}),
+                    **({'unaddressed_followup': True} if not (addressed or dm or ambient or (
+                        message.channel.id == self.dedicated and not self.calling(message.channel.id))) else {}))
         except AuthorErased:
             return missed('author privacy changed')
         except GateClosed as exc:
@@ -2252,6 +2256,10 @@ class Agent:
                 invitation.answered(sent)
             if result.status == 'completed' and not (invitation and invitation.outside):
                 self.active[key] = time.time()+(300 if result.clarification else 120)
+                if result.clarification:
+                    self.active_origin.pop(key, None)
+                else:
+                    self.active_origin[key] = self.channel_seq[message.channel.id]
         finally:
             recorded.set()
             if self.recording.get(key) is recorded:

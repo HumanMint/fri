@@ -1,6 +1,7 @@
 """Bounded conversational tools. Discord text never selects authority or scope."""
 
 import asyncio
+import contextlib
 import copy
 import datetime as dt
 import json
@@ -651,14 +652,22 @@ class Actions:
             'continuation_id': (burst or self.pending)['source']['id'] if continued else '',
             'burst_origin': self.conversation['message_burst'][-2] if burst else None, 'grounded': True,
             'addressed_bot_id': str(getattr(getattr(self.fri, 'user', None), 'id', ''))})
-        result = None
+        result, delays = None, iter((0.25, 0.5, 1.0))
+        signals = getattr(getattr(self.fri, 'controller', None), 'signals', None)  # Embedded: woken as Red finishes.
         try:
             async with asyncio.timeout(120):
-                while True:
-                    await asyncio.sleep(2)
-                    result = await self.fri.api('POST', '/controls/'+submitted['id']+'/result', self.scope)
-                    if result.get('done'):
-                        break
+                with signals.watch(submitted['id']) if signals else contextlib.nullcontext() as woke:
+                    while True:
+                        if woke is None:
+                            await asyncio.sleep(next(delays, 1.5))
+                        else:
+                            woke.clear()  # Before the look: a finish after it sets this again.
+                        result = await self.fri.api('POST', '/controls/'+submitted['id']+'/result', self.scope)
+                        if result.get('done'):
+                            break
+                        if woke is not None:
+                            with contextlib.suppress(TimeoutError):
+                                await asyncio.wait_for(woke.wait(), 5)
         except TimeoutError:
             pass  # Stop waiting, not the underlying Red operation; never resubmit automatically.
         if not result or not result.get('done'):

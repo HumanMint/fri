@@ -558,6 +558,21 @@ def test_search_never_tells_a_reply_it_cannot_show_by_matching_it(world, monkeyp
     assert said(ask(store, 'zebrareply')) == []
 
 
+def test_a_search_drops_stop_words_and_falls_back_to_any_word_without_telling_a_hidden_reply(world, monkeypatch):
+    _, store = world
+    say(store, 'heron by the lake', verbatim=True, audience='server')
+    assert said(ask(store, 'the heron')) == said(ask(store, 'heron')) == ['heron by the lake']  # "the" is no filter.
+    assert said(ask(store, 'heron quokka')) == ['heron by the lake']  # Nothing has both: any word will do.
+    say(store, 'plain words', 'zebrareply yak', verbatim=True, audience='server')
+    say(store, 'plain okapi words', 'fine', user='21', conv='public:52', verbatim=True, audience='server')
+    say(store, 'plain', 'okapizz reply', user='21', conv='public:52', verbatim=True, audience='server')
+    assert said(ask(store, 'zebrareply giraffe')) == ['plain words']  # Its reply is theirs to see: matched on it.
+    monkeypatch.setattr(fms, 'references_current', lambda *args: False)  # Now it can't be shown, so nothing says it matched.
+    assert said(ask(store, 'zebrareply giraffe')) == []
+    assert said(ask(store, 'okapi giraffe')) == ['plain okapi words'] and said(ask(store, 'okapizz giraffe')) == []  # Others': input only.
+    assert said(ask(store, 'giraffe zebra', scope='notes')) == []
+
+
 def test_notes_and_summaries_from_withdrawn_places_or_sources_are_not_searched(world):
     _, store = world
     mid = say(store, 'chess talk', user='20')

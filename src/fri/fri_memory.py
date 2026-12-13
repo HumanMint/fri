@@ -6,6 +6,7 @@ import re
 import discord
 
 from .fri_scope import everyone_can_read
+from .state.fri_memory_search import STOP
 
 CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects', 'preferences', 'avoid')  # Gene keeps projects where said.
 MAX_NOTES = 10
@@ -161,10 +162,14 @@ def units(text):
     return len(text.encode('utf-16-le'))//2
 
 
-def rank_memory(rows, query, limit=5):
-    """The rows sharing most words with the query; newest first among ties, as the controller sends them."""
-    words = set(re.findall(r'\w+', query.casefold()))
-    return sorted(rows, key=lambda r: -len(words & set(re.findall(r'\w+', f"{r['topic']} {r['body']}".casefold()))))[:limit]
+def rank_memory(rows, query, limit=5, *, min_overlap=0, channel_id=''):
+    """The rows sharing most words with the query, at least `min_overlap`; newest first among ties (this channel's first), as the controller sends them."""
+    def words(text):
+        return set(re.findall(r'\w+', text.casefold())) - STOP
+    asked = words(query)
+    overlap = {id(row): len(asked & words(f"{row['topic']} {row['body']}")) for row in rows}
+    return sorted((row for row in rows if overlap[id(row)] >= min_overlap),
+                  key=lambda row: (-overlap[id(row)], row.get('channel_id') != channel_id))[:limit]
 
 
 def clip(text, limit):

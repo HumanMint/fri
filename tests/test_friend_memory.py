@@ -347,7 +347,7 @@ def test_lore_and_self_model_reach_the_prompt_ranked_and_bound_to_what_they_rest
         env.post.channel.permissions_for = lambda _: SimpleNamespace(view_channel=False, read_message_history=False)
         with pytest.raises(UserFeedbackCheckFailure):  # The channel it came from closed before delivery.
             env.fri.still_open(context)
-    run(tmp_path, monkeypatch, scenario)
+    run(tmp_path, monkeypatch, scenario, text='fri when is movie night')
 
 
 def test_lore_is_dropped_when_unreadable_withheld_or_every_saved_context_is_held_back(tmp_path, monkeypatch):
@@ -359,13 +359,18 @@ def test_lore_is_dropped_when_unreadable_withheld_or_every_saved_context_is_held
                    'self_model': [rows()], 'elsewhere': []}
         env.agent.saved_turns.pending['2'] = {}
         shaped = env.fri.shaped(context, GUILD, False, 'chess')
-        assert len(shaped['server_lore']) == 5 and shaped['server_lore'][0]['topic'].startswith('chess')  # Best match first.
-        assert {r['topic'] for r in shaped['server_lore']} <= {'movie night', *(f'chess {n}' for n in range(7))}
+        assert len(shaped['server_lore']) == 3 and shaped['server_lore'][0]['topic'].startswith('chess')  # Best match first.
+        assert {r['topic'] for r in shaped['server_lore']} <= {f'chess {n}' for n in range(7)}  # Lore sharing no word stays out.
+        assert 'server_lore' not in env.fri.shaped({'server_lore': [rows()], 'self_model': [rows()]}, GUILD, False, 'x')  # No shared word.
+        assert env.fri.shaped({'server_lore': [], 'self_model': [rows()]}, GUILD, False, 'x')['self_model'][0]['topic'] == 'movie night'  # Newest.
         env.agent.saved_turns.closed_until = time.time() + 60
         closed = env.fri.shaped({'server_lore': [rows()], 'self_model': [rows()], 'elsewhere': []}, GUILD, False, 'x')
         assert 'server_lore' not in closed and 'self_model' not in closed
         assert carried({'server_lore': None, 'self_model': None}) == [] and turn_provenance({'server_lore': None}, 1) == []  # As a reread leaves them.
         assert [r['topic'] for r in rank_memory([{'topic': 'a', 'body': 'x'}, {'topic': 'b c', 'body': 'y'}], 'c', limit=1)] == ['b c']
+        tied = [{'topic': 'a', 'body': 'x', 'channel_id': '1'}, {'topic': 'b', 'body': 'x', 'channel_id': '2'}]
+        assert [r['topic'] for r in rank_memory(tied, 'zzz', channel_id='2')] == ['b', 'a']  # This channel's first among ties.
+        assert rank_memory(tied, 'zzz', min_overlap=1, channel_id='2') == [] == rank_memory([{'topic': 'the', 'body': 'and'}], 'the and', min_overlap=1)
     run(tmp_path, monkeypatch, scenario)
 
 
@@ -896,4 +901,4 @@ def test_lore_and_self_model_leave_the_request_when_their_channel_closes_or_a_so
         context = {'server_lore': [row], 'self_model': [row], 'personal_memory': None}
         ChannelWithdrawals.drop(context)
         assert 'server_lore' not in context and 'self_model' not in context
-    run(tmp_path, monkeypatch, scenario)
+    run(tmp_path, monkeypatch, scenario, text='fri when is movie night')

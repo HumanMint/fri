@@ -7,8 +7,7 @@ from collections import Counter, defaultdict
 class Turns:
     def __init__(self, fri):
         self.fri = fri  # Its busy set also covers panel and ambient replies, which take no turn.
-        # member: IDs of their messages still being handled, each by how many handlers: a message answered alone
-        # after all keeps its place while the handler it gave way through winds down (see Agent.unjoin).
+        # member: IDs of their messages still being handled, each by how many handlers.
         self.arrived = defaultdict(Counter)
         self.holders = {}  # member: the message whose reply holds their turn.
         self.wakers = {}  # member: set when their turn, busy state or earlier messages change.

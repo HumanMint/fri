@@ -150,7 +150,7 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
             assert 'play' in first_context['actions']['gene_command']['commands']
             if voice_allowed:
                 assert len(calls) == 1 and calls[0][1] == 'Sad Machine'
-                assert (sent.await_args.args[1] if tail else result.reply) == (explanation if 'explain' in tail else 'gene returned:\nTrack Enqueued\nSad Machine\n04:10 until track playback: #2 in queue')
+                assert (sent.await_args.args[1] if tail else result.reply) == (explanation if 'explain' in tail else 'queued Sad Machine (04:10 until track playback: #2 in queue).')
             else:
                 assert not calls and 'rejected' in result.reply.casefold()
             assert Store(controls.store.path).chat_context('123', 'public:1', '20')['pending'] is None

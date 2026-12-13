@@ -75,15 +75,15 @@ class Controller:
     """The controller's app: called in process by Fri, and one outside listener for Red (routes allowlisted)."""
 
     def __init__(self, app, settings):
-        self.app, self.settings, self.running, self.url, self.outside_port = app, settings, [], 'http://local', 0
+        self.app, self.settings, self.running, self.url, self.outside_port, self.signals = app, settings, [], 'http://local', 0, app.state.control_signals
         self.client = httpx.AsyncClient(transport=TimedASGITransport(app=app, raise_app_exceptions=False, timeout=20.0),
                                         base_url=self.url, timeout=20.0)
 
     @classmethod
-    async def start(cls, env=os.environ):
+    async def start(cls, env=os.environ, *, poll_wait=8.0):
         settings, outside = settings_from_env(env), outside_address(env)
         # The store's migrations block on SQLite, so they run off the loop.
-        self = cls(await asyncio.to_thread(create_app, settings), settings)
+        self = cls(await asyncio.to_thread(create_app, settings, poll_wait=poll_wait), settings)
         try:
             self.running.append(await serve.start(serve.Allowlist(self.app), *outside))
             self.outside_port = self.running[0][2]
@@ -93,6 +93,7 @@ class Controller:
         return self
 
     async def stop(self):
+        self.signals.close()  # First: a parked poll would hold the graceful stop.
         if self.running:  # Reverse of start; one server failing to stop still lets the others stop.
             server, task, _ = self.running.pop()
             try:

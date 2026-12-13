@@ -211,6 +211,28 @@ def test_a_checkin_stays_quiet_after_fris_own_post_and_otherwise_sends_one_line_
     asyncio.run(scenario())
 
 
+@pytest.mark.parametrize('own,reference,state', [(True, 'asked', 'sent'), (True, '1', 'suppressed'), (True, None, 'suppressed'), (False, None, 'sent')])
+def test_a_checkin_only_counts_fris_last_post_unless_it_answered_the_ask(api, tmp_path, sender, own, reference, state):
+    async def scenario():
+        row = scheduled(api, 'checkin', public=True, body='how did the raid go')
+        last = SimpleNamespace(author=SimpleNamespace(id=50 if own else 7),
+                               reference=SimpleNamespace(message_id=int(row['source_id'] if reference == 'asked' else reference)) if reference else None)
+        fri, agent, *_ = world(api, tmp_path, public=True, latest=[last])
+        await deliver_task(fri)
+        assert state_of(api, row['id'])['state'] == state and bool(sender.await_count) == (state == 'sent')
+    asyncio.run(scenario())
+
+
+def test_a_dm_checkin_never_reads_history_and_goes(api, tmp_path, sender):
+    async def scenario():
+        row = scheduled(api, 'checkin', body='how did the raid go')
+        fri, agent, channel, _ = world(api, tmp_path)
+        channel.history = Mock(side_effect=AssertionError('a DM check-in reads no history'))
+        await deliver_task(fri)
+        assert sender.await_count == 1 and state_of(api, row['id'])['state'] == 'sent'
+    asyncio.run(scenario())
+
+
 def test_a_checkin_goes_once_with_mentions_disabled(api, tmp_path, sender):
     async def scenario():
         row = scheduled(api, 'checkin', public=True, body='how did the raid go')

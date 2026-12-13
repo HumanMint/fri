@@ -1,9 +1,11 @@
+import asyncio
 import copy
 import datetime as dt
 import itertools
 import time
 
 import discord
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -176,3 +178,34 @@ def test_dm_target_cannot_fall_back_to_workshop_or_an_arbitrary_channel(controls
 
 
 
+
+
+def test_a_parked_poll_wakes_on_enqueue_and_a_finish_wakes_its_waiter_and_nothing_leaks(tmp_path):
+    settings = Settings(tmp_path/'api.sqlite3', '123', '10',
+        'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,
+        workshop_channel_id='456', command_channel_id='2', agent_channels='1,2', test_guild_id='777', test_channel_id='7')
+
+    async def scenario():
+        app = create_app(settings, poll_wait=5.0)
+        signals, poll = app.state.control_signals, {'actions': list(COMMANDS)}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://controller') as client:
+            parked = asyncio.create_task(client.post('/runtime/controls/poll', headers=headers('runtime'), json=poll))
+            await asyncio.sleep(0.3)  # Parked: nothing queued, yet the answer isn't due for five seconds.
+            assert not parked.done() and list(signals.waiters) == ['queued']
+            began = time.perf_counter()
+            assert (await client.post('/controls', headers=headers('fri'), json=control_body())).status_code == 200
+            claim = (await asyncio.wait_for(parked, 2)).json()
+            assert claim['action'] == 'play' and time.perf_counter()-began < 1  # Woken by the enqueue, not the timeout.
+            assert not signals.waiters  # Nothing left registered.
+            with signals.watch(claim['id']) as finished:
+                await client.post(f"/runtime/controls/{claim['id']}/start", headers=headers('runtime'), json={'lease': claim['lease']})
+                assert not finished.is_set()
+                await client.post(f"/runtime/controls/{claim['id']}/finish", headers=headers('runtime'),
+                                  json={'lease': claim['lease'], 'output': 'Track Enqueued'})
+                await asyncio.wait_for(finished.wait(), 1)
+            with signals.watch('never'):  # A waiter that times out leaves nothing either.
+                pass
+            assert not signals.waiters
+            signals.close()
+            assert (await client.post('/runtime/controls/poll', headers=headers('runtime'), json=poll)).json() is None  # Closed: no waiting.
+    asyncio.run(scenario())

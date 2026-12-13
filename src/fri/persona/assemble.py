@@ -75,6 +75,8 @@ def system_parts(context: dict, cards: bool, provider: str, core: str = CORE) ->
     if context.get('own_media_not_inspected'):
         chosen.append(rules.BESIDE if context.get('image_sources') else rules.UNSEEN)
     chosen.append(rules.IMAGES)
+    if context.get('unaddressed_followup'):
+        chosen.append(rules.FOLLOWUP)
     chosen += [rule for key, rule in (('server_lore', rules.LORE), ('self_model', rules.SELF_MODEL)) if context.get(key)]
     if context.get('voice_notes'):
         chosen.append(rules.voice_notes(context['voice_notes']))

@@ -97,6 +97,44 @@ def test_followups_work_without_name_but_dont_follow_someone_elses_reply():
     asyncio.run(scenario())
 
 
+def test_a_followup_window_ends_after_two_other_messages_but_not_for_their_own_a_clarification_or_a_pending_answer():
+    async def scenario():
+        fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, hear=lambda message: False,
+                              user=SimpleNamespace(id=99), api=AsyncMock(return_value={'pending': False}))
+        agent = Agent(fri)
+        agent.state['config']['enabled'] = True
+        agent.respond = AsyncMock()
+
+        async def profile(channel, user):
+            return {'enabled': user != 12, 'revision': 0}  # 12 opted out: their chatter still crowds the room.
+        agent.profile = profile
+        ids = iter(range(1, 100))
+
+        async def say(user):
+            await agent.handle(SimpleNamespace(id=next(ids), guild=SimpleNamespace(id=123), channel=SimpleNamespace(id=456),
+                author=SimpleNamespace(id=user, bot=False, display_name='x'), content='lol', mentions=[], reference=None, webhook_id=None))
+
+        def window(clarification=False):
+            agent.active[(456, 11)] = time.time()+120
+            agent.active_origin.pop((456, 11), None) if clarification else agent.active_origin.update({(456, 11): agent.channel_seq[456]})
+        with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
+            window()
+            await say(11); await say(11); await say(11)  # noqa: E702 — their own lines never end it.
+            assert agent.respond.await_count == 3
+            await say(12); await say(13)  # noqa: E702
+            await say(11)
+            assert agent.respond.await_count == 3  # Two others spoke: not a follow-up any more.
+            fri.api.return_value = {'pending': True}
+            await say(11)
+            assert agent.respond.await_count == 4  # Unless a confirmation is still waiting on them.
+            fri.api.return_value = {'pending': False}
+            window(clarification=True)
+            await say(12); await say(13); await say(12)  # noqa: E702
+            await say(11)
+            assert agent.respond.await_count == 5  # A clarification's window stays open for its answer.
+    asyncio.run(scenario())
+
+
 def test_private_context_never_receives_public_buffer_and_nonmembers_cannot_dm():
     async def scenario():
         fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, user=SimpleNamespace(id=99))

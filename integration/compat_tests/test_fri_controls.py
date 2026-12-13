@@ -109,6 +109,33 @@ def test_receipt_timeout_never_resubmits_or_cancels_the_gene_command(monkeypatch
     asyncio.run(scenario())
 
 
+def test_an_embedded_controller_wakes_the_command_wait_the_moment_the_result_lands(monkeypatch, tmp_path):
+    async def scenario():
+        from types import SimpleNamespace
+
+        from fri.state.control_api import ControlSignals
+        fri, agent, _, _ = harness(monkeypatch, tmp_path)
+        actions = Actions(agent, 20, 1, True)
+        actions.event = event(user=20, channel=1, content='fri play Sad Machine')
+        actions.event.webhook_id = None
+        actions.event.channel.fetch_message = AsyncMock(return_value=actions.event)
+        actions.message = actions.event.content
+        actions.scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'}
+        signals = ControlSignals()
+        fri.controller = SimpleNamespace(signals=signals, stop=AsyncMock())
+        answers = iter([{'done': False}, {'done': True, 'output': 'Track Enqueued'}])
+        fri.api = AsyncMock(side_effect=lambda method, path, body=None: {'revision': 0} if path == '/chat/context' else
+                            {'id': 'one'} if path == '/controls' else next(answers))
+        task = asyncio.create_task(actions.execute({'kind': 'gene_command', 'action': 'play', 'argument': 'Sad Machine'}))
+        await asyncio.sleep(0.2)
+        assert not task.done() and list(signals.waiters) == ['one']  # Waiting on its own result, not polling every two seconds.
+        signals.notify('one')
+        assert (await asyncio.wait_for(task, 1))['output'] == 'Track Enqueued'
+        assert not signals.waiters and sum(call.args[1].endswith('/result') for call in fri.api.await_args_list) == 2
+        await fri.close()
+    asyncio.run(scenario())
+
+
 def test_uncertain_receipt_diagnosis_runs_once_outside_command_wait_deadline(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)

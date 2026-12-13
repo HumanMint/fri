@@ -72,6 +72,41 @@ def test_confirmed_tool_result_survives_followup_failure_without_reexecution(fai
     asyncio.run(scenario())
 
 
+PLAY = {'kind': 'gene_command', 'action': 'play', 'argument': 'Sad Machine'}
+QUEUED = {'done': True, 'action': 'play', 'output': 'Track Enqueued\nSad Machine\n04:10 until track playback: #2 in queue'}
+READ = {'kind': 'read_recent', 'channel_id': '1', 'window': 'pins'}
+
+
+async def play_turn(first, reply, steps=({'output': 'x'},), **actions):
+    """The turn's model asks for `first`, then (if it is asked again) answers `reply`; returns (result, receipts, chat)."""
+    execute = AsyncMock(side_effect=[*steps, QUEUED] if first is READ else [QUEUED])
+    chat = AsyncMock(side_effect=[ChatResult(status='completed', action=PLAY), ChatResult(status='completed', reply=reply)]
+                     if first is READ else [ChatResult(status='completed', reply=reply)])
+    result, receipts, _ = await run(SimpleNamespace(chat_once=chat), SimpleNamespace(execute=execute, private_evidence=False, **actions),
+                                    'play it', {'actions': {'gene_command': {}, 'read_recent': {}}}, ChatResult(status='completed', action=first))
+    return result, receipts, chat
+
+
+def test_a_plain_queued_play_is_answered_from_the_receipt_without_a_second_model_call():
+    async def scenario():
+        result, receipts, chat = await play_turn(PLAY, 'Now playing Sad Machine!')
+        assert chat.await_count == 0 and len(receipts) == 1
+        assert result.reply == 'queued Sad Machine (04:10 until track playback: #2 in queue).' and result.status == 'completed'
+        result, _, chat = await play_turn(PLAY, 'unused', pending={'source': {}})  # A continued request still words its answer.
+        assert chat.await_count == 1 and result.reply == 'unused'
+    asyncio.run(scenario())
+
+
+def test_a_play_after_another_step_still_gets_its_final_model_call_and_keeps_an_accurate_reply():
+    async def scenario():
+        result, receipts, chat = await play_turn(READ, 'queued it, the pinned post picked sad machine.')
+        assert chat.await_count == 2 and len(receipts) == 2
+        assert result.reply == 'queued it, the pinned post picked sad machine.'
+        result, _, chat = await play_turn(READ, 'Now playing Sad Machine by Imaginary Artist.')
+        assert chat.await_count == 2 and result.reply == 'queued Sad Machine (04:10 until track playback: #2 in queue).'  # Queued isn't playing.
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('model_failure,failure_stage', [(True, 'none'), (False, 'recording'),
                                                        (True, 'recording'), (False, 'verification')])
 def test_saved_work_remains_persisted_after_reply_or_recording_failure_and_restart(monkeypatch, tmp_path, controls_api, model_failure, failure_stage):  # noqa: F811
