@@ -202,24 +202,27 @@ class Actions:
         return (original.author.id == self.user and not original.webhook_id and
                 clean(original.content, 4000) == self.pending['request_text'])
 
-    async def channels(self, fresh=False, around=False):
+    async def channels(self, fresh=False, around=False, memes=True):
         """What this member can read through Fri: in public, this channel.
 
         around, for read_recent, adds active public threads, and in public the other channels Fri
         reads that everyone in the server could read anyway (open_to_everyone). This channel's own
-        threads and, in a thread, its parent and siblings have this channel's audience."""
+        threads and, in a thread, its parent and siblings have this channel's audience.
+        around also adds the meme channels unless memes=False."""
         from .fri_memory import open_to_everyone
         from .fri_scope import PUBLIC_THREADS
 
         member = await self.agent.member(self.user, fresh=fresh, guild_id=self.guild)
         if not member or not self.agent.config['enabled']:
             return {}
+        memes_listed = self.agent.state.get('meme_channels', []) if around and memes else []
         listed = self.agent.state['history_channels'] + self.agent.state['channels']
         ids = [str(self.channel)] if self.public else list(dict.fromkeys(listed + [str(self.fri.workshop_id)]))
         home = self.fri.get_channel(int(self.channel)) if self.public and str(self.channel).isdigit() else None
         home = str(getattr(home, 'parent_id', None) or self.channel)
         if around and self.public:
             ids = list(dict.fromkeys(ids + [home] + listed))
+        ids = list(dict.fromkeys(ids + memes_listed))  # Last, so the cap below cuts them first.
         result = {}
         def elsewhere(channel):  # Outside this channel's own audience, so it needs everyone's.
             return (around and self.public and str(channel.id) != str(self.channel) and
@@ -228,7 +231,7 @@ class Actions:
         def readable(channel):
             if (not channel or getattr(getattr(channel, 'guild', None), 'id', None) != self.guild or
                     (not self.agent.allowed(channel) and not {str(channel.id), str(getattr(channel, 'parent_id', None))}
-                     & set(self.agent.state['history_channels'])) or getattr(channel, 'nsfw', False) or
+                     & set(self.agent.state['history_channels'] + memes_listed)) or getattr(channel, 'nsfw', False) or
                     (isinstance(channel, discord.Thread) and (channel.is_private() or getattr(channel.parent, 'nsfw', True)))):
                 return False
             if elsewhere(channel) and not open_to_everyone(channel):
