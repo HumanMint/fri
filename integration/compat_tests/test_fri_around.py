@@ -200,3 +200,76 @@ def test_a_dm_whose_only_reading_is_a_forums_threads_still_gets_the_read(monkeyp
     asyncio.run(scenario())
 
 
+
+
+def memes(monkeypatch, tmp_path):
+    """around, with channel 9 (everyone can read it, Fri doesn't read it otherwise) on Fri's meme list."""
+    fri, agent, channels, posts, post, thread = around(monkeypatch, tmp_path)
+    agent.state['meme_channels'] = ['9']
+    return fri, agent, channels, posts, post, thread
+
+
+@pytest.mark.parametrize('where', ['general', 'dm'])
+def test_a_look_around_reads_a_meme_channel_everyone_can_read(monkeypatch, tmp_path, where):
+    async def scenario():
+        fri, agent, channels, _, post, _ = memes(monkeypatch, tmp_path)
+        post(9, 'this cat has no business being that loud', age=300)
+        actions = Actions(agent, 20, 1 if where == 'general' else 999, where == 'general')
+        actions.event = SimpleNamespace(id=1, channel=channels[1])
+        try:
+            assert '9' in [row['channel_id'] for row in (await actions.available())['read_recent']['channels']]
+            receipt = await actions.execute({'kind': 'read_recent', 'channel_id': '9', 'window': 'recent'})
+            assert [row['text'] for row in receipt['messages']] == ['this cat has no business being that loud']
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('closed', ['staff_only', 'nsfw', 'member_cant_view'])
+def test_a_meme_channel_gets_every_other_channels_checks(monkeypatch, tmp_path, closed):
+    async def scenario():
+        fri, agent, channels, _, post, _ = memes(monkeypatch, tmp_path)
+        post(9, 'this cat has no business being that loud', age=300)
+        everyone = channels[1].guild.default_role
+        if closed == 'staff_only':
+            channels[9].permissions_for = channels[3].permissions_for
+        elif closed == 'nsfw':
+            channels[9].nsfw, channels[9].is_nsfw = True, lambda: True
+        else:
+            channels[9].permissions_for = lambda who: discord.Permissions(
+                view_channel=who is everyone, read_message_history=who is everyone)
+        actions = Actions(agent, 20, 1, True)
+        actions.event = SimpleNamespace(id=1, channel=channels[1])
+        try:
+            assert '9' not in [row['channel_id'] for row in (await actions.available())['read_recent']['channels']]
+            assert (await actions.execute({'kind': 'read_recent', 'channel_id': '9', 'window': 'recent'}))['blocked']
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('where', ['general', 'dm'])
+def test_the_meme_list_changes_nothing_but_read_recent(monkeypatch, tmp_path, where):
+    async def scenario():
+        fri, agent, channels, _, _, _ = around(monkeypatch, tmp_path)
+        channels[456].nsfw, channels[456].is_nsfw = False, lambda: False  # 456 is the workshop channel.
+        actions = Actions(agent, 20, 1 if where == 'general' else 999, where == 'general')
+        actions.event = SimpleNamespace(id=1, channel=channels[1])
+
+        async def seen():
+            offers = await actions.available()
+            offers.pop('read_recent')
+            return (list(await actions.channels()), offers, list(await actions.channels(around=True)),
+                    list(await actions.channels(around=True, memes=False)))
+        try:
+            agent.state['meme_channels'] = []
+            plain, offers, wide, _ = await seen()
+            agent.state['meme_channels'] = ['9']
+            plain_memes, offers_memes, wide_memes, memory_search = await seen()
+            assert plain_memes == plain and offers_memes == offers and memory_search == wide
+            assert wide_memes == wide + ['9']
+            if where == 'dm':
+                assert '456' in plain_memes
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
