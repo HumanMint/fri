@@ -54,7 +54,7 @@ async def execute(actions, action):
 
 async def search(actions, action, fence):
     fri, agent, turns, out = actions.fri, actions.agent, actions.agent.saved_turns, {'kind': 'search_memory', 'turns': [], 'notes': [], 'summary': []}
-    public = sorted(k for k, ch in (await actions.channels(fresh=True, around=True)).items() if server_wide(ch))[:100]
+    public = sorted(k for k, ch in (await actions.channels(fresh=True, around=True, memes=False)).items() if server_wide(ch))[:100]
     found = await fri.api('POST', '/chat/memory/search', {**actions.scope, 'query': action['query'], 'scope': action.get('scope') or 'all', 'public_channel_ids': public})
     usable, shown, messages = summaries_usable(fri), fence.setdefault('shown', set()), fence.setdefault('messages', set())
 
