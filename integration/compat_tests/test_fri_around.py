@@ -8,6 +8,7 @@ import discord
 import pytest
 
 from compat_tests.test_fri_links import world
+from compat_tests.test_fri_looking import loads, picture
 from fri.fri_actions import Actions
 
 
@@ -224,6 +225,25 @@ def test_a_look_around_reads_a_meme_channel_everyone_can_read(monkeypatch, tmp_p
             await fri.close()
     asyncio.run(scenario())
 
+
+
+def test_a_look_at_the_meme_channel_sees_each_picture_and_stays_readable(monkeypatch, tmp_path):
+    async def scenario():
+        fri, agent, channels, _, post, _ = memes(monkeypatch, tmp_path)
+        for user, name in [(30, 'cat.png'), (40, 'frog.png'), (50, 'bread.png')]:
+            post(9, '', user=user, age=300, attachments=[picture(9, name)])
+        loads(monkeypatch)
+        actions = Actions(agent, 20, 1, True)
+        actions.turn_context, actions.media_allowed = {}, True
+        actions.event = SimpleNamespace(id=1, channel=channels[1])
+        try:
+            receipt = await actions.execute({'kind': 'read_recent', 'channel_id': '9', 'window': 'recent'})
+            assert len(receipt['messages']) == 3 and receipt['images_inspected'] == 3
+            # The reply path's own recheck (fri.py) still admits what this read.
+            assert '9' in actions.sources and actions.sources <= set(await actions.channels(fresh=True, around=True))
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
 
 @pytest.mark.parametrize('closed', ['staff_only', 'nsfw', 'member_cant_view'])
 def test_a_meme_channel_gets_every_other_channels_checks(monkeypatch, tmp_path, closed):
