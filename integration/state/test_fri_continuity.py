@@ -166,6 +166,33 @@ def test_public_research_confirmation_preserves_question_not_private_context(sto
     assert store.chat_context('123', 'public:1', '20')['pending'] is None
 
 
+def test_research_start_accepts_the_members_own_text_fri_maps_the_query_to(store):
+    text, model = 'fri What’s the weather  in Denver', "what's the weather in denver"
+    said = research_query(model, text)
+    assert said == 'What’s the weather  in Denver' and said in text
+    source = control_body()['source']
+    with pytest.raises(ValueError):  # The model's own spelling is never what leaves.
+        start_research(store, '123', 'public:1', '20', 0, source, text, model)
+    assert start_research(store, '123', 'public:1', '20', 0, source, text, said) == {'ok': True}
+    with store.connection() as db:
+        assert [r[0] for r in db.execute('SELECT query FROM web_requests')] == [said]
+
+
+def test_pending_clarification_carries_the_members_own_text_and_the_controller_accepts_it(store):
+    pending = arm(store, origin(goal='web', text='fri how are the bills doing nowadays'),
+                  topic='how are the bills doing nowadays')
+    text = 'ya the Bills’  defense'
+    query = research_query("the bills' defense", text, pending)
+    assert query == pending['topic']+'; clarification: the Bills’  defense'
+    assert query.split('; clarification: ', 1)[1] in text
+    assert research_query(pending['topic'], text, pending) == pending['topic']
+    # The pending question in another case is saved history, not the current message.
+    assert research_query('How Are The Bills Doing Nowadays', 'ya', pending) is None
+    start_research(store, '123', 'public:1', '20', 0, control_body()['source'], text, query)
+    with store.connection() as db:
+        assert [r[0] for r in db.execute('SELECT query FROM web_requests')] == [query]
+
+
 @red
 @pytest.mark.parametrize('tamper', ['edited', 'author', 'no_voice'])
 def test_runtime_rechecks_original_request_and_member_permissions(store, tamper):

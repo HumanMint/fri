@@ -12,6 +12,8 @@ from compat_tests.test_fri_chat import call_event
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_web import cite_reply, lookup
+from fri.state.fri_pending import research_query
+from fri.state.web_policy import excerpt
 from fri.web_policy import public_query
 
 
@@ -105,6 +107,106 @@ def test_search_action_keeps_context_out_and_records_separate_usage(monkeypatch,
             agent.record.assert_awaited_with('web_search', 'gpt-6.1-sol', 'high', {'input_tokens': 100}, 'completed')
             agent.member.return_value = None
             assert not await actions.valid()
+        await fri.close()
+    asyncio.run(scenario())
+
+
+CURLY, STRAIGHT, OWN = 'fri what’s the weather in denver', "what's the weather in denver", 'what’s the weather in denver'
+
+
+@pytest.mark.parametrize('query,message,own', [
+    (STRAIGHT, CURLY, OWN),  # A phone keyboard's apostrophe; the model writes a straight one.
+    ('weather in denver', 'fri Weather in DENVER', 'Weather in DENVER'),
+    ('weather in denver', 'fri weather  in\tdenver?', 'weather  in\tdenver'),
+    ('"blue lantern" release date', 'fri “Blue Lantern”  release date', '“Blue Lantern”  release date'),
+])
+def test_web_query_maps_to_the_members_own_text_up_to_case_quotes_and_spacing(query, message, own):
+    for mapped in (excerpt(query, message), research_query(query, message)):
+        assert mapped == own and mapped in message
+    assert excerpt(own, message) is own and research_query(own, message) == own
+
+
+def test_excerpt_leaves_what_it_cannot_map_for_public_query_to_refuse():
+    for query in (None, 3, '', '   ', "what's the weather in boston"):
+        assert excerpt(query, CURLY) is query
+    assert excerpt(STRAIGHT, None) is STRAIGHT
+
+
+@pytest.mark.parametrize('query,message', [
+    ("what's the weather in boston", CURLY),  # A word that isn't in the message.
+    (STRAIGHT, 'fri ya'),  # Only in saved history, notes or nearby chat.
+])
+def test_web_query_absent_from_the_current_message_is_still_refused(query, message):
+    assert excerpt(query, message) is query and research_query(query, message) is None
+
+
+@pytest.mark.parametrize('query,message', [
+    ("what's new with nova@example.com", 'fri what’s new with Nova@Example.com'),
+    ("what's order 123456789012345678", 'fri what’s ORDER 123456789012345678'),
+    ("what's token=abcdefgh", 'fri what’s TOKEN=abcdefgh'),
+    ("what's on http://127.0.0.1/config", 'fri what’s on http://127.0.0.1/Config'),
+    ("what's on localhost", 'fri what’s on LOCALHOST'),
+    ("what's the weather", 'fri what’s the\nweather'),  # The member's part spans a line break.
+    ("what's "+' '.join(['wd']*70), 'fri what’s  '+'  '.join(['wd']*70)),  # Over 240 as they wrote it.
+])
+def test_mapped_web_query_still_refuses_what_public_query_refuses(query, message):
+    mapped = excerpt(query, message)
+    assert mapped != query and mapped in message
+    assert research_query(query, message) is None
+
+
+def test_search_action_sends_the_members_own_text_not_the_models_spelling(monkeypatch, tmp_path):
+    async def scenario():
+        fri, agent, _, _ = harness(monkeypatch, tmp_path)
+        agent.state['web_search_enabled'] = True
+        agent.record = AsyncMock()
+        actions = Actions(agent, 20, 1, True)
+        actions.message, actions.model, actions.effort = CURLY, 'gpt-6.1-sol', 'high'
+        with patch('fri.fri_actions.lookup', new=AsyncMock(return_value=(
+                {'kind': 'web_search', 'sources': ['https://example.com']}, {}, 'completed'))) as search:
+            assert 'web_search' in await actions.available()
+            assert (await actions.execute({'kind': 'web_search', 'query': STRAIGHT}))['kind'] == 'web_search'
+            search.assert_awaited_once()
+            assert search.await_args.args[1] == OWN
+        await fri.close()
+    asyncio.run(scenario())
+
+
+def invited(monkeypatch, tmp_path, message):
+    fri, agent, _, _ = harness(monkeypatch, tmp_path)
+    agent.state['web_search_enabled'] = True
+    fri.api = AsyncMock(return_value={'ok': True})
+    actions = Actions(agent, 20, 1, True)
+    actions.message, actions.revision = message, 0
+    actions.scope = {'guild_id': '123', 'channel_id': '1', 'user_id': '20', 'conversation_id': 'public:1'}
+    actions.invitation = SimpleNamespace(outside=True, current=AsyncMock(return_value=True), require_current=AsyncMock())
+    found = AsyncMock(return_value=({'kind': 'web_search', 'answer': 'Public facts only.',
+        'sources': ['https://example.com'], 'checked_at': '2026-10-19T20:00:00+00:00'}, 'completed'))
+    return fri, actions, found
+
+
+def test_invited_search_sends_the_members_own_text_not_the_models_spelling(monkeypatch, tmp_path):
+    async def scenario():
+        fri, actions, found = invited(monkeypatch, tmp_path, CURLY)
+        with patch.object(Actions, 'lookup_public', new=found):
+            result = await actions.invited_web({'kind': 'web_search', 'query': STRAIGHT})
+        fri.api.assert_awaited_once_with('POST', '/chat/research/start',
+                                         {**actions.scope, 'revision': 0, 'input': CURLY, 'query': OWN})
+        found.assert_awaited_once_with(OWN)
+        assert result['query'] == OWN == actions.research['query']
+        await fri.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('query', [STRAIGHT, "what's the weather in boston"])
+def test_invited_search_still_refuses_text_absent_from_the_current_message(monkeypatch, tmp_path, query):
+    async def scenario():
+        # The weather question is only in nearby or invited context; the invitation itself says something else.
+        fri, actions, found = invited(monkeypatch, tmp_path, 'fri what’s up with this')
+        with patch.object(Actions, 'lookup_public', new=found):
+            assert 'blocked' in await actions.invited_web({'kind': 'web_search', 'query': query})
+        fri.api.assert_not_awaited()
+        found.assert_not_awaited()
         await fri.close()
     asyncio.run(scenario())
 
