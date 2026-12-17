@@ -18,8 +18,10 @@ def visible_content(content):
 
 
 def named(content):
-    """Fri's name as a word in what Discord shows: not quoted, in code or a URL, and not "Friday"."""
-    return bool(re.search(r'(?<![\w@/#])fri(?!\w)', visible_content(content or ''), re.IGNORECASE))
+    """Fri's name as a word in what Discord shows: not quoted, in code or a URL, and not "Friday", a day range
+    ("mon-fri") or a day ("this fri")."""
+    return bool(re.search(r'(?<![\w@/#])(?<!\w-)(?<!\bthis\s)(?<!\bnext\s)(?<!\blast\s)fri(?!\w|-\w)',
+                          ' '.join(visible_content(content or '').split()), re.IGNORECASE))
 
 
 def explicit_mention(message, bot_id):
