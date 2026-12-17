@@ -193,6 +193,15 @@ def test_pending_clarification_carries_the_members_own_text_and_the_controller_a
         assert [r[0] for r in db.execute('SELECT query FROM web_requests')] == [query]
 
 
+def test_pending_topic_repeated_in_other_case_is_the_topic_on_both_sides(store):
+    pending = arm(store, origin(goal='web', text='fri Weather in Denver'), topic='Weather in Denver')
+    query = research_query('weather in denver', 'fri Weather in Denver', pending)
+    assert query == 'Weather in Denver'
+    start_research(store, '123', 'public:1', '20', 0, control_body()['source'], 'fri Weather in Denver', query)
+    with store.connection() as db:
+        assert [r[0] for r in db.execute('SELECT query FROM web_requests')] == [query]
+
+
 @red
 @pytest.mark.parametrize('tamper', ['edited', 'author', 'no_voice'])
 def test_runtime_rechecks_original_request_and_member_permissions(store, tamper):

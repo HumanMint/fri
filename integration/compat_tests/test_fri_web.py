@@ -119,6 +119,8 @@ CURLY, STRAIGHT, OWN = 'fri what’s the weather in denver', "what's the weather
     ('weather in denver', 'fri Weather in DENVER', 'Weather in DENVER'),
     ('weather in denver', 'fri weather  in\tdenver?', 'weather  in\tdenver'),
     ('"blue lantern" release date', 'fri “Blue Lantern”  release date', '“Blue Lantern”  release date'),
+    ('"blue lantern" release date', 'fri «Blue Lantern» release date', '«Blue Lantern» release date'),
+    ('WEATHER TODAY', 'fri weather\ntoday or Weather Today', 'Weather Today'),  # Never across a line break.
 ])
 def test_web_query_maps_to_the_members_own_text_up_to_case_quotes_and_spacing(query, message, own):
     for mapped in (excerpt(query, message), research_query(query, message)):
@@ -135,6 +137,7 @@ def test_excerpt_leaves_what_it_cannot_map_for_public_query_to_refuse():
 @pytest.mark.parametrize('query,message', [
     ("what's the weather in boston", CURLY),  # A word that isn't in the message.
     (STRAIGHT, 'fri ya'),  # Only in saved history, notes or nearby chat.
+    ("what's the weather", 'fri what’s the\nweather'),  # The member's part spans a line break.
 ])
 def test_web_query_absent_from_the_current_message_is_still_refused(query, message):
     assert excerpt(query, message) is query and research_query(query, message) is None
@@ -146,13 +149,25 @@ def test_web_query_absent_from_the_current_message_is_still_refused(query, messa
     ("what's token=abcdefgh", 'fri what’s TOKEN=abcdefgh'),
     ("what's on http://127.0.0.1/config", 'fri what’s on http://127.0.0.1/Config'),
     ("what's on localhost", 'fri what’s on LOCALHOST'),
-    ("what's the weather", 'fri what’s the\nweather'),  # The member's part spans a line break.
+    ('api key=abcdef', '<@99> api  key=abcdef'),
     ("what's "+' '.join(['wd']*70), 'fri what’s  '+'  '.join(['wd']*70)),  # Over 240 as they wrote it.
 ])
 def test_mapped_web_query_still_refuses_what_public_query_refuses(query, message):
     mapped = excerpt(query, message)
     assert mapped != query and mapped in message
     assert research_query(query, message) is None
+
+
+@pytest.mark.parametrize('text', ['apikey=abcdef', 'api key=abcdef', 'api_key:abcdef', 'api-key =abcdef'])
+def test_api_key_spellings_already_refused_stay_refused(text):
+    assert not public_query(text, 'fri look up '+text)
+
+
+@pytest.mark.parametrize('own', ['api  key=abcdef', 'api\tkey=abcdef', 'api _-key=abcdef'])
+def test_api_key_with_wider_separators_is_refused_mapped_or_exact(own):
+    message = '<@99> '+own
+    assert research_query('api key=abcdef', message) is None
+    assert not public_query(own, message) and research_query(own, message) is None
 
 
 def test_search_action_sends_the_members_own_text_not_the_models_spelling(monkeypatch, tmp_path):
@@ -168,6 +183,25 @@ def test_search_action_sends_the_members_own_text_not_the_models_spelling(monkey
             assert (await actions.execute({'kind': 'web_search', 'query': STRAIGHT}))['kind'] == 'web_search'
             search.assert_awaited_once()
             assert search.await_args.args[1] == OWN
+        await fri.close()
+    asyncio.run(scenario())
+
+
+def test_search_action_answers_a_pending_topic_the_member_repeats_in_other_case(monkeypatch, tmp_path):
+    async def scenario():
+        fri, agent, _, _ = harness(monkeypatch, tmp_path)
+        agent.state['web_search_enabled'] = True
+        agent.record = AsyncMock()
+        actions = Actions(agent, 20, 1, True)
+        actions.message, actions.model, actions.effort = 'fri Weather in Denver', 'gpt-6.1-sol', 'high'
+        actions.pending = {'goal': 'web', 'topic': 'Weather in Denver', 'request_text': 'fri Weather in Denver'}
+        found = ({'kind': 'web_search', 'sources': ['https://example.com']}, {}, 'completed')
+        with patch('fri.fri_actions.lookup', new=AsyncMock(return_value=found)) as search:
+            assert 'web_search' in await actions.available()
+            result = await actions.execute({'kind': 'web_search', 'query': 'weather in denver'})
+            search.assert_awaited_once()
+            assert search.await_args.args[1] == 'Weather in Denver'
+            assert result == found[0]
         await fri.close()
     asyncio.run(scenario())
 
