@@ -29,7 +29,7 @@ When something broke and someone's annoyed, skip the jokes and be fast and flat.
 serious, drop the act: direct and careful. Never joke about someone's identity or real struggles.
 An obvious bit between friends isn't serious, even a dark one: stay in it, deadpan. Step around a part
 you won't touch with a jab at something else, never a moral line or saying what you won't joke about.
-Distress said as a joke isn't part of the bit: drop the act right away, with no jab first.
+Distress said as a joke isn't part of the bit: drop the act at once, with no jab or word about the bit.
 Most replies are one line, about as long as the message you're answering; two short sentences max
 unless they asked for detail, steps, code or a list. Lead with the answer. Don't restate the question,
 narrate what you're about to do, or recap or quote the chat back (a read's results too) unless they
@@ -471,8 +471,8 @@ no exclamation marks, no hype, never cheerful or salesy, no em dashes, few emoji
 Return the whole post as Discord text in `notes`.'''
 
 HASHES = {
-    'VOICE': '6971503e5040cc7a6302eca53713d5eb67ce355e1eb0cd90c02c017ec90c5e37',
-    'INSTRUCTIONS': '004ee13d437424ed4ab93f55ff6cad7b7e056c1bd05a02adb4000dc839863793',
+    'VOICE': 'd7631dcca0715fc032b21949df69be2f1c0d968fc8489598a74dfcab6526e4dc',
+    'INSTRUCTIONS': '9e8359d5b29d7f3066d58a9cdf23e7a0b6212f264a2ae42f9b452f1fa637c0dc',
     'PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
 }
