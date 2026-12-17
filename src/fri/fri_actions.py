@@ -29,7 +29,6 @@ from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
 from .gene_controls import arguments, grounded, own_words
 from .privacy import clean
-from .state.web_policy import excerpt
 from .web_policy import public_query
 
 CATCH_UP_MESSAGES, CATCH_UP_SECONDS = 100, 12 * 3600
@@ -881,8 +880,8 @@ class Actions:
         if not self.agent.state.get('web_search_enabled'):
             return {'blocked': 'Public lookup is currently disabled.'}
         if kind == 'web_search':
-            query = excerpt(action.get('query'), self.message)
-            if self.search_count or not public_query(query, self.message):
+            query = research_query(action.get('query'), self.message)
+            if self.search_count or not query:
                 return {'blocked': 'Provide a short public question in this message; nearby chat cannot be sent to search.'}
             await self.fri.api('POST', '/chat/research/start', {**self.scope, 'revision': self.revision,
                 'input': self.message, 'query': query})

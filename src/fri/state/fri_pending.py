@@ -161,7 +161,7 @@ def research_query(query, message, pending=None):
     if pending and pending.get('goal') == 'web' and not cancelled(message):
         topic = pending['topic']
         if public_query(topic, pending['request_text']):
-            if query == topic:
+            if topic in (query, said):
                 return topic
             if public_query(said, message) and len(topic)+len(said) < 220:
                 return topic+'; clarification: '+said
