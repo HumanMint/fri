@@ -476,6 +476,7 @@ class Actions:
         return {'kind': kind, 'completion': receipt, 'evidence': self.overview}
 
     async def read_recent(self, action):
+        from .fri_memory import before_removal
         channels, kind = self.live, 'read_recent'
         self.private_evidence = True
         channel_id = action.get('channel_id') or next(iter(channels))
@@ -529,7 +530,7 @@ class Actions:
             if user not in profiles:
                 profiles[user] = await self.agent.profile(scope, user)
             profile = profiles[user]
-            if not profile['enabled']:
+            if not profile['enabled'] or before_removal(message.id, profile):
                 continue
             if catch_up:  # Up to 100 rows, so drop the links and keep each line short.
                 row = {'user_id': user, 'name': clean(message.author.display_name, 60),

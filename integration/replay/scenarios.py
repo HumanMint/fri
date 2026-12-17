@@ -182,7 +182,7 @@ def recap_from_read(replay):  # The read's receipt comes back as the tool call's
 
 CATCH_UP = Scenario(
     'catch_up_since_last_message',
-    'Asking what they missed reads what others said since the asker last spoke, and keeps a breadcrumb.',
+    'Asking what they missed reads what others said since the asker last spoke, and keeps fri\'s reply as delivered.',
     [Say(BO, 'ok gn yall', label='left'), Wait(3600), Say(ASH, 'found a modpack that actually runs'), Wait(60),
      Say(KIT, 'lag again, not my fault'), Wait(3600), Say(BO, 'back'), Wait(30),
      Say(BO, 'fri what did i miss', label='ask')],
@@ -193,8 +193,8 @@ CATCH_UP = Scenario(
      Check('the read covers others since the asker left',
            lambda r: [row['name'] for row in r.inspections['caught_up']['messages']] == ['ash', 'kit']
            and r.inspections['caught_up']['stopped_at'] == 'your_last_message'),
-     Check('other members\' words are kept only as a breadcrumb',
-           lambda r: placeholder_only(r, 'ask') and 'modpack' not in json.dumps(r.stored(BO)))])
+     Check('a read of its own channel keeps fri\'s reply as delivered, like a live-view reply',
+           lambda r: route(r, 'ask')['stored'] == ['reply-text'] and not placeholder_only(r, 'ask'))])
 
 
 def seed_request(replay):
