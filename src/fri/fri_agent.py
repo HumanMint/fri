@@ -2251,7 +2251,8 @@ class Agent:
             # Nothing kept means nothing echoed: e.g. a message sent before the member edited their memory,
             # or a save that failed, whose reply may carry exactly what the controller would have refused.
             if (echo and saved is not None and saved.get('kept', True) and message.guild and
-                    self.allowed(message.channel) and sent.id not in self.unsent):  # Deleted while it saved.
+                    self.allowed(message.channel) and sent.id not in self.unsent and  # Deleted while it saved.
+                    not taken_back()):  # Or a source taken back after the save's own withdrawal ran.
                 self.echoed(message.channel.id, sent, echo)
             if (invitation and invitation.outside and saved is not None and saved.get('kept', True) and
                     not taken_back() and getattr(sent, 'id', None) not in self.unsent):

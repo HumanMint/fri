@@ -188,7 +188,8 @@ current one in public, an approved one from a DM), no bots, webhooks, empty mess
 memory off or posts from before their author's last memory removal, each author's privacy revision
 rechecked before delivery, the history-days and dedicated-channel start floors, no images, no extra model call, only the conversation allowance,
 and in saved history Fri's reply, tracked like a live-view reply, for the current public channel,
-or a neutral breadcrumb for a read from a DM. Before the reply goes out Fri reads the same window
+or a neutral breadcrumb for a read from a DM. A public catch-up aimed at another channel still keeps
+only its placeholder. Before the reply goes out Fri reads the same window
 again, and withholds the reply if any message it showed was edited or deleted meanwhile. A
 configured-channel mention that asks to catch up gets this read, and that recheck, rather than the
 twelve-message nearby context. Outside invitations don't offer it.
@@ -254,7 +255,8 @@ advertises it, so the controller must be released first.
   breadcrumbs. This covers plain chat, reply targets, public research, image shares, Gene
   command results and the member's own saved work or reminders. A read of the conversation's own
   public channel, in any `read_recent` window, keeps Fri's reply like a live-view reply, tracked by
-  the same records; a turn that also made another private read keeps the breadcrumb. Reads of
+  the same records; a turn that also made another private read keeps the breadcrumb. With learning
+  on, such a kept reply feeds background reflection like a live-view reply. Reads of
   other channels, archives, learning reports and diagnostics still keep neutral breadcrumbs, including a diagnosis
   nested in an uncertain Gene command. The recorded and echoed text is what Discord actually
   showed, for example an attachment fallback. Outside invitations

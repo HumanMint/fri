@@ -182,7 +182,7 @@ def recap_from_read(replay):  # The read's receipt comes back as the tool call's
 
 CATCH_UP = Scenario(
     'catch_up_since_last_message',
-    'Asking what they missed reads what others said since the asker last spoke, and keeps a breadcrumb.',
+    'Asking what they missed reads what others said since the asker last spoke, and keeps fri\'s reply as delivered.',
     [Say(BO, 'ok gn yall', label='left'), Wait(3600), Say(ASH, 'found a modpack that actually runs'), Wait(60),
      Say(KIT, 'lag again, not my fault'), Wait(3600), Say(BO, 'back'), Wait(30),
      Say(BO, 'fri what did i miss', label='ask')],

@@ -333,3 +333,39 @@ def test_a_member_who_never_removed_anything_is_unaffected(monkeypatch, tmp_path
         finally:
             await w.fri.close()
     asyncio.run(scenario())
+
+
+# D1: a source deleted while the reply is saved leaves no echo, read or live view alike.
+
+def deleting_during_the_save(w):
+    """Wraps Fri's controller calls once: after the real /chat/turn answers, before Fri has its result, the post the
+    reply drew on is deleted."""
+    if hasattr(w, 'saving'):
+        return
+    api = w.saving = w.fri.api
+
+    async def saving(method, path, payload=None):
+        result = await api(method, path, payload)
+        if path == '/chat/turn' and w.said.id in w.rows:
+            w.rows.pop(w.said.id)
+            await delete(w, w.said.id)
+        return result
+    w.fri.api = saving
+
+
+@pytest.mark.parametrize('how', ['recent', 'since_my_last_message', 'pins', 'ping', 'live'])
+def test_a_source_deleted_while_the_reply_saves_leaves_no_echo(monkeypatch, tmp_path, how):
+    async def scenario():
+        w = await answered(monkeypatch, tmp_path, how, during=deleting_during_the_save)
+        try:
+            assert w.texts == [ANSWER] and w.said.id not in w.rows
+            assert ANSWER not in str(await w.agent.context_messages(1))  # Not in the live view.
+            asked = len(w.sent)
+            later = post(w.message, 'fri and then?', user=40, age=0)
+            delivered(later)
+            await w.agent.handle(later)
+            await settled(w)
+            assert len(w.sent) > asked and ANSWER not in str(w.sent[asked])  # Nor in the next request.
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
