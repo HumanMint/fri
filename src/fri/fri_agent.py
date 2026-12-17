@@ -42,6 +42,7 @@ from .fri_errors import (
     message_gone,
 )
 from .fri_images import forwarded, media, started_a_thread
+from .fri_meme_media import sources
 from .fri_memory import before_erasure, before_removal, erased_cutoff, memory_intent, valid_time
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_panel import DraftView
@@ -1615,7 +1616,11 @@ class Agent:
             if not re.search(r'(?i)\b(error|exception|failed|unavailable)\b', raw):
                 return
         text = clean(raw, 4000)
-        if not text:
+        # A picture Fri can see (as attach does), sent without words in a DM or as a reply to Fri, says 'hey'.
+        pictured = not text and sources(message, cards=True)
+        directed = (text or 'hey') if dm else (await addressed_text(
+            message, self.fri.user.id, self.call_posts(message)) if text or pictured else None)
+        if not text and not (pictured and directed is not None):
             if not bot and not dm and self.config['enabled'] and media(message):
                 # An uncaptioned meme or pic still belongs in the live view, or "the memes above" is empty.
                 profile = await self.profile(parent, message.author.id)
@@ -1627,7 +1632,6 @@ class Agent:
                         'at': time.time(), 'revision': profile.get('revision', 0), 'gene_error': False})
             self.forward_dropped(message, 'no text')
             return self.miss(message, 'no text')
-        directed = text if dm else await addressed_text(message, self.fri.user.id, self.call_posts(message))
         owner_addressed = directed is not None or dedicated or self.window_open(channel, message.author.id, time.time())
         control = (owner_addressed and message.author.id == self.fri.owner_id and
                    await self.owner_control(message, directed or text, erasures))
@@ -1783,7 +1787,8 @@ class Agent:
             return DEFERRED
         if self.pending.get(key) == message.id:
             self.pending.pop(key, None)
-        if followed:  # The rest came too late to share its burst. It's answered with this in Fri's view.
+        # The rest came too late to share its burst. It's answered with this in Fri's view.
+        if followed and self.bursts.group(message)[-1][1].id == message.id:  # Not a picture that joined it after.
             self.bursts.drop(message, 'rest came separately')
             return DEFERRED
         burst = self.bursts.take(message)
@@ -1806,8 +1811,8 @@ class Agent:
     def summoning(self, message, directed, privacy):
         """Just Fri's name or a hello, on its own: what they want usually comes in the next message."""
         if any(isinstance(items := getattr(message, name, None), (list, tuple)) and items
-               for name in ('attachments', 'stickers')):
-            return False  # The picture or sticker is what it's about.
+               for name in ('attachments', 'stickers')) and clean(message.content, 4000):
+            return False  # The picture or sticker is what it's about; a wordless one waits for its words.
         return bool(directed and not privacy and not message.author.bot and not getattr(message, 'reference', None) and
                     SUMMONS.fullmatch(directed.strip()))
 

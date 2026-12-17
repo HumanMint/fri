@@ -99,9 +99,10 @@ class Bursts:
                      if any(row[1].id == message.id for row in rows)), None)
 
     def latest(self, message):
-        """Whether this message ends its burst; otherwise a later one answers for both."""
+        """Whether this message answers its burst (its newest with words, else its newest); otherwise another does."""
         rows = self.group(message)
-        return bool(rows) and rows[-1][1].id == message.id
+        return bool(rows) and next((row for row in reversed(rows) if clean(row[2], MAX_TEXT)),
+                                   rows[-1])[1].id == message.id
 
     def take(self, message):
         key, rows = (message.channel.id, message.author.id), self.group(message)
@@ -171,7 +172,8 @@ async def live_rows(agent, message, burst):
             changed = True
             continue
         # A fetch has no server nickname; the arriving event's source matches the turn's own.
-        rows.append({'source': discord_source(event).model_dump(), 'text': clean(original, MAX_TEXT)})
+        if clean(original, MAX_TEXT):  # A wordless picture is checked like the rest, but isn't someone's words.
+            rows.append({'source': discord_source(event).model_dump(), 'text': clean(original, MAX_TEXT)})
     if changed:
         raise ValueError('A message in that burst changed. Send a fresh request.')
     if unavailable:
