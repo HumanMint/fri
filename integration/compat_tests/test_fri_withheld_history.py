@@ -156,7 +156,8 @@ def test_a_note_from_a_withdrawn_message_stays_out_while_its_withdrawal_is_pendi
                 db.execute('DELETE FROM chat_turns')
             restarted(w)
             state = failing(w, SAVED)
-            await edit(w, edited(said))
+            w.rows[said.id] = edited(said)  # Discord's history serves the edited text from now on.
+            await edit(w, w.rows[said.id])
             state['down'] = False
             await w.agent.handle(w.said('fri what do i like'))
             assert w.requests and LIKE not in str(w.requests)

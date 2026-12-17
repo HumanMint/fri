@@ -193,8 +193,8 @@ CATCH_UP = Scenario(
      Check('the read covers others since the asker left',
            lambda r: [row['name'] for row in r.inspections['caught_up']['messages']] == ['ash', 'kit']
            and r.inspections['caught_up']['stopped_at'] == 'your_last_message'),
-     Check('other members\' words are kept only as a breadcrumb',
-           lambda r: placeholder_only(r, 'ask') and 'modpack' not in json.dumps(r.stored(BO)))])
+     Check('a read of its own channel keeps fri\'s reply as delivered, like a live-view reply',
+           lambda r: route(r, 'ask')['stored'] == ['reply-text'] and not placeholder_only(r, 'ask'))])
 
 
 def seed_request(replay):

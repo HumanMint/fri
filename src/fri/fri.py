@@ -1016,6 +1016,8 @@ class Fri(discord.Client):
                         await invitation.collect(include_recent=False)
                     context.update(invitation.context())
                     image_source = invitation.image or image_source
+                if self.agent and addressed and visibility == 'public' and not (invitation and invitation.outside):
+                    await self.agent.fill(event.channel, event, burst)
                 if self.agent:
                     context.update(await self.agent.extra_context(channel_id, user_id, visibility == 'public'))
                 self.shaped(context, guild_id, summarized, memory_query(context, context.get('recent', [])), channel_id if visibility == 'public' else '')
@@ -1171,7 +1173,8 @@ class Fri(discord.Client):
                             {**context, 'action_result': receipt, 'action_results': receipts})
                     if action_kind == 'image_search' and receipt.get('image_status') == 'prepared':
                         result.media = actions.image_share.prepared
-                    stored, private = result.reply, private_read(receipts)
+                    stored, private = result.reply, private_read([r for r in receipts if not (  # Its own channel's read shows no more.
+                        visibility == 'public' and not (invitation and invitation.outside) and r.get('kind') == 'read_recent' and r.get('channel_id') == str(channel_id))])
                     crossed, recalled = linked_elsewhere(context, source), summarized_elsewhere(context)
                     if private and not (result.clarification or result.settings_preview or result.post_preview):
                         # Other channels' messages, archives and reports never become saved chat text.

@@ -256,6 +256,7 @@ class Agent:
         self.watched = {}  # Pings already watched, oldest first, kept apart from delivered events.
         self.bursts = Bursts(dropped=self.unanswered)
         self.seen = {}
+        self.filled = {}  # channel: when an empty live view last took in its recent posts (see fill).
         self.withdrawn = {}  # Message IDs edited or deleted while handled, newest last (see withdraw).
         self.revised = {}  # Message ID -> when a member edited it after a model request carried it (see edit).
         self.arrived = {}  # Discord message ID -> time.time() as handle() took it (see taken_back).
@@ -536,6 +537,30 @@ class Agent:
         if stale:  # Drop invalidated Fri replies from the raw cache too, not just from this context.
             self.recent[channel] = deque((r for r in self.recent[channel] if r['id'] not in stale), maxlen=30)
         return accepted
+
+    async def fill(self, channel, event, burst=()):
+        """An empty live view takes in the channel's recent posts once, as receive() would have, older than its own."""
+        from .fri_mentions import MAX_MESSAGES, NEARBY_SECONDS
+        key, now, own = channel.id, time.time(), {str(event.id), *(str(row[1].id) for row in burst)}
+        if {r['id'] for r in self.messages(key)}-own or now-self.filled.get(key, 0) < 900:
+            return
+        self.filled[key] = now  # Before any wait: a second turn meanwhile doesn't fetch too.
+        try:
+            posts = [m async for m in channel.history(limit=MAX_MESSAGES, before=event, oldest_first=False, after=dt.datetime.fromtimestamp(
+                     max(now-NEARBY_SECONDS, self.state.get('started', 0) if key == self.dedicated else 0), dt.timezone.utc))
+                     if not (m.author.bot or getattr(m, 'webhook_id', None) or started_a_thread(m)) and (clean(m.content, 4000) or media(m))
+                     and str(m.id) not in {r['id'] for r in self.recent[key]}]
+            self.saw([m.id for m in posts])  # So a delete or edit during the profile read is marked.
+            profiles = await self.profiles(getattr(channel, 'parent_id', None) or key, {m.author.id for m in posts})
+        except (discord.HTTPException, commands.UserFeedbackCheckFailure, ControllerUnavailable, ControllerRejected, TimeoutError):
+            return
+        rows = [{'id': str(m.id), 'user_id': str(m.author.id), 'name': clean(m.author.display_name, 60),
+                 'text': clean(m.content, 4000)[:500], 'at': now, 'revision': p.get('revision', 0), 'gene_error': False,
+                 'posted': discord.utils.snowflake_time(m.id).isoformat(timespec='minutes'), **({'attachments': media(m)} if media(m) else {})}
+                for m in reversed(posts) if (p := profiles[str(m.author.id)])['enabled'] and not before_removal(m.id, p)
+                and m.id not in self.unsent and str(m.id) not in self.withdrawn and m.id not in self.revised]
+        self.recent[key] = deque([*rows, *self.recent[key]], maxlen=30)  # Full, it drops filled rows first.
+        self.seen[key] = max([self.seen.get(key, 0), *(int(r['id']) for r in rows)])  # Context, never news for attention.
 
     def echoed(self, channel, sent, echo):
         """Fri's delivered public reply joins the channel's live view, as shown. One that drew on the member's summary
@@ -1983,7 +2008,7 @@ class Agent:
             async with Typing(message.channel, addressed and not ambient) as typing:
                 result = await self.fri.talk(self.fri.guild_id if dm else message.guild.id, message.channel.id, message.author.id,
                     text, 'private' if dm else 'public', message.author.display_name, event=message,
-                    burst=burst, inspect_images=not ambient, typing=typing, **({'invitation': invitation} if invitation else {}),
+                    burst=burst, inspect_images=not ambient, typing=typing, addressed=addressed, **({'invitation': invitation} if invitation else {}),
                     **({'revision': since[1], 'forgotten': since[0]} if since else {}),
                     **({'last_look': room} if ambient else {}),
                     **({'unaddressed_followup': True} if not (addressed or dm or ambient or (
