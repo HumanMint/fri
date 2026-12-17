@@ -82,9 +82,11 @@ reactions still skip such a post. A post with both an attachment and another car
 looked at, and history search rows don't show cards yet.
 
 Context from other members keeps its actual author and privacy revision and stays
-ephemeral. Saved conversation uses a neutral breadcrumb; no derived personal notes,
-drafts or posts are retained. Configured-channel mentions start with their normal
-capabilities. The existing `read_recent` tool can fetch the bounded nearby text and
+ephemeral. In a configured channel, a reply built from a read of the channel's own posts is
+saved as Fri said it, with their authors and messages as its provenance and sources, like a
+live-view reply; outside invitations keep the controller's mention placeholder. No derived
+personal notes, drafts or posts are retained. Configured-channel mentions start with their
+normal capabilities. The existing `read_recent` tool can fetch the bounded nearby text and
 image context on demand; only after that read are persistent writes and external
 image selection removed for that turn. Explicit reply references load only their
 direct target initially, and keep their source and persistence guards. The current
@@ -182,10 +184,11 @@ read stopped (`your_last_message`, `size_limit`, `message_limit` or `time_limit`
 speaker last spoke, so Fri can say a recap only covers the latest stretch.
 
 It is the same tool, scope and fences as any `read_recent`: one channel the member can read (the
-current one in public, an approved one from a DM), no bots, webhooks, empty messages or members with
-memory off, each author's privacy revision rechecked before delivery, the history-days and
-dedicated-channel start floors, no images, no extra model call, only the conversation allowance,
-and a neutral breadcrumb in saved history. Before the reply goes out Fri reads the same window
+current one in public, an approved one from a DM), no bots, webhooks, empty messages, members with
+memory off or posts from before their author's last memory removal, each author's privacy revision
+rechecked before delivery, the history-days and dedicated-channel start floors, no images, no extra model call, only the conversation allowance,
+and in saved history Fri's reply, tracked like a live-view reply, for the current public channel,
+or a neutral breadcrumb for a read from a DM. Before the reply goes out Fri reads the same window
 again, and withholds the reply if any message it showed was edited or deleted meanwhile. A
 configured-channel mention that asks to catch up gets this read, and that recheck, rather than the
 twelve-message nearby context. Outside invitations don't offer it.
@@ -249,8 +252,10 @@ advertises it, so the controller must be released first.
   derived copy.
 - **Real replies.** With provenance, Fri keeps what they actually said instead of placeholder
   breadcrumbs. This covers plain chat, reply targets, public research, image shares, Gene
-  command results and the member's own saved work or reminders. Reads of other channels,
-  archives, learning reports and diagnostics still keep neutral breadcrumbs, including a diagnosis
+  command results and the member's own saved work or reminders. A read of the conversation's own
+  public channel, in any `read_recent` window, keeps Fri's reply like a live-view reply, tracked by
+  the same records; a turn that also made another private read keeps the breadcrumb. Reads of
+  other channels, archives, learning reports and diagnostics still keep neutral breadcrumbs, including a diagnosis
   nested in an uncertain Gene command. The recorded and echoed text is what Discord actually
   showed, for example an attachment fallback. Outside invitations
   keep the controller's mention placeholder.
