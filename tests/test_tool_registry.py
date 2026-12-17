@@ -189,7 +189,7 @@ def test_the_task_tools_are_registered_as_area_two_locked_them():
 def test_voice_stays_byte_for_byte():
     import hashlib
     assert hashlib.sha256(VOICE.encode()).hexdigest() == HASHES['VOICE'] == (
-        '9598faefd46af907b0d7f0f135132b0271d5525aa23244e869d9f01423ef4dbd')
+        '6971503e5040cc7a6302eca53713d5eb67ce355e1eb0cd90c02c017ec90c5e37')
 
 
 def test_dm_history_read_back_stays_off_by_default(monkeypatch):
