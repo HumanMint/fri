@@ -87,7 +87,8 @@ def test_ping_after_another_members_meme_gets_text_without_ambient_expansion(mon
             saved = store.chat_context('123', f'public:{channel.id}', '20')
             assert not saved['personal_memory']['notes']
             assert 'public meme caption' not in str(saved)
-            assert 'doing a lot' not in str(saved)
+            # A configured channel's ping read its own channel: its reply is kept like a live-view reply.
+            assert ('doing a lot' in str(saved)) == (configured_channel and model_kind == 'reply')
             assert sum(path == '/chat/mentions/admit' for path, _ in calls) == 1
             assert not any(path == '/agent/admit' for path, _ in calls)
             assert agent.state['channels'] == ['1']

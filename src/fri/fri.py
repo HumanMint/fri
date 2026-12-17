@@ -1171,7 +1171,8 @@ class Fri(discord.Client):
                             {**context, 'action_result': receipt, 'action_results': receipts})
                     if action_kind == 'image_search' and receipt.get('image_status') == 'prepared':
                         result.media = actions.image_share.prepared
-                    stored, private = result.reply, private_read(receipts)
+                    stored, private = result.reply, private_read([r for r in receipts if not (  # Its own channel's read shows no more.
+                        visibility == 'public' and not (invitation and invitation.outside) and r.get('kind') == 'read_recent' and r.get('channel_id') == str(channel_id))])
                     crossed, recalled = linked_elsewhere(context, source), summarized_elsewhere(context)
                     if private and not (result.clarification or result.settings_preview or result.post_preview):
                         # Other channels' messages, archives and reports never become saved chat text.

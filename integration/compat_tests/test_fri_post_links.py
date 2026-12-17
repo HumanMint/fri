@@ -73,7 +73,7 @@ def test_a_read_then_the_answer_links_the_post_it_found_and_drops_a_made_up_one(
             output = next(item['output'] for item in sent[1]['input'] if item.get('type') == 'function_call_output')
             assert clip.jump_url in str(json.loads(output)['receipt'])
             assert texts == [f'here: <{clip.jump_url}> (or )']
-            assert saved_replies(calls)[0].startswith('Earlier check: read_recent')
+            assert saved_replies(calls) == texts  # Its own channel's read: kept as delivered.
             assert 'link posts you found' in sent[0]['instructions']
         finally:
             await fri.close()
