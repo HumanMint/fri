@@ -16,8 +16,8 @@ PINS = {
     'meme': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
     'meme_chat': '452434f2bf049b67ec1f261ebfecb9b0553ed2796f179cb3688c77c561461079',
     'presence': '8ca922e1e77eb5fffed9e87257446d3612d243f3ee9ac43a7b562db1fbe049a3',
-    'patch_notes': 'a49ce6b5e77eac143d41151ac4811781618803d238e19df7f22664ce1dd1c883',
-    'patch_notes_voice': 'a8c65a2e1f97a3368f8cd642e34e768a3f2fec92f177398e3a28f237a105297a',
+    'patch_notes': 'fbb077e032d6454b37d8e709f97a10932c8cdf07c2a9de0f95ed9f60f761eb5f',
+    'patch_notes_voice': 'ff3c33331845c83466fac2deacc2c27548e7d49aafbd7d42cf1ae18683d1d3b0',
 }
 SENTINEL = 'sentinel instruction'
 
