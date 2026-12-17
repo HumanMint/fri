@@ -1737,7 +1737,7 @@ class Agent:
             active = False
         if message.reference and directed is None:
             active = False
-        if directed is None and not active and not dedicated:
+        if directed is None and (not active and not dedicated or self.points_elsewhere(message)):
             return self.miss(message, 'not a visible user mention')
         if privacy in ('disable', 'enable') and not early:  # Admitted only now, e.g. a follow-up in a conversation.
             self.forget(message.author.id, erased=privacy == 'disable')
