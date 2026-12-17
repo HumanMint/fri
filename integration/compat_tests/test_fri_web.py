@@ -144,18 +144,50 @@ def test_web_query_absent_from_the_current_message_is_still_refused(query, messa
 
 
 @pytest.mark.parametrize('query,message', [
-    ("what's new with nova@example.com", 'fri what’s new with Nova@Example.com'),
-    ("what's order 123456789012345678", 'fri what’s ORDER 123456789012345678'),
-    ("what's token=abcdefgh", 'fri what’s TOKEN=abcdefgh'),
-    ("what's on http://127.0.0.1/config", 'fri what’s on http://127.0.0.1/Config'),
-    ("what's on localhost", 'fri what’s on LOCALHOST'),
-    ('api key=abcdef', '<@99> api  key=abcdef'),
     ("what's "+' '.join(['wd']*70), 'fri what’s  '+'  '.join(['wd']*70)),  # Over 240 as they wrote it.
 ])
 def test_mapped_web_query_still_refuses_what_public_query_refuses(query, message):
     mapped = excerpt(query, message)
     assert mapped != query and mapped in message
     assert research_query(query, message) is None
+
+
+@pytest.mark.parametrize('query,message', [
+    ("what's new with nova@example.com", 'fri what’s new with Nova@Example.com'),
+    ("what's order 123456789012345678", 'fri what’s ORDER 123456789012345678'),
+    ('bearer: abcdefgh', 'fri Bearer:  abcdefgh'),
+    ("what's password=lantern", 'fri what’s Password=lantern'),
+    ('my secret: lantern', 'fri my  SECRET: lantern'),
+    ("what's token=abcdefgh", 'fri what’s TOKEN=abcdefgh'),
+    ('api key=abcdef', '<@99> api  key=abcdef'),
+    ('check sk-abcdefghijklmnop', 'fri Check  sk-abcdefghijklmnop'),
+    ("what's on http://status.internal/", 'fri what’s on HTTP://status.internal/'),
+    ("what's on http://127.0.0.1/config", 'fri what’s on http://127.0.0.1/Config'),
+    ("what's on localhost", 'fri what’s on LOCALHOST'),
+    ("what's on 10.0.0.1", 'fri what’s  on 10.0.0.1'),
+    ("what's the\nweather", 'fri what’s the weather'),
+    ("what's "+' '.join(['wd']*120), 'fri what’s '+' '.join(['wd']*120)),
+])
+def test_model_query_refused_on_its_own_is_never_mapped(query, message):
+    assert not public_query(query, query)
+    assert excerpt(query, message) is query and research_query(query, message) is None
+
+
+@pytest.mark.parametrize('query', ['«api key=abcdef»', "'api key=abcdef'"])
+def test_a_quote_before_a_secret_word_cannot_hide_it(query):
+    message = '<@99> ʼapi  key=abcdefʼ'  # U+02BC hides the secret rule's word boundary.
+    assert excerpt(query, message) is query and research_query(query, message) is None
+
+
+@pytest.mark.parametrize('query,message,expected', [
+    ('weather in denver', 'fri weather in denver', 'weather in denver'),
+    ("what's the weather in denver", "fri what's the weather in denver", "what's the weather in denver"),
+    ("what's new with nova@example.com", "fri what's new with nova@example.com", None),
+    ('token=abcdefgh', 'fri token=abcdefgh', None),
+    ('localhost status', 'fri localhost status', None),
+])
+def test_exact_parts_behave_as_before(query, message, expected):
+    assert excerpt(query, message) is query and research_query(query, message) == expected
 
 
 @pytest.mark.parametrize('text', ['apikey=abcdef', 'api key=abcdef', 'api_key:abcdef', 'api-key =abcdef'])
