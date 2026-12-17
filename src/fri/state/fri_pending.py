@@ -15,7 +15,7 @@ from .control_store import source_key, source_used
 from .fri_context import ChatSource, addressed_content
 from .gene_controls import arguments
 from .privacy import clean
-from .web_policy import public_query
+from .web_policy import excerpt, public_query
 
 TTL = 300
 
@@ -150,16 +150,19 @@ def completion(pending, text, action, argument, source, guild, conversation, use
 
 
 def research_query(query, message, pending=None):
-    """Export only an exact current excerpt or the pending public question.
+    """Export only the member's own current excerpt or the pending public question.
+
+    The excerpt is matched up to case, quote style and spacing, and exported as written.
 
     Neither the assistant's question nor ambient/private context is exported.
     The isolated researcher can rewrite this topic using public sources.
     """
+    said = excerpt(query, message)
     if pending and pending.get('goal') == 'web' and not cancelled(message):
         topic = pending['topic']
         if public_query(topic, pending['request_text']):
             if query == topic:
                 return topic
-            if public_query(query, message) and len(topic)+len(query) < 220:
-                return topic+'; clarification: '+query
-    return query if public_query(query, message) else None
+            if public_query(said, message) and len(topic)+len(said) < 220:
+                return topic+'; clarification: '+said
+    return said if public_query(said, message) else None
