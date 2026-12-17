@@ -1,4 +1,6 @@
 import asyncio
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -12,6 +14,8 @@ from redbot.core.bot import Red
 from compat_tests.shared_helpers import control_body
 
 pytestmark = pytest.mark.red
+
+EMPTY_LOCAL_FOLDER = tempfile.TemporaryDirectory()  # Red's local-tracks folder, holding no tracks.
 
 
 class OfflineRed(discord_commands.Bot):
@@ -66,6 +70,7 @@ async def runtime():
             raise AssertionError('Interactive reaction menu must not be opened')
 
     audio = Audio()
+    audio.local_folder_current_path = Path(EMPTY_LOCAL_FOLDER.name)
     audio.requires.ready_event.set()
     for cmd in audio.get_commands():
         cmd.requires.ready_event.set()

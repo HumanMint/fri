@@ -52,6 +52,47 @@ def test_argument_boundary_rejects_admin_local_sources_and_injected_commands(act
         arguments(action, value)
 
 
+ACCEPTED = ['Re:Zero opening', 'Mission: Impossible theme', 'Re: Stacks', 'Song 2: Electric Boogaloo',
+            'AC/DC Back in Black', 'Fate/stay night OST', 'youtube.com/watch', 'Mr. Brightside', 'daft punk',
+            'list of demands', 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'wait ...what',
+            'hold on loosely .38 special', 'Artist / Title']
+REFUSED = ['/etc/passwd', '  /etc/passwd', '../secret', '..', '~/music/song.mp3', 'AC/../../etc/passwd',
+           'music/./song.mp3', 'localtracks///etc/passwd', 'list /etc/passwd', 'sc ..', 'sc Back in Black',
+           'spotify:track:4uLU6hMCjMI75M1A2tKUQC', 'ytsearch:..', 'ytsearch:/etc/passwd',
+           'https:/ytsearch:/example.com/a.mp3', 'ytsearch:spotify:track:x', 'scsearch:Back in Black',
+           'ytmsearch:Back in Black', 'local:song.mp3', 'file:song.mp3', 'folder:music', 'file:///etc/passwd',
+           'http://youtube.com/watch?v=x', '.hidden', 'C:\\music', 'list ../secret', 'list ~/x', 'a//b', 'a/../b',
+           'a/./b']
+
+
+@pytest.mark.parametrize('value', ACCEPTED)
+def test_song_titles_with_slash_or_colon_are_accepted(value):
+    assert arguments('play', value) == value
+
+
+@pytest.mark.parametrize('value', REFUSED)
+def test_local_paths_and_source_prefixes_are_refused(value):
+    with pytest.raises(ValueError):
+        arguments('play', value)
+
+
+@pytest.mark.parametrize('value', ACCEPTED)
+def test_song_titles_with_slash_or_colon_are_queued_through_the_controller(controls_api, value):
+    client, controls = controls_api
+    assert client.post('/controls', headers=headers('fri'), json=control_body(argument=value)).status_code == 200
+    claim = controls.poll(['play'])
+    assert claim['action'] == 'play' and claim['argument'] == value
+
+
+@pytest.mark.parametrize('value', REFUSED)
+def test_local_paths_and_source_prefixes_are_refused_by_the_controller(controls_api, value):
+    client, controls = controls_api
+    assert client.post('/controls', headers=headers('fri'), json=control_body(argument=value)).status_code >= 400
+    with controls.store.connection() as db:
+        assert db.execute('SELECT COUNT(*) FROM gene_controls').fetchone()[0] == 0
+    assert controls.poll(['play']) is None
+
+
 def test_service_roles_cannot_cross_bridge_authority(controls_api):
     client, _ = controls_api
     for role in ('runtime', 'worker', 'deploy'):
