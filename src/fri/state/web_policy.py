@@ -28,7 +28,7 @@ QUOTES = '\'"‘’‚‛“”„‟`´ʼ′″«»‹›'
 
 def excerpt(query, message):
     """The first part of message that query matches up to case, quote style and spacing, as written there."""
-    if not isinstance(query, str) or not isinstance(message, str) or query in message or not query.strip():
+    if not isinstance(query, str) or not isinstance(message, str) or query in message or not public_query(query, query) or not query.strip():
         return query
     quote = '['+QUOTES+']'
     match = re.search(r'[^\S\r\n]+'.join(''.join(quote if c in QUOTES else re.escape(c) for c in word)
