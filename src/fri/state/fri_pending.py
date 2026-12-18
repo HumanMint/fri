@@ -33,13 +33,14 @@ def initialize(db):
                'PRIMARY KEY(guild_id,conversation_id,user_id))')
 
 
-def cancelled(text):
+def cancelled(text, *, bare_no=True):
     # Song titles are data, including "Hold On" or "Nevermind": only a standalone cancellation aborts.
+    # bare_no=False: a lone no/nah/nope can be the answer to Fri's question (see Fri.talk).
     return bool(re.fullmatch(
         r"\s*(?:(?:<@!?\d+>|fri|hey|yo|bro|ok|okay|actually|wait|nah|no|please)[,\s]+)*"
         r"(?:never\s?mind|nvm|cancel(?: (?:it|that|this|my request|the request))?|"
         r"forget (?:it|that|this)|leave it|hold (?:on|off)|not now|"
-        r"(?:do not|don't|dont) play\b.*|no|nah|nope|stop)"
+        r"(?:do not|don't|dont) play\b.*|" + ("no|nah|nope|" if bare_no else "") + "stop)"
         r"(?: (?:please|thanks|for now))?[.!?\s]*", text, re.I))
 
 
