@@ -8,6 +8,7 @@ import discord
 import pytest
 from discord.ext import commands as discord_commands
 from gene.runtime_controls import ControlRunner
+from redbot.cogs.audio.audio_dataclasses import Query
 from redbot.core import commands
 from redbot.core.bot import Red
 
@@ -55,6 +56,9 @@ async def runtime():
         @commands.check(lambda ctx: ctx.author.voice is not None)
         @commands.cooldown(1, 60, commands.BucketType.user)
         async def play(self, ctx, *, query: str):
+            self.received.append(query)
+            query = Query.process_input(query, self.local_folder_current_path)  # Red's play does this first.
+            query = query.to_string_user()
             calls.append((ctx.author, query, ctx.message.id))
             embed = discord.Embed(title='Track Enqueued', description=query)
             embed.set_footer(text='04:10 until track playback: #2 in queue')
@@ -70,6 +74,7 @@ async def runtime():
             raise AssertionError('Interactive reaction menu must not be opened')
 
     audio = Audio()
+    audio.received = []
     audio.local_folder_current_path = Path(EMPTY_LOCAL_FOLDER.name)
     audio.requires.ready_event.set()
     for cmd in audio.get_commands():

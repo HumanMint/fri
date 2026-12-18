@@ -28,7 +28,7 @@ def arguments(action, value):
             if (url.scheme != 'https' or url.hostname not in {'youtube.com', 'www.youtube.com', 'music.youtube.com', 'youtu.be'}
                     or url.username or url.password or url.port not in (None, 443)):
                 raise ValueError('Only song names and public YouTube URLs are supported')
-        elif re.search(r'^\s*(?:(?:list )?[./~]|sc |(?i:spotify|local|file|folder):)|/[./~]|(?i:search:)', value):
+        elif re.search(r'^\s*(?:(?:list )?[./~]|sc |(?i:spotify|local|file|folder):)|/\t*[./~]|(?i:search:)', value):
             raise ValueError('Local files and source prefixes cannot be selected through Fri')
     elif action == 'volume':
         if not re.fullmatch(r'\d{1,3}', value) or not 0 <= int(value) <= 100:

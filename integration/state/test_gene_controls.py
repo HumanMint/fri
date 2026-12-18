@@ -62,7 +62,8 @@ REFUSED = ['/etc/passwd', '  /etc/passwd', '../secret', '..', '~/music/song.mp3'
            'https:/ytsearch:/example.com/a.mp3', 'ytsearch:spotify:track:x', 'scsearch:Back in Black',
            'ytmsearch:Back in Black', 'local:song.mp3', 'file:song.mp3', 'folder:music', 'file:///etc/passwd',
            'http://youtube.com/watch?v=x', '.hidden', 'C:\\music', 'list ../secret', 'list ~/x', 'a//b', 'a/../b',
-           'a/./b']
+           'a/./b', 'https:/\t/soundcloud.com/artist/song', 'https:/\t/open.spotify.com/track/abc',
+           'https:/\t/example.invalid/song', 'a/\t../b']
 
 
 @pytest.mark.parametrize('value', ACCEPTED)
