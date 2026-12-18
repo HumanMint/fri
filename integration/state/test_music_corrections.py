@@ -26,19 +26,28 @@ def played(store, **changes):
 
 
 @red
-def test_gene_runs_a_correction_the_controller_found_and_nothing_else_without_a_request():
+def test_gene_runs_a_correction_with_or_without_the_controllers_find_and_still_refetches_the_message():
     async def scenario():
-        bot, runner, cog, claim, member, channel, calls, message = await runtime()
-        member.voice = SimpleNamespace(channel=SimpleNamespace(id=8))
-        message.content = FIX
-        try:
-            plain = {**claim, 'request_text': FIX, 'argument': 'join us for a bite'}
-            assert 'blocked' in await runner.execute(cog, plain)
-            assert not calls
-            result = await runner.execute(cog, {**plain, 'correction_of': 'earlier'})
-            assert 'Track Enqueued' in result['output'] and len(calls) == 1
-        finally:
-            await bot.close()
+        for extra in ({}, {'correction_of': 'earlier'}):
+            bot, runner, cog, claim, member, channel, calls, message = await runtime()
+            member.voice = SimpleNamespace(channel=SimpleNamespace(id=8))
+            message.content = FIX
+            try:
+                plain = {**claim, 'request_text': FIX, 'argument': 'join us for a bite', **extra}
+                result = await runner.execute(cog, plain)
+                assert 'Track Enqueued' in result['output'] and len(calls) == 1
+            finally:
+                await bot.close()
+            # Fresh runtime: play's per-user cooldown must not mask the message refetch.
+            bot, runner, cog, claim, member, channel, calls, message = await runtime()
+            member.voice = SimpleNamespace(channel=SimpleNamespace(id=8))
+            message.content = 'never mind'  # Edited after the request: Red's fences still refuse it.
+            try:
+                blocked = await runner.execute(cog, {**claim, 'request_text': FIX, 'argument': 'join us for a bite', **extra})
+                assert 'edited' in blocked['blocked'] and not calls
+                cog.api.assert_not_awaited()
+            finally:
+                await bot.close()
     asyncio.run(scenario())
 
 
