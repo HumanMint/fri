@@ -301,5 +301,5 @@ def test_a_bare_fri_replying_to_someone_or_with_an_image_does_not_wait():
     assert not agent.summoning(msg(), None, None)
     assert not agent.summoning(SimpleNamespace(author=SimpleNamespace(bot=False), reference=SimpleNamespace(message_id=1),
                                                attachments=[], stickers=[]), 'hey', None)
-    assert not agent.summoning(SimpleNamespace(author=SimpleNamespace(bot=False), reference=None,
+    assert not agent.summoning(SimpleNamespace(author=SimpleNamespace(bot=False), reference=None, content='hey',
                                                attachments=[object()], stickers=[]), 'hey', None)
