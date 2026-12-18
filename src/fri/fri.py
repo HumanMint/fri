@@ -836,10 +836,13 @@ class Fri(discord.Client):
                     if intent == 'disable' else 'memory’s back on. i’ll pick up small preferences as we talk.')
             return ChatResult(reply=text, status='completed')
         from .fri_pending import cancelled
+        answered = False
         if source.kind == 'discord_message' and cancelled(text):
             result = await self.api('POST', '/chat/pending/cancel',
                                     {**scope, 'source': source.model_dump(), 'input': text})
-            if result['cancelled']:
+            # No await from here to busy.add: a ReplyInProgress after the cancel would re-run the "no" with clarify.
+            answered = result['cancelled'] and user_id not in self.busy and not cancelled(text, bare_no=False)
+            if result['cancelled'] and not answered:
                 return ChatResult(reply='alright, dropped that pending request.', status='completed')
         if user_id in self.busy:
             raise ReplyInProgress()
@@ -896,7 +899,7 @@ class Fri(discord.Client):
                     context.update(conversation)
                     await self.resolve_references(scope, context)
                 context['source'] = source.evidence()
-                if unaddressed_followup and not context.get('pending'):
+                if unaddressed_followup and not context.get('pending') and not answered:
                     context['unaddressed_followup'] = True
                 from .fri_addressing import explicit_mention
                 context['force_text_reply'] = bool(source.kind == 'discord_message' and
@@ -969,6 +972,8 @@ class Fri(discord.Client):
                             'channel_id': str(source_channel),
                             'space': 'dm' if visibility == 'private' else 'public'}))
                     if not admission['allowed']:
+                        if answered:  # The question is already dropped: say so, as before the model could answer it.
+                            return ChatResult(reply='alright, dropped that pending request.', status='completed')
                         minutes = max(1, int((admission['until']-time.time()+59)//60))
                         notice = (f'bro im cooked rn, gotta recharge my social battery and save daniel’s ai wallet lol. '
                                   f'back in about {minutes} mins') if admission.get('notice') else ''
@@ -1034,6 +1039,8 @@ class Fri(discord.Client):
                     actions.private_evidence = bool(conversation.get('reply_target') or context.get('invited_context'))
                     actions.media_allowed = inspect_images
                 context['actions'] = await actions.available() if actions else {}
+                if answered:  # An answer to Fri's question can't arm another.
+                    context['actions'].pop('clarify', None)
                 if operation.continuation:
                     goal = actions.pending['goal']
                     permitted = 'web_search' if goal == 'web' else 'gene_command'
