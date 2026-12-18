@@ -252,5 +252,17 @@ CROSS_CHANNEL = Scenario(
                    and not r.stored(BO, channel)['turns'] and not r.stored(BO, channel)['elsewhere']
                    for channel in (1, GAMING)))])
 
+DRAFT_WITH_CLOSING_FLAG = Scenario(
+    'drafted_request_with_closing_flag',
+    'A drafted change request whose reply also sets allow_closing is delivered with its review control; the flag is void.',
+    [Say(OWNER, 'fri can gene post its error messages in the mod log channel instead of general', label='ask')],
+    {'conversation': [reply('drafted it, look it over', allow_closing=True,
+                            draft='Post the bot error messages in the mod log channel instead of general')]},
+    [Check('the owner gets the reply with its review control',
+           lambda r: answered(r, 'ask') and any(d.view for d in r.step('ask').deliveries)),
+     Check('exactly one turn is kept for the message', lambda r: len(r.retained('ask')) == 1),
+     Check('the kept turn does not allow the closing shortcut', lambda r: not r.retained('ask')[0]['allow_closing']),
+     Check('nothing is rejected by the controller', lambda r: route(r, 'ask')['save_rejected'] == 0)])
+
 SCENARIOS = [CLOSING, OPEN_QUESTION, WEB_CLARIFICATION, OUTSIDE_MENTION, KEYWORDS, ERASURE,
-             CATCH_UP, DELIVERY_FAILURE, TOOL_CONTINUITY, REQUEST_STATUS, CROSS_CHANNEL]
+             CATCH_UP, DELIVERY_FAILURE, TOOL_CONTINUITY, REQUEST_STATUS, CROSS_CHANNEL, DRAFT_WITH_CLOSING_FLAG]
