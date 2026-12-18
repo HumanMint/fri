@@ -1762,7 +1762,7 @@ class Agent:
         self.pending[key] = message.id
         now = time.monotonic()
         self.called = {k: v for k, v in self.called.items() if now-v < 600}  # Bursts end within a minute.
-        if (summoned := text and self.summons.get(key)) and summoned[0] != message.id:
+        if (summoned := self.bursts.latest(message) and self.summons.get(key)) and summoned[0] != message.id:
             summoned[1].set()  # The rest of a bare "fri": it stops waiting, and this one counts as spoken to Fri.
         if dm or directed is not None or summoned:
             self.called[message.id] = now

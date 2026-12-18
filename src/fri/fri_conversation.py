@@ -128,15 +128,15 @@ class Bursts:
             self.dropped([row[1] for rows in groups if not rows.alone for row in rows], 'author privacy changed')
 
     def unsend(self, channel, ids):
-        """Deleted messages leave their burst, and its newest message answers for the rest. A burst
-        whose newest message went is dropped whole: the rest were waiting on what was taken back.
+        """Deleted messages leave their burst, and the one answering it (see latest) answers for the rest. A
+        burst whose answering message went is dropped whole: the rest were waiting on what was taken back.
         So is a privacy control's: deleting it may be taking it back, and an erasure can't be undone.
 """
         for key in [key for key in self.rows if key[0] == channel]:
             groups = []
             for rows in self.rows[key]:
                 gone = [row[1] for row in rows if row[1].id in ids]
-                if gone and rows[-1][1].id in ids:
+                if gone and any(self.latest(event) for event in gone):
                     self.dropped([row[1] for row in rows], 'message deleted')
                     continue
                 if gone:
