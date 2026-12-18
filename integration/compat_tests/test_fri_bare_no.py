@@ -32,7 +32,7 @@ CASES = [(text, goal) for goal in ('play', 'volume', 'web') for text in ANSWERS]
 
 async def world(monkeypatch, tmp_path, answer=None):
     """answer(request) -> the reply model's fields, or {'action': {...}} for a tool call. Default: a plain reply."""
-    fri, agent, store, _, _, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1)
+    fri, agent, store, controller, _, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1)
     no_debounce(monkeypatch)
     fri.data = tmp_path
     fri.capabilities = frozenset((await fri.api('GET', '/fri/contract'))['capabilities'])
@@ -52,7 +52,7 @@ async def world(monkeypatch, tmp_path, answer=None):
         return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(body)))+'\n\n')
     fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(handler))
     del fri.chat_once
-    return SimpleNamespace(fri=fri, agent=agent, store=store, message=message, calls=calls, sent=sent)
+    return SimpleNamespace(fri=fri, agent=agent, store=store, controller=controller, message=message, calls=calls, sent=sent)
 
 
 def asking(w, goal='play', age=60):
@@ -181,6 +181,7 @@ def test_a_quiet_or_invalid_answer_leaves_nothing_pending(monkeypatch, tmp_path,
             await say(w, 'no', asking(w))
             assert w.sent and shown(w.sent[0])['message'] == 'no'
             assert pending(w) is None
+            use_all_operations(w)  # A question left behind would need an operations slot.
             await next_message_is_ordinary(w)
         finally:
             await w.fri.close()
@@ -219,6 +220,7 @@ def test_an_answer_whose_save_is_refused_leaves_nothing_pending(monkeypatch, tmp
             assert refusals == [refused]
             assert w.sent and shown(w.sent[0])['message'] == 'no'
             assert texts != [DROPPED] and pending(w) is None
+            use_all_operations(w)  # A question left behind would need an operations slot.
             await next_message_is_ordinary(w)
         finally:
             await w.fri.close()
@@ -244,6 +246,70 @@ def test_an_answer_refused_by_the_social_allowance_gets_the_fixed_line(monkeypat
             assert [path for path, _ in w.calls].count('/agent/admit') == 1
             assert session() == spent  # Nothing extra spent.
             assert w.sent == [] and texts == [DROPPED] and pending(w) is None
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+def fill_allowance(w):
+    """The member's public allowance at its boundary: the next admission starts the cooldown (AgentStore.admit_in)."""
+    for _ in range(w.controller.state()['config']['public_turns']):
+        assert w.controller.admit('20', 'public', '123')['allowed']
+    with w.store.connection() as db:
+        row = db.execute('SELECT turns, until FROM agent_sessions WHERE user_id=?', ('20',)).fetchone()
+    assert tuple(row) == (w.controller.state()['config']['public_turns'], 0)
+
+
+def allowance(w):
+    """The allowance state a refused admission leaves: turns spent, cooling down, and no mention grant."""
+    with w.store.connection() as db:
+        row = db.execute('SELECT turns, until FROM agent_sessions WHERE user_id=? AND space=?', ('20', 'public')).fetchone()
+        grants = db.execute('SELECT COUNT(*) FROM mention_grants').fetchone()[0]
+    return {'turns': row['turns'], 'cooling_down': row['until'] > time.time(), 'grants': grants}
+
+
+async def refused_ordinary(monkeypatch, tmp_path, text):
+    """The reference: an ordinary message refused at the same boundary in a second world, with nothing pending."""
+    w = await world(monkeypatch, tmp_path/'reference')
+    try:
+        fill_allowance(w)
+        await say(w, text)
+        assert w.sent == []  # Refused, as the answered "no" is.
+        return allowance(w)
+    finally:
+        await w.fri.close()
+
+
+@pytest.mark.parametrize('text,admission,reference', [('no', '/agent/admit', 'fri hey'),
+                                                      ('<@99> no', '/chat/mentions/admit', '<@99> hey')],
+                         ids=['social', 'mention'])
+def test_an_answer_at_the_full_allowance_boundary_gets_the_fixed_line(monkeypatch, tmp_path, text, admission, reference):
+    async def scenario():
+        (tmp_path/'reference').mkdir()
+        expected = await refused_ordinary(monkeypatch, tmp_path, reference)
+        w = await world(monkeypatch, tmp_path)
+        try:
+            question = asking(w)
+            fill_allowance(w)
+            texts = await say(w, text, question if admission == '/agent/admit' else None)
+            assert [path for path, _ in w.calls].count(admission) == 1
+            assert w.sent == [] and texts == [DROPPED] and pending(w) is None
+            assert allowance(w) == expected  # Spent exactly as any refused message.
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+def test_an_answer_in_a_ping_with_the_allowance_free_reaches_the_model(monkeypatch, tmp_path):
+    async def scenario():
+        w = await world(monkeypatch, tmp_path)
+        try:
+            asking(w)
+            texts = await say(w, '<@99> no')
+            assert [path for path, _ in w.calls].count('/chat/mentions/admit') == 1
+            assert len(w.sent) == 1 and shown(w.sent[0])['message'] == 'no'  # The ping's words, without the mention.
+            assert 'clarify' not in offered(w.sent[0])
+            assert texts == ['reply to no'] and pending(w) is None
         finally:
             await w.fri.close()
     asyncio.run(scenario())
