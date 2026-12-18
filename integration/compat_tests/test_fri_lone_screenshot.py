@@ -463,7 +463,7 @@ def test_a_picture_then_its_caption_get_one_answer_that_had_both(monkeypatch, tm
     asyncio.run(scenario())
 
 
-def test_two_pictures_in_a_row_get_one_answer_that_sees_the_newer(monkeypatch, tmp_path):
+def test_two_pictures_in_a_row_get_one_answer_on_the_first_that_sees_the_newer(monkeypatch, tmp_path):
     async def scenario():
         w = await world(monkeypatch, tmp_path)
         released, debounce, grouped = gated_debounce()
@@ -479,7 +479,7 @@ def test_two_pictures_in_a_row_get_one_answer_that_sees_the_newer(monkeypatch, t
                 released.set()
                 await asyncio.wait_for(asyncio.gather(first, second), 10)
             await settled(w.agent)
-            assert older_texts == [] and texts == [REPLY]
+            assert older_texts == [REPLY] and texts == []  # The first, the one waiting, answers; it sees the newer.
             assert len(w.sent) == 1 and looked_at(w.sent[0]) and not looked_at(w.sent[0], image_data('older.png'))
             assert [body['input'] for body in saves(w)] == ['hey']
         finally:
@@ -500,9 +500,10 @@ def test_hey_then_a_picture_get_one_answer_with_the_picture(monkeypatch, tmp_pat
                 first = asyncio.create_task(w.agent.handle(hello))
                 assert await summoned(w.agent, (DM, 20))
                 second = asyncio.create_task(w.agent.handle(shot))
-                await asyncio.wait_for(first, 5)  # The picture is the rest it waited for.
+                await asyncio.wait_for(grouped(w.agent, shot), 5)
+                assert not first.done()  # Only words end its wait: it's answered, with the picture, when that ends.
                 released.set()
-                await asyncio.wait_for(second, 5)
+                await asyncio.wait_for(asyncio.gather(first, second), 5)
             await settled(w.agent)
             assert texts == [REPLY] and shot_texts == []
             assert len(w.sent) == 1 and looked_at(w.sent[0])
@@ -571,5 +572,218 @@ def test_a_bare_hello_whose_rest_comes_after_the_burst_window_is_left_to_the_res
             assert [(body['input'], body['burst']) for body in saves(w)] == [('what even is this error', [])]
         finally:
             released.set()
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+# Review round 1: real time, the normal debounce and the 8 s wait for words, with reads held as noted.
+
+FIRST, SECOND, THIRD = 'first response', 'second response', 'third response'
+
+
+def answering(event, target):
+    event.reference = SimpleNamespace(message_id=target.id, channel_id=event.channel.id, resolved=target)
+    return event
+
+
+async def in_real_time(monkeypatch, tmp_path, body):
+    """`body(w, send)`, where `send(event, hold)` hands an event to Fri with its revision read held `hold` s.
+    Once every handling is done: the world, each event's delivered texts and when its handling finished."""
+    w = await world(monkeypatch, tmp_path, [FIRST, SECOND, THIRD])
+    monkeypatch.setattr('fri.fri_agent.asyncio.sleep', REAL_SLEEP)
+    monkeypatch.setattr('fri.fri_agent.REST_SECONDS', 8)
+    holds, tasks, texts, done = {}, [], {}, {}
+    held_reads(w.agent, holds)
+    start = time.monotonic()
+
+    async def send(event, hold=0):
+        texts[event.id] = delivered(event)
+        job = asyncio.create_task(w.agent.handle(event))
+        job.add_done_callback(lambda _: done.setdefault(event.id, time.monotonic()-start))
+        if hold:
+            holds[job] = hold
+        tasks.append(job)
+        await REAL_SLEEP(0)
+        return job
+    try:
+        await body(w, send)
+        await asyncio.wait_for(asyncio.gather(*tasks), 30)
+        await settled(w.agent)
+    except BaseException:
+        await w.fri.close()
+        raise
+    return w, texts, done
+
+
+def answers(texts):
+    return [text for said in texts.values() for text in said]
+
+
+def notices(texts):
+    return [text for text in answers(texts) if text not in (FIRST, SECOND, THIRD)]
+
+
+@pytest.mark.parametrize('caption', [True, False])
+def test_a_slow_read_never_makes_the_older_picture_the_one_seen(monkeypatch, tmp_path, caption):
+    """B1: the older picture's read finishes after the newer one's."""
+    async def body(w, send):
+        await send(w.dm(attachments=[picture(DM, name='older.png')]), 0.4)
+        await REAL_SLEEP(0.1)
+        await send(w.dm(attachments=[picture(DM)]))
+        if caption:
+            await REAL_SLEEP(0.5)
+            await send(w.dm('which button do i click?'))
+
+    async def scenario():
+        w, texts, _ = await in_real_time(monkeypatch, tmp_path, body)
+        try:
+            assert notices(texts) == [] and answers(texts) == [FIRST] and len(saves(w)) == 1
+            assert len(w.sent) == 1 and looked_at(w.sent[0]) and not looked_at(w.sent[0], image_data('older.png'))
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+def test_hey_a_picture_and_a_question_get_one_answer_even_with_the_greeting_slow(monkeypatch, tmp_path):
+    """B2: 'hey', a picture at 0.15 s and a question at 0.45 s, with any model call for 'hey' held 0.65 s."""
+    async def body(w, send):
+        model = w.fri.chat_once
+
+        async def slow_greeting(text, context):
+            if text == 'hey':
+                await REAL_SLEEP(0.65)
+            return await model(text, context)
+        w.fri.chat_once = slow_greeting
+        await send(w.dm('hey'))
+        await REAL_SLEEP(0.15)
+        await send(w.dm(attachments=[picture(DM)]))
+        await REAL_SLEEP(0.3)
+        await send(w.dm('which button do i click?'))
+
+    async def scenario():
+        w, texts, _ = await in_real_time(monkeypatch, tmp_path, body)
+        try:
+            assert notices(texts) == [] and answers(texts) == [FIRST]
+            assert len(w.sent) == 1 and looked_at(w.sent[0])
+            assert [body['input'] for body in saves(w)] == ['which button do i click?']
+            assert w.accepted.count('/chat/turn') == 1
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('target', ['spoiler', 'gallery'])
+def test_a_mention_and_a_picture_in_its_burst_are_answered_as_the_mention_is(monkeypatch, tmp_path, target):
+    """B3: a mention replying to another member's post Fri can't look at, then a picture replying to Fri."""
+    mention = None
+
+    async def body(w, send):
+        nonlocal mention
+        said = w.message('what are you looking at?', user=99, age=20)
+        said.author.bot = True
+        theirs = w.message('reference', user=30, age=10, attachments=(
+            [picture(1, name='older.png', spoiler=True)] if target == 'spoiler' else
+            [picture(1, name=f'other{n}.png') for n in range(3)]))
+        mention = answering(w.message('<@99> which button do i click?'), theirs)
+        await send(mention)
+        await REAL_SLEEP(0.2)
+        await send(answering(w.message('', attachments=[picture(1)]), said))
+
+    async def scenario():
+        w, texts, _ = await in_real_time(monkeypatch, tmp_path, body)
+        try:
+            assert notices(texts) == [] and texts[mention.id] == [FIRST] and answers(texts) == [FIRST]
+            assert [body['source']['id'] for body in saves(w)] == [str(mention.id)]
+            assert w.accepted.count('/chat/turn') == 1
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+def test_a_picture_answered_with_its_caption_holds_up_nothing_after(monkeypatch, tmp_path):
+    """B4: once the caption's turn has answered the picture with it, the member's next message elsewhere is
+    handled in the usual time (1.68 s on the base, 6.81 s when the picture kept waiting)."""
+    took = None
+
+    async def body(w, send):
+        nonlocal took
+        caption = await send(w.dm('which button do i click?'))
+        await REAL_SLEEP(0.3)
+        await send(w.dm(attachments=[picture(DM)]))
+        await caption
+        started = time.monotonic()
+        await (await send(w.message('fri where is the village?')))
+        took = time.monotonic()-started
+
+    async def scenario():
+        w, texts, _ = await in_real_time(monkeypatch, tmp_path, body)
+        try:
+            assert notices(texts) == [] and answers(texts) == [FIRST, SECOND]
+            assert took < 4, took
+            assert len(saves(w)) == 2 and nothing_left(w.agent)
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+def test_a_picture_whose_read_finishes_after_its_captions_holds_up_nothing(monkeypatch, tmp_path):
+    """B4: the picture first with its read held 0.45 s, the caption at 0.15 s; answered in the usual time
+    (1.84 s on the base, 8.65 s when the picture waited for words it already had)."""
+    caption = None
+
+    async def body(w, send):
+        nonlocal caption
+        await send(w.dm(attachments=[picture(DM)]), 0.45)
+        await REAL_SLEEP(0.15)
+        caption = w.dm('which button do i click?')
+        await send(caption)
+
+    async def scenario():
+        w, texts, done = await in_real_time(monkeypatch, tmp_path, body)
+        try:
+            assert notices(texts) == [] and texts[caption.id] == [FIRST] and answers(texts) == [FIRST]
+            assert len(w.sent) == 1 and looked_at(w.sent[0])
+            assert done[caption.id] < 4.5, done
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+def test_words_that_come_in_before_a_slow_picture_read_finishes_wait_no_extra_8_s(monkeypatch, tmp_path):
+    """B5c: the picture's read held 9.1 s, its words at 8.41 s: one answer, at the words' usual time (about
+    10.1 s on the base; 17.31 s with an extra wait)."""
+    caption = None
+
+    async def body(w, send):
+        nonlocal caption
+        await send(w.dm(attachments=[picture(DM)]), 9.1)
+        await REAL_SLEEP(8.41)
+        caption = w.dm('which button do i click?')
+        await send(caption)
+
+    async def scenario():
+        w, texts, done = await in_real_time(monkeypatch, tmp_path, body)
+        try:
+            assert notices(texts) == [] and texts[caption.id] == [FIRST] and answers(texts) == [FIRST]
+            assert len(saves(w)) == 1 and done[caption.id] < 13, done
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+def test_a_caption_whose_read_ends_after_the_pictures_wait_gets_its_own_answer(monkeypatch, tmp_path):
+    """B5a, a stated limit: the picture at 0 s, its caption at 4.22 s with its read held 4.4 s, past the
+    picture's 8 s wait. Each gets its own answer, as a bare hello and a slow question do."""
+    async def body(w, send):
+        await send(w.dm(attachments=[picture(DM)]))
+        await REAL_SLEEP(4.22)
+        await send(w.dm('which button do i click?'), 4.4)
+
+    async def scenario():
+        w, texts, _ = await in_real_time(monkeypatch, tmp_path, body)
+        try:
+            assert notices(texts) == [] and sorted(answers(texts)) == [FIRST, SECOND]
+            assert len(saves(w)) == 2 and w.accepted.count('/chat/turn') == 2 and nothing_left(w.agent)
+        finally:
             await w.fri.close()
     asyncio.run(scenario())

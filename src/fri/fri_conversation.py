@@ -99,10 +99,11 @@ class Bursts:
                      if any(row[1].id == message.id for row in rows)), None)
 
     def latest(self, message):
-        """Whether this message answers its burst (its newest with words, else its newest); otherwise another does."""
+        """Whether this message answers its burst (its newest with words, else its first, the one waiting);
+        otherwise another does."""
         rows = self.group(message)
         return bool(rows) and next((row for row in reversed(rows) if clean(row[2], MAX_TEXT)),
-                                   rows[-1])[1].id == message.id
+                                   rows[0])[1].id == message.id
 
     def take(self, message):
         key, rows = (message.channel.id, message.author.id), self.group(message)

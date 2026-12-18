@@ -1762,7 +1762,7 @@ class Agent:
         self.pending[key] = message.id
         now = time.monotonic()
         self.called = {k: v for k, v in self.called.items() if now-v < 600}  # Bursts end within a minute.
-        if (summoned := self.summons.get(key)) and summoned[0] != message.id:
+        if text and (summoned := self.summons.get(key)) and summoned[0] != message.id:
             summoned[1].set()  # The rest of a bare "fri": it stops waiting, and this one counts as spoken to Fri.
         if dm or directed is not None or summoned:
             self.called[message.id] = now
@@ -1787,8 +1787,7 @@ class Agent:
             return DEFERRED
         if self.pending.get(key) == message.id:
             self.pending.pop(key, None)
-        # The rest came too late to share its burst. It's answered with this in Fri's view.
-        if followed and self.bursts.group(message)[-1][1].id == message.id:  # Not a picture that joined it after.
+        if followed:  # The rest came too late to share its burst. It's answered with this in Fri's view.
             self.bursts.drop(message, 'rest came separately')
             return DEFERRED
         burst = self.bursts.take(message)
@@ -1811,8 +1810,9 @@ class Agent:
     def summoning(self, message, directed, privacy):
         """Just Fri's name or a hello, on its own: what they want usually comes in the next message."""
         if any(isinstance(items := getattr(message, name, None), (list, tuple)) and items
-               for name in ('attachments', 'stickers')) and clean(message.content, 4000):
-            return False  # The picture or sticker is what it's about; a wordless one waits for its words.
+               for name in ('attachments', 'stickers')) and (
+                   clean(message.content, 4000) or len(self.bursts.group(message) or ()) > 1):
+            return False  # What it's about; a wordless picture starting its burst waits for its words.
         return bool(directed and not privacy and not message.author.bot and not getattr(message, 'reference', None) and
                     SUMMONS.fullmatch(directed.strip()))
 

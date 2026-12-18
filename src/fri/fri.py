@@ -906,10 +906,10 @@ class Fri(discord.Client):
                 from .fri_images import select_source
                 # Opted-out members' uncaptioned posts never reach the live view, so theirs are looked up.
                 seen_posts = self.agent.messages(channel_id) if self.agent and context.get('personal_memory', {}).get('enabled', True) else None
-                # A burst's newest wordless picture goes with its words.
-                image_source = ((invitation.image if invitation else None) or next(
-                    (row[1] for row in reversed(burst) if not clean(row[2], 4000)), None) or await select_source(
-                    event, seen_posts)) if inspect_images else None
+                # A burst's latest-sent wordless picture goes with its words; a mention keeps its own image logic.
+                image_source = ((invitation.image if invitation else max(
+                    (row[1] for row in burst if not clean(row[2], 4000)), key=lambda item: item.id, default=None))
+                    or await select_source(event, seen_posts)) if inspect_images else None
                 if image_source is not None and image_source is not event and self.agent and (
                         not invitation or image_source is not invitation.image):
                     # Their photo just before, paired with this message: from at or before their last erasure or
