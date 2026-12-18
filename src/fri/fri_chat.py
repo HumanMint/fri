@@ -252,8 +252,10 @@ def parse_reply(result, output, context):
             raise Refused('Invalid notes')
         validate_response(response_kind, reply, reaction, draft=draft, notes=notes, action=None)
         allow_closing = parsed.get('allow_closing', False)
-        if type(allow_closing) is not bool or (allow_closing and (response_kind != 'reply' or draft)):
+        if type(allow_closing) is not bool:
             raise Refused('Only a completed text exchange can allow a shortcut')
+        # The flag only unlocks a shortcut: a contradictory one is void, the reply stands.
+        allow_closing = allow_closing and response_kind == 'reply' and not draft
         if context.get('force_text_reply') and response_kind != 'reply':
             from .fri_mentions import force_text
             fallback = force_text(ChatResult(status='completed', response_kind=response_kind, reaction=reaction))

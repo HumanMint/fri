@@ -119,7 +119,11 @@ def test_nontext_cannot_hide_tool_outcomes(change):  # Tool calls are native now
     transport = httpx.MockTransport(lambda _: httpx.Response(200,
         text='data: '+json.dumps(response_event(content=json.dumps(value)))+'\n\n'))
     result = asyncio.run(Chat(SimpleNamespace(access_token=lambda: 'test'), transport).respond('gotcha', ctx))
-    assert result.status == 'invalid_output' and not result.action
+    if change == 'closing':  # A contradictory flag is void and the acknowledgment stands.
+        assert (result.status == 'completed' and result.response_kind == 'react' and result.reaction == '👍'
+                and result.allow_closing is False and not result.action)
+    else:
+        assert result.status == 'invalid_output' and not result.action
 
 
 def test_nontext_retention_restart_erasure_and_pending_race(store):
