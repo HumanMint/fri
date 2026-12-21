@@ -510,7 +510,7 @@ class ChatModelsView(ScopedView):
             choices = [('ChatGPT plan', 'chatgpt'), ('Claude API, automatic', 'automatic'),
                        ('Claude Opus 5.6', 'claude-opus-5-6'), ('Claude Sonnet 5.6', 'claude-sonnet-5-6'),
                        ('Claude Opus 5.5', 'claude-opus-5-5'), ('Claude Sonnet 5.5', 'claude-sonnet-5-5')]
-            provider = discord.ui.Select(placeholder='Reply provider and Claude model', row=4, options=[
+            provider = discord.ui.Select(placeholder='Reply provider and Claude model', row=3, options=[
                 discord.SelectOption(label=label, value=value, default=value == selected) for label, value in choices])
 
             async def choose_provider(event):
@@ -526,7 +526,7 @@ class ChatModelsView(ScopedView):
             self.add_item(provider)
         for label, target in [('Previous', page - 1), ('Next', page + 1)]:
             if 0 <= target * 25 < len(state['models']):
-                button = discord.ui.Button(label=label, row=3)
+                button = discord.ui.Button(label=label, row=2)
                 async def navigate(event, target=target):
                     await show_chat_models(cog, event, page=target)
                 button.callback = navigate
