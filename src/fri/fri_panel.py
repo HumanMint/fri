@@ -508,6 +508,7 @@ class ChatModelsView(ScopedView):
         if 'settings_version' in state:
             selected = 'chatgpt' if state['model_provider'] == 'chatgpt' else state['claude_chat_model'] or 'automatic'
             choices = [('ChatGPT plan', 'chatgpt'), ('Claude API, automatic', 'automatic'),
+                       ('Claude Opus 5.6', 'claude-opus-5-6'), ('Claude Sonnet 5.6', 'claude-sonnet-5-6'),
                        ('Claude Opus 5.5', 'claude-opus-5-5'), ('Claude Sonnet 5.5', 'claude-sonnet-5-5')]
             provider = discord.ui.Select(placeholder='Reply provider and Claude model', row=4, options=[
                 discord.SelectOption(label=label, value=value, default=value == selected) for label, value in choices])

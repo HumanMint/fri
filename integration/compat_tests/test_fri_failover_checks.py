@@ -39,9 +39,9 @@ class APIStatusError(Exception):
     status_code = 503
 
 
-def stand_in_claude(sent, fail):
+def stand_in_claude(sent, fail, stop='end_turn', tools=()):
     """The anthropic SDK's stand-in (Gene's environment doesn't install it): each stream records its request, then fails
-    with a 503 after `fail()` when that's set, or answers."""
+    with a 503 after `fail()` when that's set, or answers, ending on `stop` with these tool calls beside the reply."""
     class Client:
         def __init__(self, **options):
             self.beta = SimpleNamespace(messages=SimpleNamespace(stream=self.stream))
@@ -69,8 +69,8 @@ def stand_in_claude(sent, fail):
                     yield SimpleNamespace(type='message_stop')
 
                 async def get_final_message(self):
-                    return SimpleNamespace(model='claude-opus-5-5', stop_reason='end_turn',
-                                           content=[SimpleNamespace(type='text', text=json.dumps(REPLY))],
+                    return SimpleNamespace(model='claude-opus-5-5', stop_reason=stop,
+                                           content=[SimpleNamespace(type='text', text=json.dumps(REPLY)), *tools],
                                            usage=SimpleNamespace(input_tokens=3, output_tokens=1,
                                                                  cache_read_input_tokens=0, cache_creation_input_tokens=0))
             return Stream()
@@ -217,6 +217,50 @@ def test_new_install_uses_claude_first_and_chatgpt_as_fallback(monkeypatch, tmp_
             await asyncio.gather(*fri.usage_deliveries)
             assert [provider for provider, _ in sent] == (['claude', 'chatgpt'] if failover else ['claude'])
             assert event.reply.await_args.args[0] == REPLY['reply']
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
+PINS = SimpleNamespace(type='tool_use', id='toolu_1', name='read_recent', input={'channel_id': '1', 'window': 'pins'})
+
+
+@pytest.mark.parametrize('stop,tools,saved,ran', [
+    ('schema_enforcement_failed', (PINS,), 0, False),
+    ('end_turn', (), 1, False), ('tool_use', (PINS,), None, True)])  # The same turn does save, and does run the tool.
+def test_a_reply_that_failed_its_schema_saves_no_turn_and_runs_no_tool(monkeypatch, tmp_path, stop, tools, saved, ran):
+    async def scenario():
+        fri, agent, store, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
+        fri.data = tmp_path / 'data'
+        fri.capabilities = fri.capabilities | {'model-provider'}
+        controller.update({'model_provider': 'claude'}, 1, '10')
+        key = tmp_path / 'anthropic-key'
+        key.write_text('fictional-key\n')
+        monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
+        event = message('fri what is pinned here?')
+        event.reply.return_value = SimpleNamespace(id=event.id + 1, content=REPLY['reply'])
+        live_fetch(channel, rows)
+        sent = []
+
+        async def plan(request):
+            sent.append(('chatgpt', request.content.decode()))
+            return httpx.Response(200, text=completed())
+
+        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
+        del fri.chat_once
+        monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, None, stop, tools))
+        execute = AsyncMock(return_value={'kind': 'read_recent', 'messages': []})
+        monkeypatch.setattr('fri.fri_actions.Actions.execute', execute)
+        try:
+            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
+                await agent.handle(event)
+            await asyncio.gather(*fri.usage_deliveries)
+            assert bool(execute.await_count) is ran
+            if saved is not None:
+                assert [provider for provider, _ in sent] == ['claude']
+                with store.connection() as db:
+                    assert db.execute('SELECT count(*) FROM chat_turns').fetchone()[0] == saved
+                assert (REPLY['reply'] in str(event.reply.await_args)) is bool(saved)
         finally:
             await fri.close()
     asyncio.run(scenario())

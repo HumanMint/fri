@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import anthropic
 import httpx
@@ -21,12 +22,13 @@ from fri.fri_chat import (
 )
 from fri.fri_provider import Failover, call, cost_micros, route
 from fri.fri_responses import REACTIONS
+from fri.state.store import CLAUDE_MODELS
 from fri.subscription import SubscriptionError
 
 IMAGE = 'data:image/png;base64,iVBORw0KGgo='
 REPLY = {'response_kind': 'reply', 'allow_closing': False, 'reaction': None, 'reply': 'eh, works',
          'request_draft': None, 'notes': []}
-OPUS = 'claude-opus-5-5'
+OPUS = 'claude-opus-5-6'
 
 
 def context(**extra):
@@ -439,6 +441,22 @@ def test_route_follows_the_controller_and_the_tier_map():
     assert route({'provider': 'claude'}, 'gpt-unknown', 'high')[0] == ('claude', OPUS, 'high')
 
 
+@pytest.mark.parametrize('tier,model', [('gpt-6.2-sol', 'claude-opus-5-6'), ('gpt-6.1-sol', 'claude-opus-5-6'),
+                                        ('gpt-6.1-terra', 'claude-sonnet-5-6'), ('gpt-6-luna', 'claude-haiku-5-5')])
+def test_each_tier_names_its_default_claude_model_in_the_request(claude, tier, model):
+    assert route({'provider': 'claude', 'claude_chat_model': ''}, tier, 'high')[0] == ('claude', model, 'high')
+    asyncio.run(chat().respond('hi', context(provider='claude', model=tier)))
+    assert FakeClaude.requests[0]['model'] == model
+
+
+@pytest.mark.parametrize('model', ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5'])
+def test_a_stored_claude_model_is_the_one_asked(claude, model):
+    for tier in fri_provider.TIERS:
+        assert route({'provider': 'claude', 'claude_chat_model': model}, tier, 'high')[0] == ('claude', model, 'high')
+    asyncio.run(chat().respond('hi', context(provider='claude', claude_chat_model=model)))
+    assert FakeClaude.requests[0]['model'] == model
+
+
 def test_call_tries_the_second_provider_once_and_only_after_a_failover():
     tried = []
 
@@ -460,7 +478,13 @@ def test_cost_counts_cache_reads_and_writes_at_their_own_price():
     assert cost_micros('claude-haiku-5-5', 1000, 100, 1000, 0) == round(1000*0.1 + 100*0.5 + 1000*0.01)
     assert cost_micros('gpt-6.1-sol', 1, 1) is None
     assert cost_micros(OPUS, 10**9, 10**9) == fri_provider.MAX_COST_MICROS
-    assert set(fri_provider.TIERS.values()) == set(fri_provider.PRICES)
+    assert {*CLAUDE_MODELS, *fri_provider.TIERS.values()} <= set(fri_provider.PRICES)
+
+
+@pytest.mark.parametrize('new,old', [('claude-opus-5-6', 'claude-opus-5-5'), ('claude-sonnet-5-6', 'claude-sonnet-5-5')])
+def test_the_new_models_cost_what_the_ones_before_them_do(new, old):
+    used = {'fresh': 1000, 'output': 200, 'read': 3000, 'written': 400, 'searches': 1}
+    assert type(cost_micros(new, **used)) is int and cost_micros(new, **used) == cost_micros(old, **used) > 0
 
 
 
@@ -505,7 +529,7 @@ def test_a_claude_stream_without_its_last_events_is_not_an_answer(monkeypatch, t
 
 
 @pytest.mark.parametrize('stop_reason', ['model_context_window_exceeded', 'pause_turn', 'compaction',
-                                         'stop_sequence', 'max_tokens'])
+                                         'stop_sequence', 'max_tokens', 'schema_enforcement_failed'])
 def test_a_reply_requires_claude_to_finish_its_turn(claude, stop_reason):
     FakeClaude.outcome = message(stop_reason=stop_reason)
     result = asyncio.run(chat().respond('hi', context(provider='claude')))
@@ -537,6 +561,19 @@ def claude_message(*blocks, stop_reason='tool_use'):
 
 PINS = {'channel_id': '5', 'window': 'pins'}
 OFFER = {'read_recent': {'channels': []}}
+
+
+def test_a_reply_that_failed_its_schema_is_never_read(claude, monkeypatch):
+    """Valid reply JSON and an available tool call beside the stop reason change nothing: a failed attempt, not retried."""
+    parse_reply, parse_tool_call = Mock(), Mock()
+    monkeypatch.setattr(fri_chat, 'parse_reply', parse_reply)
+    monkeypatch.setattr(fri_chat, 'parse_tool_call', parse_tool_call)
+    FakeClaude.outcome, calls = message(stop_reason='schema_enforcement_failed'), []
+    FakeClaude.outcome.content.append(tool_use())
+    result = asyncio.run(chat((200, completed()), calls=calls).respond('hi', context(provider='claude', actions=OFFER)))
+    assert (result.status, result.error, result.action, result.reply) == ('failed', FIZZLED, None, '')
+    assert not parse_reply.called and not parse_tool_call.called
+    assert len(FakeClaude.requests) == 1 and calls == []
 
 
 def step(images=(), **extra):

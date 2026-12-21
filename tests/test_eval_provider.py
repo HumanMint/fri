@@ -18,6 +18,17 @@ def test_claude_stays_an_alias_of_provider_claude():
     assert fri_eval.arguments([]).provider is None
 
 
+@pytest.mark.parametrize('model', ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5'])
+def test_the_claude_model_flag_takes_each_reply_model(model):
+    assert fri_eval.arguments(['--provider', 'claude', '--claude-model', model]).claude_model == model
+
+
+def test_the_claude_model_flag_refuses_an_unknown_model(capsys):
+    with pytest.raises(SystemExit):
+        fri_eval.arguments(['--provider', 'claude', '--claude-model', 'claude-opus-9-9'])
+    assert "invalid choice: 'claude-opus-9-9'" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize('status,flag,expected', [
     ({}, None, None),  # An older controller: the plan first, Claude on a limit, as before.
     ({'provider': 'claude', 'claude_chat_model': 'claude-sonnet-5-5'}, None, 'claude'),

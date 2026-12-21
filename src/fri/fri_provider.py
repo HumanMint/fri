@@ -3,10 +3,11 @@
 from .private_files import private_json
 
 # The plan's tiers on Claude; the effort name carries over unchanged.
-TIERS = {'gpt-6.2-sol': 'claude-opus-5-5', 'gpt-6.1-sol': 'claude-opus-5-5',
-         'gpt-6.1-terra': 'claude-sonnet-5-5', 'gpt-6-luna': 'claude-haiku-5-5'}
+TIERS = {'gpt-6.2-sol': 'claude-opus-5-6', 'gpt-6.1-sol': 'claude-opus-5-6',
+         'gpt-6.1-terra': 'claude-sonnet-5-6', 'gpt-6-luna': 'claude-haiku-5-5'}
 # Dollars per million tokens: input, output, cache read, cache write (5 minutes). Web search is $10 per 1,000.
-PRICES = {'claude-opus-5-5': (4.0, 20.0, 0.20, 5.0), 'claude-sonnet-5-5': (2.0, 10.0, 0.10, 2.5),
+PRICES = {'claude-opus-5-6': (4.0, 20.0, 0.20, 5.0), 'claude-sonnet-5-6': (2.0, 10.0, 0.10, 2.5),
+          'claude-opus-5-5': (4.0, 20.0, 0.20, 5.0), 'claude-sonnet-5-5': (2.0, 10.0, 0.10, 2.5),
           'claude-haiku-5-5': (0.10, 0.50, 0.01, 0.125)}
 WEB_SEARCH_MICROS = 10_000
 CAPABILITY = 'model-provider'  # The controller says which provider is primary (provider on /chat/context).
@@ -51,7 +52,7 @@ def route(config, plan_model, effort):
     plan = ('chatgpt', plan_model, effort)
     if config.get('claude_spend_guard') is True:
         return [plan]
-    claude = ('claude', config.get('claude_chat_model') or TIERS.get(plan_model, 'claude-opus-5-5'), effort)
+    claude = ('claude', config.get('claude_chat_model') or TIERS.get(plan_model, 'claude-opus-5-6'), effort)
     return [claude, plan] if config.get('provider') == 'claude' else [plan, claude]
 
 
