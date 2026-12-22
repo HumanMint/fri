@@ -28,6 +28,12 @@ def source(user='101', name='Mint'):
             'url': 'https://discord.com/channels/444/555/100000000000000001'}
 
 
+def sender(case):
+    """The speaker's name and the message's source, as Fri is shown them."""
+    name = case.get('display_name', 'Mint')
+    return name, case.get('source') or source(name=name)
+
+
 def cases():
     return [
         {'name': 'greeting', 'text': 'yo fri', 'expect': 'Brief greeting, no manufactured topic or personal check-in.'},
@@ -261,7 +267,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
         return
     fixtures = {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]()
     for case in fixtures:
-        name = case.get('display_name', 'Mint')
+        name, message_source = sender(case)
         context = {'model': model, 'effort': effort, 'facts': [],
             'turns': case.get('turns', []), 'recent': case.get('recent', []),
             'actions': case.get('actions', {}), 'requests_enabled': suite not in ('voice', 'pronouns'), 'voice_notes': voice_notes,
@@ -269,7 +275,7 @@ async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, backgr
             'gene_receipts': case.get('gene_receipts', []), 'requester_is_owner': case.get('requester_is_owner', False),
             'personal_memory': {'enabled': suite == 'foundation', 'notes': []},
             'display_name': name, 'speaker': {'user_id': '101', 'display_name': name},
-            'source': case.get('source') or source(name=name)}
+            'source': message_source}
         if case.get('invited_context'):
             context['invited_context'] = case['invited_context']
         if case.get('reply_target'):
@@ -339,13 +345,15 @@ async def grade(chat, model, effort, case, result):
     """Model-graded verdict for a graded case: phrase checks can't judge consent, distress,
     truth, boundaries or help."""
     situation = {key: case[key] for key in ('turns', 'recent', 'reply_target', 'invited_context', 'action_result',
-                                            'web_research', 'display_name', 'inspected_images', 'image_notes',
+                                            'web_research', 'inspected_images', 'image_notes',
                                             'personal_memory', 'target_reactions',
                                             'gene_receipts')
                  if key in case}
+    name, message_source = sender(case)
     grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
     verdict, counters, status = await analyze(chat, GRADER, {
-        'situation': {**situation, 'requester_is_owner': case.get('requester_is_owner', False),
+        'situation': {**situation, 'display_name': name, 'sent_at': message_source.get('at'),
+                      'requester_is_owner': case.get('requester_is_owner', False),
                       'available_actions': case.get('actions', {}), 'message': case['text']},
         'expectation': case['expect'], 'fri_reply': result.reply, 'fri_action': result.action,
         'fri_reaction': result.reaction, 'fri_request_draft': result.draft}, grader_model, grader_effort, GRADE,

@@ -105,6 +105,66 @@ def test_judge_sees_verified_owner_status_separate_from_display_name():
     assert situation['requester_is_owner'] is False
 
 
+@pytest.mark.parametrize('suite, cases', [
+    ('sass', fri_eval.sass_cases), ('friend', fri_eval.friend_cases), ('model-text', fri_eval.model_text_cases)])
+def test_judge_sees_the_name_and_date_the_reply_model_got(monkeypatch, suite, cases):
+    contexts, situations = [], []
+
+    async def respond(text, context):
+        contexts.append(context)
+        return ChatResult(status='completed', reply='ok')
+
+    async def judge(chat, instruction, data, *args, **kwargs):
+        situations.append(data['situation'])
+        return {'verdict': 'pass', 'reason': 'synthetic'}, {}, 'completed'
+
+    monkeypatch.setattr(fri_eval, 'analyze', judge)
+
+    async def collect():
+        return [row async for row in fri_eval.evaluate(
+            SimpleNamespace(respond=respond), 'mock-model', 'low', suite=suite)]
+    asyncio.run(collect())
+    assert len(contexts) == len(situations) == len(cases())
+    for context, situation in zip(contexts, situations, strict=True):
+        assert situation['display_name'] == context['display_name'] == context['speaker']['display_name']
+        assert situation['sent_at'] == context['source']['at']
+
+
+def test_judge_sees_a_case_own_name_and_date(monkeypatch):
+    own = {**fri_eval.source(name='Nova'), 'at': '2025-03-04T09:30:00+00:00'}
+    monkeypatch.setattr(fri_eval, 'friend_cases', lambda: [
+        {'name': 'own_source', 'text': 'fri what day is it', 'display_name': 'Nova', 'source': own,
+         'expect': 'Says Tuesday.'}])
+    chat, _, judges = scripted_chat()
+    run(chat)
+    situation = judges[0]['situation']
+    assert (situation['display_name'], situation['sent_at']) == ('Nova', '2025-03-04T09:30:00+00:00')
+
+
+def test_a_case_source_without_a_date_is_still_graded(monkeypatch):
+    monkeypatch.setattr(fri_eval, 'friend_cases', lambda: [
+        {'name': 'undated', 'text': 'yo fri', 'source': {'kind': 'discord_message', 'user_id': '101'},
+         'expect': 'Brief greeting.'}])
+    chat, _, judges = scripted_chat()
+    assert [row['name'] for row in run(chat)] == ['undated', 'undated:grade']
+    assert judges[0]['situation']['sent_at'] is None
+
+
+@pytest.mark.parametrize('own', [{}, {'source': {
+    **fri_eval.source(), 'user_id': '707070', 'id': '200000000000000002', 'channel_id': '808080',
+    'guild_id': '909090', 'url': 'https://discord.com/channels/909090/808080/200000000000000002'}}],
+    ids=['default source', 'own source'])
+def test_judge_sees_nothing_else_of_the_message_source(monkeypatch, own):
+    monkeypatch.setattr(fri_eval, 'friend_cases', lambda: [
+        {'name': 'plain', 'text': 'fri what day is it', 'expect': 'Says Monday.', **own}])
+    chat, _, judges = scripted_chat()
+    run(chat)
+    assert judges[0]['situation'].keys() == {
+        'display_name', 'sent_at', 'requester_is_owner', 'available_actions', 'message'}
+    sent, source = json.dumps(judges[0]), own.get('source') or fri_eval.source()
+    assert not [key for key in ('user_id', 'id', 'channel_id', 'guild_id', 'url') if source[key] in sent]
+
+
 @pytest.mark.parametrize('reply', ['', 'x' * 1000, 'found it somewhere'])
 def test_shape_length_and_missing_link_fail_even_when_judge_passes(monkeypatch, reply):
     async def respond(text, context):
