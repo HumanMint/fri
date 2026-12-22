@@ -27,7 +27,7 @@ production setup aren't part of it; see [What's left out](#whats-left-out).
 Configure both and a billing or auth failure on Claude falls over to the plan on its own. Without either,
 Fri still logs in, reaches its controller and answers `fri show settings`, but every reply that needs a
 model fails: members get a short notice, and the owner gets one DM. The default models map between
-providers by tier (`gpt-6.2-sol` conversation → `claude-opus-5-5`, `gpt-6.1-terra` → `claude-sonnet-5-5`,
+providers by tier (`gpt-6.2-sol` conversation → `claude-opus-5-6`, `gpt-6.1-terra` → `claude-sonnet-5-6`,
 `gpt-6-luna` background work → `claude-haiku-5-5`), so the plan has to offer those GPT models if you use it.
 
 ## 1. Create Fri's Discord application

@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from fri.fri_provider import cost_micros, route
 from fri.state.api import create_app
 from fri.state.store import CLAUDE_MODELS, CLAUDE_SOFT_LIMIT, Conflict, Store
 from state.conftest import request
@@ -44,7 +45,7 @@ def test_provider_settings_are_owner_only_enums(setup_agent):  # noqa: F811
     assert store.status()['model_provider'] == 'claude'
     for changes in ({'model_provider': 'openai'}, {'model_provider': True}, {'model_provider': ['claude']},
                     {'claude_chat_model': 'claude-haiku-5-5'}, {'claude_chat_model': 'gpt-6.2-sol'},
-                    {'claude_chat_model': None}):
+                    {'claude_chat_model': None}, {'claude_chat_model': 'claude-opus-9-9'}):
         with pytest.raises(ValueError):
             agent.update(changes, version, 'owner')
     state = client.post('/agent/settings', headers=headers('fri'), json={
@@ -57,6 +58,29 @@ def test_provider_settings_are_owner_only_enums(setup_agent):  # noqa: F811
     assert store.status()['provider'] == 'claude'
     agent.update({'claude_chat_model': ''}, version+1, 'owner')
     assert store.status()['claude_chat_model'] == ''
+
+
+@pytest.mark.parametrize('model', ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5'])
+def test_the_owner_can_store_each_claude_reply_model(setup_agent, model):  # noqa: F811
+    store, settings, agent = setup_agent
+    response = TestClient(create_app(settings)).post('/agent/settings', headers=headers('fri'), json={
+        **actor(), 'version': agent.state()['version'], 'changes': {'claude_chat_model': model}})
+    assert response.status_code == 200 and response.json()['claude_chat_model'] == model
+    assert route(store.status(), 'gpt-6-luna', 'high')[0] == ('claude', model, 'high')
+
+
+def test_a_model_this_version_does_not_know_survives_a_rollback(store):
+    # What a later version stored: the owner's choice and its spend outlive a return to this one.
+    with store.connection() as db:
+        db.execute("UPDATE settings SET value='claude-opus-9-9' WHERE key='claude_chat_model'")
+    reopened = Store(store.path)
+    status = reopened.status()
+    assert status['claude_chat_model'] == 'claude-opus-9-9'
+    assert route(status, 'gpt-6.2-sol', 'high')[0] == ('claude', 'claude-opus-9-9', 'high')
+    assert cost_micros('claude-opus-9-9', 10, 2) is None
+    reopened.add_chat_usage('a'*32, 'claude-opus-9-9', 'high', 'completed', {}, provider='claude',
+                            cost_micros=CLAUDE_SOFT_LIMIT)
+    assert reopened.status()['claude_spend_guard'] is True
 
 
 def test_claude_ids_stay_out_of_plan_settings_and_the_plan_catalog(setup_agent):  # noqa: F811
@@ -106,6 +130,17 @@ def test_usage_receipts_with_and_without_provider_and_cost(client):
     with client.app.state.store.connection() as db:
         assert db.execute('SELECT failover FROM chat_usage_cost WHERE attempt_id=?', ('d'*32,)).fetchone()[0] == \
             'rate_limited'
+
+
+def test_both_generations_of_a_claude_model_count_in_the_monthly_spend(client):
+    def report(attempt, model, cost):
+        assert client.post('/chat/usage/report', headers=headers('fri'), json=receipt(
+            attempt, model=model, provider='claude', cost_micros=cost)).status_code == 200
+        return client.get('/status', headers=headers('fri')).json()['claude_spend_guard']
+    assert report('a', 'claude-opus-5-5', CLAUDE_SOFT_LIMIT-1500) is False
+    assert report('b', 'claude-opus-5-6', 1500) is True  # Only together do they reach the limit.
+    rows = {r['model']: r['cost_micros'] for r in client.post('/chat/usage', headers=headers('fri'), json=actor()).json()}
+    assert rows == {'claude-opus-5-5': CLAUDE_SOFT_LIMIT-1500, 'claude-opus-5-6': 1500}
 
 
 def test_worker_usage_takes_provider_and_cost(store):

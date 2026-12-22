@@ -33,7 +33,7 @@ from .subscription import RESOURCE, SubscriptionError
 # Allow the 30s connect and 300s read timeouts, but bound streams that keep sending forever.
 MODEL_DEADLINE = 360
 # Replies' Claude model on the tier map (the owner panel names it); fri_provider.route picks the one used.
-CLAUDE_MODEL = 'claude-opus-5-5'
+CLAUDE_MODEL = 'claude-opus-5-6'
 CLAUDE_LATCH = 15 * 60  # After a billing or auth failover, Claude is skipped this long rather than failing every call.
 CACHE_RETRY = 3600  # After a failure the plan's cache hint may have caused, it's left off this long.
 LOG = logging.getLogger(__name__)

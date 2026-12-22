@@ -13,7 +13,7 @@ from fri.evals import baselines as b
 from fri.fri_chat import ChatResult
 
 PLAN = {'provider': 'chatgpt', 'model': 'gpt-6.1-sol', 'effort': 'high'}
-OPUS = {'provider': 'claude', 'model': 'claude-opus-5-5', 'effort': 'high'}
+OPUS = {'provider': 'claude', 'model': 'claude-opus-5-6', 'effort': 'high'}
 # --- fixtures and key ------------------------------------------------------------------------------------
 
 def test_fixtures_are_plain_data_with_tuples_as_lists():
@@ -154,6 +154,20 @@ def test_a_reply_from_another_model_is_unresolved(monkeypatch, tmp_path):
     assert record['key']['responder'] == OPUS
     assert {(c['outcome'], c['reason']) for c in record['cases'].values()} == {('unresolved', 'responder_mismatch')}
     assert exit_text.startswith('Evaluation unresolved: ')
+
+
+@pytest.mark.parametrize('status,options', [
+    ({'provider': 'claude'}, {}),  # The default route.
+    ({'chat_model': 'gpt-6.1-terra'}, {'provider': 'claude', 'claude_model': 'claude-opus-5-6'})])  # The flags.
+def test_a_reply_from_the_configured_claude_model_is_no_mismatch(monkeypatch, tmp_path, status, options):
+    path = tmp_path / 'run.json'
+
+    async def reply(text, context):
+        return ChatResult(status='completed', reply='sure.', provider='claude', model='claude-opus-5-6')
+    run_main(monkeypatch, tmp_path, reply, suite='pronouns', status=status, record=str(path), **options)
+    record = json.loads(path.read_text())
+    assert record['key']['responder'] == OPUS and record['cases']
+    assert not [name for name, case in record['cases'].items() if case.get('reason') == 'responder_mismatch']
 
 
 def test_the_grader_option_reaches_the_judge_and_the_key(monkeypatch, tmp_path):

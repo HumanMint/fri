@@ -22,7 +22,7 @@ from fri.fri_runner import run
 # A 1x1 PNG, so the image path has a real inline data URL.
 IMAGE = ('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP438AAAAQBAYDFKhhdAAAAAElFTkSuQmCC')
 MODEL, EFFORT = 'gpt-6.1-sol', 'high'
-CLAUDE_MODEL, CLAUDE_EFFORT = 'claude-opus-5-5', 'high'
+CLAUDE_MODEL, CLAUDE_EFFORT = 'claude-opus-5-6', 'high'
 BOTH = ('chatgpt', 'claude')
 
 

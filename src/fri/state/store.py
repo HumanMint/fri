@@ -25,9 +25,10 @@ LOOP_UNDERWAY_SECONDS = 3 * 3600  # A game night stays visible while it's probab
 # A withdrawn message's fence: as long as a saved exchange is kept, far longer than any turn holding it still runs.
 WITHDRAWN_SECONDS = 7 * 86400
 # Claude ids Fri may use, beside the plan's catalog (which a refresh replaces, so these are never stored in it).
-CLAUDE_MODELS = ('claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5')
+CLAUDE_MODELS = ('claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5')
 PROVIDER_SETTINGS = {'model_provider': ('chatgpt', 'claude'),
-                     'claude_chat_model': ('', 'claude-opus-5-5', 'claude-sonnet-5-5')}  # '' = the tier map.
+                     'claude_chat_model': ('', 'claude-opus-5-6', 'claude-sonnet-5-6',  # '' = the tier map.
+                                           'claude-opus-5-5', 'claude-sonnet-5-5')}
 MAX_RECEIPT_COST = 1_000_000_000  # $1,000 per attempt: far above any real call, and keeps every SUM inside int64.
 CLAUDE_SOFT_LIMIT = 90_000_000  # Micro-dollars this UTC month: 90% of the API's own monthly limit, the hard stop.
 MESSAGE_FENCES = 100000  # Fences by message ID alone kept at most, the oldest going first (gene #149).

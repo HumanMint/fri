@@ -741,7 +741,7 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader):
         provider_of = asked.get('provider', 'chatgpt')
         grader = {'provider': provider_of, 'effort': asked.get('effort') or status['chat_effort'],
                   'model': asked.get('model') or (status['chat_model'] if provider_of == 'chatgpt' else
-                                                  TIERS.get(status['chat_model'], 'claude-opus-5-5'))}
+                                                  TIERS.get(status['chat_model'], 'claude-opus-5-6'))}
         if provider_of == 'claude' and not claude_key():
             raise SystemExit('No Claude key file (FRI_ANTHROPIC_KEY_FILE) for the Claude grader')
         chat.grader = grader
@@ -768,7 +768,7 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader):
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
         responder = {'provider': chat.force_provider or 'chatgpt', 'effort': status['chat_effort'],
-                     'model': (chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-5'))
+                     'model': (chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-6'))
                      if chat.force_provider == 'claude' else status['chat_model']}
         cases = baselines.outcomes(entries, responder, grader)
         if record:
@@ -792,7 +792,7 @@ def arguments(argv=None):
     parser.add_argument('--provider', choices=('claude', 'chatgpt'),
                         help="Answer replies on this provider alone (default: the controller's model_provider)")
     parser.add_argument('--claude', dest='provider', action='store_const', const='claude', help='Same as --provider claude')
-    parser.add_argument('--claude-model', choices=('claude-opus-5-5', 'claude-sonnet-5-5'),
+    parser.add_argument('--claude-model', choices=('claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5'),
                         help='Use this Claude reply model without changing the controller')
     parser.add_argument('--record', metavar='PATH', help='Write one run record (JSON) with its baseline key')
     parser.add_argument('--grader-provider', choices=('claude', 'chatgpt'), help='Default: the ChatGPT plan')
