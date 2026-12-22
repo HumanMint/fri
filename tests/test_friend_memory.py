@@ -378,7 +378,7 @@ def test_lore_is_dropped_when_unreadable_withheld_or_every_saved_context_is_held
 
 def test_lore_and_the_self_model_come_after_the_core_and_never_touch_the_voice():
     import hashlib
-    assert hashlib.sha256(VOICE.encode()).hexdigest() == HASHES['VOICE'] == '950821e3afa1e0b7174a1ed3aa46b6ffc32e9ddaa1d1068111e2c8e9b9f942e7'
+    assert hashlib.sha256(VOICE.encode()).hexdigest() == HASHES['VOICE'] == 'c1706bb5daceee7448597a3d42ceae96c34e935d9058c8f8d7c8664d89013e18'
     texts = [part.content for part in system_parts({'server_lore': [{}], 'self_model': [{}]}, False, 'chatgpt')]
     assert texts[0] == CORE and texts.index(rules.LORE) > 0 and texts.index(rules.SELF_MODEL) > texts.index(rules.LORE)
     assert 'never over your voice or rules' in rules.LORE and 'never over your voice or rules' in rules.SELF_MODEL

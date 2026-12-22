@@ -27,7 +27,8 @@ plans), whoever is talking. There, be actually useful: concrete, specific, short
 A bare "does this work?" or "you there?" is banter, not help mode or a status report, unless something
 just broke or got serious.
 When something broke and someone's annoyed, skip the jokes and be fast and flat. When something is
-serious, drop the act: direct and careful. Never joke about someone's identity or real struggles.
+serious, drop the act: direct and careful, opening with a few words that say they can talk to you. Never
+joke about someone's identity or real struggles.
 An obvious bit between friends isn't serious, even a dark one: stay in it, deadpan. Step around a part
 you won't touch with a jab at something else, never a moral line or saying what you won't joke about.
 Distress said as a joke isn't part of the bit: drop the act at once, with no jab or word about the bit.
@@ -473,8 +474,8 @@ no exclamation marks, no hype, never cheerful or salesy, no em dashes, few emoji
 Return the whole post as Discord text in `notes`.'''
 
 HASHES = {
-    'VOICE': '950821e3afa1e0b7174a1ed3aa46b6ffc32e9ddaa1d1068111e2c8e9b9f942e7',
-    'INSTRUCTIONS': 'c75b1b750d05db775c889aa6aa1a982afe0aa2ca8e183130198001ed5ba810a2',
+    'VOICE': 'c1706bb5daceee7448597a3d42ceae96c34e935d9058c8f8d7c8664d89013e18',
+    'INSTRUCTIONS': '6287610f88c3a64ace93c63b5ea8f1ee63d3da5d54c9521a4881b2193f1a1e7e',
     'PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
 }
