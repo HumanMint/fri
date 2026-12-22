@@ -352,7 +352,7 @@ async def grade(chat, model, effort, case, result):
     name, message_source = sender(case)
     grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
     verdict, counters, status = await analyze(chat, GRADER, {
-        'situation': {**situation, 'display_name': name, 'sent_at': message_source['at'],
+        'situation': {**situation, 'display_name': name, 'sent_at': message_source.get('at'),
                       'requester_is_owner': case.get('requester_is_owner', False),
                       'available_actions': case.get('actions', {}), 'message': case['text']},
         'expectation': case['expect'], 'fri_reply': result.reply, 'fri_action': result.action,

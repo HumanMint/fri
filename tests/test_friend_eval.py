@@ -141,14 +141,27 @@ def test_judge_sees_a_case_own_name_and_date(monkeypatch):
     assert (situation['display_name'], situation['sent_at']) == ('Nova', '2025-03-04T09:30:00+00:00')
 
 
-def test_judge_sees_nothing_else_of_the_message_source(monkeypatch):
+def test_a_case_source_without_a_date_is_still_graded(monkeypatch):
     monkeypatch.setattr(fri_eval, 'friend_cases', lambda: [
-        {'name': 'plain', 'text': 'fri what day is it', 'expect': 'Says Monday.'}])
+        {'name': 'undated', 'text': 'yo fri', 'source': {'kind': 'discord_message', 'user_id': '101'},
+         'expect': 'Brief greeting.'}])
+    chat, _, judges = scripted_chat()
+    assert [row['name'] for row in run(chat)] == ['undated', 'undated:grade']
+    assert judges[0]['situation']['sent_at'] is None
+
+
+@pytest.mark.parametrize('own', [{}, {'source': {
+    **fri_eval.source(), 'user_id': '707070', 'id': '200000000000000002', 'channel_id': '808080',
+    'guild_id': '909090', 'url': 'https://discord.com/channels/909090/808080/200000000000000002'}}],
+    ids=['default source', 'own source'])
+def test_judge_sees_nothing_else_of_the_message_source(monkeypatch, own):
+    monkeypatch.setattr(fri_eval, 'friend_cases', lambda: [
+        {'name': 'plain', 'text': 'fri what day is it', 'expect': 'Says Monday.', **own}])
     chat, _, judges = scripted_chat()
     run(chat)
     assert judges[0]['situation'].keys() == {
         'display_name', 'sent_at', 'requester_is_owner', 'available_actions', 'message'}
-    sent, source = json.dumps(judges[0]), fri_eval.source()
+    sent, source = json.dumps(judges[0]), own.get('source') or fri_eval.source()
     assert not [key for key in ('user_id', 'id', 'channel_id', 'guild_id', 'url') if source[key] in sent]
 
 
