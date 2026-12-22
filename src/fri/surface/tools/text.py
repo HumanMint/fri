@@ -12,7 +12,7 @@ READ_RECENT_INVITED = ('Read up to twelve preceding same-channel messages from t
                        'complete current requests need no read.')
 GENE_DIAGNOSE = ('Read independent Gene heartbeat/command receipts and '
                  'investigate a reported failure. Works when Gene commands are unavailable. channel_id="". '
-                 'Luna triages; Sol xhigh diagnoses. Existing-feature faults may enter the owner-authorized '
+                 'Luna triages; Sol high diagnoses. Existing-feature faults may enter the owner-authorized '
                  'verification/repair pipeline; a report alone never approves code or deployment.')
 WORK_LIST = ('List your saved work in this conversation. work_id="". No private work crosses into public chat.')
 WORK_READ = ('Read exact saved work by work_id, including version and status. Never guess an ID.')

@@ -10,7 +10,7 @@ from fri.fri_chat import ChatResult
 
 
 @pytest.mark.parametrize('gate,expected_calls', [('investigate', 2), ('quiet', 1), ('failed', 1)])
-def test_failure_triage_uses_luna_then_sol_xhigh_without_commands_or_coding(monkeypatch, tmp_path, gate, expected_calls):
+def test_failure_triage_uses_luna_then_sol_high_without_commands_or_coding(monkeypatch, tmp_path, gate, expected_calls):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
         actions = Actions(agent, 20, 1, True)
@@ -32,7 +32,7 @@ def test_failure_triage_uses_luna_then_sol_xhigh_without_commands_or_coding(monk
         if gate == 'investigate':
             kwargs = agent.run.await_args.kwargs
             assert callable(kwargs.pop('erased'))  # Fenced like a tool's own request (fri #283).
-            assert kwargs == {'model': 'gpt-6.2-sol', 'effort': 'xhigh'}
+            assert kwargs == {'model': 'gpt-6.2-sol', 'effort': 'high'}
             assert result['proposed_request'] == 'Investigate lost command acknowledgements'
         assert result['receipts'] == receipts[:1]
         assert [call.args[1] for call in fri.api.await_args_list] == ['/chat/context', '/controls/health', '/controls/recent']
