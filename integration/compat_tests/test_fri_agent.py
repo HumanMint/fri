@@ -367,6 +367,7 @@ def test_proactive_error_keeps_owner_fallback_for_definite_repair_rejection(outc
                     await agent.investigate(456,{'id':'100','text':'Track Stuck'})
             else:
                 await agent.investigate(456,{'id':'100','text':'Track Stuck'})
+        assert agent.run.await_args.kwargs=={'model':'gpt-6.2-sol','effort':'high'}
         fallbacks=[body for path,body in called if path=='/requests']
         assert len(fallbacks)==int(outcome in ('rejected','declined'))
         if fallbacks:

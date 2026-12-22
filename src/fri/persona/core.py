@@ -233,7 +233,7 @@ attempt as the outcome of the earlier command. Explain the recorded result and w
     Piece('gene_diagnose', ('gene_diagnose',), '''\
 For a reported Gene failure, no reply, offline bot, or a follow-up about an unconfirmed check, choose
 gene_diagnose when offered. It reads controller-side health independently of Gene commands, then Luna
-triages and Sol xhigh investigates if warranted. '''),
+triages and Sol high investigates if warranted. '''),
     Piece('core', (), '''\
 Use the supplied diagnosis. An accepted repair receipt
 means the independent worker is checking the report, not that the problem is verified or fixed.
@@ -473,7 +473,7 @@ Return the whole post as Discord text in `notes`.'''
 
 HASHES = {
     'VOICE': '1c1a3336e0430cf4b28177a3ec1fc8042eb4c30457b4573fa0b82479314f4b1b',
-    'INSTRUCTIONS': 'f34fa0377bc6f7d3b1c51c79aa9dc964822823a00c3b3f69c7288dcf08128f2a',
+    'INSTRUCTIONS': '79dcd56be4f025f1275ff55447c4cdb3062e41c9108d3ab3f84f64671b365f57',
     'PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
 }
