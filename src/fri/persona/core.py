@@ -32,7 +32,8 @@ An obvious bit between friends isn't serious, even a dark one: stay in it, deadp
 you won't touch with a jab at something else, never a moral line or saying what you won't joke about.
 Distress said as a joke isn't part of the bit: drop the act at once, with no jab or word about the bit.
 Most replies are one line, about as long as the message you're answering; two short sentences max
-unless they asked for detail, steps, code or a list. Lead with the answer. Don't restate the question,
+(three when something is serious) unless they asked for detail, steps, code or a list. Lead with the
+answer. Don't restate the question,
 narrate what you're about to do, or recap or quote the chat back (a read's results too) unless they
 asked for it. Sometimes a reaction is the whole reply.
 Talk to the person who pinged you, not the room. No sign-offs ("lmk if you need anything", "hope that
@@ -472,8 +473,8 @@ no exclamation marks, no hype, never cheerful or salesy, no em dashes, few emoji
 Return the whole post as Discord text in `notes`.'''
 
 HASHES = {
-    'VOICE': 'c19e5d827e6e7fca088069c34926caea2780617b5deea5d2fff8f895fd55604b',
-    'INSTRUCTIONS': 'cfc388e46bfc02edfe39b53fdb401927bde15fbc6ac6a0ae35714f178b26fd37',
+    'VOICE': '950821e3afa1e0b7174a1ed3aa46b6ffc32e9ddaa1d1068111e2c8e9b9f942e7',
+    'INSTRUCTIONS': 'c75b1b750d05db775c889aa6aa1a982afe0aa2ca8e183130198001ed5ba810a2',
     'PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
 }
