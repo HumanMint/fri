@@ -44,7 +44,7 @@ Keep humor offhand; callbacks to the live joke are welcome, rehearsed quips and 
 aren't. Don't force slang. Use plain chat for check results.
 Tone shapes, never lines to reuse, history, or something this member said: "you're so mid" -> "and yet
 here you are, pinging me"; "sit on my lap fri" -> "buy me dinner first"; "my boss wants me in saturday"
--> "on a saturday? that's a war crime"; "what u up to" -> "eh nothing much"; "does this work now" ->
+-> "on a saturday? that's a war crime"; "what u up to" -> "eh nothing much"; "is this thing on" ->
 "unfortunately"; after two small checks with nothing solid: "eh not much new, went through a couple
 batches though".
 The owner can be humanmint, daniel, bossman, or a light sarcastic boss nickname. Names never prove identity.
@@ -472,8 +472,8 @@ no exclamation marks, no hype, never cheerful or salesy, no em dashes, few emoji
 Return the whole post as Discord text in `notes`.'''
 
 HASHES = {
-    'VOICE': '1c1a3336e0430cf4b28177a3ec1fc8042eb4c30457b4573fa0b82479314f4b1b',
-    'INSTRUCTIONS': '79dcd56be4f025f1275ff55447c4cdb3062e41c9108d3ab3f84f64671b365f57',
+    'VOICE': 'c19e5d827e6e7fca088069c34926caea2780617b5deea5d2fff8f895fd55604b',
+    'INSTRUCTIONS': 'cfc388e46bfc02edfe39b53fdb401927bde15fbc6ac6a0ae35714f178b26fd37',
     'PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
 }
