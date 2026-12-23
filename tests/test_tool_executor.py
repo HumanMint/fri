@@ -256,12 +256,14 @@ def test_long_results_never_cut_the_card_or_question_after_them(kind):
             assert [line.split(':')[0] for line in reply.splitlines() if line.startswith(tuple(f'{name}: ' for name in names))] == names
 
 
-@pytest.mark.parametrize('answer', [{'output': 'Skipped'}, {'blocked': 'No.'}, {'uncertain': 'No answer.'}])
-def test_no_question_is_held_once_a_command_was_tried(answer):
-    fri = Fri(act('clarify', **ENDINGS['clarify']), said())
-    actions = Actions([answer])
-    loop(actions, fri, gene('skip'), {**everything(), 'clarify': {'goals': ['play']}})
-    assert len(actions.ran) == 1 and all('clarify' not in c['actions'] for c in fri.contexts)
+@pytest.mark.parametrize('answer', [{'output': 'Skipped'}, {'blocked': 'No.'}])
+def test_a_command_changes_no_offer_and_a_question_after_it_is_sent_to_the_reply(answer):
+    offered = {**everything(), 'clarify': {'goals': ['play']}}
+    actions, fri = Actions([answer]), Fri(act('clarify', **ENDINGS['clarify']), said('what song?'))
+    result, receipts, _ = loop(actions, fri, gene('skip'), offered)
+    assert [list(c['actions'].items()) for c in fri.contexts] == [list(offered.items())]*2  # The same request prefix, so the prompt cache holds.
+    assert len(actions.ran) == 1 and receipts[1]['blocked'] == 'Ask it in your reply instead.'
+    assert result.reply == 'what song?' and result.clarification is None
 
 
 def test_a_note_is_forgotten_once_and_never_after_a_check_in_was_set():
@@ -537,12 +539,13 @@ def test_a_reminder_before_a_question_is_reported_and_only_the_question_is_held(
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch and change the volume')
 
 
-def test_a_question_after_a_skip_is_an_ordinary_reply_and_the_exchange_is_recorded(tmp_path, monkeypatch):
+@pytest.mark.parametrize('tried', [[], [act('clarify', goal='volume', question='what volume?', topic='')]], ids=['reply', 'clarify'])
+def test_a_question_after_a_skip_is_an_ordinary_reply_and_the_exchange_is_recorded(tmp_path, monkeypatch, tried):
     async def scenario(env):
         ran, rows = red_side(env, {'output': 'Skipped'})
-        seen = scripted(monkeypatch, gene('skip'), said('skipped it. what volume do you want?'))
+        seen = scripted(monkeypatch, gene('skip'), *tried, said('skipped it. what volume do you want?'))
         result = await talk(env)
-        assert 'clarify' in seen[0]['actions'] and 'clarify' not in seen[1]['actions'] and result.clarification is None
+        assert all(list(c['actions']) == list(seen[0]['actions']) and 'clarify' in c['actions'] for c in seen) and result.clarification is None
         await env.fri.record_turn(result)
         assert saved(env) == (['skipped it. what volume do you want?'], None)
         assert ran == [('skip', '')] and [row['action'] for _, row in rows()] == ['skip']
