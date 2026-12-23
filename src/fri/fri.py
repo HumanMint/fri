@@ -1026,7 +1026,7 @@ class Fri(discord.Client):
                 self.shaped(context, guild_id, summarized, memory_query(context, context.get('recent', [])), channel_id if visibility == 'public' else '')
                 actions = Actions(self.agent, user_id, channel_id, visibility == 'public') if self.agent else None
                 if actions:
-                    actions.invitation = invitation
+                    actions.invitation, actions.ambient = invitation, bool(last_look)  # Only an unprompted reply has that look.
                     actions.turn_context = context
                     actions.event, actions.scope, actions.revision = event, scope, context['revision']
                     actions.message, actions.model, actions.effort = clean(text, 4000), context['model'], context['effort']
@@ -1144,7 +1144,7 @@ class Fri(discord.Client):
                         await require_current_images(context, event)
                     receipt = receipts[-1]
                     action_kind = receipt['kind']
-                    from .fri_outcomes import ACTIONS, unrecorded
+                    from .fri_outcomes import unrecorded
                     try:
                         current = await self.api('POST', '/chat/context', scope)
                     except (commands.UserFeedbackCheckFailure, TimeoutError):
@@ -1157,8 +1157,7 @@ class Fri(discord.Client):
                                       else r.get('gene_result', r).get('diagnostic'))), {})
                     from .fri_web import attributed_reply
                     # It replaces the whole reply, so only where the turn has nothing else to report.
-                    alone = (not any(r['kind'] in ACTIONS for r in receipts)
-                             and sum(r['kind'] in ('web_search', 'web_sources') for r in receipts) == 1)
+                    alone = sum(r['kind'] != 'web_refine' for r in receipts) == 1
                     sourced_reply = alone and attributed_reply(result, receipt, actions, text, (actions.pending or {}).get('request_text', ''))
                     # An action's proposal used to be discarded here. Keep the checked diagnosis
                     # as a real preview unless the controller accepted it for automatic verification.

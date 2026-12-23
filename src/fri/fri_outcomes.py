@@ -6,6 +6,7 @@ from enum import Enum
 from .fri_links import EMPTY, SPACE, link_posts, linked
 from .fri_memory import clip, units
 from .fri_notices import notice_text
+from .gene_controls import COMMANDS
 from .privacy import clean
 
 LIMIT = 1800  # UTF-16 units, as Discord counts a message's length.
@@ -65,7 +66,7 @@ def report(receipts, say):
     told = [r for r in receipts if r['kind'] in ACTIONS or r is receipts[-1]]
     if len(told) == 1:
         return [say(told[0])]
-    names = [r['kind'] == 'gene_command' and r.get('action') or
+    names = [r['kind'] == 'gene_command' and r.get('action') in COMMANDS and r['action'] or
              ACTIONS.get(r['kind'], 'lookup' if r['kind'].startswith('web_') else 'check') for r in told]
     return [f'{name}: {say(r)}' for name, r in zip(names, told)]
 

@@ -80,7 +80,7 @@ class Actions:
         self.image_context = {}
         self.music_receipts = []  # This member's Gene receipts here, as the controller has them.
         self.media_allowed = False
-        self.invitation = None
+        self.invitation, self.ambient = None, False
         self.turn_context = None
         # The author's erasures since their message came in, for a turn whose fence isn't in turn_context (an outside
         # ping, see Fri.invited_talk): called like the fence's own (see Fri.talk).

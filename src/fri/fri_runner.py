@@ -14,7 +14,7 @@ from .fri_actions import LOOKUPS
 from .fri_chat import ChatResult
 from .fri_errors import ControllerRejected, TurnUnreachable
 from .fri_images import require_current as require_current_images
-from .fri_outcomes import Outcome, fallback, queued_ack
+from .fri_outcomes import ACTIONS, Outcome, fallback, queued_ack
 from .fri_outcomes import receipt as tool_receipt
 from .gene_controls import control_text
 
@@ -28,7 +28,7 @@ FILLER = set('play queue put on add start some the a that this song track by for
 
 def only_play(text, argument):
     """Whether the message asks for nothing beyond that song. If unsure, no: the model is asked again."""
-    return set(re.findall(r'\w+', text.casefold())) <= FILLER.union(re.findall(r'\w+', argument.casefold()))
+    return set(re.findall(r'\w+', re.sub(r'<@!?\d+>', ' ', text).casefold())) <= FILLER.union(re.findall(r'\w+', argument.casefold()))
 
 
 def reads(kind):
@@ -66,16 +66,19 @@ async def _run(fri, actions, text, context, result, progress):
 
     def history():
         return {'action_result': steps[-1], 'action_results': list(steps)}
-    outside = bool(getattr(getattr(actions, 'invitation', None), 'outside', False))
+    # An unprompted reply or an outside ping: each tool once, and nothing after an action or a step that didn't complete.
+    brief = getattr(actions, 'ambient', False) or bool(getattr(getattr(actions, 'invitation', None), 'outside', False))
+    limit = 4 if brief else MAX_STEPS
     continued = bool(getattr(actions, 'pending', None) or len((getattr(actions, 'conversation', None) or {}).get('message_burst', [])) > 1)
-    for _ in range(MAX_STEPS):
+    for _ in range(limit):
         action = result.action
         if not action:
             break
         kind = action['kind']
         actions.web_attribution = None
         spec = TOOLS.get(kind)
-        if executor.check(action, offered, spec):
+        refused, kept = executor.check(action, offered, spec), dict(offered)
+        if refused and (brief or not steps):
             if steps:
                 return ChatResult(reply=fallback(steps), status='completed'), steps, research
             raise commands.UserFeedbackCheckFailure(UNAVAILABLE)
@@ -83,13 +86,15 @@ async def _run(fri, actions, text, context, result, progress):
         progress['active'] = kind, named
         images = len(context.get('images') or ())
         try:
+            if refused:  # The rest of the job still goes on.
+                raise ControllerRejected(UNAVAILABLE)
             if (kind == 'gene_command' and action.get('action') in ('pause', 'resume', 'skip', 'stop')
                     and not getattr(actions, 'music_context', False)
                     and control_text(getattr(actions, 'message', '')) in ('pause', 'resume', 'skip', 'stop', 'unpause')):
                 raise ControllerRejected('Ask whether they mean music playback when there is no recent music context.')
             receipt = await actions.execute(action)
         except TurnUnreachable as exc:  # The turn's outage (see Actions.fenced): earlier steps are still reported.
-            if not steps or outside:
+            if not steps or brief:
                 raise
             steps.append(tool_receipt(kind, {**named, **({'error': str(exc)} if reads(kind) else {'uncertain': UNCONFIRMED})}))
             return ChatResult(reply=fallback(steps), status='completed'), steps, research
@@ -112,7 +117,7 @@ async def _run(fri, actions, text, context, result, progress):
                 if kind == 'web_search':  # Another topic: taken in turn, so the cap leaves links from both.
                     both = [url for pair in zip_longest(fresh['sources'], research['sources']) for url in pair if url]
                 fresh['sources'] = list(dict.fromkeys(both))[:8]
-                if kind == 'web_refine':
+                if kind != 'web_search':
                     receipt['sources'] = fresh['sources']
         if kind == 'web_search' and (fresh or research):
             offer_after['web_refine'] = {'description': WEB_REFINE}
@@ -132,7 +137,7 @@ async def _run(fri, actions, text, context, result, progress):
                 status='completed', social_preview=receipt['social_preview']), steps, research
         if fresh:
             research = progress['research'] = fresh
-        if outside or kind in ONCE:
+        if brief or kind in ONCE:
             offered.pop(kind, None)
         offered.update(offer_after)
         if getattr(actions, 'search_count', 0) >= LOOKUPS:
@@ -143,18 +148,20 @@ async def _run(fri, actions, text, context, result, progress):
             offered = {key: value for key, value in offered.items() if getattr(TOOLS.get(key), 'read_only_after_history', False)}
             if getattr(getattr(actions, 'history', None), 'dm_request', None) is not None:
                 offered = {}  # An own-DM search is the turn's only step.
-        if (spec and spec.terminal) or (outside and receipt['outcome'] != Outcome.COMPLETED):
+        if (spec and spec.terminal) or (brief and (kind in ACTIONS and kind != 'work_save' or receipt['outcome'] != Outcome.COMPLETED)):
             offered = {}
+        if refused:
+            offered = kept
         # Reading private member evidence cannot become a persistent draft or a public post.
         if actions.private_evidence:
             offered = {key: value for key, value in offered.items()
                        if not (spec := TOOLS.get(key)) or not (spec.revoked_after_private_read or spec.persistent_write)}
-        if len(steps) == MAX_STEPS:
+        if len(steps) == limit:
             offered = {}
         trace.append({'call_id': result.tool_call_id, 'name': kind, 'args': {k: v for k, v in action.items() if k != 'kind'},
                       'receipt': receipt, 'remaining_actions': dict(offered), 'new_images': looked})
         await recheck(actions, context)
-        if queued_ack(steps) and not continued and only_play(text, action['argument']):  # Nothing left to word: the receipt is the reply.
+        if queued_ack(steps) and not continued and (brief or only_play(text, action['argument'])):  # Nothing left to word: the receipt is the reply.
             return ChatResult(reply=fallback(steps), status='completed'), steps, research
         try:
             result = await fri.chat_once(text, {**context, 'actions': offered, 'tool_trace': list(trace),
