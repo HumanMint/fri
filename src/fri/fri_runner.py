@@ -21,6 +21,7 @@ from .gene_controls import control_text
 STEPS, TIMEOUT = (8), (300)  # Fri's own numbers.
 MAX_STEPS = STEPS
 ONCE = ('history_search', 'web_refine', 'work_save', 'forget')  # Every other tool stays on offer after a use.
+ASK_IN_REPLY = 'Ask it in your reply instead.'
 UNCONFIRMED = 'Completion was not confirmed. Do not claim success or retry automatically.'
 FILLER = set('play queue put on add start some the a that this song track by for me us please pls can could you u hey yo fri '
              'gene it now next up'.split())
@@ -77,7 +78,10 @@ async def _run(fri, actions, text, context, result, progress):
         kind = action['kind']
         actions.web_attribution = None
         spec = TOOLS.get(kind)
-        refused, kept = executor.check(action, offered, spec), dict(offered)
+        refused, kept = executor.check(action, offered, spec) and UNAVAILABLE, dict(offered)
+        # The controller holds no question for a message a command used. Still offered: a changed tool list costs the prompt cache.
+        if kind == 'clarify' and any(step['kind'] == 'gene_command' for step in steps):
+            refused = refused or ASK_IN_REPLY
         if refused and (brief or not steps):
             if steps:
                 return ChatResult(reply=fallback(steps), status='completed'), steps, research
@@ -87,7 +91,7 @@ async def _run(fri, actions, text, context, result, progress):
         images = len(context.get('images') or ())
         try:
             if refused:  # The rest of the job still goes on.
-                raise ControllerRejected(UNAVAILABLE)
+                raise ControllerRejected(refused)
             if (kind == 'gene_command' and action.get('action') in ('pause', 'resume', 'skip', 'stop')
                     and not getattr(actions, 'music_context', False)
                     and control_text(getattr(actions, 'message', '')) in ('pause', 'resume', 'skip', 'stop', 'unpause')):
@@ -144,8 +148,6 @@ async def _run(fri, actions, text, context, result, progress):
             offered.pop('web_search', None), offered.pop('web_refine', None)
         if receipt.get('task_kind') == 'checkin':
             offered.pop('forget', None)  # Its erasure would cancel the check-in.
-        if kind == 'gene_command':
-            offered.pop('clarify', None)  # The controller holds no question for a message a command used.
         if kind == 'history_search' or (receipt['outcome'] == Outcome.UNCERTAIN and not reads(kind)):
             offered = {key: value for key, value in offered.items() if getattr(TOOLS.get(key), 'read_only_after_history', False)}
             if getattr(getattr(actions, 'history', None), 'dm_request', None) is not None:
