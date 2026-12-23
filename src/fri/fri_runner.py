@@ -162,8 +162,10 @@ async def _run(fri, actions, text, context, result, progress):
                        if not (spec := TOOLS.get(key)) or not (spec.revoked_after_private_read or spec.persistent_write)}
         if len(steps) == limit:
             offered = {}
+        # The turn's first message holds the first offer: only a new or changed entry repeats its details.
+        named_only = {key: {} if initial.get(key) == value else value for key, value in offered.items()}
         trace.append({'call_id': result.tool_call_id, 'name': kind, 'args': {k: v for k, v in action.items() if k != 'kind'},
-                      'receipt': receipt, 'remaining_actions': dict(offered), 'new_images': looked})
+                      'receipt': receipt, 'remaining_actions': named_only, 'new_images': looked})
         await recheck(actions, context)
         if queued_ack(steps) and not continued and (brief or only_play(text, action['argument'])):  # Nothing left to word: the receipt is the reply.
             return ChatResult(reply=fallback(steps), status='completed'), steps, research
