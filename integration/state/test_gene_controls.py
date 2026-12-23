@@ -1,18 +1,24 @@
 import asyncio
 import copy
 import datetime as dt
+import importlib.util
 import itertools
 import json
+import subprocess
 import time
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 import httpx
 import pytest
+from compat_tests.red import red, runtime
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
-from fri.state.control_store import Controls
+from fri.state.control_store import Controls, source_key
 from fri.state.gene_controls import COMMANDS, arguments
 from fri.state.store import Store
 from state.test_api import headers
@@ -311,4 +317,150 @@ def test_a_poll_whose_client_was_already_gone_claims_nothing(tmp_path):
             assert b'null' in b''.join(m.get('body', b'') for m in sent)
             claim = (await client.post('/runtime/controls/poll', headers=headers('runtime'), json=poll)).json()
             assert claim and claim['action'] == 'play'  # Still queued for a poller that is there.
+    asyncio.run(scenario())
+
+
+# Several commands from one message: each in its own slot, and nothing of it ever twice.
+TURN, OTHER_TURN = 'a'*32, 'b'*32
+
+
+def rows(store):
+    with store.connection() as db:
+        return [(row['id'], row['payload']) for row in db.execute('SELECT id,payload FROM gene_controls ORDER BY created,rowid')]
+
+
+def three(controls, turn=TURN):
+    """One message's three commands, queued by one turn."""
+    body = control_body(request_text='fri skip this, play Dreams and set the volume to 40', turn=turn)
+    bodies = [{**body, 'action': action, 'argument': argument} for action, argument in (('skip', ''), ('play', 'Dreams'), ('volume', '40'))]
+    return bodies, [controls.enqueue(each)['id'] for each in bodies]
+
+
+def test_one_turn_queues_a_messages_commands_in_order_each_in_its_own_slot(controls_api):
+    client, controls = controls_api
+    bodies, queued = three(controls)
+    source = bodies[0]['source']['id']
+    assert queued == [source_key('123', source), source_key('123', source+':1'), source_key('123', source+':2')]
+    claims = [controls.poll(list(COMMANDS)) for _ in range(4)]
+    assert [claim and claim['action'] for claim in claims] == ['skip', 'play', 'volume', None]
+    assert client.post('/controls', headers=headers('fri'), json={**bodies[0], 'turn': 'not-a-turn'}).status_code == 422
+    assert client.post('/controls', headers=headers('fri'), json={**bodies[0], 'action': 'stop'}).json()['id'] == source_key('123', source+':3')
+
+
+@pytest.mark.parametrize('turn', [TURN, OTHER_TURN, ''])
+@pytest.mark.parametrize('reopened', [False, True])
+def test_a_replayed_message_gets_its_recorded_commands_and_queues_nothing(controls_api, turn, reopened):
+    _, controls = controls_api
+    bodies, queued = three(controls)
+    before = rows(controls.store)
+    if reopened:
+        controls = Controls(Store(controls.store.path))
+    assert [controls.enqueue({**body, 'turn': turn, 'argument': body['argument'].upper()})['id'] for body in bodies] == queued
+    if turn != TURN:  # Another turn, or a rerun of the edited message, adds nothing to it.
+        with pytest.raises(ValueError, match='already handled'):
+            controls.enqueue({**bodies[0], 'turn': turn, 'action': 'stop', 'request_text': 'fri stop'})
+    assert rows(controls.store) == before and len(before) == 3
+
+
+def test_a_ninth_command_is_refused(controls_api):
+    _, controls = controls_api
+    body = control_body(turn=TURN)
+    queued = [controls.enqueue({**body, 'argument': f'song {n}'})['id'] for n in range(8)]
+    with pytest.raises(ValueError, match='already handled'):
+        controls.enqueue({**body, 'argument': 'song 8'})
+    assert [row[0] for row in rows(controls.store)] == queued and len(set(queued)) == 8
+
+
+def test_a_row_from_before_turns_keeps_its_message_to_that_one_command(controls_api):
+    _, controls = controls_api
+    body = control_body()
+    queued = controls.enqueue(body)['id']
+    assert controls.enqueue({**body, 'turn': TURN})['id'] == queued
+    with pytest.raises(ValueError, match='already handled'):
+        controls.enqueue({**body, 'turn': TURN, 'argument': 'Dreams'})
+    assert len(rows(controls.store)) == 1
+
+
+@pytest.mark.parametrize('privacy', ['clear', 'erase', 'disable'])
+def test_an_erasure_takes_every_command_of_a_message_and_its_slots_stay_shut(controls_api, privacy):
+    _, controls = controls_api
+    bodies, queued = three(controls)
+    if privacy == 'clear':
+        controls.store.clear_chats('20')
+    elif privacy == 'erase':
+        controls.store.erase_user('20')
+    else:
+        controls.store.personal_control('20', 'disable')
+    assert rows(controls.store) == [(key, '{}') for key in queued] and controls.poll(list(COMMANDS)) is None
+    with controls.store.connection() as db:
+        revision = db.execute("SELECT revision FROM chat_revisions WHERE user_id='20'").fetchone()[0]
+    for body in (bodies[0], {**bodies[0], 'action': 'stop'}):
+        with pytest.raises(ValueError, match='already handled'):
+            controls.enqueue({**body, 'revision': revision})
+
+
+def test_only_a_messages_first_command_waits_for_the_last_ones_spacing(controls_api):
+    _, controls = controls_api
+    three(controls)
+    with pytest.raises(ValueError, match='Give Gene a moment'):
+        controls.enqueue(control_body(turn=OTHER_TURN))
+    assert len(rows(controls.store)) == 3
+
+
+BASE = '8f36bc5ae027c6a777b37a68970e84a44909cc35'  # The last version with one command per message.
+
+
+def test_the_version_before_reads_a_database_with_several_commands_of_a_message(controls_api, tmp_path):
+    """A rollback: it starts, gives the message its first command's id, and queues nothing."""
+    _, controls = controls_api
+    bodies, queued = three(controls)
+    before = rows(controls.store)
+    old = subprocess.run(['git', 'show', f'{BASE}:src/fri/state/control_store.py'], cwd=Path(__file__).parent, capture_output=True, text=True, check=True)
+    path = tmp_path/'control_store_before.py'
+    path.write_text(old.stdout)
+    spec = importlib.util.spec_from_file_location('fri.state.control_store_before', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    store = Store(controls.store.path)
+    with store.connection() as db:
+        module.initialize(db)
+    rolled_back = module.Controls(store)
+    assert [rolled_back.enqueue(body)['id'] for body in bodies] == [queued[0]]*3
+    assert rows(store) == before
+    assert [rolled_back.poll(list(COMMANDS))['action'] for _ in range(3)] == ['skip', 'play', 'volume']
+
+
+@red
+def test_real_red_runs_two_commands_of_one_message_once_each_in_order(controls_api):
+    async def scenario():
+        _, controls = controls_api
+        bot, runner, cog, claim, member, channel, calls, message = await runtime()
+        member.voice = SimpleNamespace(channel=SimpleNamespace(id=8))
+        message.content = 'fri pause this and play Dreams'
+
+        async def started(method, path, body):
+            controls.start(path.split('/')[-2], body['lease'])
+        cog.api = AsyncMock(side_effect=started)
+
+        async def drain():
+            done = []
+            while claimed := controls.poll(list(COMMANDS)):
+                result = await runner.execute(cog, claimed)
+                controls.finish(claimed['id'], claimed['lease'], result)
+                done.append(claimed['id'])
+            return done
+        body = {**control_body(turn=TURN, request_text=message.content), 'source': claim['source']}
+        bodies = [{**body, 'action': 'pause', 'argument': ''}, {**body, 'action': 'play', 'argument': 'Dreams'}]
+        try:
+            with patch('lavalink.get_player', return_value=SimpleNamespace(paused=False, store=Mock())):
+                queued = [controls.enqueue(each)['id'] for each in bodies]
+                assert await drain() == queued and calls == ['toggle', (member, 'Dreams', message.id)]
+                receipts = [controls.result(key, '20', '123', 'public:1') for key in queued]
+                assert receipts[0]['output'] == 'Paused' and 'Track Enqueued' in receipts[1]['output']
+                assert [controls.enqueue({**each, 'turn': OTHER_TURN})['id'] for each in bodies] == queued  # Heard again.
+                with pytest.raises(ValueError, match='already handled'):
+                    controls.enqueue({**body, 'turn': OTHER_TURN, 'action': 'stop', 'argument': ''})
+                assert await drain() == [] and len(calls) == 2
+        finally:
+            await bot.close()
     asyncio.run(scenario())
