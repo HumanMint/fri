@@ -6,6 +6,7 @@ import copy
 import datetime as dt
 import json
 import time
+from uuid import uuid4
 
 import discord
 
@@ -31,6 +32,8 @@ from .gene_controls import arguments, grounded, own_words
 from .privacy import clean
 from .web_policy import public_query
 
+LOOKUPS = 3  # Web lookups one message can use, refinements included.
+TOO_MANY = {'blocked': 'Three lookups per message is the limit. Use what they found, or ask for the rest in a new message.'}
 CATCH_UP_MESSAGES, CATCH_UP_SECONDS = 100, 12 * 3600
 OWN_TURNS = 'research-own-turns'  # A controller that lets a lookup reuse the speaker's own saved words here.
 CATCH_UP_CHARS = 20000  # Serialized rows, so emoji-heavy chat can't blow up the prompt.
@@ -63,6 +66,7 @@ class Actions:
         self.owner = user == self.fri.owner_id and not public
         self.sources, self.revisions, self.overview = set(), {}, None
         self.message, self.model, self.effort = '', '', ''
+        self.turn = uuid4().hex  # Tells this turn's Gene commands from a replay of its message.
         self.event, self.scope, self.revision = None, {}, 0
         self.web_research = []
         self.settings_version = None
@@ -409,8 +413,10 @@ class Actions:
         return {'blocked': 'That question cannot extend an earlier command. Ask for a fresh complete request.'}
 
     async def web_refine(self, action):
+        if self.search_count >= LOOKUPS:
+            return TOO_MANY
         if (not self.agent.state.get('web_search_enabled') or not self.research or
-                self.search_count != 1 or action.get('query') not in ('', self.research['query'])):
+                action.get('query') not in ('', self.research['query'])):
             return {'blocked': 'There is no current public lookup to refine.'}
         self.search_count += 1
         result, status = await self.lookup_public(self.research['query'], self.research)
@@ -419,10 +425,12 @@ class Actions:
         return result
 
     async def web_search(self, action):
+        if self.search_count >= LOOKUPS:
+            return TOO_MANY
         query = research_query(action.get('query'), self.message, self.pending)
         earlier = None if query else self.said_earlier(action.get('query'))
         query = action.get('query') if earlier else query
-        if not self.agent.state.get('web_search_enabled') or not query or self.search_count:
+        if not self.agent.state.get('web_search_enabled') or not query:
             return self.no_topic()
         if not public_query(query, self.message) and not earlier and not await self.pending_unchanged():
             return {'blocked': 'The earlier question changed. Ask briefly which topic they mean.'}
@@ -652,7 +660,7 @@ class Actions:
         self.sources.add(target)
         submitted = await self.fri.api('POST', '/controls', {**self.scope, 'source': discord_source(self.event).model_dump(),
             'target_channel_id': target, 'request_text': clean(self.event.content, 4000),
-            'action': verb, 'argument': argument, 'revision': self.revision,
+            'action': verb, 'argument': argument, 'revision': self.revision, 'turn': self.turn,
             'continuation_id': (burst or self.pending)['source']['id'] if continued else '',
             'burst_origin': self.conversation['message_burst'][-2] if burst else None, 'grounded': True,
             'addressed_bot_id': str(getattr(getattr(self.fri, 'user', None), 'id', ''))})

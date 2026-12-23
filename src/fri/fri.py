@@ -1144,7 +1144,7 @@ class Fri(discord.Client):
                         await require_current_images(context, event)
                     receipt = receipts[-1]
                     action_kind = receipt['kind']
-                    from .fri_outcomes import unrecorded
+                    from .fri_outcomes import ACTIONS, unrecorded
                     try:
                         current = await self.api('POST', '/chat/context', scope)
                     except (commands.UserFeedbackCheckFailure, TimeoutError):
@@ -1153,10 +1153,13 @@ class Fri(discord.Client):
                         return ChatResult(reply=unrecorded(receipts, reason='Access or memory changed before I could safely show the details.'), status='completed')
                     fb = context['fence'].get('forgotten_baseline')  # Only past the revision check: a concurrent erasure still fails closed.
                     result.notes = []
-                    diagnosis = (receipt if action_kind == 'gene_diagnose'
-                                 else receipt.get('gene_result', receipt).get('diagnostic', {}))
+                    diagnosis = next((found for r in reversed(receipts) if (found := r if r['kind'] == 'gene_diagnose'
+                                      else r.get('gene_result', r).get('diagnostic'))), {})
                     from .fri_web import attributed_reply
-                    sourced_reply = attributed_reply(result, receipt, actions, text, (actions.pending or {}).get('request_text', ''))
+                    # It replaces the whole reply, so only where the turn has nothing else to report.
+                    alone = (not any(r['kind'] in ACTIONS for r in receipts)
+                             and sum(r['kind'] in ('web_search', 'web_sources') for r in receipts) == 1)
+                    sourced_reply = alone and attributed_reply(result, receipt, actions, text, (actions.pending or {}).get('request_text', ''))
                     # An action's proposal used to be discarded here. Keep the checked diagnosis
                     # as a real preview unless the controller accepted it for automatic verification.
                     proposal, result.draft = diagnosis.get('proposed_request', ''), None
