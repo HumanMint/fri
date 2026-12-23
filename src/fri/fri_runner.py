@@ -123,17 +123,17 @@ async def _run(fri, actions, text, context, result, progress):
             offer_after['web_refine'] = {'description': WEB_REFINE}
         steps.append(receipt)
         if receipt.get('clarification'):
-            return ChatResult(reply=receipt['clarification']['question'], status='completed',
+            return ChatResult(reply=fallback(steps, receipt['clarification']['question']), status='completed',
                               clarification=receipt['clarification']), steps, research
         if kind == 'preview_voice':
             preview = receipt.get('settings_preview')
-            return ChatResult(reply='Voice settings preview prepared. Nothing is saved until you click Apply.' if preview
-                else fallback(steps), status='completed', settings_preview=preview), steps, research
+            return ChatResult(reply=fallback(steps, 'Voice settings preview prepared. Nothing is saved until you click Apply.' if preview
+                else '', 'voice settings: '), status='completed', settings_preview=preview), steps, research
         if receipt.get('post_preview'):
-            return ChatResult(reply='Post preview prepared. Nothing is sent until you click Send once.',
+            return ChatResult(reply=fallback(steps, 'Post preview prepared. Nothing is sent until you click Send once.', 'post: '),
                 status='completed', post_preview=receipt['post_preview']), steps, research
         if receipt.get('social_preview'):
-            return ChatResult(reply='Preview prepared. Nothing is scheduled or published until you confirm it.',
+            return ChatResult(reply=fallback(steps, 'Preview prepared. Nothing is scheduled or published until you confirm it.', 'card: '),
                 status='completed', social_preview=receipt['social_preview']), steps, research
         if fresh:
             research = progress['research'] = fresh
@@ -144,6 +144,8 @@ async def _run(fri, actions, text, context, result, progress):
             offered.pop('web_search', None), offered.pop('web_refine', None)
         if receipt.get('task_kind') == 'checkin':
             offered.pop('forget', None)  # Its erasure would cancel the check-in.
+        if kind == 'gene_command':
+            offered.pop('clarify', None)  # The controller holds no question for a message a command used.
         if kind == 'history_search' or (receipt['outcome'] == Outcome.UNCERTAIN and not reads(kind)):
             offered = {key: value for key, value in offered.items() if getattr(TOOLS.get(key), 'read_only_after_history', False)}
             if getattr(getattr(actions, 'history', None), 'dm_request', None) is not None:

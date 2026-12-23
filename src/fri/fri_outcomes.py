@@ -71,15 +71,21 @@ def report(receipts, say):
     return [f'{name}: {say(r)}' for name, r in zip(names, told)]
 
 
-def fallback(receipts):
+def fallback(receipts, ending='', label=''):
     """Never infer playback, publish a private read, or repeat a side effect. A post link in it (Gene's output, a search
-    answer) goes out only if the receipts showed it as a source, as with the model's own reply (see fri_links)."""
+    answer) goes out only if the receipts showed it as a source, as with the model's own reply (see fri_links).
+    `ending`: the last step's own words (a card or a question), never cut, labelled only after an earlier action."""
     evidence = {'action_results': receipts}
     lines = report(receipts, lambda r: link_posts(one(r), evidence))
-    if units(text := '\n'.join(lines)) <= LIMIT:
+    if ending:
+        if len(lines) == 1:
+            return ending
+        lines.pop()
+        ending = f'\n{label}{ending}'
+    if units(text := '\n'.join(lines)+ending) <= LIMIT:
         return text
-    share = LIMIT//len(lines) - (len(lines) > 1)  # Each its part, so a long result can't cut off a later one.
-    return '\n'.join(fit(line, evidence, share) for line in lines)
+    share = (LIMIT-units(ending))//len(lines) - (len(lines) > 1)  # Each its part, so a long result can't cut off a later one.
+    return '\n'.join(fit(line, evidence, share) for line in lines)+ending
 
 
 def fit(text, evidence, limit=LIMIT):
