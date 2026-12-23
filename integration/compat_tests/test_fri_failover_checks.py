@@ -13,7 +13,10 @@ import httpx
 import pytest
 
 from compat_tests.mention_helpers import environment
+from compat_tests.test_fri_chat import call_event
 from fri.fri_chat import Chat
+from fri.state.control_store import Controls
+from fri.state.gene_controls import COMMANDS
 from fri.state.store import CLAUDE_SOFT_LIMIT
 
 
@@ -295,6 +298,52 @@ def test_the_real_controllers_spend_guard_blocks_claude_when_the_plan_fails(monk
                 await agent.handle(event)
             await asyncio.gather(*fri.usage_deliveries)
             assert [provider for provider, _ in sent] == ['chatgpt']
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
+def test_a_provider_taking_over_mid_turn_keeps_the_turn_and_runs_nothing_twice(monkeypatch, tmp_path):
+    async def scenario():
+        fri, agent, store, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1, provider='claude')
+        fri.data = tmp_path / 'data'
+        fri.capabilities = fri.capabilities | {'model-provider'}
+        key = tmp_path / 'anthropic-key'
+        key.write_text('fictional-key\n')
+        monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
+        event = message('fri skip this and play Dreams')
+        event.reply.return_value = SimpleNamespace(id=event.id + 1, content=REPLY['reply'])
+        live_fetch(channel, rows)
+        controls, sent, ran, asked = Controls(store), [], [], fri.api
+        controls.poll(list(COMMANDS))
+
+        async def overloaded():
+            pass
+
+        async def api(method, path, payload=None):
+            result = await asked(method, path, payload)
+            while path == '/controls' and (claim := controls.poll(list(COMMANDS))):
+                ran.append((claim['action'], claim['turn']))
+                controls.finish(claim['id'], claim['lease'], {'output': 'Skipped' if claim['action'] == 'skip' else 'Track Enqueued'})
+                monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, overloaded))  # Claude fails from here on.
+            return result
+        fri.api = api
+        calls = [('gene_command', {'action': 'play', 'argument': 'Dreams'})]
+
+        async def plan(request):
+            sent.append(('chatgpt', request.content.decode()))
+            return httpx.Response(200, text='data: ' + json.dumps(call_event(*calls.pop())) + '\n\n' if calls else completed())
+        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
+        del fri.chat_once
+        skip = SimpleNamespace(type='tool_use', id='toolu_1', name='gene_command', input={'action': 'skip', 'argument': ''})
+        monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, None, 'tool_use', (skip,)))
+        try:
+            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
+                await agent.handle(event)
+            await asyncio.gather(*fri.usage_deliveries)
+            assert [provider for provider, _ in sent][:3] == ['claude', 'claude', 'chatgpt']
+            assert [action for action, _ in ran] == ['skip', 'play'] and len({turn for _, turn in ran}) == 1 and ran[0][1]
+            assert event.reply.await_args.args[0] == REPLY['reply']
         finally:
             await fri.close()
     asyncio.run(scenario())

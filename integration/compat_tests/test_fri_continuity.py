@@ -162,17 +162,18 @@ def test_irrelevant_research_can_refine_once_without_exporting_extra_context(mon
         second = {**RECEIPT, 'answer': 'Fixture evidence: the specified team has a verified record.', 'sources': ['https://www.buffalobills.com/']}
         replies = [ChatResult(action={'kind': 'web_refine', 'query': ''}), ChatResult(reply='heres how theyre doing', status='completed')]
         fri.chat_once = AsyncMock(side_effect=replies)
-        with patch('fri.fri_actions.lookup', new=AsyncMock(side_effect=[(first, {}, 'completed'), (second, {}, 'completed')])) as lookup:
+        with patch('fri.fri_actions.lookup', new=AsyncMock(side_effect=[(first, {}, 'completed'), (second, {}, 'completed'), (dict(second), {}, 'completed')])) as lookup:
             result, receipts, research = await run(fri, actions, actions.message, {'actions': {'web_search': {}}},
                 ChatResult(action={'kind': 'web_search', 'query': actions.message}))
             assert result.reply == 'heres how theyre doing' and len(receipts) == 2
             assert lookup.await_count == 2
             assert lookup.await_args.kwargs['previous']['query'] == actions.message
             assert research['sources'] == ['https://www.buffalobills.com/', 'https://www.python.org/downloads/']
-            assert fri.chat_once.await_args.args[1]['actions'] == {}
+            assert fri.chat_once.await_args.args[1]['actions'] == {'web_search': {}}  # Another topic, no second refinement.
+            assert 'blocked' not in await actions.execute({'kind': 'web_refine', 'query': ''})  # The message's third lookup.
             assert 'blocked' in await actions.execute({'kind': 'web_refine', 'query': ''})
             assert 'blocked' in await actions.execute({'kind': 'web_search', 'query': actions.message})
-            assert lookup.await_count == 2
+            assert lookup.await_count == 3
         await fri.close()
     asyncio.run(scenario())
 

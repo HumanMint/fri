@@ -84,7 +84,7 @@ def test_the_tools_are_registered_with_their_policy_flags():
     from fri.agent.tools import TOOLS
     assert [(n, TOOLS[n].terminal, TOOLS[n].persistent_write, TOOLS[n].revoked_after_private_read,
              TOOLS[n].read_only_after_history) for n in ('search_memory', 'remember', 'forget')] == [
-        ('search_memory', False, False, False, True), ('remember', True, True, True, False), ('forget', True, False, True, False)]
+        ('search_memory', False, False, False, True), ('remember', False, True, True, False), ('forget', False, False, True, False)]
     assert TOOLS['search_memory'].required_fields == ('query',) and TOOLS['forget'].required_fields == ('note',)
     assert TOOLS['remember'].parameters['category']['enum'] == list(CATEGORIES) and 'avoid' in CATEGORIES
     assert 'search_memory' in PRIVATE_READS and private_read([{'kind': 'search_memory'}])

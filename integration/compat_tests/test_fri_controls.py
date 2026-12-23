@@ -68,22 +68,20 @@ def test_web_to_gene_chain_is_bounded_and_requires_original_request(monkeypatch,
             ChatResult(status='completed', reply='queued it', action=action if scenario == 'third_action' else None)])
         with patch.object(Actions, 'available', new=AsyncMock(return_value={'web_search': {}, 'gene_command': {}})), \
              patch.object(Actions, 'execute', new=AsyncMock(side_effect=[lookup, {'output': 'Track enqueued'}])) as execute:
-            if scenario == 'requested':
+            if scenario != 'third_action':  # A failed lookup leaves the song they named to try.
                 result = await fri.talk(123, 1, 20, text, 'public', event=event(user=20, channel=1, content=text))
                 assert result.reply == 'queued it'
                 assert not any(path == '/chat/turn' for path, _ in calls)  # Saved only after delivery.
                 await fri.record_turn(result)
                 saved = next(body for path, body in calls if path == '/chat/turn')
                 # Public research and the member's own command result are retained verbatim.
-                assert saved['web_receipt'] == RECEIPT and saved['reply'] == 'queued it'
+                assert saved['web_receipt'] == (RECEIPT if scenario == 'requested' else None) and saved['reply'] == 'queued it'
             else:
                 result = await fri.talk(123, 1, 20, text, 'public', event=event(user=20, channel=1, content=text))
                 assert not result.action
-                assert ('search failed' if scenario == 'failure' else 'Track enqueued') in result.reply
-            assert execute.await_count == (2 if scenario in ('requested', 'third_action') else 1)
-            if execute.await_count == 2:
-                assert execute.await_args.args[0] == action
-                assert fri.chat.respond.await_args.args[1]['actions'] == {}
+                assert 'Track enqueued' in result.reply
+            assert execute.await_count == 2 and execute.await_args.args[0] == action  # The same play again is refused.
+            assert 'gene_command' in fri.chat.respond.await_args.args[1]['actions']
         await fri.close()
     asyncio.run(run())
 

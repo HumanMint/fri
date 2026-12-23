@@ -285,7 +285,7 @@ def test_two_stage_reply_counts_both_calls_and_keeps_only_safe_breadcrumb(monkey
         fri.chat.respond = AsyncMock(side_effect=[
             ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'}, counters={'input_tokens': 10}),
             ChatResult(status='failed' if outcome == 'failed' else 'completed', reply='mostly music chat in the bit i checked',
-                       action={'kind': 'read_recent', 'channel_id': '2', 'window': 'recent'} if outcome == 'second_action' else None,
+                       action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'} if outcome == 'second_action' else None,
                        notes=[{'category': 'music', 'evidence': 'I love trance'}], counters={'input_tokens': 20})])
         if outcome != 'erased':
             result = await fri.talk(123, 999, 10, 'look around', 'private', event=event(channel=999, content='look around'))
@@ -300,7 +300,7 @@ def test_two_stage_reply_counts_both_calls_and_keeps_only_safe_breadcrumb(monkey
             assert 'access or memory changed' in result.reply
             assert 'music' not in result.reply and 'trance' not in result.reply
         assert fri.chat.respond.await_count == 2
-        assert 'read_recent' not in fri.chat.respond.await_args.args[1]['actions']
+        assert 'read_recent' in fri.chat.respond.await_args.args[1]['actions']  # Another channel could be read; the same call is refused.
         assert 'work_save' not in fri.chat.respond.await_args.args[1]['actions']
         assert fri.chat.respond.await_args.args[1]['action_result']['scanned'] == 3
         turns = [body for path, body in calls if path == '/chat/turn']

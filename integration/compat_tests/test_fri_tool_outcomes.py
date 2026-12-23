@@ -16,7 +16,8 @@ from compat_tests.test_fri_social import api as social_api  # noqa: F401
 from fri import feedback as commands
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
-from fri.fri_outcomes import fallback, receipt
+from fri.fri_memory import units
+from fri.fri_outcomes import fallback, receipt, unrecorded
 from fri.fri_runner import run
 from fri.state.store import Store
 
@@ -248,3 +249,63 @@ def test_task_cancel_retains_confirmed_outcome_across_combined_turn_failures(soc
             await fri.close()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('text,argument,asked', [
+    ('fri play Sad Machine', 'Sad Machine', 0), ('hey fri can you please play the song Sad Machine by Porter Robinson for us next',
+                                                 'Porter Robinson Sad Machine', 0),
+    ('yo gene queue up some sad machine now', 'Sad Machine', 0), ('PUT ON that Sad Machine track, pls', 'sad machine', 0),
+    ('fri skip this and play Sad Machine', 'Sad Machine', 1), ('fri play Sad Machine and Dreams', 'Sad Machine', 1),
+    ('fri play Sad Machine, remind me at 9', 'Sad Machine', 1)])
+def test_only_a_message_that_asks_for_one_song_is_answered_from_the_receipt(text, argument, asked):
+    async def scenario():
+        chat = AsyncMock(return_value=ChatResult(status='completed', reply='and the rest'))
+        result, _, _ = await run(SimpleNamespace(chat_once=chat), SimpleNamespace(execute=AsyncMock(return_value=QUEUED), private_evidence=False),
+                                 text, {'actions': {'gene_command': {}}}, ChatResult(status='completed', action={**PLAY, 'argument': argument}))
+        assert chat.await_count == asked and result.reply.startswith('and the rest' if asked else 'queued Sad Machine')
+    asyncio.run(scenario())
+
+
+ALONE = [('gene_command', {'output': 'Track Enqueued\nDreams\n#1 in queue', 'done': True}, 'queued Dreams (#1 in queue).', 'gene returned a confirmed command result.'),
+         ('gene_command', {'output': 'Skipped'}, 'gene returned:\nSkipped', 'gene returned a confirmed command result.'),
+         ('gene_command', {'blocked': 'Join voice.'}, 'that step was rejected: join voice.', 'that step was rejected.'),
+         ('gene_command', {'uncertain': 'No answer.'}, 'not sure that went through. no answer. it was not retried, so check it before asking again.',
+          'completion is uncertain.'),
+         ('work_save', {'version': 3, 'state': 'open'}, 'saved your work at version 3 (open).', 'your work was saved at version 3.'),
+         ('schedule_task', {'task_kind': 'remind', 'due_discord': '<t:1:F>'}, 'scheduled that remind for <t:1:F>.', 'your task was scheduled.'),
+         ('cancel_task', {'state': 'cancelled'}, 'task cancelled.', 'the task was cancelled.'),
+         ('remember', {'saved': True}, 'noted.', 'that note was saved.'), ('forget', {'removed': {}}, 'forgot that one.', 'that note was removed.'),
+         ('web_search', {'error': 'Search failed'}, 'that check failed: search failed', 'that check failed.'),
+         ('web_search', {'answer': 'In March.'}, 'In March.', 'that check completed.')]
+RECORD = '\ni couldn’t save this chat record. no action was repeated; check current status before repeating an action.'
+
+
+@pytest.mark.parametrize('kind,value,said,kept', ALONE)
+def test_one_receipts_replies_stay_byte_for_byte(kind, value, said, kept):
+    assert fallback([receipt(kind, value)]) == said
+    assert unrecorded([receipt(kind, value)]) == kept+RECORD
+
+
+def test_every_action_is_reported_by_name_whatever_its_outcome():
+    evidence = [receipt('gene_command', {'action': 'skip', 'blocked': 'DJ only.'}), receipt('web_search', {'error': 'Search failed'}),
+                receipt('schedule_task', {'task_kind': 'remind', 'due_discord': '<t:1:F>'}),
+                receipt('gene_command', {'action': 'play', 'uncertain': 'No answer.'}), receipt('list_tasks', {'items': ['private detail']})]
+    assert fallback(evidence).splitlines() == [
+        'skip: that step was rejected: dj only.', 'reminder: scheduled that remind for <t:1:F>.',
+        'play: not sure that went through. no answer. it was not retried, so check it before asking again.',
+        'check: that check completed but i lost my words explaining it. nothing was repeated, so ask me where it’s at.']
+    assert unrecorded(evidence) == ('skip: that step was rejected.\nreminder: your task was scheduled.\nplay: completion is uncertain.\n'
+                                    'check: that check completed.'+RECORD)
+
+
+def test_long_results_never_cut_a_later_one_off():
+    long = '🎵 words '*400
+    evidence = [receipt('gene_command', {'action': 'queue', 'output': long}), receipt('gene_command', {'action': 'status', 'output': long}),
+                receipt('gene_command', {'action': 'play', 'blocked': long}), receipt('gene_command', {'action': 'skip', 'uncertain': long}),
+                receipt('cancel_task', {'state': 'cancelled'}), receipt('web_search', {'answer': long})]
+    text = fallback(evidence)
+    assert units(text) <= 1800
+    starts = ['queue: gene returned:', 'status: gene returned:', 'play: that step was rejected:', 'skip: not sure that went through.',
+              'cancel: task cancelled.', 'lookup: ']
+    assert [text.find('\n'+start) for start in starts[1:]] == sorted(text.find('\n'+start) for start in starts[1:])
+    assert text.startswith(starts[0]) and all('\n'+start in text for start in starts[1:])
