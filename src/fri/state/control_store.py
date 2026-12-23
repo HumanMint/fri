@@ -29,6 +29,7 @@ def initialize(db):
             db.execute('UPDATE gene_controls SET payload=? WHERE id=?', (json.dumps(payload), row[0]))
 
 
+MESSAGE_COMMANDS = 8  # Commands one message can carry.
 CONTINUATION_FIELDS = ('goal', 'source', 'request_text', 'revision', 'burst')
 
 
@@ -145,13 +146,19 @@ class Controls:
         if source.kind != 'discord_message' or not -5 <= time.time()-source.timestamp().timestamp() <= 300:
             raise ValueError('Gene needs a fresh Discord message request')
         arguments(body['action'], body['argument'])
-        identifier = source_key(body['guild_id'], source.id)
+        keys = [source_key(body['guild_id'], f'{source.id}:{n}' if n else source.id) for n in range(MESSAGE_COMMANDS)]
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            old = db.execute('SELECT id FROM gene_controls WHERE id=?', (identifier,)).fetchone()
-            if old:
-                return {'id': identifier}  # Never enqueue the same message twice, even after a timeout.
-            if source_used(db, body['guild_id'], source.id):
+            slots = {row['id']: json.loads(row['payload']) for row in db.execute(
+                f"SELECT id,payload FROM gene_controls WHERE id IN ({','.join('?'*len(keys))})", keys)}
+            for key, old in slots.items():
+                if old.get('action') == body['action'] and old['argument'].casefold() == body['argument'].casefold():
+                    return {'id': key}  # Never enqueue the same command of a message twice, even after a timeout.
+            turn = body.get('turn')  # Only the turn that queued a message's first command adds to it: never a replay.
+            if slots and (not turn or len(slots) == len(keys) or any(old.get('turn') != turn for old in slots.values())):
+                raise ValueError('This request was already handled')
+            identifier = next(key for key in keys if key not in slots)
+            if not slots and source_used(db, body['guild_id'], source.id):
                 raise ValueError('This request was already handled')
             row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (body['user_id'],)).fetchone()
             if body['revision'] != (row[0] if row else 0):
@@ -175,9 +182,9 @@ class Controls:
                 if source_used(db, body['guild_id'], pending['source']['id']):
                     raise ValueError('This request was already handled')
                 body['continuation'] = continuation_fields(pending)
-            elif body['action'] == 'play' and (prior := correctable(db, body['user_id'], body['guild_id'], body['conversation_id'])):
+            elif body['action'] == 'play' and not slots and (prior := correctable(db, body['user_id'], body['guild_id'], body['conversation_id'])):
                 body['correction_of'] = prior  # Pinned Gene still needs this marker to run a correction.
-            if db.execute('SELECT 1 FROM gene_controls WHERE user_id=? AND created>?', (body['user_id'], time.time()-3)).fetchone():
+            if not slots and db.execute('SELECT 1 FROM gene_controls WHERE user_id=? AND created>?', (body['user_id'], time.time()-3)).fetchone():
                 raise ValueError('Give Gene a moment before another action')
             db.execute('INSERT INTO gene_controls(id,user_id,created,state,payload) VALUES (?,?,?,?,?)',
                        (identifier, body['user_id'], time.time(), 'queued', json.dumps(body)))
