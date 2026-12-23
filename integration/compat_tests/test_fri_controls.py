@@ -65,7 +65,8 @@ def test_web_to_gene_chain_is_bounded_and_requires_original_request(monkeypatch,
         fri.chat.respond = AsyncMock(side_effect=[
             ChatResult(status='completed', action={'kind': 'web_search', 'query': 'Python release'}),
             ChatResult(status='completed', action=action),
-            ChatResult(status='completed', reply='queued it', action=action if scenario == 'third_action' else None)])
+            ChatResult(status='completed', reply='queued it', action=action if scenario == 'third_action' else None),
+            ChatResult(status='failed', error='model unavailable')])
         with patch.object(Actions, 'available', new=AsyncMock(return_value={'web_search': {}, 'gene_command': {}})), \
              patch.object(Actions, 'execute', new=AsyncMock(side_effect=[lookup, {'output': 'Track enqueued'}])) as execute:
             if scenario != 'third_action':  # A failed lookup leaves the song they named to try.

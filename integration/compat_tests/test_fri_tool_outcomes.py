@@ -254,6 +254,8 @@ def test_task_cancel_retains_confirmed_outcome_across_combined_turn_failures(soc
 @pytest.mark.parametrize('text,argument,asked', [
     ('fri play Sad Machine', 'Sad Machine', 0), ('hey fri can you please play the song Sad Machine by Porter Robinson for us next',
                                                  'Porter Robinson Sad Machine', 0),
+    ('<@123456789> play Sad Machine', 'Sad Machine', 0), ('<@!123456789> play Sad Machine', 'Sad Machine', 0),
+    ('<@123456789> play Sad Machine 2', 'Sad Machine', 1),
     ('yo gene queue up some sad machine now', 'Sad Machine', 0), ('PUT ON that Sad Machine track, pls', 'sad machine', 0),
     ('fri skip this and play Sad Machine', 'Sad Machine', 1), ('fri play Sad Machine and Dreams', 'Sad Machine', 1),
     ('fri play Sad Machine, remind me at 9', 'Sad Machine', 1)])

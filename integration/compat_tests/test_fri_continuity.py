@@ -199,7 +199,8 @@ def test_read_history_cannot_be_persisted_as_a_clarification(monkeypatch, tmp_pa
         fri.chat.respond = AsyncMock(side_effect=[
             ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'}),
             ChatResult(status='completed', action={'kind': 'clarify', 'goal': 'play', 'topic': '',
-                                                 'question': 'what song? '+secret})])
+                                                 'question': 'what song? '+secret}),
+            ChatResult(status='failed', error='model unavailable')])  # The refused question ends nothing: the model is asked again.
         actual = event(user=20, channel=1, content=text)
         actual.id = int(control_body()['source']['id'])
         try:

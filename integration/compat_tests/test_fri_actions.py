@@ -269,6 +269,7 @@ def test_read_recent_schema_always_names_a_window():
 
 @pytest.mark.parametrize('outcome', ['completed', 'failed', 'second_action', 'erased'])
 def test_two_stage_reply_counts_both_calls_and_keeps_only_safe_breadcrumb(monkeypatch, tmp_path, outcome):
+    again = outcome == 'second_action'  # The same call again: refused, then the model is asked once more.
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
         agent.extra_context = AsyncMock(return_value={})
@@ -285,33 +286,34 @@ def test_two_stage_reply_counts_both_calls_and_keeps_only_safe_breadcrumb(monkey
         fri.chat.respond = AsyncMock(side_effect=[
             ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'}, counters={'input_tokens': 10}),
             ChatResult(status='failed' if outcome == 'failed' else 'completed', reply='mostly music chat in the bit i checked',
-                       action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'} if outcome == 'second_action' else None,
-                       notes=[{'category': 'music', 'evidence': 'I love trance'}], counters={'input_tokens': 20})])
+                       action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'} if again else None,
+                       notes=[{'category': 'music', 'evidence': 'I love trance'}], counters={'input_tokens': 20}),
+            ChatResult(status='failed', counters={'input_tokens': 30})])
         if outcome != 'erased':
             result = await fri.talk(123, 999, 10, 'look around', 'private', event=event(channel=999, content='look around'))
             await fri.record_turn(result)  # As after a successful Discord delivery.
             if outcome == 'completed':
                 assert result.reply.startswith('mostly music') and result.notes == []
             else:
-                assert 'check completed' in result.reply
+                assert ('step was rejected' if again else 'check completed') in result.reply
                 assert 'trance' not in result.reply and not result.action
         else:
             result = await fri.talk(123, 999, 10, 'look around', 'private', event=event(channel=999, content='look around'))
             assert 'access or memory changed' in result.reply
             assert 'music' not in result.reply and 'trance' not in result.reply
-        assert fri.chat.respond.await_count == 2
+        assert fri.chat.respond.await_count == 2+again
         assert 'read_recent' in fri.chat.respond.await_args.args[1]['actions']  # Another channel could be read; the same call is refused.
         assert 'work_save' not in fri.chat.respond.await_args.args[1]['actions']
-        assert fri.chat.respond.await_args.args[1]['action_result']['scanned'] == 3
+        assert fri.chat.respond.await_args.args[1]['action_results'][0]['scanned'] == 3
         turns = [body for path, body in calls if path == '/chat/turn']
         if outcome != 'erased':
             assert len(turns) == 1 and turns[0]['notes'] == []
-            assert 'read_recent in channel 1' in turns[0]['reply']
+            assert ('read_recent.' if again else 'read_recent in channel 1') in turns[0]['reply']
             assert 'music' not in turns[0]['reply'] and 'trance' not in turns[0]['reply']
         else:
             assert not turns
         await asyncio.gather(*fri.usage_deliveries)  # Off the reply's path, so two may go out together, in any order.
-        assert sorted(body['counters']['input_tokens'] for path, body in calls if path == '/chat/usage/report') == [10, 20]
+        assert sorted(body['counters']['input_tokens'] for path, body in calls if path == '/chat/usage/report') == [10, 20, 30][:2+again]
         assert not list((tmp_path/'usage').glob('*.json'))
         await fri.close()
     asyncio.run(scenario())

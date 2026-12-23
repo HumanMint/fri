@@ -45,6 +45,7 @@ class Actions:
     private_evidence: bool = False
     private: tuple = ()  # Reads that taint the turn.
     invitation: object = None
+    ambient: bool = False
 
     async def execute(self, action):
         self.ran.append(action)
@@ -136,11 +137,11 @@ def test_every_action_of_a_job_runs_in_order_and_stays_on_offer():
 
 @pytest.mark.parametrize('kind', ACTIONS)
 def test_after_an_uncertain_action_only_reads_are_offered_and_another_action_is_refused(kind):
-    second = gene('stop')
-    actions, fri = Actions([{'uncertain': 'No answer.'}, {'output': 'Stopped'}]), Fri(second)
+    actions, fri = Actions([{'uncertain': 'No answer.'}, {'output': 'Stopped'}]), Fri(gene('stop'), ChatResult(status='completed', action={'kind': 'nope'}), said())
     result, receipts, _ = loop(actions, fri, act(kind, **ACTIONS[kind]), everything())
-    assert set(fri.contexts[0]['actions']) == READS
-    assert len(actions.ran) == 1 and result.reply == fallback(receipts) and 'not sure that went through' in result.reply
+    assert [set(c['actions']) for c in fri.contexts] == [READS]*3 and len(actions.ran) == 1 and result.reply == 'done'
+    assert [r['outcome'] for r in receipts] == ['uncertain', 'rejected', 'rejected']
+    assert 'not sure that went through' in fallback(receipts) and '\nstop: that step was rejected' in fallback(receipts)
 
 
 def test_reads_stay_the_only_offer_for_the_rest_of_a_turn_with_an_uncertain_action():
@@ -160,10 +161,25 @@ def test_a_read_that_did_not_work_leaves_every_other_way_open(kind, fields, answ
 
 def test_after_a_refused_action_the_next_step_runs_but_never_the_same_call():
     actions, fri = Actions([{'blocked': 'Join voice first.'}, {'task_kind': 'remind'}]), Fri(
-        act('schedule_task', **ACTIONS['schedule_task']), gene('play', 'Redbone'))
-    result, receipts, _ = loop(actions, fri, gene('play', 'Redbone'), everything())
-    assert len(actions.ran) == 2 and [r['outcome'] for r in receipts] == ['rejected', 'completed']
-    assert result.reply == fallback(receipts) and result.reply.startswith('play: that step was rejected: join voice first.\nreminder: ')
+        act('schedule_task', **ACTIONS['schedule_task']), gene('play', 'Redbone'), said())
+    _, receipts, _ = loop(actions, fri, gene('play', 'Redbone'), everything())
+    assert len(actions.ran) == 2 and [r['outcome'] for r in receipts] == ['rejected', 'completed', 'rejected']
+    assert fallback(receipts).startswith('play: that step was rejected: join voice first.\nreminder: ')
+
+
+def test_the_same_failed_lookup_again_is_refused_and_the_rest_of_the_job_still_runs():
+    lookup = act('web_search', query='q')
+    actions, fri = Actions([{'error': 'Search failed'}, dict(QUEUED)]), Fri(lookup, gene('play', 'Redbone'), said())
+    result, receipts, _ = loop(actions, fri, lookup, everything())
+    assert [a['kind'] for a in actions.ran] == ['web_search', 'gene_command'] and result.reply == 'done'
+    assert [r['outcome'] for r in receipts] == ['failed', 'rejected', 'completed'] and 'already ran' in receipts[1]['blocked']
+    assert fri.contexts[0]['actions'] == fri.contexts[1]['actions'] and fri.contexts[1]['action_result'] is receipts[1]
+
+
+def test_words_the_model_wrote_as_a_command_never_name_a_line_of_the_report():
+    actions, fri = Actions([{'output': 'Skipped'}]), Fri(gene('buy my course'), ChatResult(status='failed', error='model unavailable'))
+    _, receipts, _ = loop(actions, fri, gene('skip'), everything())
+    assert fallback(receipts).startswith('skip: gene returned:\nSkipped\ncommand: that step was rejected') and 'course' not in fallback(receipts)
 
 
 ENDINGS = {'preview_voice': {'voice_notes': 'dry'}, 'run_learning': {'channel_id': ''}, 'image_search': {'query': ''},
@@ -233,6 +249,26 @@ def test_an_outside_ping_keeps_one_use_of_each_tool_and_stops_at_the_first_failu
     with pytest.raises(TurnUnreachable):
         loop(Actions([dict(FOUND), TurnUnreachable('down')], invitation=OUTSIDE), Fri(act('web_refine', query='')),
              act('web_search', query='q'), offered)
+
+
+def test_an_unprompted_reply_keeps_one_use_of_each_tool_and_stops_after_an_action():
+    def offers(first, *answers):
+        fri = Fri(*[said()]*len(answers))
+        loop(Actions(list(answers), ambient=True), fri, first, everything())
+        return set(fri.contexts[0]['actions'])
+    for kind in ACTIONS.keys() - {'work_save'}:
+        assert offers(act(kind, **ACTIONS[kind]), {'output': 'Skipped'}) == set(), kind
+    assert offers(act('work_save', **SAVE), {'version': 2}) == set(TOOLS) - {'work_save'}
+    lookup = act('web_search', query='q')
+    assert offers(lookup, dict(FOUND)) == set(TOOLS) - {'web_search'}
+    assert offers(lookup, {'error': 'Search failed'}) == offers(lookup, {'blocked': 'No.'}) == set()
+    fri = Fri(lookup)  # The same call again ends the turn.
+    result, receipts, _ = loop(Actions([dict(FOUND)], ambient=True), fri, lookup, everything())
+    assert len(receipts) == len(fri.contexts) == 1 and result.reply == fallback(receipts)
+    recent = act('read_recent', channel_id='', window='recent')
+    fri = Fri(lookup, act('web_refine', query=''), act('list_tasks'), act('list_later'))
+    _, receipts, _ = loop(Actions([{'messages': []}, dict(FOUND), dict(FOUND), {'items': []}], ambient=True), fri, recent, everything())
+    assert len(receipts) == 4 and fri.contexts[-1]['actions'] == {}
 
 
 def test_an_outage_after_a_step_is_answered_from_the_receipts_without_another_model_call():
@@ -310,10 +346,10 @@ def red_side(env, *answers):
     return ran, rows
 
 
-async def talk(env):
+async def talk(env, **kinds):
     async def typing(stage):
         return True
-    return await env.fri.talk(GUILD, CHANNEL, SPEAKER, env.post.content, 'public', event=env.post, typing=typing, forgotten=0)
+    return await env.fri.talk(GUILD, CHANNEL, SPEAKER, env.post.content, 'public', event=env.post, typing=typing, forgotten=0, **kinds)
 
 
 def later(hours=1):
@@ -398,6 +434,14 @@ def test_a_track_title_that_gives_orders_starts_nothing(tmp_path, monkeypatch, t
     in_a_turn(tmp_path, monkeypatch, scenario, text=text)
 
 
+def test_an_unprompted_reply_is_told_apart_by_its_last_look(tmp_path, monkeypatch):
+    async def scenario(env):
+        red_side(env, {'output': QUEUED['output']})
+        seen = scripted(monkeypatch, gene('play', 'Redbone'), said('queued it'))
+        assert (await talk(env, last_look=AsyncMock())).reply == 'queued Redbone (#1 in queue).' and len(seen) == 1
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri play Redbone and tell me when')
+
+
 async def old_reminder(env):
     earlier = {'kind': 'discord_message', 'id': str(snowflake(60)), 'user_id': str(SPEAKER), 'display_name': 'member',
                'channel_id': str(CHANNEL), 'guild_id': str(GUILD)}
@@ -432,7 +476,8 @@ ANSWERS = {'when is the eclipse': 'It is in March.', 'who won the chess final': 
 
 
 @pytest.mark.parametrize('first,replaced', [
-    (None, True), (act('web_search', query='when is the eclipse'), False), (gene('skip'), False)], ids=['one lookup', 'two lookups', 'action'])
+    (None, True), (act('web_search', query='when is the eclipse'), False), (gene('skip'), False),
+    (act('list_tasks'), False)], ids=['one lookup', 'two lookups', 'action', 'read'])
 def test_the_last_lookups_answer_replaces_the_reply_only_when_it_is_all_there_is(tmp_path, monkeypatch, first, replaced):
     async def lookup(self, query, previous=None):
         url = f'https://example.org/{len(query)}'
