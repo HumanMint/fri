@@ -19,6 +19,7 @@ from fri.feedback import UserFeedbackCheckFailure
 from fri.fri_actions import Actions as RealActions
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_errors import AuthorErased, ControllerRejected, TurnUnreachable
+from fri.fri_memory import units
 from fri.fri_outcomes import Outcome, fallback
 from fri.state.control_store import Controls
 from fri.state.gene_controls import COMMANDS
@@ -196,6 +197,71 @@ def test_cards_and_previews_and_only_those_end_the_tools():
             actions = Actions([answer, {'output': 'Skipped'}])
             loop(actions, fri, act(kind, **fields), {**everything(), 'clarify': {'goals': ['play']}})
             assert len(actions.ran) == 1 and all(c['actions'] == {} for c in fri.contexts), kind
+
+
+QUESTION = {'goal': 'play', 'question': 'what song?', 'topic': ''}
+CLOSING = {'clarify': ({'clarification': QUESTION}, 'what song?', ''),
+           'preview_voice': ({'settings_preview': {'id': 's'}}, 'Voice settings preview prepared. Nothing is saved until you click Apply.', 'voice settings: '),
+           'prepare_post': ({'post_preview': {'id': 'p'}}, 'Post preview prepared. Nothing is sent until you click Send once.', 'post: '),
+           'plan_prepare': ({'social_preview': {'id': 'c'}}, 'Preview prepared. Nothing is scheduled or published until you confirm it.', 'card: ')}
+
+
+def closed(kind, answer, *earlier):
+    """A turn that a card or a question ends, after `earlier` (call, answer) steps."""
+    calls = [call for call, _ in earlier]+[act(kind, **ENDINGS[kind])]
+    return loop(Actions([each for _, each in earlier]+[answer]), Fri(*calls[1:]), calls[0], {**everything(), 'clarify': {'goals': ['play']}})[0]
+
+
+@pytest.mark.parametrize('kind', CLOSING)
+def test_a_card_or_question_alone_or_after_reads_says_only_its_own_words(kind):
+    answer, words, _ = CLOSING[kind]
+    assert closed(kind, answer).reply == words
+    assert closed(kind, answer, (act('list_tasks'), {'items': []}), (act('web_search', query='q'), {'error': 'Search failed'})).reply == words
+
+
+@pytest.mark.parametrize('kind', CLOSING)
+def test_a_card_or_question_comes_after_a_line_for_each_earlier_action(kind):
+    answer, words, label = CLOSING[kind]
+    refused = (act('cancel_task', **ACTIONS['cancel_task']), {'blocked': 'Already sent.'})
+    reminded = (act('schedule_task', **ACTIONS['schedule_task']), {'task_kind': 'remind', 'due_discord': '<t:1:F>'})
+    result = closed(kind, answer, refused, (act('list_tasks'), {'items': []}), reminded)
+    assert result.reply == 'cancel: that step was rejected: already sent.\nreminder: scheduled that remind for <t:1:F>.\n'+label+words
+    if kind != 'clarify':
+        assert closed(kind, answer, (gene('skip'), {'output': 'Skipped'})).reply == f'skip: gene returned:\nSkipped\n{label}{words}'
+    assert kind != 'clarify' or result.clarification == QUESTION
+
+
+@pytest.mark.parametrize('kind', CLOSING)
+def test_no_card_or_question_follows_an_uncertain_action(kind):
+    actions, fri = Actions([{'uncertain': 'No answer.'}]), Fri(act(kind, **ENDINGS[kind]), said())
+    _, receipts, _ = loop(actions, fri, gene('skip'), {**everything(), 'clarify': {'goals': ['play']}})
+    assert len(actions.ran) == 1 and kind not in fri.contexts[0]['actions'] and receipts[1]['outcome'] == 'rejected'
+    assert 'skip: not sure that went through.' in fallback(receipts)
+
+
+@pytest.mark.parametrize('kind', CLOSING)
+def test_long_results_never_cut_the_card_or_question_after_them(kind):
+    answer, words, label = CLOSING[kind]
+    calls = [act('cancel_task', task_id=letter*32) for letter in 'abc']  # Before a question no command can come.
+    if kind == 'clarify':
+        words = 'which one? '+'x'*280
+        answer = {'clarification': {**QUESTION, 'question': words}}
+    else:
+        calls = [gene('queue'), gene('now_playing'), gene('status')]
+    for long in ('one long line '*110, '\U0001f3b5 '*700):
+        for earlier in (calls[:1], calls[:2], calls):
+            reply = closed(kind, answer, *((call, {'blocked': long} if kind == 'clarify' else {'output': long}) for call in earlier)).reply
+            assert units(reply) <= 1800 and reply.endswith('\n'+label+words)
+            names = [call.action.get('action', 'cancel') for call in earlier]
+            assert [line.split(':')[0] for line in reply.splitlines() if line.startswith(tuple(f'{name}: ' for name in names))] == names
+
+
+@pytest.mark.parametrize('answer', [{'output': 'Skipped'}, {'blocked': 'No.'}, {'uncertain': 'No answer.'}])
+def test_no_question_is_held_once_a_command_was_tried(answer):
+    fri = Fri(act('clarify', **ENDINGS['clarify']), said())
+    actions = Actions([answer])
+    loop(actions, fri, gene('skip'), {**everything(), 'clarify': {'goals': ['play']}})
+    assert len(actions.ran) == 1 and all('clarify' not in c['actions'] for c in fri.contexts)
 
 
 def test_a_note_is_forgotten_once_and_never_after_a_check_in_was_set():
@@ -440,6 +506,47 @@ def test_an_unprompted_reply_is_told_apart_by_its_last_look(tmp_path, monkeypatc
         seen = scripted(monkeypatch, gene('play', 'Redbone'), said('queued it'))
         assert (await talk(env, last_look=AsyncMock())).reply == 'queued Redbone (#1 in queue).' and len(seen) == 1
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri play Redbone and tell me when')
+
+
+def test_a_reminder_set_before_a_game_night_card_is_still_reported(tmp_path, monkeypatch):
+    async def scenario(env):
+        card = act('plan_prepare', title='game night', local_times=later(48)+'\n'+later(72), timezone='UTC')
+        scripted(monkeypatch, remind('stretch'), card)
+        result = await talk(env)
+        assert result.social_preview and await tasks(env) == [('stretch', 'scheduled')]
+        assert re.fullmatch(r'reminder: scheduled that remind for <t:\d+:F>\.\n'
+                            r'card: Preview prepared\. Nothing is scheduled or published until you confirm it\.', result.reply)
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch and organize a game night')
+
+
+def saved(env):
+    context = env.fri.controller.app.state.store.chat_context(str(GUILD), f'public:{CHANNEL}', str(SPEAKER))
+    return [row['reply'] for row in context['turns']], context['pending']
+
+
+def test_a_reminder_before_a_question_is_reported_and_only_the_question_is_held(tmp_path, monkeypatch):
+    async def scenario(env):
+        red_side(env)  # Its catalog is what offers the question.
+        scripted(monkeypatch, remind('stretch'), act('clarify', goal='volume', question='what volume?', topic=''))
+        result = await talk(env)
+        assert re.fullmatch(r'reminder: scheduled that remind for <t:\d+:F>\.\nwhat volume\?', result.reply)
+        assert result.clarification == {'goal': 'volume', 'question': 'what volume?', 'topic': ''}
+        await env.fri.record_turn(result)
+        replies, pending = saved(env)
+        assert replies == [result.reply] and (pending['goal'], pending['question']) == ('volume', 'what volume?')
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch and change the volume')
+
+
+def test_a_question_after_a_skip_is_an_ordinary_reply_and_the_exchange_is_recorded(tmp_path, monkeypatch):
+    async def scenario(env):
+        ran, rows = red_side(env, {'output': 'Skipped'})
+        seen = scripted(monkeypatch, gene('skip'), said('skipped it. what volume do you want?'))
+        result = await talk(env)
+        assert 'clarify' in seen[0]['actions'] and 'clarify' not in seen[1]['actions'] and result.clarification is None
+        await env.fri.record_turn(result)
+        assert saved(env) == (['skipped it. what volume do you want?'], None)
+        assert ran == [('skip', '')] and [row['action'] for _, row in rows()] == ['skip']
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri skip this and change the volume')
 
 
 async def old_reminder(env):

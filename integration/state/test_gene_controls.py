@@ -362,6 +362,48 @@ def test_a_replayed_message_gets_its_recorded_commands_and_queues_nothing(contro
     assert rows(controls.store) == before and len(before) == 3
 
 
+@pytest.mark.parametrize('command_first', [True, False])
+@pytest.mark.parametrize('kind', ['work_save', 'prepare_post', 'plan_prepare', 'remember', 'forget', 'schedule_task', 'cancel_task', 'turn'])
+def test_a_command_and_another_write_of_the_same_message_both_go_through(controls_api, kind, command_first):
+    client, controls = controls_api
+    text = 'fri forget that I prefer short answers' if kind == 'forget' else 'fri skip this, remember that I prefer short answers, remind me to stretch, plan a game night and save my draft'
+
+    def message():
+        body = control_body(request_text=text, turn=TURN)
+        if kind == 'prepare_post':  # Only in the owner's DM.
+            dm = {'user_id': '10', 'channel_id': '999'}
+            body.update(user_id='10', conversation_id='private:999', target_channel_id='2', source={**body['source'], **dm, 'guild_id': None})
+        return body
+
+    def post(path, sent, **fields):
+        scope = {key: sent[key] for key in ('guild_id', 'user_id', 'channel_id', 'conversation_id', 'source')}
+        scope['revision'] = client.post('/chat/context', headers=headers('fri'), json=scope).json()['revision']  # As the turn follows it.
+        answer = client.post(path, headers=headers('fri'), json={**scope, **fields})
+        assert answer.is_success, (path, answer.text)
+        return answer.json()
+    draft = {'version': 0, 'title': 'draft', 'body': 'save my draft', 'state': 'open', 'request_text': text}
+    when = (dt.datetime.now(dt.timezone.utc)+dt.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M')
+    later = (dt.datetime.now(dt.timezone.utc)+dt.timedelta(hours=2)).strftime('%Y-%m-%dT%H:%M')
+    task = {'kind': 'remind', 'body': 'stretch', 'local_time': when, 'timezone': 'UTC', 'request_text': text}
+    note = {'category': 'preferences', 'note': 'I prefer short answers', 'request_text': text}
+    turn = {'input': text, 'reply': 'what volume?', 'model': 'm', 'effort': 'high', 'provenance': []}
+    earlier, body = message(), message()  # What an earlier message left to post, forget or cancel.
+    path, fields = {
+        'work_save': lambda: ('/workspace/save', draft),
+        'prepare_post': lambda: ('/workspace/posts/prepare', {'work_id': post('/workspace/save', earlier, **draft)['id'], 'version': 1, 'target_id': '1'}),
+        'plan_prepare': lambda: ('/social/plans/prepare', {'title': 'game night', 'local_times': f'{when}\n{later}', 'timezone': 'UTC', 'request_text': text}),
+        'remember': lambda: ('/chat/memory/remember', note),
+        'forget': lambda: ('/chat/memory/forget', {'query': post('/chat/memory/remember', earlier, **{**note, 'request_text': 'fri remember that '+note['note']}) and note['note'], 'category': '', 'request_text': text}),
+        'schedule_task': lambda: ('/social/tasks/schedule', task),
+        'cancel_task': lambda: (f"/social/tasks/{post('/social/tasks/schedule', earlier, **task)['id']}/cancel", {}),
+        'turn': lambda: ('/chat/turn', turn)}[kind]()
+    command = '/controls', {key: body[key] for key in ('request_text', 'target_channel_id', 'turn')} | {'action': 'skip', 'argument': ''}
+    for where, what in ((command, (path, fields)) if command_first else ((path, fields), command)):
+        assert 'blocked' not in post(where, body, **what)
+    assert post('/chat/turn', body, **turn)['ok']
+    assert [row[0] for row in rows(controls.store)] == [source_key('123', body['source']['id'])]
+
+
 def test_a_ninth_command_is_refused(controls_api):
     _, controls = controls_api
     body = control_body(turn=TURN)
