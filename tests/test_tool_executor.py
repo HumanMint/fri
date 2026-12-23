@@ -12,7 +12,7 @@ import pytest
 from test_friend_memory import run as in_a_turn
 from test_turn_latency import CHANNEL, GUILD, SPEAKER, snowflake
 
-from fri import fri_runner
+from fri import fri_chat, fri_runner
 from fri.agent.tools import TOOLS
 from fri.agent.tools.executor import Executor
 from fri.feedback import UserFeedbackCheckFailure
@@ -380,6 +380,36 @@ def test_a_second_topics_receipt_keeps_its_own_sources_and_the_reply_may_link_bo
     assert receipts[1]['sources'] == research['sources'] == ['https://b.example/', 'https://a.example/']
 
 
+def tool_results(context):
+    """What each tool result of the turn so far says is on offer, the same in both providers' built requests."""
+    payload = Chat(None).payload('hello', context)
+    plan = [json.loads(item['output']) for item in payload['input'] if item.get('type') == 'function_call_output']
+    claude = [json.loads(message['content'][0]['content'][0]['text']) for message in fri_chat.claude_request(payload, context, 'claude', 'high')['messages']
+              if not isinstance(message['content'], str) and message['content'][0]['type'] == 'tool_result']
+    assert plan == claude and len(plan) == len(context['tool_trace'])
+    return [result['available_actions'] for result in plan]
+
+
+def test_a_tool_result_names_every_tool_left_and_details_only_what_is_new_or_changed():
+    offered = {name: {'description': f'how to use {name}'} for name in TOOLS if name != 'web_refine'}
+    offered['history_search'] |= {'channels': ['general'], 'remaining_searches': 3}
+    context = {'actions': offered, 'model': 'm', 'effort': 'high', 'facts': [], 'turns': [], 'source': {'channel_id': '1'}}
+    search = dict.fromkeys(('channel_id', 'query', 'author', 'after', 'before', 'has', 'cursor'), '')
+    fri = Fri(act('web_search', query='q'), act('history_search', **{**search, 'channel_id': '1', 'query': 'lasagna'}), said())
+    actions = Actions([{'output': 'Skipped'}, dict(FOUND), {'messages': [], 'remaining_searches': 2}])
+    asyncio.run(fri_runner.run(fri, actions, 'hello', context, gene('skip')))
+    first, second, third = tool_results(fri.contexts[-1])
+    assert first == dict.fromkeys(offered, {})
+    assert second.pop('web_refine')['description'] and second == dict.fromkeys(offered, {})
+    changed = third.pop('history_search')
+    assert changed['remaining_searches'] == 2 and changed['channels'] == ['general']
+    assert third == dict.fromkeys(READS-{'history_search'}, {})
+    assert fri.contexts[0]['actions'] == offered  # The next call is still offered them in full.
+    fri = Fri(said())
+    asyncio.run(fri_runner.run(fri, Actions([{'done': True}]), 'hello', context, act('run_learning', channel_id='')))
+    assert tool_results(fri.contexts[-1]) == [{}]
+
+
 # Through the real talk path and controller: only Discord, the model and Gene's Red side are scripted.
 def scripted(monkeypatch, *steps):
     """The model: each step is its answer to one request, or a function run then. Returns the contexts it was asked with."""
@@ -550,6 +580,21 @@ def test_a_question_after_a_skip_is_an_ordinary_reply_and_the_exchange_is_record
         assert saved(env) == (['skipped it. what volume do you want?'], None)
         assert ran == [('skip', '')] and [row['action'] for _, row in rows()] == ['skip']
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri skip this and change the volume')
+
+
+def test_nothing_changes_a_first_offer_in_place_during_a_turn(tmp_path, monkeypatch):
+    async def scenario(env):
+        red_side(env, {'output': 'Skipped'})
+        first = []
+
+        def noted():
+            first.append(json.dumps(seen[0]['actions']))
+            return act('read_recent', channel_id=str(CHANNEL), window='recent')
+        seen = scripted(monkeypatch, lambda: first.append(json.dumps(seen[0]['actions'])) or gene('skip'), remind('stretch'), noted, said())
+        await talk(env)
+        assert first == [json.dumps(seen[-1]['initial_actions'])]*2 and len(seen) == 4
+        assert tool_results(seen[-1])[0] == dict.fromkeys(seen[1]['actions'], {})
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri skip this and remind me to stretch')
 
 
 async def old_reminder(env):
