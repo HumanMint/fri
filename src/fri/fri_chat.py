@@ -167,6 +167,7 @@ class ChatResult:
     settings_preview: dict | None = None
     post_preview: dict | None = None
     social_preview: dict | None = None
+    steps: list = field(default_factory=list)  # A card's turn, for the earlier actions shown above it (see fri_outcomes.fallback).
     clarification: dict | None = None
     memory_scope: dict | None = None
     response_kind: str = 'reply'

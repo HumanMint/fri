@@ -148,7 +148,7 @@ def test_a_reply_after_a_tool_built_on_a_withdrawn_summary_is_not_shown(monkeypa
             saved = len(turns(w))
 
             async def respond(text, context):
-                if 'work_list' in context['actions']:
+                if not context.get('action_result'):
                     return ChatResult(status='completed', action={'kind': 'work_list', 'work_id': ''})
                 await deleted(w, events[0])  # While the model writes its answer from the tool's result.
                 return ChatResult(status='completed', reply=CONTINUATION)

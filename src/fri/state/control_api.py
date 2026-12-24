@@ -30,6 +30,7 @@ class Control(Scope):
     continuation_id: str = Field(default='', pattern=r'^(?:[0-9]{1,25})?$')
     addressed_bot_id: str = Field(default='', pattern=r'^(?:[0-9]{1,25})?$')
     burst_origin: SourceText | None = None
+    turn: str = Field(default='', pattern=r'^(?:[0-9a-f]{32})?$')  # Fri's turn that asked.
     grounded: bool = False  # The companion kept the argument to the member's own words.
 
 

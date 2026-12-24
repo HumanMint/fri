@@ -84,7 +84,7 @@ def test_the_tools_are_registered_with_their_policy_flags():
     from fri.agent.tools import TOOLS
     assert [(n, TOOLS[n].terminal, TOOLS[n].persistent_write, TOOLS[n].revoked_after_private_read,
              TOOLS[n].read_only_after_history) for n in ('search_memory', 'remember', 'forget')] == [
-        ('search_memory', False, False, False, True), ('remember', True, True, True, False), ('forget', True, False, True, False)]
+        ('search_memory', False, False, False, True), ('remember', False, True, True, False), ('forget', False, False, True, False)]
     assert TOOLS['search_memory'].required_fields == ('query',) and TOOLS['forget'].required_fields == ('note',)
     assert TOOLS['remember'].parameters['category']['enum'] == list(CATEGORIES) and 'avoid' in CATEGORIES
     assert 'search_memory' in PRIVATE_READS and private_read([{'kind': 'search_memory'}])
@@ -582,10 +582,10 @@ def delivering(env, monkeypatch, *steps, seed=None):
             seed(context)
         step = asked.pop(0) if asked else None  # Then the follow-up request, which answers.
         if callable(step):
-            await step(context['fence']['actions'], context)
+            step = await step(context['fence']['actions'], context)
         return ChatResult(status='completed', reply='ok', response_kind='reply', **({'action': step} if isinstance(step, dict) else {}))
     monkeypatch.setattr(Chat, 'respond', respond)
-    return env.agent.reply_once(env.post, env.post.content, since=(env.agent.forgotten.get(SPEAKER, 0), 0), addressed=True)
+    return env.agent.reply_once(env.post, env.post.content, since=(env.agent.forgotten.get(SPEAKER, 0), 0), addressed=True, dm=env.post.guild is None)
 
 
 async def kept_avoid(env):

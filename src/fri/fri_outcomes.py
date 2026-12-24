@@ -6,10 +6,13 @@ from enum import Enum
 from .fri_links import EMPTY, SPACE, link_posts, linked
 from .fri_memory import clip, units
 from .fri_notices import notice_text
+from .gene_controls import COMMANDS
 from .privacy import clean
 
 LIMIT = 1800  # UTF-16 units, as Discord counts a message's length.
-SAVED = ('work_save', 'schedule_task', 'cancel_task', 'remember', 'forget')  # Completed steps a fallback still says happened.
+# Every action of a turn is reported, whatever its outcome, by this name.
+ACTIONS = {'work_save': 'saved work', 'schedule_task': 'reminder', 'cancel_task': 'cancel', 'remember': 'note', 'forget': 'forget',
+           'gene_command': 'command'}
 GAP, WORD = re.compile(f'[{SPACE}]'), re.compile(f'[^{SPACE}]*')
 
 
@@ -58,13 +61,31 @@ def queued_ack(receipts):
     )
 
 
-def fallback(receipts):
+def report(receipts, say):
+    """What `say` says of each action and of the last step, in order, each named once there are several."""
+    told = [r for r in receipts if r['kind'] in ACTIONS or r is receipts[-1]]
+    if len(told) == 1:
+        return [say(told[0])]
+    names = [r['kind'] == 'gene_command' and r.get('action') in COMMANDS and r['action'] or
+             ACTIONS.get(r['kind'], 'lookup' if r['kind'].startswith('web_') else 'check') for r in told]
+    return [f'{name}: {say(r)}' for name, r in zip(names, told)]
+
+
+def fallback(receipts, ending='', label=''):
     """Never infer playback, publish a private read, or repeat a side effect. A post link in it (Gene's output, a search
-    answer) goes out only if the receipts showed it as a source, as with the model's own reply (see fri_links)."""
-    earlier = [one(r) for r in receipts[:-1] if r['outcome'] == Outcome.COMPLETED
-               and r['kind'] in SAVED]
+    answer) goes out only if the receipts showed it as a source, as with the model's own reply (see fri_links).
+    `ending`: the last step's own words (a question, or a card, also as Discord is sent it), never cut, labelled only after an earlier action."""
     evidence = {'action_results': receipts}
-    return fit(link_posts('\n'.join([*earlier, one(receipts[-1])]), evidence), evidence)
+    lines = report(receipts, lambda r: link_posts(one(r), evidence))
+    if ending:
+        if len(lines) <= 1:
+            return ending
+        lines.pop()
+        ending = f'\n{label}{ending}'
+    if units(text := '\n'.join(lines)+ending) <= LIMIT:
+        return text
+    share = max(0, (LIMIT-units(ending))//len(lines) - (len(lines) > 1))  # Each its part, so a long result can't cut off a later one.
+    return '\n'.join(fit(line, evidence, share) for line in lines)+ending
 
 
 def fit(text, evidence, limit=LIMIT):
@@ -122,24 +143,14 @@ def unrecorded(receipts, *, reason='i couldn’t save this chat record.'):
     Do not quote read results or controller details here: the failed write may be
     a concurrent privacy/access rejection, rather than a temporary outage.
     """
-    lines = []
-    for item in receipts:
-        if item['outcome'] == Outcome.COMPLETED and item['kind'] == 'work_save':
-            lines.append(f"your work was saved at version {item['version']}.")
-        elif item['outcome'] == Outcome.COMPLETED and item['kind'] == 'schedule_task':
-            lines.append('your task was scheduled.')
-        elif item['outcome'] == Outcome.COMPLETED and item['kind'] == 'cancel_task':
-            lines.append('the task was cancelled.')
-        elif item['outcome'] == Outcome.COMPLETED and item['kind'] in ('remember', 'forget'):
-            lines.append(f"that note was {'saved' if item['kind'] == 'remember' else 'removed'}.")
-    last = receipts[-1]
-    if last['outcome'] == Outcome.COMPLETED:
-        if last['kind'] == 'gene_command':
-            lines.append('gene returned a confirmed command result.')
-        elif last['kind'] not in SAVED:
-            lines.append('that check completed.')
-    else:
-        lines.append({'rejected': 'that step was rejected.', 'failed': 'that check failed.',
-                      'uncertain': 'completion is uncertain.'}[last['outcome']])
+    def say(item):
+        if item['outcome'] != Outcome.COMPLETED:
+            return {'rejected': 'that step was rejected.', 'failed': 'that check failed.',
+                    'uncertain': 'completion is uncertain.'}[item['outcome']]
+        return {'work_save': f"your work was saved at version {item.get('version')}.",
+                'schedule_task': 'your task was scheduled.', 'cancel_task': 'the task was cancelled.',
+                'remember': 'that note was saved.', 'forget': 'that note was removed.',
+                'gene_command': 'gene returned a confirmed command result.'}.get(item['kind'], 'that check completed.')
+    lines = report(receipts, say)
     lines.append(notice_text(reason)+' no action was repeated; check current status before repeating an action.')
     return '\n'.join(lines)[:1800]

@@ -109,3 +109,15 @@ def test_fri_hears_whether_a_correction_would_find_a_play_even_past_three_reads(
     assert [r['action'] for r in controls.recent('20', '123', 'public:1')] == ['status', 'now_playing', 'queue']
     assert controls.correctable('20', '123', 'public:1')
     assert not controls.correctable('20', '123', 'public:2')
+
+
+def test_only_a_messages_first_command_can_put_the_last_song_right(store):
+    prior, controls = played(store), Controls(store)
+    body = control_body(turn='a'*32, request_text='fri play Dreams and then Gypsy')
+    controls.enqueue({**body, 'action': 'skip', 'argument': ''})
+    controls.enqueue({**body, 'argument': 'Dreams'})
+    assert [controls.poll(['play', 'skip']).get('correction_of') for _ in range(2)] == [None, None]
+    with store.connection() as db:
+        db.execute('UPDATE gene_controls SET created=created-5')
+    controls.enqueue({**control_body(turn='b'*32), 'argument': 'Gypsy'})
+    assert controls.poll(['play'])['correction_of'] == prior

@@ -44,6 +44,7 @@ from .fri_errors import (
 from .fri_images import forwarded, media, started_a_thread
 from .fri_memory import before_erasure, before_removal, erased_cutoff, memory_intent, valid_time
 from .fri_notices import ReplyInProgress, notice_text
+from .fri_outcomes import fallback
 from .fri_panel import DraftView
 from .fri_provider import Failover, save_receipt
 from .fri_reports import report_message
@@ -2162,12 +2163,12 @@ class Agent:
 
         if result.post_preview:
             from .fri_workspace import show_preview
-            await show_preview(self.fri, message, result.post_preview, delivered=delivered)
+            await show_preview(self.fri, message, result.post_preview, delivered=delivered, steps=result.steps)
             await self.fri.waiting_notices.clear(message.author.id)
             return
         if result.social_preview:
             from .fri_social import show_preview
-            await show_preview(self.fri, message, result.social_preview, delivered=delivered)
+            await show_preview(self.fri, message, result.social_preview, delivered=delivered, steps=result.steps)
             await self.fri.waiting_notices.clear(message.author.id)
             return
         if not result.reply:
@@ -2191,7 +2192,7 @@ class Agent:
                 view = DraftView(self.fri, message.author.id, result.draft, public=True, fence=result.turn)
         from .fri_image_share import send_reply
         if result.settings_preview:
-            result.reply = view.content
+            result.reply = fallback(result.steps, view.content)
         echo, key = result.echo, (message.channel.id, message.author.id)
         async def read_guard():
             actions = getattr(result, 'read_actions', None)

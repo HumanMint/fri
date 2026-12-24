@@ -159,17 +159,17 @@ def test_the_runner_reads_a_new_tools_policy_flags(registry):
     assert [step['name'] for step in fri.contexts[0]['tool_trace']] == ['later_task']
     fri = Fri(ChatResult(reply='done', status='completed'))
     loop(Sink(True), fri, call('list_later', 'c2', task_id=''), offered)  # After private evidence: no revoked tool.
-    assert set(fri.contexts[0]['actions']) == {'read_recent'}
+    assert set(fri.contexts[0]['actions']) == {'list_later', 'read_recent'}
     fri = Fri(ChatResult(reply='done', status='completed'))
     loop(Sink(False), fri, call('list_later', 'c3', task_id=''), offered)
-    assert set(fri.contexts[0]['actions']) == {'later_task', 'cancel_later', 'read_recent'}
+    assert set(fri.contexts[0]['actions']) == set(offered)
 
 
 def test_the_task_tools_are_registered_as_area_two_locked_them():
     schedule, listing, cancel = TOOLS['schedule_task'], TOOLS['list_tasks'], TOOLS['cancel_task']
-    assert (schedule.persistent_write, schedule.revoked_after_private_read, schedule.terminal) == (True, True, True)
+    assert (schedule.persistent_write, schedule.revoked_after_private_read, schedule.terminal) == (True, True, False)
     assert (listing.read_only_after_history, listing.terminal, listing.required_fields) == (True, False, ())
-    assert (cancel.revoked_after_private_read, cancel.terminal, cancel.persistent_write) == (True, True, False)
+    assert (cancel.revoked_after_private_read, cancel.terminal, cancel.persistent_write) == (True, False, False)
     # "kind" is the action's own key (the tool's name), so the task's kind travels as task_kind.
     assert 'kind' not in schedule.parameters and schedule.parameters['task_kind']['enum'] == ['remind', 'agent_task', 'checkin']
     assert claude_tools(['schedule_task'])[0]['input_schema']['required'] == ['task_kind', 'body', 'local_time', 'timezone']

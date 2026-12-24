@@ -311,7 +311,7 @@ def test_web_reply_preserves_sources_and_retains_the_delivered_answer(monkeypatc
         # A verified source the model linked stays as a labelled link (cite_reply's default); the draft is still dropped.
         assert '[current release](<https://python.org/downloads/>)' in result.reply and result.draft is None
         context = fri.chat.respond.await_args.args[1]
-        assert 'web_search' not in context['actions'] and 'web_refine' in context['actions']
+        assert {'web_search', 'web_refine'} <= set(context['actions'])
         assert context['action_result'] == {**receipt, 'outcome': 'completed'}
         await fri.record_turn(result)  # As after a successful Discord delivery.
         saved = next(body for path, body in calls if path == '/chat/turn')
@@ -369,3 +369,26 @@ def test_native_plan_attribution_requires_the_whole_final_part():
     assert run({**part, 'text': answer + ' more'}).attribution is None
     assert run({**part, 'annotations': [source, source]}).attribution is None
     assert run({**part, 'text': '[A](https://example.org)', 'annotations': [source]}).attribution is None
+
+
+def test_a_message_gets_three_lookups_and_the_refusal_after_them_says_so(monkeypatch, tmp_path):
+    async def scenario():
+        fri, agent, _, _ = harness(monkeypatch, tmp_path)
+        agent.state['web_search_enabled'] = True
+        topics = ['Python release', 'lunar eclipse', 'chess final']
+        actions = Actions(agent, 20, 1, True)
+        actions.message = 'fri look up ' + ', '.join(topics)
+        actions.event = event(user=20, channel=1, content=actions.message)
+        fri.api = AsyncMock(return_value={'ok': True})
+        answer = {'kind': 'web_search', 'answer': 'public evidence', 'sources': ['https://python.org/'], 'checked_at': '2026-10-19T20:00:00+00:00'}
+        try:
+            with patch('fri.fri_actions.lookup', new=AsyncMock(side_effect=lambda *_, **__: (dict(answer), {}, 'completed'))) as lookup:
+                assert (await actions.execute({'kind': 'web_search', 'query': topics[0]}))['query'] == topics[0]
+                assert (await actions.execute({'kind': 'web_search', 'query': topics[1]}))['query'] == topics[1]
+                assert (await actions.execute({'kind': 'web_refine', 'query': ''}))['query'] == topics[1]  # The latest topic.
+                for action in ({'kind': 'web_search', 'query': topics[2]}, {'kind': 'web_refine', 'query': ''}):
+                    assert 'Three lookups per message' in (await actions.execute(action))['blocked']
+                assert lookup.await_count == 3
+        finally:
+            await fri.close()
+    asyncio.run(scenario())

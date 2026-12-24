@@ -19,6 +19,7 @@ from .fri_errors import HELD, ControllerRejected
 from .fri_links import link_posts
 from .fri_memory import before_removal
 from .fri_memory_panel import channel_generation, forgets, withdrawals
+from .fri_outcomes import fallback
 from .fri_workspace import CHANGED, send_once, taken_back
 from .privacy import clean
 from .subscription import private_json
@@ -195,11 +196,11 @@ def reminder_embed(row):
     return discord.Embed(description=body) if body else None
 
 
-def presentation(kind, row):
+def presentation(kind, row, steps=()):
     content, view = render(kind, row)
     if len(content.encode('utf-16-le'))//2 > 2000:
         raise commands.UserFeedbackCheckFailure('The preview exceeds Discord’s message limit. Prepare a shorter preview.')
-    return {'content': content, 'view': view, 'embed': reminder_embed(row) if kind == 'reminder' else None,
+    return {'content': fallback(steps, content), 'view': view, 'embed': reminder_embed(row) if kind == 'reminder' else None,
             'allowed_mentions': NO_MENTIONS}
 
 
@@ -243,7 +244,7 @@ class SocialButton(discord.ui.DynamicItem[discord.ui.Button], template=COMPONENT
             await interaction.followup.send('that action could not be confirmed. the card may have expired, access may have changed, or this action belongs to the organizer. check current status before trying again.', ephemeral=True, allowed_mentions=NO_MENTIONS)
 
 
-async def show_preview(fri, message, preview, delivered=None):
+async def show_preview(fri, message, preview, delivered=None, steps=()):
     kind, row = preview['kind'], preview['item']
     if row['user_id'] != str(message.author.id) or row['guild_id'] != str(fri.guild_id):
         raise commands.UserFeedbackCheckFailure('That preview belongs to another member.')
@@ -251,11 +252,11 @@ async def show_preview(fri, message, preview, delivered=None):
     if (private and (message.guild is not None or not isinstance(message.channel, discord.DMChannel))) or (not private and (not message.guild or message.guild.id != fri.guild_id or not fri.agent.allowed(message.channel))):
         raise commands.UserFeedbackCheckFailure('Use the original reminder DM or game-night channel.')
     if row['preview_id']:
-        await message.reply('that preview already exists. use the original card, or ask for current reminder status.', allowed_mentions=NO_MENTIONS)
+        await message.reply(fallback(steps, 'that preview already exists. use the original card, or ask for current reminder status.'), allowed_mentions=NO_MENTIONS)
         if delivered:
             await delivered()
         return
-    posted = await message.reply(**presentation(kind, row), mention_author=False, suppress_embeds=kind != 'reminder')
+    posted = await message.reply(**presentation(kind, row, steps), mention_author=False, suppress_embeds=kind != 'reminder')
     if delivered:  # Discord accepted the card; record that even if binding fails next.
         await delivered()
     scope = {'guild_id': str(fri.guild_id), 'user_id': str(message.author.id),

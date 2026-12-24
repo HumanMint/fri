@@ -47,6 +47,7 @@ from .fri_memory import (
 )
 from .fri_memory_tools import schedule_reflect
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
+from .fri_outcomes import fallback
 from .fri_panel import DraftView, HomeView, authorized, card, reply, sessions
 from .fri_protocol import PROTOCOL, contract
 from .fri_provider import SPOOL, metadata_stored, save_receipt
@@ -1026,7 +1027,7 @@ class Fri(discord.Client):
                 self.shaped(context, guild_id, summarized, memory_query(context, context.get('recent', [])), channel_id if visibility == 'public' else '')
                 actions = Actions(self.agent, user_id, channel_id, visibility == 'public') if self.agent else None
                 if actions:
-                    actions.invitation = invitation
+                    actions.invitation, actions.ambient = invitation, bool(last_look)  # Only an unprompted reply has that look.
                     actions.turn_context = context
                     actions.event, actions.scope, actions.revision = event, scope, context['revision']
                     actions.message, actions.model, actions.effort = clean(text, 4000), context['model'], context['effort']
@@ -1153,10 +1154,12 @@ class Fri(discord.Client):
                         return ChatResult(reply=unrecorded(receipts, reason='Access or memory changed before I could safely show the details.'), status='completed')
                     fb = context['fence'].get('forgotten_baseline')  # Only past the revision check: a concurrent erasure still fails closed.
                     result.notes = []
-                    diagnosis = (receipt if action_kind == 'gene_diagnose'
-                                 else receipt.get('gene_result', receipt).get('diagnostic', {}))
+                    diagnosis = next((found for r in reversed(receipts) if (found := r if r['kind'] == 'gene_diagnose'
+                                      else r.get('gene_result', r).get('diagnostic'))), {})
                     from .fri_web import attributed_reply
-                    sourced_reply = attributed_reply(result, receipt, actions, text, (actions.pending or {}).get('request_text', ''))
+                    # It replaces the whole reply, so only where the turn has nothing else to report.
+                    alone = sum(r['kind'] != 'web_refine' for r in receipts) == 1
+                    sourced_reply = alone and attributed_reply(result, receipt, actions, text, (actions.pending or {}).get('request_text', ''))
                     # An action's proposal used to be discarded here. Keep the checked diagnosis
                     # as a real preview unless the controller accepted it for automatic verification.
                     proposal, result.draft = diagnosis.get('proposed_request', ''), None
@@ -1754,7 +1757,7 @@ class Fri(discord.Client):
                 from .fri_agent import BehaviorPreview
                 view = BehaviorPreview(self.agent, **result.settings_preview)
                 view.still = lambda: standing(quiet=True)  # Every later page too, inside its lock (fri #303).
-                await reply(self, interaction, view.content, attachments=[], view=view, verbatim=True, still=standing)
+                await reply(self, interaction, fallback(result.steps, view.content), attachments=[], view=view, verbatim=True, still=standing)
             else:
                 await reply(self, interaction, embed=card('Fri', result.reply), view=view, still=standing)
             # A newer panel interaction can supersede this one; record only what was displayed.

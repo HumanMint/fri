@@ -266,3 +266,36 @@ def test_only_fri_can_start_a_pending_public_lookup(controls_api):  # noqa: F811
         assert client.post('/chat/research/start', headers=headers(role), json=body).status_code == 401
     assert client.post('/chat/research/start', headers=headers('fri'), json=body).status_code == 200
     assert client.post('/chat/research/start', headers=headers('fri'), json={**body, 'query': 'private saved notes'}).status_code == 400
+
+
+def split(store):
+    """A request sent in two messages: "fri play", then the song."""
+    body = control_body(request_text='blind melon no rain', argument='blind melon no rain')
+    first = {**body['source'], 'id': str(int(body['source']['id'])-(1000 << 22))}
+    return {**body, 'burst_origin': {'source': first, 'text': 'fri play'}, 'continuation_id': first['id']}
+
+
+@pytest.mark.parametrize('answered_first', [True, False])
+@pytest.mark.parametrize('kind', [lambda store: answer(arm(store)), split], ids=['answer', 'split'])
+def test_an_answer_or_a_split_request_carries_one_command(store, kind, answered_first):
+    controls = Controls(store)
+    body = {**kind(store), 'turn': 'a'*32}
+    other = {**{key: value for key, value in body.items() if key not in ('continuation_id', 'burst_origin')}, 'action': 'skip', 'argument': ''}
+    first, second = (body, other) if answered_first else (other, body)
+    queued = controls.enqueue(first)['id']
+    with pytest.raises(ValueError, match='already handled'):
+        controls.enqueue(second)
+    assert controls.enqueue(first)['id'] == queued  # The same command again is still its own.
+    with store.connection() as db:
+        assert db.execute('SELECT count(*) FROM gene_controls').fetchone()[0] == 1
+
+
+def test_a_reminder_can_follow_an_answer(controls_api):  # noqa: F811
+    client, controls = controls_api
+    body = {**answer(arm(controls.store)), 'turn': 'a'*32}
+    controls.enqueue(body)
+    scope = {key: body[key] for key in ('guild_id', 'user_id', 'channel_id', 'conversation_id', 'source', 'revision')}
+    reminded = client.post('/social/tasks/schedule', headers=headers('fri'), json={
+        **scope, 'kind': 'remind', 'body': 'no rain', 'timezone': 'UTC', 'request_text': 'blind melon no rain',
+        'local_time': (dt.datetime.now(dt.timezone.utc)+dt.timedelta(hours=1)).strftime('%Y-%m-%dT%H:%M')})
+    assert reminded.is_success and reminded.json()['state'] == 'scheduled'

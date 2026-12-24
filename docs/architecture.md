@@ -63,9 +63,16 @@ A Python 3.11 package with one process per installation (`fri`, or `python -m fr
   channel (the last 15 minutes, at most 30 messages), saved turns and notes from the controller, the
   replied-to post, linked posts and images. Normal banter is one model call.
 - **Native tool loop.** The model calls tools natively: `tool_use` on the Claude Messages API,
-  `function_call` on the OpenAI Responses API, one tool per step, up to four steps and a 300 s turn
-  timeout (`fri_runner.py`). Tools are registered in `src/fri/agent/tools/` (`registry.py`, `schema.py`,
-  `specs.py`, `executor.py`). They return typed evidence, never more authority. The final reply is a
+  `function_call` on the OpenAI Responses API, one tool per step, up to eight steps and a 300 s turn
+  timeout (`fri_runner.py`), so one message can carry several actions. A refused or failed step leaves the other
+  tools on offer; an uncertain action leaves only reads. A repeated call is refused without running and the turn
+  goes on. Cards, previews and `clarify` end the tool use, after a line for each earlier action (on Discord,
+  above the card's own text in the same message); `clarify` is
+  refused once a Gene command was tried. An unprompted reply and an outside ping stay at four
+  steps, each tool once, and stop after a command, reminder or note change, or a step that didn't complete. A message
+  has at most eight Gene commands (one, if it answers Fri's question or completes a split request), each stored once
+  under its own id, and three web lookups. Tools are
+  registered in `src/fri/agent/tools/` (`registry.py`, `schema.py`, `specs.py`, `executor.py`). They return typed evidence, never more authority. The final reply is a
   small structured JSON object (`REPLY_SCHEMA` in `fri_chat.py`: response kind, reaction, reply, request
   draft, notes). English phrasing-regex gates no longer decide routine tool dispatch; the hard fences
   below still run in Python when a tool executes.
