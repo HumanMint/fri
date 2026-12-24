@@ -84,7 +84,7 @@ def fallback(receipts, ending='', label=''):
         ending = f'\n{label}{ending}'
     if units(text := '\n'.join(lines)+ending) <= LIMIT:
         return text
-    share = (LIMIT-units(ending))//len(lines) - (len(lines) > 1)  # Each its part, so a long result can't cut off a later one.
+    share = max(0, (LIMIT-units(ending))//len(lines) - (len(lines) > 1))  # Each its part, so a long result can't cut off a later one.
     return '\n'.join(fit(line, evidence, share) for line in lines)+ending
 
 
