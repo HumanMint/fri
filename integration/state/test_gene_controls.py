@@ -506,3 +506,14 @@ def test_real_red_runs_two_commands_of_one_message_once_each_in_order(controls_a
         finally:
             await bot.close()
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('action,first,again,same', [
+    ('play', 'daft punk', 'daft  punk', True), ('play', 'daft punk', ' Daft\tPUNK ', True), ('volume', '50', '050', True), ('volume', '0', '00', True),
+    ('play', '7', '007', False), ('play', 'daft punk', 'daftpunk', False), ('volume', '5', '50', False)])
+def test_a_command_in_another_spelling_is_the_same_command(controls_api, action, first, again, same):
+    _, controls = controls_api
+    body = control_body(turn=TURN, action=action)
+    queued = [controls.enqueue({**body, 'argument': argument})['id'] for argument in (first, again)]
+    assert (len(set(queued)) == 1) is same
+    assert [json.loads(payload)['argument'] for _, payload in rows(controls.store)] == ([first] if same else [first, again])  # As sent.

@@ -582,10 +582,10 @@ def delivering(env, monkeypatch, *steps, seed=None):
             seed(context)
         step = asked.pop(0) if asked else None  # Then the follow-up request, which answers.
         if callable(step):
-            await step(context['fence']['actions'], context)
+            step = await step(context['fence']['actions'], context)
         return ChatResult(status='completed', reply='ok', response_kind='reply', **({'action': step} if isinstance(step, dict) else {}))
     monkeypatch.setattr(Chat, 'respond', respond)
-    return env.agent.reply_once(env.post, env.post.content, since=(env.agent.forgotten.get(SPEAKER, 0), 0), addressed=True)
+    return env.agent.reply_once(env.post, env.post.content, since=(env.agent.forgotten.get(SPEAKER, 0), 0), addressed=True, dm=env.post.guild is None)
 
 
 async def kept_avoid(env):

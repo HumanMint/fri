@@ -4,11 +4,14 @@ import asyncio
 import datetime as dt
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
+import discord
 import pytest
+from test_friend_memory import OWNER, delivering, saved_notes
 from test_friend_memory import run as in_a_turn
 from test_turn_latency import CHANNEL, GUILD, SPEAKER, snowflake
 
@@ -266,13 +269,13 @@ def test_a_command_changes_no_offer_and_a_question_after_it_is_sent_to_the_reply
     assert result.reply == 'what song?' and result.clarification is None
 
 
-def test_a_note_is_forgotten_once_and_never_after_a_check_in_was_set():
+def test_a_note_is_forgotten_once_and_never_after_a_task_was_set():
     fri = Fri(said())
     loop(Actions([{'removed': {}}]), fri, act('forget', **ACTIONS['forget']), everything())
     assert 'forget' not in fri.contexts[0]['actions'] and 'remember' in fri.contexts[0]['actions']
-    for kind, offered in (('checkin', False), ('remind', True)):
+    for answer, offered in (*(({'task_kind': kind}, False) for kind in ('checkin', 'remind', 'agent_task')), ({'blocked': 'No.'}, True)):
         fri = Fri(said())
-        loop(Actions([{'task_kind': kind}]), fri, act('schedule_task', **{**ACTIONS['schedule_task'], 'task_kind': kind}), everything())
+        loop(Actions([answer]), fri, act('schedule_task', **ACTIONS['schedule_task']), everything())
         assert ('forget' in fri.contexts[0]['actions']) is offered
 
 
@@ -593,7 +596,7 @@ def test_nothing_changes_a_first_offer_in_place_during_a_turn(tmp_path, monkeypa
         seen = scripted(monkeypatch, lambda: first.append(json.dumps(seen[0]['actions'])) or gene('skip'), remind('stretch'), noted, said())
         await talk(env)
         assert first == [json.dumps(seen[-1]['initial_actions'])]*2 and len(seen) == 4
-        assert tool_results(seen[-1])[0] == dict.fromkeys(seen[1]['actions'], {})
+        assert tool_results(seen[-1])[0] == dict.fromkeys(seen[-1]['initial_actions'], {})
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri skip this and remind me to stretch')
 
 
@@ -648,3 +651,177 @@ def test_the_last_lookups_answer_replaces_the_reply_only_when_it_is_all_there_is
         reply = (await talk(env)).reply
         assert reply.startswith('Ann won.') if replaced else reply == 'both parts, in my own words'
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri skip this, when is the eclipse and who won the chess final')
+
+
+def test_a_reminder_outlives_a_forget_asked_for_in_the_same_message(tmp_path, monkeypatch):
+    async def scenario(env):
+        await env.fri.api('POST', '/chat/memory/remember', {
+            'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}',
+            'revision': 0, 'category': 'avoid', 'note': 'no spoilers', 'request_text': 'fri remember no spoilers',
+            'source': {'kind': 'discord_message', 'id': str(snowflake(60)), 'user_id': str(SPEAKER), 'display_name': 'member',
+                       'channel_id': str(CHANNEL), 'guild_id': str(GUILD)}})
+        with env.fri.controller.app.state.store.connection() as db:  # Fri's summary of them, which a forget drops.
+            db.execute("INSERT INTO fri_member_summaries VALUES (?,?,'likes chess',0,'[]',?,?,?)",
+                       (str(GUILD), str(SPEAKER), json.dumps([f'public:{CHANNEL}']), time.time(), time.time()))
+        env.agent.summaries_rechecked = True  # As after its first recheck: from then on a turn may read it.
+        drew = []
+        seen = scripted(monkeypatch, lambda: drew.append(seen[0]['member_summary']['text']) or remind('stretch'), act('forget', note='no spoilers'),
+                        ChatResult(status='failed', error='model unavailable'))
+        reply = (await talk(env)).reply
+        assert drew == ['likes chess'] and await tasks(env) == [('stretch', 'scheduled')] and ('avoid', 'no spoilers') in await saved_notes(env)
+        assert re.fullmatch(r'reminder: scheduled that remind for <t:\d+:F>\.\nforget: that step was rejected: .+', reply)
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch and forget that I want no spoilers')
+
+
+def test_a_message_edited_after_its_first_command_starts_no_second_one(tmp_path, monkeypatch):
+    async def scenario(env):
+        ran, rows = red_side(env, {'output': 'Skipped'}, {'output': 'Track Enqueued'})
+
+        def edited():  # Even where the message Fri holds changes with it, so comparing the two shows nothing.
+            env.post.content, env.post.edited_at = 'fri skip this', discord.utils.utcnow()
+            env.agent.edit(CHANNEL, env.post)
+            return gene('play', 'Redbone')
+        scripted(monkeypatch, gene('skip'), edited, said('both are done'))
+        env.agent.handling[env.post.id] = 1
+        reply = (await talk(env)).reply
+        assert ran == [('skip', '')] and len(rows()) == 1
+        assert reply == 'skip: gene returned:\nSkipped\nplay: that step was rejected: the original request changed. send a fresh request.'
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri skip this and play Redbone')
+
+
+def test_a_message_edited_while_its_dms_channel_is_looked_up_starts_nothing(tmp_path, monkeypatch):
+    async def scenario(env):
+        dm(env)
+        ran, _ = red_side(env, {'output': 'Skipped'})
+
+        async def catalog():
+            env.agent.edit(777, SimpleNamespace(id=env.post.id, content='never mind', edited_at=discord.utils.utcnow(),
+                                                author=env.post.author, channel=env.post.channel))
+            return {'actions': list(COMMANDS), 'dm_channel_id': str(CHANNEL)}
+        env.fri.controls_catalog = catalog
+        env.agent.handling[env.post.id] = 1
+        actions = RealActions(env.agent, OWNER, env.post.channel.id, False)
+        actions.event, actions.message, actions.guild = env.post, env.post.content, GUILD
+        actions.scope = {'guild_id': str(GUILD), 'user_id': str(OWNER), 'channel_id': str(CHANNEL), 'conversation_id': 'private:777'}
+        actions.revision = 0
+        assert await actions.control({'action': 'skip', 'argument': ''}, {str(CHANNEL): {}}) == {
+            'blocked': 'The original request changed. Send a fresh request.'}
+        assert ran == []
+    in_a_turn(tmp_path, monkeypatch, scenario, text='skip this')
+
+
+@pytest.mark.parametrize('first,again', [(('play', 'daft punk'), ('play', 'Daft  Punk')), (('volume', '50'), ('volume', '050'))])
+def test_the_same_command_in_another_spelling_runs_once_in_a_turn(tmp_path, monkeypatch, first, again):
+    async def scenario(env):
+        ran, rows = red_side(env, {'output': 'Done.'}, {'output': 'Done.'})
+        scripted(monkeypatch, gene(*first), gene(*again), said())
+        await talk(env)
+        assert ran == [first] and [row['argument'] for _, row in rows()] == [first[1]]
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri play daft punk, I said Daft  Punk, volume 50, yes 050')
+
+
+# What Discord is sent for a card, through the real delivery (Agent.reply_once).
+PLAN = {'kind': 'plan_prepare', 'title': 'game night', 'timezone': 'UTC'}
+PLAN_TEXT = 'fri skip this, remind me to stretch and organize a game night'
+
+
+def sent(env):
+    """The one message Discord was sent."""
+    (call,) = env.post.reply.await_args_list
+    return call.args[0] if call.args else call.kwargs['content']
+
+
+def dm(env):
+    """The same turn in the owner's DM, with a server where both may post."""
+    guild = env.post.guild
+    env.post.author.id, env.post.guild = OWNER, None
+    env.post.channel = Mock(spec=discord.DMChannel, id=777, recipient=env.post.author, history=env.post.channel.history)
+    env.post.channel.fetch_message = AsyncMock(return_value=env.post)
+    guild._roles, guild.fetch_member = {}, AsyncMock(side_effect=lambda user: SimpleNamespace(id=user))
+    env.fri.get_channel(CHANNEL).permissions_for = lambda _: SimpleNamespace(
+        view_channel=True, read_message_history=True, send_messages=True, add_reactions=True)
+    env.fri.get_channel(CHANNEL).nsfw = False
+    env.fri.fetch_channel = AsyncMock(side_effect=env.fri.get_channel)
+    env.agent.config['support_dms'] = True
+
+
+async def saved_draft(env):
+    """Work the owner saved in an earlier message."""
+    return await env.fri.api('POST', '/workspace/save', {
+        **SAVE, 'version': 0, 'guild_id': str(GUILD), 'user_id': str(OWNER), 'channel_id': str(env.fri.workshop_id), 'conversation_id': 'private:777',
+        'revision': 0, 'request_text': 'save this', 'source': {'kind': 'discord_message', 'id': str(snowflake(60)), 'user_id': str(OWNER),
+                                                              'display_name': 'member', 'channel_id': '777', 'guild_id': None}})
+
+
+def plan():
+    return {**PLAN, 'local_times': later(48)+'\n'+later(72)}
+
+
+def test_a_game_night_card_is_sent_below_the_earlier_actions(tmp_path, monkeypatch):
+    async def scenario(env):
+        red_side(env, {'output': 'Skipped'})
+        await delivering(env, monkeypatch, gene('skip').action, remind('stretch').action, plan())
+        assert re.match(r'skip: gene returned:\nSkipped\nreminder: scheduled that remind for <t:\d+:F>\.\n\*\*game night · pending\*\*\n', sent(env))
+        assert sent(env).endswith('Preview expires after 15 minutes.') and env.post.reply.await_args.kwargs['view'].children
+    in_a_turn(tmp_path, monkeypatch, scenario, text=PLAN_TEXT)
+
+
+@pytest.mark.parametrize('before', [[], [act('list_tasks').action]], ids=['alone', 'after a lookup'])
+def test_a_card_with_no_earlier_action_is_sent_as_it_is(tmp_path, monkeypatch, before):
+    async def scenario(env):
+        await delivering(env, monkeypatch, *before, plan())
+        assert sent(env).startswith('**game night · pending**\nTimes display') and sent(env).endswith('Preview expires after 15 minutes.')
+    in_a_turn(tmp_path, monkeypatch, scenario, text=PLAN_TEXT)
+
+
+def test_a_long_result_is_cut_and_never_the_card_below_it(tmp_path, monkeypatch):
+    async def scenario(env):
+        red_side(env, *[{'output': '\U0001f3b5 one long line '*90}]*3)
+        await delivering(env, monkeypatch, gene('queue').action, gene('now_playing').action, gene('status').action, plan())
+        assert units(sent(env)) <= 2000 and sent(env).endswith('Preview expires after 15 minutes.') and '\n**game night · pending**\nTimes' in sent(env)
+        assert [name for name in ('queue: ', 'now_playing: ', 'status: ') if name in sent(env)] == ['queue: ', 'now_playing: ', 'status: ']
+    in_a_turn(tmp_path, monkeypatch, scenario, text=PLAN_TEXT)
+
+
+def test_a_post_card_is_sent_below_the_draft_it_was_saved_from(tmp_path, monkeypatch):
+    async def scenario(env):
+        dm(env)
+        store = env.fri.controller.app.state.store
+
+        async def prepare(actions, context):
+            with store.connection() as db:
+                (item,) = [row[0] for row in db.execute('SELECT id FROM fri_work')]
+            return {'kind': 'prepare_post', 'work_id': item, 'version': 1, 'channel_id': str(CHANNEL)}
+        await delivering(env, monkeypatch, {'kind': 'work_save', **SAVE, 'version': 0}, prepare)
+        assert sent(env) == (f'saved work: saved your work at version 1 (open).\n**send once to <#{CHANNEL}>**\n'
+                             'nothing posted yet. this does not enable ambient replies there.')
+        assert env.post.reply.await_args.kwargs['embed'].description == 'b'
+    in_a_turn(tmp_path, monkeypatch, scenario, text='save this draft and post it')
+
+
+@pytest.mark.parametrize('earlier,above', [([remind('stretch').action], True), ([], False)], ids=['after an action', 'alone'])
+def test_a_voice_settings_card_is_sent_below_the_earlier_actions(tmp_path, monkeypatch, earlier, above):
+    async def scenario(env):
+        dm(env)
+        await delivering(env, monkeypatch, *earlier, {'kind': 'preview_voice', 'voice_notes': 'dry and brief'})
+        card = "**Review Fri’s settings**\n\nVoice and personality:\ndry and brief\n\nNothing saved yet. Apply changes these settings only."
+        assert re.fullmatch((r'reminder: scheduled that remind for <t:\d+:F>\.\n' if above else '')+re.escape(card), sent(env))
+    in_a_turn(tmp_path, monkeypatch, scenario, text='remind me to stretch and sound dry and brief')
+
+
+@pytest.mark.parametrize('kind,path,said', [
+    ('plan', '/social/plans/prepare', 'that preview already exists. use the original card, or ask for current reminder status.'),
+    ('post', '/workspace/posts/prepare', 'post pending.  ask for a fresh preview if needed.')])
+def test_a_card_that_is_out_already_still_leaves_the_earlier_action_told(tmp_path, monkeypatch, kind, path, said):
+    async def scenario(env):
+        if kind == 'post':
+            dm(env)
+        asked = env.fri.api
+
+        async def api(method, route, payload=None):
+            return {**await asked(method, route, payload), **({'preview_id': '1'} if route == path else {})}
+        env.fri.api = api
+        last = plan() if kind == 'plan' else {'kind': 'prepare_post', 'work_id': (await saved_draft(env))['id'], 'version': 1, 'channel_id': str(CHANNEL)}
+        await delivering(env, monkeypatch, remind('stretch').action, last)
+        assert re.fullmatch(r'reminder: scheduled that remind for <t:\d+:F>\.\n'+re.escape(said), sent(env))
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch, post my draft and organize a game night')

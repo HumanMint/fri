@@ -9,6 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from compat_tests.fri_actions_helpers import harness
+from compat_tests.mention_helpers import environment
+from compat_tests.panel_helpers import model, panel, shown
 from compat_tests.shared_helpers import CONTEXT, event, headers
 from compat_tests.test_fri_agent import setup_agent as setup_agent
 from fri import feedback as commands
@@ -279,4 +281,35 @@ def test_the_owners_settings_preview_takes_its_buttons_off_when_it_times_out(mon
         await view.on_timeout()
         sent.edit.assert_awaited_once_with(view=None)
         await fri.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('acted', [True, False], ids=['after an action', 'alone'])
+def test_the_panels_voice_settings_card_shows_the_earlier_actions_above_it(monkeypatch, tmp_path, acted):
+    """No action runs in the panel today (each needs a message), so the offer and the action are stood in for."""
+    async def scenario():
+        fri, *_ = environment(monkeypatch, tmp_path, channel_id=1)
+        interaction = panel(fri)
+        interaction.user.id = 10
+        steps = [{'kind': 'preview_voice', 'voice_notes': 'dry and brief'}]
+        if acted:
+            steps.insert(0, {'kind': 'gene_command', 'action': 'skip', 'argument': ''})
+
+        async def respond(text, context, ready):
+            await ready()
+            return ChatResult(status='completed', action=steps.pop(0))
+
+        async def execute(self, action):
+            if action['kind'] == 'gene_command':
+                return {'output': 'Skipped'}
+            return {'settings_preview': {'changes': {'voice_notes': action['voice_notes']}, 'version': 0}}
+        monkeypatch.setattr(Actions, 'available', AsyncMock(return_value={'gene_command': {}, 'preview_voice': {}}))
+        monkeypatch.setattr(Actions, 'execute', execute)
+        model(fri, tmp_path, respond)
+        try:
+            await fri.chat_interaction(interaction, 'skip this and sound dry and brief')
+            assert shown(interaction) == ('skip: gene returned:\nSkipped\n' if acted else '')+(
+                '**Review Fri’s settings**\n\nVoice and personality:\ndry and brief\n\nNothing saved yet. Apply changes these settings only.')
+        finally:
+            await fri.close()
     asyncio.run(scenario())
