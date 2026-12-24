@@ -152,10 +152,12 @@ class Controls:
             slots = {row['id']: json.loads(row['payload']) for row in db.execute(
                 f"SELECT id,payload FROM gene_controls WHERE id IN ({','.join('?'*len(keys))})", keys)}
             for key, old in slots.items():
-                if old.get('action') == body['action'] and old['argument'].casefold() == body['argument'].casefold():
+                if old.get('action') == body['action'] and (old['argument'].casefold().split() == body['argument'].casefold().split() or
+                                                            body['action'] == 'volume' and int(old['argument']) == int(body['argument'])):
                     return {'id': key}  # Never enqueue the same command of a message twice, even after a timeout.
             turn = body.get('turn')  # Only the turn that queued a message's first command adds to it: never a replay.
-            if slots and (not turn or len(slots) == len(keys) or any(old.get('turn') != turn for old in slots.values())):
+            if slots and (not turn or len(slots) == len(keys) or body.get('continuation_id') or body.get('burst_origin') or
+                          any(old.get('turn') != turn or old.get('continuation') for old in slots.values())):
                 raise ValueError('This request was already handled')
             identifier = next(key for key in keys if key not in slots)
             if not slots and source_used(db, body['guild_id'], source.id):
