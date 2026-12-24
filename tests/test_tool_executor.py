@@ -288,10 +288,15 @@ def test_a_note_is_forgotten_once_and_never_after_a_task_was_set():
     fri = Fri(said())
     loop(Actions([{'removed': {}}]), fri, act('forget', **ACTIONS['forget']), everything())
     assert 'forget' not in fri.contexts[0]['actions'] and 'remember' in fri.contexts[0]['actions']
-    for answer, offered in (*(({'task_kind': kind}, False) for kind in ('checkin', 'remind', 'agent_task')), ({'blocked': 'No.'}, True)):
-        fri = Fri(said())
-        loop(Actions([answer]), fri, act('schedule_task', **ACTIONS['schedule_task']), everything())
-        assert ('forget' in fri.contexts[0]['actions']) is offered
+    task, forget = act('schedule_task', **ACTIONS['schedule_task']), act('forget', **ACTIONS['forget'])
+    for answer in (*({'task_kind': kind} for kind in ('checkin', 'remind', 'agent_task')), {'blocked': 'No.'}):
+        refused = 'task_kind' in answer
+        actions = Actions([answer, {'output': 'Skipped'}, *([] if refused else [{'removed': {}}]), {'items': []}])
+        fri = Fri(gene('skip'), forget, act('list_tasks'), said())
+        _, receipts, _ = loop(actions, fri, task, everything())
+        assert [a['kind'] for a in actions.ran] == ['schedule_task', 'gene_command', *([] if refused else ['forget']), 'list_tasks']
+        assert receipts[2].get('blocked') == ('Forgetting now would cancel the task just set.' if refused else None)
+        assert all(list(c['actions']) == list(everything()) for c in fri.contexts[:4 if refused else 2])  # Never taken off the offer.
 
 
 def test_three_lookups_take_both_lookup_tools_away():
@@ -668,8 +673,10 @@ def test_the_last_lookups_answer_replaces_the_reply_only_when_it_is_all_there_is
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri skip this, when is the eclipse and who won the chess final')
 
 
-def test_a_reminder_outlives_a_forget_asked_for_in_the_same_message(tmp_path, monkeypatch):
+@pytest.mark.parametrize('kind', ['remind', 'agent_task', 'checkin'])
+def test_a_task_outlives_a_forget_asked_for_in_the_same_message(tmp_path, monkeypatch, kind):
     async def scenario(env):
+        ran, _ = red_side(env, {'output': 'Skipped'})
         await env.fri.api('POST', '/chat/memory/remember', {
             'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}',
             'revision': 0, 'category': 'avoid', 'note': 'no spoilers', 'request_text': 'fri remember no spoilers',
@@ -680,12 +687,25 @@ def test_a_reminder_outlives_a_forget_asked_for_in_the_same_message(tmp_path, mo
                        (str(GUILD), str(SPEAKER), json.dumps([f'public:{CHANNEL}']), time.time(), time.time()))
         env.agent.summaries_rechecked = True  # As after its first recheck: from then on a turn may read it.
         drew = []
-        seen = scripted(monkeypatch, lambda: drew.append(seen[0]['member_summary']['text']) or remind('stretch'), act('forget', note='no spoilers'),
-                        ChatResult(status='failed', error='model unavailable'))
+        seen = scripted(monkeypatch, lambda: drew.append(seen[0]['member_summary']['text']) or remind('stretch', task_kind=kind),
+                        act('forget', note='no spoilers'), gene('skip'), ChatResult(status='failed', error='model unavailable'))
         reply = (await talk(env)).reply
         assert drew == ['likes chess'] and await tasks(env) == [('stretch', 'scheduled')] and ('avoid', 'no spoilers') in await saved_notes(env)
-        assert re.fullmatch(r'reminder: scheduled that remind for <t:\d+:F>\.\nforget: that step was rejected: .+', reply)
-    in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch and forget that I want no spoilers')
+        assert ran == [('skip', '')]  # The rest of the job goes on.
+        assert re.fullmatch(rf'reminder: scheduled that {kind} for <t:\d+:F>\.\nforget: that step was rejected: '
+                            r'forgetting now would cancel the task just set\.\nskip: gene returned:\nSkipped', reply)
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch, forget that I want no spoilers and skip this')
+
+
+def test_a_plain_reminder_changes_no_tool_of_the_next_request(tmp_path, monkeypatch):
+    async def scenario(env):
+        seen = scripted(monkeypatch, remind('stretch'), said('will do'))
+        await talk(env)
+        first, second = [fri_chat.claude_request(Chat(None).payload(env.post.content, context), context, 'claude', 'high') for context in seen]
+        assert 'forget' in [tool['name'] for tool in first['tools']]
+        assert json.dumps([second[key] for key in ('tools', 'tool_choice')]) == json.dumps([first[key] for key in ('tools', 'tool_choice')])
+        assert second['system'][0] == first['system'][0]  # With the tools, all the prompt cache's first part holds.
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch')
 
 
 def test_a_message_edited_after_its_first_command_starts_no_second_one(tmp_path, monkeypatch):
