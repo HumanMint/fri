@@ -82,6 +82,8 @@ async def _run(fri, actions, text, context, result, progress):
         # The controller holds no question for a message a command used. Still offered: a changed tool list costs the prompt cache.
         if kind == 'clarify' and any(step['kind'] == 'gene_command' for step in steps):
             refused = refused or ASK_IN_REPLY
+        if kind == 'forget' and any(step.get('task_kind') for step in steps):
+            refused = refused or 'Forgetting now would cancel the task just set.'
         if refused and (brief or not steps):
             if steps:
                 return ChatResult(reply=fallback(steps), status='completed'), steps, research
@@ -146,8 +148,6 @@ async def _run(fri, actions, text, context, result, progress):
         offered.update(offer_after)
         if getattr(actions, 'search_count', 0) >= LOOKUPS:
             offered.pop('web_search', None), offered.pop('web_refine', None)
-        if receipt.get('task_kind'):
-            offered.pop('forget', None)  # Its erasure would cancel the task.
         if kind == 'history_search' or (receipt['outcome'] == Outcome.UNCERTAIN and not reads(kind)):
             offered = {key: value for key, value in offered.items() if getattr(TOOLS.get(key), 'read_only_after_history', False)}
             if getattr(getattr(actions, 'history', None), 'dm_request', None) is not None:
