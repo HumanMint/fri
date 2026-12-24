@@ -11,6 +11,7 @@ import httpx
 from . import feedback as commands
 from .fri_context import discord_source
 from .fri_errors import HELD, ControllerRejected
+from .fri_outcomes import fallback
 from .guild_channels import guild_channels
 from .privacy import clean
 from .subscription import private_json
@@ -166,11 +167,11 @@ def delivery_text(post):
     return ('post '+post['state']+'. '+ ('i will not resend automatically.' if post['state'] == 'uncertain' else ''))
 
 
-async def show_preview(fri, message, post, delivered=None):
+async def show_preview(fri, message, post, delivered=None, steps=()):
     if message.guild is not None or message.author.id != fri.owner_id or not isinstance(message.channel, discord.DMChannel):
         raise commands.UserFeedbackCheckFailure('Open the post preview in your owner DM.')
     if post['state'] != 'pending' or post['preview_id']:
-        await message.reply(delivery_text(post)+' ask for a fresh preview if needed.', allowed_mentions=NO_MENTIONS)
+        await message.reply(fallback(steps, delivery_text(post)+' ask for a fresh preview if needed.'), allowed_mentions=NO_MENTIONS)
         if delivered:
             await delivered()
         return
@@ -180,7 +181,7 @@ async def show_preview(fri, message, post, delivered=None):
     # Full text stays inline on mobile. No file download or clipped preview.
     embed = discord.Embed(description=discord.utils.escape_markdown(discord.utils.escape_mentions(post['body'])))
     embed.set_footer(text=f"Draft v{post['version']} · expires in 15 minutes · pings disabled")
-    preview = await message.reply(f"**send once to <#{post['target_id']}>**\nnothing posted yet. this does not enable ambient replies there.",
+    preview = await message.reply(fallback(steps, f"**send once to <#{post['target_id']}>**\nnothing posted yet. this does not enable ambient replies there."),
         embed=embed, view=view, mention_author=False, allowed_mentions=NO_MENTIONS)
     if delivered:  # Discord accepted the card; record that even if binding fails next.
         await delivered()

@@ -132,13 +132,13 @@ async def _run(fri, actions, text, context, result, progress):
         if kind == 'preview_voice':
             preview = receipt.get('settings_preview')
             return ChatResult(reply=fallback(steps, 'Voice settings preview prepared. Nothing is saved until you click Apply.' if preview
-                else '', 'voice settings: '), status='completed', settings_preview=preview), steps, research
+                else '', 'voice settings: '), status='completed', settings_preview=preview, steps=steps), steps, research
         if receipt.get('post_preview'):
             return ChatResult(reply=fallback(steps, 'Post preview prepared. Nothing is sent until you click Send once.', 'post: '),
-                status='completed', post_preview=receipt['post_preview']), steps, research
+                status='completed', post_preview=receipt['post_preview'], steps=steps), steps, research
         if receipt.get('social_preview'):
             return ChatResult(reply=fallback(steps, 'Preview prepared. Nothing is scheduled or published until you confirm it.', 'card: '),
-                status='completed', social_preview=receipt['social_preview']), steps, research
+                status='completed', social_preview=receipt['social_preview'], steps=steps), steps, research
         if fresh:
             research = progress['research'] = fresh
         if brief or kind in ONCE:

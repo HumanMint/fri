@@ -47,6 +47,7 @@ from .fri_memory import (
 )
 from .fri_memory_tools import schedule_reflect
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
+from .fri_outcomes import fallback
 from .fri_panel import DraftView, HomeView, authorized, card, reply, sessions
 from .fri_protocol import PROTOCOL, contract
 from .fri_provider import SPOOL, metadata_stored, save_receipt
@@ -1756,7 +1757,7 @@ class Fri(discord.Client):
                 from .fri_agent import BehaviorPreview
                 view = BehaviorPreview(self.agent, **result.settings_preview)
                 view.still = lambda: standing(quiet=True)  # Every later page too, inside its lock (fri #303).
-                await reply(self, interaction, view.content, attachments=[], view=view, verbatim=True, still=standing)
+                await reply(self, interaction, fallback(result.steps, view.content), attachments=[], view=view, verbatim=True, still=standing)
             else:
                 await reply(self, interaction, embed=card('Fri', result.reply), view=view, still=standing)
             # A newer panel interaction can supersede this one; record only what was displayed.

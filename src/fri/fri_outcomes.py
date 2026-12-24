@@ -74,11 +74,11 @@ def report(receipts, say):
 def fallback(receipts, ending='', label=''):
     """Never infer playback, publish a private read, or repeat a side effect. A post link in it (Gene's output, a search
     answer) goes out only if the receipts showed it as a source, as with the model's own reply (see fri_links).
-    `ending`: the last step's own words (a card or a question), never cut, labelled only after an earlier action."""
+    `ending`: the last step's own words (a question, or a card, also as Discord is sent it), never cut, labelled only after an earlier action."""
     evidence = {'action_results': receipts}
     lines = report(receipts, lambda r: link_posts(one(r), evidence))
     if ending:
-        if len(lines) == 1:
+        if len(lines) <= 1:
             return ending
         lines.pop()
         ending = f'\n{label}{ending}'
