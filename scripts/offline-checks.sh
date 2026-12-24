@@ -213,7 +213,7 @@ run() {
   fi
   env -i PATH=/usr/bin:/bin HOME="$WORK/home" TMPDIR="$WORK/tmp" XDG_CONFIG_HOME="$WORK/config" \
     XDG_CACHE_HOME="$WORK/cache" PYTHONDONTWRITEBYTECODE=1 RUFF_NO_CACHE=true PYTHONPATH="$pythonpath" \
-    ${prefix[@]+"${prefix[@]}"} "$@"
+    PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-}" ${prefix[@]+"${prefix[@]}"} "$@"
 }
 
 # Targets are RFC 5737/6761 test addresses that never reach a real host.
@@ -284,7 +284,18 @@ canaries() {
 suite() {
   local name=$1 tail_lines=60
   shift
-  if RUN_LIMIT=$LEG_LIMIT "$@" > "$WORK/logs/$name.log" 2>&1; then
+  # Experiment only: a junit file, the log, and "start real user sys" per leg, kept in $OUT.
+  if [ -n "${OUT:-}" ]; then
+    local -x PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} --junitxml=$OUT/$MEASURE_LABEL-$name.xml"
+  fi
+  local TIMEFORMAT='%R %U %S' start status=0
+  start=$(date +%s.%N)
+  { time RUN_LIMIT=$LEG_LIMIT "$@" > "$WORK/logs/$name.log" 2>&1; } 2> "$WORK/logs/$name.time" || status=$?
+  if [ -n "${OUT:-}" ]; then
+    cp "$WORK/logs/$name.log" "$OUT/$MEASURE_LABEL-$name.log"
+    echo "$start $(tail -n 1 "$WORK/logs/$name.time") $status" > "$OUT/$MEASURE_LABEL-$name.time"
+  fi
+  if [ "$status" = 0 ]; then
     printf '%-12s ok      %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
     grep '^SKIPPED' "$WORK/logs/$name.log" | sed 's/^/    /' || :  # each skip's reason, from -rs
     if [ "$name" = unit-burst ]; then
@@ -300,6 +311,11 @@ suite() {
     sed 's/^/    /' "$WORK/logs/$name.log" | tail -n "$tail_lines"
     failed=1
   fi
+}
+
+unit_leg() {
+  suite unit run "$WORK/guard:$FRI/integration" 1 env FRI_STATE_SHARD="${FRI_STATE_SHARD:-}" \
+    "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard "$@" tests
 }
 
 check() {
@@ -339,14 +355,21 @@ check() {
   for leg in $legs; do
     case $leg in
       unit)
-        suite unit-burst run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -s -o faulthandler_timeout=600 -p no:cacheprovider tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst
-        suite unit run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider --deselect=tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst tests ;;
+        # Experiment only: FRI_OFFLINE_BURST=only runs just the burst test; =skip leaves out that call and its deselect.
+        if [ "${FRI_OFFLINE_BURST:-}" != skip ]; then
+          suite unit-burst run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -s -o faulthandler_timeout=600 -p no:cacheprovider tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst
+        fi
+        case ${FRI_OFFLINE_BURST:-} in
+          only) ;;
+          skip) unit_leg ;;
+          *) unit_leg --deselect=tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst ;;
+        esac ;;
       state) suite state run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_STATE_SHARD="${FRI_STATE_SHARD:-}" \
         "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard -rs -m 'not red' integration/state ;;
-      integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 \
-        "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -m 'not red' integration/compat_tests integration/replay ;;
+      integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_STATE_SHARD="${FRI_STATE_SHARD:-}" \
+        "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard -m 'not red' integration/compat_tests integration/replay ;;
       red) suite red run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
-        env FRI_RED_LEG=1 "$GENE_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -m red integration/compat_tests integration/state ;;
+        env FRI_RED_LEG=1 FRI_STATE_SHARD="${FRI_STATE_SHARD:-}" "$GENE_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard -m red integration/compat_tests integration/state ;;
       ruff) suite ruff run '' 1 "$FRI_VENV/bin/ruff" check --no-cache . ;;
     esac
   done
