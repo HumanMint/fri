@@ -28,6 +28,7 @@ from .fri_memes import carried, reacted
 from .fri_pending import Clarification, completion, research_query
 from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
+from .fri_workspace import taken_back
 from .gene_controls import arguments, grounded, own_words
 from .privacy import clean
 from .web_policy import public_query
@@ -658,6 +659,8 @@ class Actions:
             if target not in channels:
                 return {'blocked': 'The configured bot commands channel is not accessible. Ask there instead.'}
         self.sources.add(target)
+        if taken_back(self):  # Last, after every wait: an edit during one may take it back.
+            return {'blocked': 'The original request changed. Send a fresh request.'}
         submitted = await self.fri.api('POST', '/controls', {**self.scope, 'source': discord_source(self.event).model_dump(),
             'target_channel_id': target, 'request_text': clean(self.event.content, 4000),
             'action': verb, 'argument': argument, 'revision': self.revision, 'turn': self.turn,
