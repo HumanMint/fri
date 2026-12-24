@@ -15,7 +15,7 @@ from test_friend_memory import OWNER, delivering, saved_notes
 from test_friend_memory import run as in_a_turn
 from test_turn_latency import CHANNEL, GUILD, SPEAKER, snowflake
 
-from fri import fri_chat, fri_runner
+from fri import fri_chat, fri_outcomes, fri_runner
 from fri.agent.tools import TOOLS
 from fri.agent.tools.executor import Executor
 from fri.feedback import UserFeedbackCheckFailure
@@ -257,6 +257,21 @@ def test_long_results_never_cut_the_card_or_question_after_them(kind):
             assert units(reply) <= 1800 and reply.endswith('\n'+label+words)
             names = [call.action.get('action', 'cancel') for call in earlier]
             assert [line.split(':')[0] for line in reply.splitlines() if line.startswith(tuple(f'{name}: ' for name in names))] == names
+
+
+@pytest.mark.parametrize('earlier', [1, 7])
+@pytest.mark.parametrize('length', [1799, 1800, 2000])
+def test_a_card_too_long_for_any_line_above_it_is_still_answered_whole(monkeypatch, length, earlier):
+    cuts, clip = [], fri_outcomes.clip
+
+    def counted(text, limit):
+        cuts.append(limit)
+        assert len(cuts) < 1000, 'cutting never ends'
+        return clip(text, limit)
+    monkeypatch.setattr(fri_outcomes, 'clip', counted)
+    queued = {'kind': 'gene_command', 'action': 'play', 'outcome': 'completed', **QUEUED}
+    card = {'kind': 'plan_prepare', 'outcome': 'completed'}
+    assert fallback([queued]*earlier+[card], 'x'*length).endswith('\n'+'x'*length)
 
 
 @pytest.mark.parametrize('answer', [{'output': 'Skipped'}, {'blocked': 'No.'}])
