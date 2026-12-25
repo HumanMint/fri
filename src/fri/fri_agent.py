@@ -32,7 +32,6 @@ from .fri_agent_model import (
     progress,
     routing_enabled,
 )
-from .fri_agent_settings import DEFAULTS, RANGES
 from .fri_context import addressed_content, discord_source
 from .fri_conversation import Bursts
 from .fri_errors import (
@@ -51,12 +50,13 @@ from .fri_outcomes import fallback
 from .fri_provider import Failover, save_receipt
 from .fri_reports import report_message
 from .fri_requests import DraftView
-from .fri_responses import REACTIONS
 from .fri_turn_withdrawal import SavedTurns
 from .fri_turns import Arrivals, Turns
 from .fri_usage import usage_requested
 from .previews import PagedPreview, turn_fence
 from .privacy import clean
+from .state.fri_agent_store import DEFAULTS, RANGES
+from .state.fri_responses import REACTIONS
 from .subscription import SubscriptionError
 
 LOG = logging.getLogger('fri.agent')
@@ -1170,7 +1170,7 @@ class Agent:
         comes in mid-reply waits through that reply's delivery and save, then is answered, unless its
         author erased since it came in: since `forgotten` local erasures and privacy `revision`. One
         that `waited` already, for a reply to be saved, is held to the same deadline."""
-        from .fri_pending import cancelled
+        from .state.fri_pending import cancelled
         user = message.author.id
         events = [message, *(event for _, event, _ in burst if event is not message)]
         control = not (invitation and invitation.outside)  # Outside, all of it is chat (see Fri.talk).

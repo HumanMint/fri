@@ -22,7 +22,7 @@ from . import feedback as commands
 from .fri_errors import ControllerRejected
 from .fri_notices import notice_text
 from .private_files import private_json
-from .reviews import owner_dm_component
+from .state.reviews import owner_dm_component
 
 LOG = logging.getLogger('fri.fixes')
 NO_MENTIONS = discord.AllowedMentions.none()

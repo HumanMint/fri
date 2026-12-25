@@ -25,12 +25,12 @@ from .fri_errors import (
 from .fri_history_search import HistorySearch, valid_action
 from .fri_images import details, image_context, look, lookable, media, started_a_thread
 from .fri_memes import carried, reacted
-from .fri_pending import Clarification, completion, research_query
 from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
 from .fri_workspace import taken_back
 from .gene_controls import arguments, grounded, own_words
 from .privacy import clean
+from .state.fri_pending import Clarification, completion, research_query
 from .state.web_policy import public_query
 
 LOOKUPS = 3  # Web lookups one message can use, refinements included.

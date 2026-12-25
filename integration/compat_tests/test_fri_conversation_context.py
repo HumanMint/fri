@@ -22,9 +22,9 @@ from compat_tests.test_fri_endings import context as closing_context
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_context import discord_source
 from fri.fri_conversation import Bursts, checked_burst, evidence, unchanged
-from fri.fri_responses import quick_closure
 from fri.state.control_store import Controls
 from fri.state.fri_conversation import burst_continuation
+from fri.state.fri_responses import quick_closure
 
 
 def pair(**changes):

@@ -80,7 +80,7 @@ def valid_history(args, context):
 
 
 def valid_clarify(args, context):
-    from ...fri_pending import Clarification
+    from ...state.fri_pending import Clarification
     Clarification.model_validate(args)
     if args['goal'] not in context.get('actions', {}).get('clarify', {}).get('goals', []):
         raise ValueError('Unavailable clarification')

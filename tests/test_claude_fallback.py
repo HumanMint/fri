@@ -21,10 +21,10 @@ from fri.fri_chat import (
     Chat,
 )
 from fri.fri_provider import Failover, call, cost_micros, route
-from fri.fri_responses import REACTIONS
 from fri.persona import rules
 from fri.persona.core import INSTRUCTIONS
 from fri.persona.rules import CARDS_RULE
+from fri.state.fri_responses import REACTIONS
 from fri.state.store import CLAUDE_MODELS
 from fri.subscription import SubscriptionError
 

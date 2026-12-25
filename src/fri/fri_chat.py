@@ -20,12 +20,12 @@ from .fri_links import EMPTY as LINK_EMPTY
 from .fri_links import link_posts
 from .fri_memory import CATEGORIES
 from .fri_provider import Failover, call, cost_micros, route
-from .fri_responses import KINDS, REACTIONS, acknowledgment_allowed, validate_response
 from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
 from .fri_times import render as render_times
 from .persona.assemble import LegacyTurn, Role, assemble
 from .privacy import clean, model_json
+from .state.fri_responses import KINDS, REACTIONS, acknowledgment_allowed, validate_response
 from .subscription import RESOURCE, SubscriptionError
 
 # Allow the 30s connect and 300s read timeouts, but bound streams that keep sending forever.
@@ -306,7 +306,7 @@ def parse_tool_call(result, name, args, call_id, context):
             if len(question.strip()) < 3:  # Only a dropped link: no question left to hold.
                 result.reply, action = LINK_EMPTY, None
             else:
-                from .fri_pending import Clarification
+                from .state.fri_pending import Clarification
                 action = {**action, 'question': question}
                 # A kept link gains <…>: the question must still fit, or the reply is unreadable.
                 Clarification.model_validate({k: v for k, v in action.items() if k != 'kind'})

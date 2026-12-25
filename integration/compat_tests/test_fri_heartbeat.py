@@ -14,7 +14,7 @@ from compat_tests.test_fri_learning import dm_owner
 from compat_tests.test_split_contract import Session
 from fri.fri import SIGN_IN_NOTICE, Fri
 from fri.fri_agent import Agent
-from fri.fri_agent_settings import DEFAULTS
+from fri.state.fri_agent_store import DEFAULTS
 from fri.subscription import PLAN_SCOPE, Subscription, SubscriptionError, private_json
 
 STATE = {'config': {**DEFAULTS, 'enabled': True, 'meme_enabled': True}, 'version': 1,

@@ -53,7 +53,6 @@ from .fri_protocol import PROTOCOL
 from .fri_provider import SPOOL, metadata_stored, save_receipt
 from .fri_reports import ReportButton
 from .fri_requests import DraftView
-from .fri_responses import quick_closure
 from .fri_reviews import ReviewButton, notify_owner
 from .fri_turn_withdrawal import exchange, held, unreadable
 from .fri_usage import (
@@ -64,6 +63,7 @@ from .fri_usage import (
 )
 from .panels import defer_panel
 from .privacy import clean
+from .state.fri_responses import quick_closure
 from .subscription import Subscription, private_json
 
 LOG = logging.getLogger('fri')
@@ -829,7 +829,7 @@ class Fri(discord.Client):
                     'say “remember me again” if you change your mind. discord messages and backups are separate.'
                     if intent == 'disable' else 'memory’s back on. i’ll pick up small preferences as we talk.')
             return ChatResult(reply=text, status='completed')
-        from .fri_pending import cancelled
+        from .state.fri_pending import cancelled
         answered = False
         if source.kind == 'discord_message' and cancelled(text):
             result = await self.api('POST', '/chat/pending/cancel',

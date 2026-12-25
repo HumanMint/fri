@@ -183,7 +183,7 @@ async def show_requests(cog, interaction):
                 navigate.callback = change_page
                 controls.add_item(navigate)
         if job['state'] == 'awaiting_owner' and page == len(pages) - 1 and await cog.is_owner(event.user):
-            from .reviews import request_reference
+            from .state.reviews import request_reference
             allow = discord.ui.Button(label='Allow coding', style=discord.ButtonStyle.primary)
 
             async def allow_coding(approval_event):

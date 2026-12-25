@@ -8,7 +8,7 @@ import pytest
 from fri import feedback as commands
 from fri.fri_requests import DraftView
 from fri.previews import pages
-from fri.reviews import request_reference
+from fri.state.reviews import request_reference
 
 
 def setup(user=10, guild=None):

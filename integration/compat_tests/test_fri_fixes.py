@@ -15,14 +15,14 @@ from fastapi.testclient import TestClient
 from compat_tests.shared_helpers import headers
 from fri import fri_fixes
 from fri.fri_agent import Agent
-from fri.fri_agent_settings import DEFAULTS
 from fri.fri_errors import ControllerRejected
 from fri.fri_fixes import TELL_ID, check, follow, offers_tell, tell
 from fri.fri_reviews import review_message
-from fri.reviews import owner_dm_component, request_reference
 from fri.state import runtime_state
 from fri.state.api import create_app
 from fri.state.config import Settings
+from fri.state.fri_agent_store import DEFAULTS
+from fri.state.reviews import owner_dm_component, request_reference
 from fri.state.store import Store
 
 GENE, FRI, OWNER, MEMBER = 88, 99, 10, 20

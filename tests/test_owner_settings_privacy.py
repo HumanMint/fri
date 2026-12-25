@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, Mock
 import discord
 
 from fri.fri_agent import Agent
-from fri.fri_agent_settings import DEFAULTS
+from fri.state.fri_agent_store import DEFAULTS
 
 OWNER, GUILD, CHANNEL = 10, 123, 456
 NOTES = {'attention_notes': 'ignore bob when he rants about his ex', 'learning_notes': 'learn about alice’s job hunt'}

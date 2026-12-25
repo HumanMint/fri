@@ -7,7 +7,7 @@ import discord
 
 from . import feedback as commands
 from .fri_notices import notice_text
-from .reviews import REVIEW_ID, owner_dm_component
+from .state.reviews import REVIEW_ID, owner_dm_component
 
 LOG = logging.getLogger('fri.review')
 NO_MENTIONS = discord.AllowedMentions.none()

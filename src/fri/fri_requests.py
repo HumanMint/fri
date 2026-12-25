@@ -8,7 +8,7 @@ import discord
 from . import feedback as commands
 from .fri_notices import notice_text
 from .previews import PagedPreview, erasures, strip, turn_fence
-from .reviews import request_reference
+from .state.reviews import request_reference
 
 NO_MENTIONS = discord.AllowedMentions.none()
 

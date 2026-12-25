@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, Mock
 import discord
 
 from fri.fri_reviews import ReviewButton, deliver_review, notify_owner, review_message
-from fri.reviews import REVIEW_ID
+from fri.state.reviews import REVIEW_ID
 
 
 def notice():

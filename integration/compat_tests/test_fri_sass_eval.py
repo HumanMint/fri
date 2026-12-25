@@ -25,7 +25,7 @@ UNSUCCESSFUL = ('failed', 'incomplete', 'interrupted', 'invalid_output')
 
 
 def test_eval_turns_use_only_production_response_kinds():
-    from fri.fri_responses import KINDS
+    from fri.state.fri_responses import KINDS
     turns = [turn for case in model_text_cases()+sass_cases() for turn in case.get('turns', [])]
     assert turns and all(turn.get('response_kind', 'reply') in KINDS for turn in turns)
 

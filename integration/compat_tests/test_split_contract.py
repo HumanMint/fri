@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import pytest
 
 from fri.fri import Fri
-from fri.fri_agent_settings import DEFAULTS, RANGES
 from fri.fri_errors import ControllerRejected
 from fri.fri_protocol import PROTOCOL, compatible, contract
-from fri.reviews import REVIEW_ID, request_reference
 from fri.state import fri_agent_store, reviews
+from fri.state.fri_agent_store import DEFAULTS, RANGES
+from fri.state.reviews import REVIEW_ID, request_reference
 
 
 class Session:
