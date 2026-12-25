@@ -129,7 +129,7 @@ def test_a_partial_edit_of_a_message_fri_never_saw_marks_nothing(monkeypatch, tm
 
 @pytest.mark.parametrize('kind', ['fri', 'gene_error'])
 def test_a_partial_update_to_fris_or_genes_own_row_leaves_an_ordinary_answer_alone(monkeypatch, tmp_path, kind):
-    """Sol r1 of fri #140, S3: whose row it is is known, so it's no member's edit to withhold a reply for."""
+    """fri #140: whose row it is is known, so it's no member's edit to withhold a reply for."""
     async def scenario():
         fri, agent, store, _, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
         no_debounce(monkeypatch)

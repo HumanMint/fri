@@ -84,8 +84,6 @@ def follow_up(w, target, *, user=40, age=30):
     return reply_to(w.message('<@99> why that one tho', user=user, age=age), target)
 
 
-# Fail on main: the answer is never read.
-
 def test_a_reply_to_fris_outside_answer_reads_that_answer(monkeypatch, tmp_path):
     async def scenario():
         w = world(monkeypatch, tmp_path)
@@ -140,8 +138,6 @@ def test_an_opt_out_by_an_author_the_answer_drew_on_stops_the_follow_up(monkeypa
             await w.fri.close()
     asyncio.run(scenario())
 
-
-# Guards: each passes on main, and must still behave as today.
 
 @pytest.mark.parametrize('elapsed', [15*60+1, 3600])
 def test_an_answer_older_than_fifteen_minutes_is_read_as_before(monkeypatch, tmp_path, elapsed):
