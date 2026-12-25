@@ -77,7 +77,7 @@ async def _run(fri, actions, text, context, result, progress):
         kind = action['kind']
         actions.web_attribution = None
         spec = TOOLS.get(kind)
-        refused, kept = executor.check(action, offered, spec) and UNAVAILABLE, dict(offered)
+        refused, kept = executor.check(action, offered) and UNAVAILABLE, dict(offered)
         # The controller holds no question for a message a command used. Still offered: a changed tool list costs the prompt cache.
         if kind == 'clarify' and any(step['kind'] == 'gene_command' for step in steps):
             refused = refused or ASK_IN_REPLY
