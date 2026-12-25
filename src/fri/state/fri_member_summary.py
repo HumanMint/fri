@@ -19,7 +19,6 @@ import uuid
 
 from pydantic import BaseModel, Field
 
-from .fri_context import ChatSource
 from .privacy import clean
 
 TTL = 30*86400
@@ -1068,9 +1067,8 @@ def edit(store, guild, conversation, user, revision, source, action, text=''):
     and the revision moves, so nothing built on the old words (a build in flight included) outlives it.
     An edit is in their own words, so it draws on no one and shows wherever a summary may.
     """
-    source = ChatSource.model_validate(source).check(guild, conversation, user)
-    if not -5 <= time.time()-source.timestamp().timestamp() <= 300:
-        raise ValueError('Use a fresh memory control')
+    from .fri_memory_store import SERVER, cleared, entries, fences, fresh
+    fresh(source, guild, conversation, user)
     if not conversation.startswith('private:'):
         raise ValueError('Change your summary from My memory in your DMs')
     if action == 'replace':
@@ -1079,7 +1077,6 @@ def edit(store, guild, conversation, user, revision, source, action, text=''):
             raise ValueError('Keep it to a short line, without links, mentions or code.')
     elif action != 'remove' or text:
         raise ValueError('Choose Edit or Clear for your summary')
-    from .fri_memory_store import SERVER, cleared, entries, fences
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         current = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
