@@ -215,7 +215,7 @@ def test_a_queue_that_cant_be_read_holds_everything_back_until_a_sweep(monkeypat
             assert await asked(w) == []
             await landed(w)
             assert agent.channel_withdrawals.status() == {
-                'pending': 0, 'holding': False, 'recovering': False, 'answered': None, 'held': 1, 'offered': True,
+                'pending': 0, 'holding': False, 'recovering': False, 'answered': None, 'held': 1,
                 'swept_at': agent.channel_withdrawals.swept}
             assert await asked(w) == ['I like Minecraft']
         finally:

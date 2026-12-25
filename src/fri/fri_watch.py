@@ -405,8 +405,6 @@ class Watch:
                              + (f"{state['answered']} of {state['held']} held channels answered by Discord so far"
                                 if state['held'] is not None else 'no sweep has read the held channels yet')
                              + '; it ends once every one is answered and the controller took what was gone')
-            if not state['offered']:
-                parts.append("the controller doesn't take channels yet, so it stays until one that does is back")
             lines.append('- saved context: held back for deleted channels: ' + '; '.join(parts))
         scope = {'guild_id': str(fri.guild_id), 'user_id': str(fri.owner_id),
                  'channel_id': str(fri.workshop_id), 'conversation_id': f'public:{fri.workshop_id}'}

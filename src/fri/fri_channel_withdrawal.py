@@ -313,11 +313,11 @@ class ChannelWithdrawals:
 
     def status(self):
         """For fri health: how many deletions wait for the controller, whether saved context is held back for them or
-        for recovery, how many held channels recovery has had answered of those the last sweep found, whether the
-        controller takes channels, and when the last sweep ran. No IDs."""
+        for recovery, how many held channels recovery has had answered of those the last sweep found, and when
+        the last sweep ran. No IDs."""
         return {'pending': len(self.pending), 'holding': self.holding(), 'recovering': self.recovering,
                 'answered': len(self.held & self.resolved) if self.recovering else None,
-                'held': len(self.held) if self.swept else None, 'offered': True,
+                'held': len(self.held) if self.swept else None,
                 'swept_at': self.swept or None}
 
     def moved(self, since):
