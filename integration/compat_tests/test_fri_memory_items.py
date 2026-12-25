@@ -7,15 +7,8 @@ from unittest.mock import AsyncMock, Mock, patch
 import discord
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.shared_helpers import (
-    control_body,  # noqa: F401
-    )
+from compat_tests.shared_helpers import control_body
 from fri.fri_memory_panel import EditMemory, MemoryView, allowed, memory_component
-
-
-def remember(store, text='I like Minecraft', category='games', user='20', scope='public:1', revision=0):
-    return store.save_chat('123', scope, user, revision, text, 'noted', 'model', 'high',
-                          notes=[{'category': category, 'evidence': text}])
 
 
 def source():

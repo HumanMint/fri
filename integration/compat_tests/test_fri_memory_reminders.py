@@ -1,9 +1,8 @@
 """Item edits invalidate derivations without revoking confirmed reminder delivery."""
 
-
 import pytest
 
-from compat_tests.test_fri_social import DM, api, confirmed, due, future, reminder, runtime, source  # noqa: F401
+from compat_tests.test_fri_social import DM, confirmed, due, source
 from fri.state.fri_memory_store import edit, entries
 from fri.state.fri_social_store import Social
 from fri.state.store import Store
