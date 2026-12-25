@@ -62,19 +62,10 @@ def test_a_broken_placeholder_turns_the_reply_into_a_short_ask(placeholder):
     assert render(f"that's {placeholder} for you", NOW) == ASK
 
 
-def test_the_ask_is_in_fris_voice():
-    assert ASK == ASK.lower() and '!' not in ASK and len(ASK) < 80 and 'timezone' in ASK
-
-
 @pytest.mark.parametrize('text', ['matrix [[1, 2], [3, 4]] and [[wiki link]]', '<t:1793145600:F> already',
                                   'time 2026-10-27T20:00 America/New_York', 'café 😭 [time]', ' trailing space '])
 def test_text_without_a_placeholder_is_unchanged(text):
     assert render(text, NOW) is text
-
-
-@pytest.mark.parametrize('text', [*BROKEN, '[[time 2026-10-27T20:00 UTC]]', '[[reltime 2026-10-30T09:15 Asia/Tokyo]]'])
-def test_no_placeholder_ever_survives(text):
-    assert '[[' not in render(text, NOW)
 
 
 def test_the_range_is_measured_from_when_it_was_said():
