@@ -17,7 +17,7 @@ diagram.
 The `event-mention-chat` controller capability is required. A real, visible Discord
 mention can invite a reply in an accessible text channel or public thread in the
 configured main guild. Quoted/code/URL tokens, webhooks, bots, stale events and mass
-mentions do not qualify. The separate Lab scope remains its exact configured channel.
+mentions do not qualify.
 Outside configured chat channels, plain `fri` and unmentioned follow-ups do nothing.
 
 An outside invitation permits one textual conversation reply and optional public web
@@ -285,14 +285,12 @@ advertises it, so the controller must be released first.
   window, rebuilt from the live view. An unreachable controller fails the attention stage, as before.
   An older controller gets the per-author profile reads, which an erasure through Gene during them
   can still slip past.
-- **A learning pass's last check.** Signed in, before its summary request, a learning or exploration
-  pass reads its batch again from Discord: the same history, or each archived message by its ID (the
-  archive's search index can lag a deletion). A message that's gone, or reads otherwise now, is
+- **A learning pass's last check.** Signed in, before its summary request, a learning
+  pass reads its batch again from Discord. A message that's gone, or reads otherwise now, is
   dropped, so a deletion or edit whose event never reached Fri doesn't go (fri #335). Then a
   controller offering `learning-withdrawals` says which of the messages it knows were withdrawn
-  (`/agent/learning/{batch}/withdrawn`, what the pass's finish would refuse), and those go too; the
-  planner's historical topics are checked the same way. Only the IDs it was asked about count: an answer
-  with anything else (null, an object, a number, another ID) can't be trusted, so nothing is sent, and the
+  (`/agent/learning/{batch}/withdrawn`, what the pass's finish would refuse), and those go too.
+  Only the IDs it was asked about count: an answer with anything else (null, an object, a number, another ID) can't be trusted, so nothing is sent, and the
   pass stops as a failed read does and keeps its progress, its batch read again (fri #346). A controller
   without it can't say, so no batch is asked for: a scheduled pass skips, the owner's run is refused
   saying why, and `fri health` says learning waits for it. Its contract is read again before each pass
@@ -1056,8 +1054,8 @@ Do not run two processes against copies of the same rotating session or replace 
 working connection when login fails. This procedure is unnecessary for the repository
 migration: the existing auth directory is mounted in place.
 
-Start with `FRI_PRESENCE=invisible` in a test server. Configure read, write, learning,
-meme and Lab channel scope in the Gene controller, then explicitly enable behavior
+Start with `FRI_PRESENCE=invisible` in a test server. Configure read, write, learning
+and meme channel scope in the Gene controller, then explicitly enable behavior
 and visibility when ready. The bot's Discord permissions alone do not enable access.
 
 ## Integration checks
@@ -1103,16 +1101,13 @@ A Python guard adds a second layer in each Python process:
 
 The guard covers only Python's socket layer. Non-Python subprocesses and native code, such as
 uvloop's resolver, depend on an OS layer. OS-level DNS denial was verified manually: `example.com`
-resolved under the IP-only profile and failed with the resolver socket denied. It has no per-run
-canary, because proving it needs a real lookup.
+resolved under the IP-only profile and failed with the resolver socket denied.
 
 If no OS layer can be applied here (for example nested inside a Codex reviewer's sandbox), the
 script refuses to run unless `OFFLINE_ISOLATION=python` explicitly accepts the guard alone as best
 effort, relying on the outer sandbox.
 
-Every run first proves each active layer with canaries. These target RFC 5737/6761 test
-addresses, and a backstop hook stops any probe the guard misses before it sends traffic. The run
-prints the isolation it used and exits non-zero on any failure. No Python starts with the
+The run prints the isolation it used and exits non-zero on any failure. No Python starts with the
 caller's environment before `check` clears it.
 
 Overrides:
@@ -1137,20 +1132,17 @@ integration/compat_tests integration/replay` in Fri's venv, which needs no Gene,
 ### Replay harness
 
 `integration/replay/` drives synthetic multi-message scenarios through the unmodified
-`Fri.on_message` pipeline and the real Gene controller in-process. It fakes Discord, the
+`Fri.on_message` pipeline and the embedded controller in-process. It fakes Discord, the
 controller transport (an aiohttp-shaped adapter, so `Fri.api` runs unchanged) and the provider
 transport. A virtual wall clock controls message IDs, follow-up windows and controller TTLs:
-`time.time()` and every loaded `fri`/`gene` module's `dt.datetime.now()` follow it, while
+`time.time()` and every loaded `fri` module's `dt.datetime.now()` follow it, while
 monotonic time stays real for asyncio. `Inspect` steps can record state mid-run.
 
 Each step records:
 
 - the observed route: local intercept, admission, model, tools, outcome, and how the turn was
   stored;
-- a context manifest: field sizes, offered actions, prompt version, model and effort, with no raw
-  member text; `input_chars` counts the characters of text the model reads, not the request's own
-  JSON escaping;
-- token usage.
+- a context manifest: field sizes and offered actions, with no raw member text.
 
 Production source is unchanged. Routes come from observable effects plus a pass-through spy on
 `Actions.execute`, so tools that return early (for example a clarification) or are cancelled by
@@ -1162,22 +1154,13 @@ error notice is never counted as an answer. A turn counts as stored only if it's
 the synthetic store by its source event. A run is unsuccessful if it has:
 
 - a controller 5xx;
-- a controller 4xx the scenario didn't declare in `expected_rejections`;
+- a controller 4xx;
 - a rejected save;
 - a failed inference;
 - unused scripted responses;
-- a scenario skipped because the call budget ran out;
-- a failed ordinary check.
+- a failed check.
 
 pytest uses this rule (`failures()`). Checks run before real time is restored.
-Live transports are created and closed per scenario from a factory, and subscription expiry
-bookkeeping stays on real time.
-
-`known_gap` checks run as strict xfails. They count only when the final gap assertion raises
-`KnownGapPresent`, after every other precondition has passed. Gap checks inspect stored turns by
-source event, not by model wording. Only the exact neutral placeholders written by Fri and the
-controller count as non-derived storage. A gap check that errors fails the run. When a fix makes one pass, the suite
-fails until the marker is removed, so a documented gap can't silently disappear or come back.
 
 The maintainer runs this inside an OS network-denied environment or disposable
 container without credential mounts. Ordinary runtime tests need only Fri's own

@@ -14,7 +14,7 @@ import pytest
 from PIL import Image, PngImagePlugin
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.test_fri_social import api, source  # noqa: F401
+from compat_tests.test_fri_social import source
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 from fri.fri_image_share import (

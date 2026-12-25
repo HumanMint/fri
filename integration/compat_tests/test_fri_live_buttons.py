@@ -136,11 +136,10 @@ def drafts():
     return cog, SimpleNamespace(id=1, parent_id=None)
 
 
-@pytest.mark.parametrize('reviewed', [False, True])
-def test_someone_elses_request_draft_says_so_instead_of_failing(reviewed):
+def test_someone_elses_request_draft_says_so_instead_of_failing():
     async def scenario():
         cog, channel = drafts()
-        view = DraftView(cog, 20, 'Add a queue command', reviewed=reviewed)
+        view = DraftView(cog, 20, 'Add a queue command')
         stranger = click(cog, channel, user=30, custom_id='fri:request:preview:'+'a'*32)
         assert not await view.interaction_check(stranger)
         assert said(stranger) == ['not your button.']
@@ -306,36 +305,3 @@ def test_a_reply_hands_its_view_the_message_it_went_out_on(monkeypatch, tmp_path
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-
-class Once(Response):
-    """As Discord has it: an interaction is answered once, and discord.py raises on a second response."""
-
-    def once(self):
-        if self.calls:
-            raise discord.InteractionResponded(None)
-
-    async def send_message(self, *args, **kwargs):
-        self.once()
-        await super().send_message(*args, **kwargs)
-
-    async def edit_message(self, **kwargs):
-        self.once()
-        await super().edit_message(**kwargs)
-
-    async def defer(self, **kwargs):
-        self.once()
-        await super().defer(**kwargs)
-
-
-def raced(fri, state, custom_id, **kwargs):
-    """A click as discord.py hands it to every responder: one Interaction, with its own extras."""
-    interaction = click(fri, SimpleNamespace(id=1, parent_id=None), custom_id=custom_id,
-                        message=posted(state, [custom_id]), **kwargs)
-    interaction.response, interaction.extras = Once(), {}
-    return interaction
-
-
-UNCHECKED = 'couldn’t check you’re still here. try again.'
-
-

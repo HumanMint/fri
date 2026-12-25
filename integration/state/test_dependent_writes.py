@@ -1,21 +1,13 @@
 """What saved work, one-off posts and reminders depending on another member's summary show or send once it goes.
 
-gene #169: a post of a dependent draft that was sending when the summary went kept its words after delivery finished.
-Delivery already holds what it sends, so the stored copy goes at once, whichever way the summary went; the post keeps
-its state and lease, so its receipt still lands.
-
-gene #158 (item 2): a draft or reminder saved while the summary was current kept its words after the summary expired,
-until something pruned it. Every read that shows them, and every step that authorizes their delivery, checks the
-summaries they depend on first, in its own transaction, as a turn's check does (gene #113).
+A post already sending loses its stored words at once but keeps its state and lease, so its receipt still lands (gene
+#169). Every read that shows a draft or reminder, and every step that authorizes its delivery, first checks in its own
+transaction that the summaries it depends on are current (gene #158).
 """
 
-from contextlib import contextmanager
 
 import pytest
-from fastapi.testclient import TestClient
 
-from fri.state.api import create_app
-from fri.state.config import Settings
 from state.test_api import headers
 from state.test_fri_endings import source
 from state.test_saved_dependencies import SAID, THEIRS, dm, reminder, rows, work, written
@@ -28,33 +20,9 @@ OWNER = {**THEIRS, 'user_id': '9'}  # The verified owner, whose DM drafts may be
 TITLE = 'raid notes on the '+MARKER
 
 
-@pytest.fixture
-def world(tmp_path):
-    settings = Settings(tmp_path/'writes.sqlite3', '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
-                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
-                        agent_channels='51,52', test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    return client, client.app.state.store
-
-
-@pytest.fixture
-def older(monkeypatch):
-    """A controller before gene #137 and #154, the live release say: only the database's triggers act for it."""
-    import fri.state.fri_member_summary as summaries
-
-    @contextmanager
-    def running():
-        with monkeypatch.context() as patched:
-            for name in ('retire_dependents', 'retire_writes'):
-                patched.setattr(summaries, name, lambda *args, **kwargs: None)
-            yield
-    return running
-
-
-def drafted(client, generation, age=1, scope=OWNER, said=None):
+def drafted(client, generation, scope=OWNER):
     """A DM draft depending on member 20's summary, whose title repeats it too."""
-    said = said or dm(age, scope['user_id'])
-    return written(client, '/workspace/save', {**work(said, depending(generation)), **scope, 'title': TITLE})
+    return written(client, '/workspace/save', {**work(dm(1, scope['user_id']), depending(generation)), **scope, 'title': TITLE})
 
 
 def posted(client, draft, age, state):
@@ -82,21 +50,16 @@ def shown(client, post_id):
     return answer.json()
 
 
-def privacy_change(store, user='20'):
+def privacy_change(store):
     """An older controller's own statement for a member's privacy change (gene #160's triggers act on it)."""
     with store.connection() as db:
-        db.execute('INSERT INTO chat_revisions VALUES (?,1) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1',
-                   (user,))
+        db.execute("INSERT INTO chat_revisions VALUES ('20',1) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1")
 
-
-# gene #169
 
 @pytest.mark.parametrize('way', ['withdrawal', 'older withdrawal', 'older privacy change'])
 def test_a_post_that_was_sending_keeps_no_words_once_its_drafts_summary_goes(world, older, way):
-    """The issue's repro, on each path that retires a draft: this controller's withdrawal (retire_writes), an older
-    controller's withdrawal (the summary trigger) and an older controller's privacy change (the revision trigger). The
-    delivery still finishes, with its receipt, and nothing it stored holds the words. Posts not yet sending are
-    cancelled with theirs, as before."""
+    """On each path that retires a draft, the delivery still finishes, with its receipt, and nothing it stored holds the
+    words. Posts not yet sending are cancelled with theirs."""
     client, store = world
     taken, generation = summarized(client, store)
     draft = drafted(client, generation)
@@ -118,12 +81,9 @@ def test_a_post_that_was_sending_keeps_no_words_once_its_drafts_summary_goes(wor
     assert MARKER not in str(rows(store, 'fri_posts')) + str(rows(store, 'fri_work'))
 
 
-# gene #158, item 2
-
 def test_reading_a_draft_retires_it_first_once_its_summary_lapsed(world):
-    """The issue's repro: B's draft was saved while A's summary was current; A's summary expired, and nothing pruned it.
-    Reading the draft drops A's summary first, which retires the draft, so neither the read nor the list holds A's
-    words."""
+    """B's draft was saved while A's summary was current, which then expired: reading the draft drops the summary first,
+    which retires the draft, so neither the read nor the list holds A's words."""
     client, store = world
     _, generation = summarized(client, store)
     draft = drafted(client, generation, scope=THEIRS)
@@ -227,12 +187,10 @@ def test_a_post_of_a_draft_whose_summary_lapsed_is_never_prepared_shown_or_sent(
     assert summary_generation_now(store) != generation
 
 
-
-
 # Scheduled tasks (gene-side `/social/tasks/*`): the same checks as a reminder's, and one in a channel as well as a DM.
 
-def task_body(said, dependencies=None, body=SAID, kind='remind', **extra):
-    return {**reminder(said, dependencies, body), 'kind': kind, **extra}
+def task_body(said, dependencies=None, body=SAID, kind='remind'):
+    return {**reminder(said, dependencies, body), 'kind': kind}
 
 
 def due_task(client, store, generation, age=1):

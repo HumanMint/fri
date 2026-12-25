@@ -5,6 +5,7 @@ any `dispatch('interaction')`, so each command and control checks its own server
 gateway payloads through a real Fri's parser, with its real /fri command, Home panel and owner review buttons."""
 
 import asyncio
+import contextlib
 import socket
 import sys
 from types import ModuleType, SimpleNamespace
@@ -32,6 +33,7 @@ def no_network(monkeypatch):
     monkeypatch.setattr(socket, 'getaddrinfo', deny)
 
 
+@contextlib.asynccontextmanager
 async def started(monkeypatch, tmp_path, jpcall=None):
     """A Fri through its real setup_hook: /fri, the persistent Home panel and owner buttons are registered as in
     production. Only the controller, the agent's channel list and Discord's HTTP are synthetic."""
@@ -61,7 +63,11 @@ async def started(monkeypatch, tmp_path, jpcall=None):
         'id': str(BOT), 'username': 'fri', 'discriminator': '0', 'avatar': None, 'bot': True})
     await bot._async_setup_hook()
     await bot.setup_hook()
-    return bot
+    try:
+        yield bot
+    finally:
+        with recorded():  # Closing deletes the panels it opened.
+            await bot.close()
 
 
 def fri_command(channel, guild=GUILD, user=MEMBER):
@@ -75,8 +81,7 @@ def paths(bot):
 
 def test_fri_command_opens_in_its_channels_and_says_where_elsewhere(monkeypatch, tmp_path):
     async def run():
-        bot = await started(monkeypatch, tmp_path)
-        try:
+        async with started(monkeypatch, tmp_path) as bot:
             for channel in (WORKSHOP, CONFIGURED):
                 with recorded() as sent:
                     await deliver(bot, fri_command(channel))
@@ -92,18 +97,14 @@ def test_fri_command_opens_in_its_channels_and_says_where_elsewhere(monkeypatch,
             with recorded() as sent:
                 await deliver(bot, fri_command(ELSEWHERE, guild=OTHER_GUILD))
             assert sent == []
-        finally:
-            with recorded():  # Closing deletes the panels it opened.
-                await bot.close()
     asyncio.run(run())
 
 
 def test_persistent_home_controls_act_only_in_fri_channels(monkeypatch, tmp_path):
     """'Forget my chats' clears the member's saved chats: a click from elsewhere never reaches the controller."""
     async def run():
-        bot = await started(monkeypatch, tmp_path)
         forget = {'custom_id': 'fri:home:forget', 'component_type': 2}
-        try:
+        async with started(monkeypatch, tmp_path) as bot:
             for guild, channel in ((OTHER_GUILD, ELSEWHERE), (GUILD, ELSEWHERE)):
                 with recorded():
                     await deliver(bot, interaction(COMPONENT, forget, user_id=MEMBER, channel_id=channel,
@@ -113,17 +114,13 @@ def test_persistent_home_controls_act_only_in_fri_channels(monkeypatch, tmp_path
                 await deliver(bot, interaction(COMPONENT, forget, user_id=MEMBER, channel_id=WORKSHOP,
                                                guild_id=GUILD, message_id=600))
             assert paths(bot) == ['/chat/clear']
-        finally:
-            with recorded():  # Closing deletes the panels it opened.
-                await bot.close()
     asyncio.run(run())
 
 
 def test_owner_review_buttons_act_only_for_the_owner_in_their_dm(monkeypatch, tmp_path):
     async def run():
-        bot = await started(monkeypatch, tmp_path)
         review = {'custom_id': REVIEW, 'component_type': 2}
-        try:
+        async with started(monkeypatch, tmp_path) as bot:
             for who, guild in ((STRANGER, None), (OWNER, GUILD)):  # Another member's DM, or a server channel.
                 with recorded() as sent:
                     await deliver(bot, interaction(COMPONENT, review, user_id=who, channel_id=DM if guild is None
@@ -132,16 +129,12 @@ def test_owner_review_buttons_act_only_for_the_owner_in_their_dm(monkeypatch, tm
             with recorded():
                 await deliver(bot, interaction(COMPONENT, review, user_id=OWNER, channel_id=DM, message_id=601))
             assert paths(bot) == ['/requests/0123456789ab/review']
-        finally:
-            with recorded():  # Closing deletes the panels it opened.
-                await bot.close()
     asyncio.run(run())
 
 
 def test_a_members_request_draft_answers_only_them(monkeypatch, tmp_path):
     async def run():
-        bot = await started(monkeypatch, tmp_path)
-        try:
+        async with started(monkeypatch, tmp_path) as bot:
             view = DraftView(bot, MEMBER, 'add a synthetic button', public=True)
             bot._connection.store_view(view, 602)
             click = {'custom_id': f'fri:request:preview:{view.source_id}', 'component_type': 2}
@@ -154,9 +147,6 @@ def test_a_members_request_draft_answers_only_them(monkeypatch, tmp_path):
                 await deliver(bot, interaction(COMPONENT, click, user_id=MEMBER, channel_id=WORKSHOP,
                                                guild_id=GUILD, message_id=602))
             assert any('Review your request' in str(payload) for payload in sent.responses())
-        finally:
-            with recorded():  # Closing deletes the panels it opened.
-                await bot.close()
     asyncio.run(run())
 
 
@@ -164,11 +154,10 @@ def test_jpcall_command_keeps_its_own_allowlist_outside_fri_channels(monkeypatch
     """/jpcall skips the /fri panel's channel check, never its own allowlist and voice checks."""
     async def run():
         cfg = SimpleNamespace(enabled=True, limits=Limits(allowed_user_ids=frozenset({MEMBER})), disabled_reasons=())
-        bot = await started(monkeypatch, tmp_path, jpcall=cfg)
         options = [{'name': 'number', 'type': 3, 'value': '+819000000000'},
                    {'name': 'goal', 'type': 3, 'value': 'opening hours'}]
         command = {'id': '501', 'name': 'jpcall', 'type': 1, 'guild_id': str(GUILD), 'options': options}
-        try:
+        async with started(monkeypatch, tmp_path, jpcall=cfg) as bot:
             told = {}
             for who in (STRANGER, MEMBER):
                 with recorded() as sent:
@@ -178,7 +167,4 @@ def test_jpcall_command_keeps_its_own_allowlist_outside_fri_channels(monkeypatch
                 assert answer['data']['flags'] == 64
                 told[who] = answer['data']['content']
             assert told == {STRANGER: 'this command is not available to you.', MEMBER: 'join a voice channel first.'}
-        finally:
-            with recorded():  # Closing deletes the panels it opened.
-                await bot.close()
     asyncio.run(run())

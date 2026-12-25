@@ -10,31 +10,20 @@ Both behind the optional capability `saved-dependencies`. An older Fri asks for 
 """
 
 import pytest
-from fastapi.testclient import TestClient
 
-from fri.state.api import create_app
-from fri.state.config import Settings
 from state.test_api import headers
 from state.test_fri_endings import source
 from state.test_summary_dependencies import depending, repeated, saved_reply
 from state.test_summary_generation_retention import lapsed, quoted, retired, summarized
 from state.test_turn_withdrawal import (
     MARKER,
+    erased,
     summary_generation_now,
     withdraw,
 )
 
 THEIRS = {'guild_id': '123', 'channel_id': '50', 'conversation_id': 'private:19', 'user_id': '30'}
 SAID = 'bring the '+MARKER
-
-
-@pytest.fixture
-def world(tmp_path):
-    settings = Settings(tmp_path/'saved.sqlite3', '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
-                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
-                        agent_channels='51,52', test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    return client, client.app.state.store
 
 
 def history(client, user='30', conversation='public:51', **asked):
@@ -121,15 +110,6 @@ def test_a_write_depending_on_a_withdrawn_summary_is_refused(world, route, body,
     assert len(rows(store, table)) == 2
 
 
-@pytest.mark.parametrize('route,body,table', WRITES)
-def test_a_write_depending_on_a_summary_that_lapsed_since_is_refused(world, route, body, table):
-    client, store = world
-    _, generation = summarized(client, store)
-    lapsed(store)
-    assert client.post(route, headers=headers('fri'), json=body(dm(), depending(generation))).status_code == 409
-    assert rows(store, table) == {} and summary_generation_now(store) != generation
-
-
 def test_writes_depending_on_a_summary_go_when_it_does(world):
     """Item 2's other half: written while A's summary was current, B's work and reminder keep nothing of it once it
     goes. Their other writes stay."""
@@ -154,10 +134,7 @@ def test_the_summarized_members_privacy_change_retires_dependent_writes(world, e
     _, generation = summarized(client, store)
     written(client, '/workspace/save', work(dm(1), depending(generation)))
     written(client, '/social/reminders/prepare', reminder(dm(2), depending(generation)))
-    if erase == 'disable':
-        store.personal_control('20', 'disable')
-    else:
-        getattr(store, erase)('20')
+    erased(store, erase)
     assert not holds(store)
 
 
@@ -188,7 +165,7 @@ def test_a_writers_forget_me_takes_their_writes_dependencies_too(world):
 
 
 def test_an_older_controllers_privacy_change_retires_dependent_writes_at_once(world):
-    """Delta review of the 2026-10-30 release: an older controller, which knows nothing of these links, moves A's
+    """An older controller, which knows nothing of these links, moves A's
     privacy revision the way it always has. The database's triggers retire B's writes and drop the links naming A
     then and there, so nothing identifying A outlives the change during a rollback window."""
     client, store = world

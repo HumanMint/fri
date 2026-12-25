@@ -200,26 +200,17 @@ def test_an_agent_task_never_reads_a_dm_or_a_private_query_and_is_cancelled_if_e
     asyncio.run(scenario())
 
 
-def test_a_checkin_stays_quiet_after_fris_own_post_and_otherwise_sends_one_line_with_no_pings(api, tmp_path, sender):
+@pytest.mark.parametrize('reference,state', [('asked', 'sent'), ('1', 'suppressed'), (None, 'suppressed')])
+def test_a_checkin_only_counts_fris_last_post_unless_it_answered_the_ask(api, tmp_path, sender, reference, state):
     async def scenario():
         row = scheduled(api, 'checkin', public=True, body='how did the raid go')
-        mine = SimpleNamespace(author=SimpleNamespace(id=50))
-        fri, agent, *_ = world(api, tmp_path, public=True, text=TEXT, latest=[mine])
-        await deliver_task(fri)
-        assert not agent.run.await_count and not sender.await_count  # No model call, nothing sent.
-        assert state_of(api, row['id'])['state'] == 'suppressed' and state_of(api, row['id'])['body'] == ''
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('own,reference,state', [(True, 'asked', 'sent'), (True, '1', 'suppressed'), (True, None, 'suppressed'), (False, None, 'sent')])
-def test_a_checkin_only_counts_fris_last_post_unless_it_answered_the_ask(api, tmp_path, sender, own, reference, state):
-    async def scenario():
-        row = scheduled(api, 'checkin', public=True, body='how did the raid go')
-        last = SimpleNamespace(author=SimpleNamespace(id=50 if own else 7),
+        last = SimpleNamespace(author=SimpleNamespace(id=50),
                                reference=SimpleNamespace(message_id=int(row['source_id'] if reference == 'asked' else reference)) if reference else None)
         fri, agent, *_ = world(api, tmp_path, public=True, latest=[last])
         await deliver_task(fri)
-        assert state_of(api, row['id'])['state'] == state and bool(sender.await_count) == (state == 'sent')
+        after = state_of(api, row['id'])
+        assert after['state'] == state and sender.await_count == agent.run.await_count == (state == 'sent')
+        assert (after['body'] == '') == (state == 'suppressed')
     asyncio.run(scenario())
 
 

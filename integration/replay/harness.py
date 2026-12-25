@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import copy
 import datetime as dt
-import hashlib
 import importlib
 import inspect
 import json
@@ -12,7 +11,6 @@ import os
 import pkgutil
 import re
 import sys
-import tempfile
 import threading
 import time
 import types
@@ -26,7 +24,6 @@ import discord
 import httpx
 from fastapi.testclient import TestClient
 
-from fri import fri_agent_model, fri_chat, fri_panel
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
 from fri.fri_protocol import compatible
@@ -84,23 +81,12 @@ class _RealDatetime(type):
     def __instancecheck__(cls, value):
         return isinstance(value, dt.datetime)
 
-    def __subclasscheck__(cls, value):
-        return issubclass(value, dt.datetime)
-
 
 def clock_patches(clock):
     class VirtualDatetime(dt.datetime, metaclass=_RealDatetime):
         @classmethod
         def now(cls, tz=None):
             return dt.datetime.fromtimestamp(clock(), tz)
-
-        @classmethod
-        def utcnow(cls):
-            return dt.datetime.fromtimestamp(clock(), dt.timezone.utc).replace(tzinfo=None)
-
-        @classmethod
-        def today(cls):
-            return dt.datetime.fromtimestamp(clock())
 
     import fri
     for info in pkgutil.iter_modules(fri.__path__):
@@ -109,7 +95,7 @@ def clock_patches(clock):
     proxy.__dict__.update({key: value for key, value in vars(dt).items() if not key.startswith('__')})
     proxy.datetime = VirtualDatetime
     return [patch.object(module, 'dt', proxy) for name, module in list(sys.modules.items())
-            if name.split('.')[0] in ('fri', 'gene') and getattr(module, 'dt', None) is dt]
+            if name.split('.')[0] == 'fri' and getattr(module, 'dt', None) is dt]
 
 
 @dataclass
@@ -117,11 +103,9 @@ class Call:
     method: str
     path: str
     status: int
-    payload_keys: list
     allowed: bool | None = None
     saved: dict | None = None
     rejected: bool = False
-    tokens: dict | None = None
     inference: str | None = None
 
 
@@ -138,7 +122,6 @@ class Delivery:
 
 @dataclass
 class Step:
-    index: int
     label: str
     actor: int | None
     channel: int | None
@@ -197,12 +180,10 @@ class Step:
                 stored.append('reply-text')
             else:
                 stored.append('other')
-        receipts = conversation[-1]['receipts'] if conversation else []
         return {'kind': kind, 'outcome': outcome, 'admission': sorted({p for p in paths if p in ADMISSION}),
                 'model_calls': len(self.model), 'conversation_calls': len(conversation),
                 'inference': [c.inference for c in self.controller if c.inference],
-                'tools': [item['kind'] for item in self.actions], 'tool_outcomes': self.actions,
-                'receipts': receipts, 'stored': stored, 'save_rejected': sum(c.rejected for c in self.controller),
+                'tools': self.actions, 'stored': stored, 'save_rejected': sum(c.rejected for c in self.controller),
                 'clarification': any(item.get('clarification') for item in saved),
                 'reaction': next((d.text for d in sent if d.kind == 'reaction'), None)}
 
@@ -211,15 +192,6 @@ class Step:
         return (route['outcome'] == 'reply' and bool(route['inference']) and
                 all(status == 'completed' for status in route['inference']))
 
-    def tokens(self):
-        rows = [c.tokens for c in self.controller if c.tokens]
-        return {key: sum(row.get(key) or 0 for row in rows) for key in ('input_tokens', 'output_tokens')}
-
-    def report(self):
-        return {'label': self.label, 'actor': self.actor, 'channel': self.channel, 'route': self.route(),
-                'model': self.model, 'controller_paths': [c.path for c in self.controller],
-                'deliveries': [d.__dict__ for d in self.deliveries], 'tokens': self.tokens()}
-
 
 def size(value):
     if isinstance(value, bool) or value is None:
@@ -227,36 +199,21 @@ def size(value):
     return len(value) if isinstance(value, (list, dict, str)) else value
 
 
-def characters(messages):
-    total = 0
-    for message in messages:
-        content = message.get('content', '')
-        parts = content if isinstance(content, list) else [{'type': 'input_text', 'text': content}]
-        total += sum(len(part.get('text', '')) for part in parts if part.get('type') == 'input_text')
-    return total
-
-
 def manifest(payload, kind):
-    instructions = payload.get('instructions', '')
-    result = {'kind': kind, 'model': payload.get('model'),
-              'effort': (payload.get('reasoning') or {}).get('effort'),
-              'prompt_version': hashlib.sha256(instructions.encode()).hexdigest()[:12],
-              'input_chars': characters(payload.get('input', []))}
+    result = {'kind': kind}
     if kind != 'conversation':
         return result
     messages = [item for item in payload['input'] if 'role' in item]  # Tool items after a call carry no role.
-    content, images = messages[-1]['content'], 0
+    content = messages[-1]['content']
     if isinstance(content, list):
-        images = sum(part.get('type') == 'input_image' for part in content)
         content = next(part['text'] for part in content if part.get('type') == 'input_text')
     data = json.loads(content)
     schema = payload['text']['format']['schema']['properties']['response_kind']
     recent = data.get('recent_channel_context') or []
-    result.update(prior_turns=(len(messages)-1)//2, images=images,
+    result.update(prior_turns=(len(messages)-1)//2,
                   fields={key: size(value) for key, value in data.items() if key != 'message'},
                   recent_authors=len({row.get('user_id') for row in recent if isinstance(row, dict)}),
                   offered_actions=sorted(data.get('available_actions') or {}),
-                  receipts=[row.get('kind') for row in data.get('action_results_untrusted') or []],
                   request_states=[row.get('state') for row in data.get('your_gene_requests') or []],
                   request_titles=sum('title' in row for row in data.get('your_gene_requests') or []),
                   memory_scopes=[note.get('scope') for note in (data.get('personal_memory') or {}).get('notes', [])],
@@ -361,7 +318,7 @@ class ControllerSession:
     async def _exchange(self, method, url, payload, headers):
         path = url.removeprefix(BASE)
         response = self.client.request(method, path, json=payload, headers=headers)
-        call = Call(method, path, response.status_code, sorted(payload or {}))
+        call = Call(method, path, response.status_code)
         body = response.json() if response.headers.get('content-type', '').startswith('application/json') else {}
         if path in ADMISSION and isinstance(body, dict):
             call.allowed = body.get('allowed')
@@ -371,7 +328,6 @@ class ControllerSession:
             call.saved = {'model': payload.get('model') or '', 'clarification': payload.get('clarification'),
                           'retained': self._retained(payload)}
         if path == '/chat/usage/report' and payload:
-            call.tokens = dict(payload.get('counters') or {})
             call.inference = payload.get('status') or 'unknown'
         self.steps[-1].controller.append(call)
         yield _Response(response)
@@ -561,13 +517,12 @@ class Scenario:
     steps: list
     script: dict = field(default_factory=dict)
     checks: list = field(default_factory=list)
-    expected_rejections: list = field(default_factory=list)
 
 
 class Replay:
     def __init__(self, scenario, root):
         self.scenario, self.root = scenario, Path(root)
-        self.steps = [Step(0, 'setup', None, None)]
+        self.steps = [Step('setup', None, None)]
         self.transport = ModelTransport(self.steps, scenario.script)
         self.transport.replay = self
         self.subscription = SimpleNamespace(access_token=lambda: 'synthetic-plan-token')
@@ -600,14 +555,11 @@ class Replay:
                        'GENE_CONTROLLER_URL': BASE, 'FRI_DATA': str(self.root/'data'),
                        'FRI_CHATGPT_AUTH': str(self.root/'unused-session.json'), 'FRI_PRESENCE': 'invisible',
                        'GENE_BOT_ID': '0', 'FRI_CHAT_CHANNEL_ID': '0',
-                       'XDG_CONFIG_HOME': str(self.root/'config'),
                        'FRI_ANTHROPIC_KEY_FILE': str(self.root/'no-claude-key')}
         with contextlib.ExitStack() as stack:
             kept = {k: v for k, v in os.environ.items() if not CREDENTIAL_ENV.search(k)}
             stack.enter_context(patch.dict(os.environ, {**kept, **environment}, clear=True))
             stack.enter_context(patch.object(time, 'time', clock))
-            for module in (fri_chat, fri_agent_model, fri_panel):
-                stack.enter_context(patch.object(module, 'claude_key', lambda: None))
             stack.enter_context(patch.object(asyncio, 'sleep', sleep))
             stack.enter_context(patch.object(Actions, 'execute', self._spy(Actions.execute)))
             for item in clock_patches(clock):
@@ -622,13 +574,9 @@ class Replay:
         async def spy(actions, action):
             kind = action.get('kind') if isinstance(action, dict) else None
             try:
-                receipt = await execute(actions, action)
-            except (Exception, asyncio.CancelledError) as exc:
-                self.steps[-1].actions.append({'kind': kind, 'outcome': type(exc).__name__})
-                raise
-            outcome = next((key for key in ('blocked', 'uncertain') if key in receipt), 'returned')
-            self.steps[-1].actions.append({'kind': kind, 'outcome': outcome})
-            return receipt
+                return await execute(actions, action)
+            finally:
+                self.steps[-1].actions.append(kind)
         return spy
 
     async def _run(self, clock):
@@ -664,7 +612,7 @@ class Replay:
                     self.inspections[action.label] = await result if inspect.iscoroutine(result) else result
                 else:
                     label = action.label or f'step-{index}'
-                    self.steps.append(Step(index, label, action.actor, action.channel))
+                    self.steps.append(Step(label, action.actor, action.channel))
                     event = self.world.message(action.actor, action.text, action.channel,
                                                reference=action.reply_to, label=action.label)
                     await fri.on_message(event)
@@ -685,33 +633,23 @@ class Replay:
 
     def report(self):
         calls = [(s.label, c) for s in self.steps for c in s.controller]
-        return {'scenario': self.scenario.name, 'synthetic': True, 'model_calls': self.transport.calls,
-                'unused_script': self.transport.unused(),
+        return {'unused_script': self.transport.unused(),
                 'controller_errors': [c.path for _, c in calls if c.status >= 500],
-                'unexpected_rejections': [[label, c.path, c.status] for label, c in calls if 400 <= c.status < 500
-                                          and c.path not in self.scenario.expected_rejections],
+                'unexpected_rejections': [[label, c.path, c.status] for label, c in calls if 400 <= c.status < 500],
                 'rejected_saves': [label for label, c in calls if c.rejected],
                 'inference_failures': [[label, c.inference] for label, c in calls
                                        if c.inference and c.inference != 'completed'],
-                'prompt_versions': sorted({m['prompt_version'] for s in self.steps for m in s.model}),
-                'tokens': {key: sum(s.tokens()[key] for s in self.steps) for key in ('input_tokens', 'output_tokens')},
-                'steps': [step.report() for step in self.steps], 'checks': self.results}
+                'checks': self.results}
 
 
-def failures(reports):
-    return [item for report in reports if 'checks' in report for item in
-            [c['name'] for c in report['checks'] if c['detail'] or not c['passed']] +
+def failures(report):
+    return ([c['name'] for c in report['checks'] if c['detail'] or not c['passed']] +
             [f'controller error for {path}' for path in report['controller_errors']] +
             [f'controller {status} for {path} in {label}' for label, path, status in report['unexpected_rejections']] +
             [f'rejected save in {label}' for label in report['rejected_saves']] +
             [f'inference {status} in {label}' for label, status in report['inference_failures']] +
-            [f'unused scripted {kind} responses: {count}' for kind, count in report['unused_script'].items()]]
+            [f'unused scripted {kind} responses: {count}' for kind, count in report['unused_script'].items()])
 
 
-def run(scenario, root=None):
-    def finish(directory):
-        return Replay(scenario, directory).run().report()
-    if root is not None:
-        return finish(root)
-    with tempfile.TemporaryDirectory(prefix='fri-replay-') as directory:
-        return finish(directory)
+def run(scenario, root):
+    return Replay(scenario, root).run().report()

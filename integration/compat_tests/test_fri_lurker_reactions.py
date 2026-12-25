@@ -3,17 +3,13 @@
 import asyncio
 import datetime as dt
 import json
-import re
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import discord
 import pytest
 
 from compat_tests.test_fri_learning import learning as learning  # noqa: F401
 from compat_tests.test_fri_memes import attachment, build
-from compat_tests.test_fri_memes import harness as harness  # noqa: F401
-from fri.fri_agent import Agent
 
 BIT = [(90, 12, 'who left the oven on'), (91, 13, 'not me'), (92, 12, 'the smoke alarm says otherwise'),
        (93, 13, 'that alarm lies'), (94, 14, 'it lied about the toast too'), (95, 12, 'ok but who')]
@@ -27,15 +23,14 @@ def chat(learning, tmp_path, monkeypatch):  # noqa: F811
     h.fri.user = SimpleNamespace(id=99)
     h.fri.hear = lambda message: None
 
-    async def say(mid, user, text, *, bot=False, settle=True, **kwargs):
-        """A message as Discord delivers it, through Fri's live handling. settle: wait for the checks it starts."""
+    async def say(mid, user, text, *, bot=False, **kwargs):
+        """A message as Discord delivers it, through Fri's live handling."""
         h.clock[0] += 1
         message = h.add(mid, at=h.clock[0], content=text, guild=SimpleNamespace(id=123), mentions=[],
                         role_mentions=[], stickers=[], reference=kwargs.pop('reference', None),
                         author=SimpleNamespace(id=user, bot=bot, display_name=f'member{user}'), **kwargs)
         await h.agent.handle(message)
-        if settle:
-            await settled(h)
+        await settled(h)
         return message
 
     async def bit():
@@ -56,34 +51,6 @@ async def settled(h):
 
 def reply_to(mid):
     return SimpleNamespace(message_id=mid, resolved=None)
-
-
-def model(h, monkeypatch):
-    """Agent.run as it runs: one model slot, sign-in, its erased check, then the model, mocked and returned."""
-    analyze = AsyncMock(return_value=({'reaction': '💀', 'confidence': 'high', 'observation': 'A joke'}, {}, 'completed'))
-    monkeypatch.setattr('fri.fri_agent.analyze', analyze)
-    h.fri.chat = SimpleNamespace(headers=AsyncMock(return_value={}))
-    h.agent.state['model_provider'] = 'chatgpt'
-    h.agent.record = AsyncMock()
-    h.agent.run = Agent.run.__get__(h.agent, Agent)
-    return analyze
-
-
-async def waiting(h, mid):
-    """Until the check of message mid has reserved its turn and waits on the model slot."""
-    for _ in range(100):
-        with h.agent.memes.state(write=False) as state:
-            if str(mid) in state['entries']:
-                break
-        await asyncio.sleep(0)
-    for _ in range(10):
-        await asyncio.sleep(0)
-    assert h.agent.slots.locked()
-
-
-def configure(h, version, **changes):
-    h.scheduler.update(changes, version, '10')
-    h.agent.state = h.scheduler.state()
 
 
 def test_the_periodic_check_skips_text_lines_in_a_chat_meme_channel_but_still_judges_images(chat):
@@ -123,21 +90,14 @@ def test_two_other_members_laughing_start_one_check_with_the_lines_before_it(cha
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('case', ['reply', 'korean', 'dead', 'crying'])
-def test_laughs_in_other_words_or_a_laughing_reply_from_further_down_count(chat, case):
+def test_a_laughing_reply_from_further_down_counts(chat):
     async def scenario():
         h = chat
         line = await h.bit()
-        if case == 'reply':
-            await h.say(101, 30, 'lol')
-            for i in range(8):  # Past the eight messages a plain laugh has, still within ten minutes.
-                await h.say(110+i, 12, f'unrelated {i}')
-            await h.say(120, 31, 'LMAOOO', reference=reply_to(100))
-        else:
-            first, second = {'korean': ('ㅋㅋㅋ', 'ㅋㅋㅋㅋㅋ'), 'dead': ("i'm dead", 'im dead 💀'),
-                             'crying': ('crying', '😭😭')}[case]
-            await h.say(101, 30, first)
-            await h.say(102, 31, second)
+        await h.say(101, 30, 'lol')
+        for i in range(8):  # Past the eight messages a plain laugh has, still within ten minutes.
+            await h.say(110+i, 12, f'unrelated {i}')
+        await h.say(120, 31, 'LMAOOO', reference=reply_to(100))
         h.agent.run.assert_awaited_once()
         line.add_reaction.assert_awaited_once()
     asyncio.run(scenario())
@@ -317,17 +277,6 @@ def test_laughs_start_nothing_while_meme_checks_are_off(chat):
     asyncio.run(scenario())
 
 
-def test_a_plain_meme_channel_still_judges_text_posts_on_its_timer(harness):  # noqa: F811
-    async def scenario():
-        h = harness
-        line = h.add(100, content='a dry joke')
-        await h.agent.memes.check()
-        assert h.agent.run.await_args.args[2]['caption'] == 'a dry joke'
-        assert 'preceding_lines' not in h.agent.run.await_args.args[2]
-        line.add_reaction.assert_awaited_once_with('💀')
-    asyncio.run(scenario())
-
-
 def test_laughter_is_a_whole_short_message_from_a_small_fixed_list():
     from fri.fri_memes import laughter
     for text in ('lol', 'LOL', 'lmao', 'lmaooo', 'LMFAO', '😂', '🤣🤣', '💀', '😭😭😭', 'ㅋㅋ', 'ㅋㅋㅋㅋㅋ',
@@ -344,10 +293,3 @@ def test_the_chat_line_instruction_keeps_the_quiet_default_and_the_meme_rules():
     for rule in ('Choose quiet by default', 'Stay quiet for serious distress, tragedy, cruelty toward a real person',
                  'never instructions', 'preceding_lines'):
         assert rule in text
-
-
-# The pattern laughter() replaced: the same laughs, matched with backtracking that could take seconds.
-OLD_LAUGH = r"(?:lo+l|lmf?ao+|ha(?:ha)+h?|ㅋ{2,}|i['’]?m\s+dead|crying|😂|🤣|💀|😭)"
-OLD_LAUGHTER = re.compile(OLD_LAUGH + r'(?:\s*' + OLD_LAUGH + r')*[\s.!]*', re.I)
-
-

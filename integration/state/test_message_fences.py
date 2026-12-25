@@ -12,11 +12,8 @@ import json
 import time
 
 import pytest
-from fastapi.testclient import TestClient
 
 from fri.state import store as controller
-from fri.state.api import create_app
-from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore
 from fri.state.store import Conflict, Store
 from state.test_fri_endings import source
@@ -26,21 +23,10 @@ from state.test_turn_withdrawal import MARKER
 LIKE = 'i like lavender bicycles'
 
 
-@pytest.fixture
-def world(tmp_path):
-    settings = Settings(tmp_path/'fences.sqlite3', '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
-                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
-                        agent_channels='51,52', agent_history_channels='51', agent_role_id='admin',
-                        test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    client.settings = settings
-    return client, client.app.state.store
-
-
-def reply(store, *, user='30', drew_on=(), said=None, text='what did they mean'):
-    said = said or source(age=2, user=user, channel='51')
-    return store.save_chat('123', 'public:51', user, 0, text, 'about that: '+MARKER, 'model', 'high', source=said,
-                           provenance=[{'user_id': '20', 'revision': 0}], drew_on=list(drew_on), verbatim=True)
+def reply(store, *, drew_on):
+    return store.save_chat('123', 'public:51', '30', 0, 'what did they mean', 'about that: '+MARKER, 'model', 'high',
+                           source=source(age=2, user='30', channel='51'), provenance=[{'user_id': '20', 'revision': 0}],
+                           drew_on=drew_on, verbatim=True)
 
 
 def replies(store, user='30'):
@@ -72,7 +58,7 @@ def batch(client, store):
             {'source_id': taken['id'], 'category': 'hobbies', 'evidence': LIKE},
             {'source_id': kept['id'], 'category': 'games', 'evidence': 'i play chess on weekends'}]},
             len(records), '100', False, {'input_tokens': 1, 'output_tokens': 1})
-    return taken['id'], finish, claim
+    return taken['id'], kept['id'], finish
 
 
 # The issue's orderings.
@@ -103,7 +89,7 @@ def test_a_members_own_message_deleted_before_its_save_landed_keeps_nothing(worl
 @pytest.mark.parametrize('deleted', [True, False], ids=['deleted', 'edited'])
 def test_a_learning_batch_reading_a_message_withdrawn_by_id_learns_nothing_from_it(world, deleted):
     client, store = world
-    taken, finish, _ = batch(client, store)
+    taken, _, finish = batch(client, store)
     assert withdraw_saved(client, taken, deleted=deleted).json() == {'ok': True, 'removed': 0}  # While it reads.
     finish()
     assert notes(store) == ['i play chess on weekends']
@@ -116,7 +102,7 @@ def test_an_edit_leaves_the_rerun_that_answers_it_as_it_reads_now(world):
     edited, under the same ID. Not while a learning batch reads, either."""
     client, store = world
     said = source(age=5, channel='51')
-    _, finish, _ = batch(client, store)  # In flight, so the edit leaves a fence.
+    _, _, finish = batch(client, store)  # In flight, so the edit leaves a fence.
     withdraw_saved(client, said['id'])
     assert [row[:2] for row in fences(store)] == [(said['id'], 0)]
     assert store.check_chat('20', 0, [], guild_id='123', messages=[said['id']]) == {'ok': True}
@@ -130,7 +116,7 @@ def test_an_edit_leaves_other_members_replies_that_carry_it(world):
     """Only a deletion retires a reply that carried the message (gene #150)."""
     client, store = world
     nearby = source(age=30, channel='51')['id']
-    _, finish, _ = batch(client, store)
+    _, _, finish = batch(client, store)
     withdraw_saved(client, nearby)
     assert reply(store, drew_on=[nearby]).get('kept', True) is True and replies(store) == ['about that: '+MARKER]
     finish()
@@ -224,30 +210,3 @@ def test_a_named_fence_goes_the_moment_its_authors_revision_moves(world, change)
         with store.connection() as db:
             db.execute(OLDER_PRIVACY_CHANGE)
     assert [row[0] for row in fences(store)] == sorted([theirs, nobodys])
-
-
-OLDER_HEARTBEAT = "INSERT OR REPLACE INTO gene_runtime_health VALUES (1,?,'{}')"
-
-
-AGENT_STATE = "INSERT INTO agent_state VALUES ('probe','1') ON CONFLICT(key) DO UPDATE SET value=excluded.value"
-# The older controller's own statements for a member's chat session in a space, and a model call's usage receipt.
-SESSION = ("INSERT INTO agent_sessions VALUES ('30','public:51',?,1,0) ON CONFLICT(user_id,space) "
-           "DO UPDATE SET started=excluded.started,turns=excluded.turns,until=excluded.until")
-USAGE = "INSERT OR IGNORE INTO chat_usage VALUES (?,'model','high','completed',?,1,0,1,0)"
-OLDER = {'heartbeat': (OLDER_HEARTBEAT, lambda: (time.time(),)), 'agent state': (AGENT_STATE, tuple),
-         'agent state again': (AGENT_STATE, tuple), 'session': (SESSION, lambda: (time.time(),)),
-         'session again': (SESSION, lambda: (time.time(),)), 'usage': (USAGE, lambda: ('a'*32, time.time()))}
-
-
-# gene #163: count eviction never drops a fence an active learning batch still needs.
-
-# gene #182: a fence written while the clock is set back still stops the batch in flight.
-
-# Review rounds 1-4 of #192: an older controller's ways out of a malformed claim. Its claim() subtracts the claim's
-# time (8aad087, 34dbbb3), so one it can't read raises there before the interruption report, and its error finish is
-# that claim's only way out; and SQLite reads a repeated key's first value where Python reads its last. #182's
-# triggers, like #177's, only mark a claim invalidated, which never stops a finish or an interruption clearing it.
-
-FENCES = pytest.mark.parametrize('fence', ['', 'expired', 'before'])
-
-

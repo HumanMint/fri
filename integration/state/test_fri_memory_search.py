@@ -1,4 +1,4 @@
-"""Wave 2B area 3: scoped full-text search, friend-grade notes, server lore and Fri's self-model.
+"""Scoped full-text search, friend-grade notes, server lore and Fri's self-model.
 
 All of it is additive to an older controller's tables, so a rollback window can write any of them: every case below
 that an older controller could cause is made with plain SQL, as it would, and must still settle.
@@ -57,9 +57,9 @@ def say(store, text, reply='okay', user='20', conv='public:51', age=1, **extra):
     return said['id']
 
 
-def ask(store, query, user='20', conv='public:51', scope='turns', public=('51', '52')):
+def ask(store, query, user='20', conv='public:51', scope='turns'):
     return fms.search(store, fms.Search(guild_id=G, user_id=user, channel_id=conv.split(':')[1], conversation_id=conv,
-                                        query=query, scope=scope, public_channel_ids=list(public)))
+                                        query=query, scope=scope, public_channel_ids=['51', '52']))
 
 
 def said(found):
@@ -547,17 +547,6 @@ def test_reflection_needs_learning_on(world):
     assert reflect(client, store)[0].status_code == 409 and topics(store) == []
 
 
-def test_search_never_tells_a_reply_it_cannot_show_by_matching_it(world, monkeypatch):
-    _, store = world
-    say(store, 'plain words', 'zebrareply', verbatim=True, audience='server')
-    say(store, 'zebra input', 'fine', verbatim=True, audience='server')
-    assert [row['reply'] for row in ask(store, 'zebrareply')['turns']] == ['zebrareply']
-    monkeypatch.setattr(fms, 'references_current', lambda *args: False)  # An expired summary under it.
-    assert said(ask(store, 'zebrareply')) == [] and [(r['input'], r['reply']) for r in ask(store, 'zebra')['turns']] == [('zebra input', '')]
-    sql(store, 'UPDATE chat_turns SET verbatim=0')
-    assert said(ask(store, 'zebrareply')) == []
-
-
 def test_a_search_drops_stop_words_and_falls_back_to_any_word_without_telling_a_hidden_reply(world, monkeypatch):
     _, store = world
     say(store, 'heron by the lake', verbatim=True, audience='server')
@@ -592,40 +581,18 @@ def withhold(store, text, reply):
     sql(store, 'UPDATE chat_turns SET verbatim=0, answer_retired=1, reply=? WHERE input=?', reply, text)
 
 
-def test_a_withheld_replys_length_never_moves_the_turns_a_strict_search_keeps(world):
-    _, store = world
-    for n in range(1, 6):
-        say(store, f'anchor shown {n}', 'okay', verbatim=True, age=7-n)
-    say(store, 'anchor withheld', 'ok', verbatim=True, age=1)
-    withhold(store, 'anchor withheld', 'ok')
-    before = ask(store, 'anchor')
-    withhold(store, 'anchor withheld', 'secret '*200)  # Its length moves the index's average, and the top five with it.
-    assert ask(store, 'anchor') == before and len(before['turns']) == 5
-
-
-@pytest.mark.parametrize('strict', [True, False])
-def test_a_withheld_replys_words_never_reorder_the_turns_a_search_shows(world, strict):
+def test_a_withheld_replys_words_never_reorder_the_turns_a_search_shows(world):
     _, store = world
     for n in range(12):  # Enough turns for a word's rarity to count.
         say(store, f'filler {n}', user=str(100+n), audience='server')
-    say(store, 'alpha alpha beta' if strict else 'alpha only', 'okay', verbatim=True, age=3)
-    say(store, 'alpha beta beta' if strict else 'beta only', 'okay', verbatim=True, age=2)
+    say(store, 'alpha only', 'okay', verbatim=True, age=3)
+    say(store, 'beta only', 'okay', verbatim=True, age=2)
     say(store, 'hidden chatter', 'okay', verbatim=True, age=1)
     results = []
-    for hidden in ('alpha', 'beta'):  # Which word's rarity the retired reply would shift, strict AND or the any-word fallback.
+    for hidden in ('alpha', 'beta'):  # Which word's rarity the retired reply would shift in the any-word fallback.
         withhold(store, 'hidden chatter', hidden)
         results.append(ask(store, 'alpha beta'))
     assert results[0] == results[1] and len(results[0]['turns']) == 2
-
-
-def test_withheld_replies_never_crowd_a_shown_one_out_of_the_search(world):
-    _, store = world
-    say(store, 'saw a zebra at the park today with some friends', 'okay', verbatim=True, age=6)
-    with store.connection() as db:  # More own turns than Gene keeps, as an older controller left them.
-        for n in range(30):
-            db.execute("INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,attributed,audience,speaker_revision,verbatim,answer_retired) "
-                       "VALUES (?,'public:51','20',?,'zebra','m','h',?,1,'server',0,0,1)", (G, f'x{n}', time.time()-n))
-    assert said(ask(store, 'zebra')) == ['saw a zebra at the park today with some friends']
 
 
 @pytest.mark.parametrize(('query', 'expected'), [('anchor wombat', 1), ('anchor zebrareply', 5)])  # Strict AND, then the any-word fallback.

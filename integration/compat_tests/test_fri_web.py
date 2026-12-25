@@ -7,7 +7,7 @@ import httpx
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.shared_helpers import CONTEXT, actor, event, headers
+from compat_tests.shared_helpers import CONTEXT, actor, canned, event, headers
 from compat_tests.test_fri_chat import call_event
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
@@ -179,17 +179,6 @@ def test_a_quote_before_a_secret_word_cannot_hide_it():
     assert excerpt(query, message) is query and research_query(query, message) is None
 
 
-@pytest.mark.parametrize('query,message,expected', [
-    ('weather in denver', 'fri weather in denver', 'weather in denver'),
-    ("what's the weather in denver", "fri what's the weather in denver", "what's the weather in denver"),
-    ("what's new with nova@example.com", "fri what's new with nova@example.com", None),
-    ('token=abcdefgh', 'fri token=abcdefgh', None),
-    ('localhost status', 'fri localhost status', None),
-])
-def test_exact_parts_behave_as_before(query, message, expected):
-    assert excerpt(query, message) is query and research_query(query, message) == expected
-
-
 @pytest.mark.parametrize('text', ['apikey=abcdef', 'api key=abcdef', 'api_key:abcdef', 'api-key =abcdef'])
 def test_api_key_spellings_already_refused_stay_refused(text):
     assert not public_query(text, 'fri look up '+text)
@@ -278,15 +267,7 @@ def test_web_reply_preserves_sources_and_retains_the_delivered_answer(monkeypatc
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
         agent.state['web_search_enabled'] = True
-        calls = []
-        async def api(method, path, body=None):
-            calls.append((path, body))
-            if path == '/agent/admit':
-                return {'allowed': True}
-            if path == '/chat/context':
-                return {**CONTEXT, 'revision': 0}
-            return {'ok': True}
-        fri.api = api
+        calls = canned(fri)
         fri.chat.respond = AsyncMock(side_effect=[
             ChatResult(status='completed', action={'kind': 'web_search', 'query': 'Python release'}),
             ChatResult(status='completed', reply='heres the [current release](https://python.org/downloads/)', draft='unexpected draft')])
@@ -311,34 +292,6 @@ def test_web_reply_preserves_sources_and_retains_the_delivered_answer(monkeypatc
         assert sorted(roles) == ['conversation', 'conversation', 'web_search']
         assert not list((tmp_path/'usage').glob('*.json'))
         await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('wording', ['share a link to a random sfw image featuring hatsune miku',
-    'send me the URL for Python downloads', 'where did you find that Python release, source?'])
-def test_first_request_for_a_link_is_fulfilled_without_an_extra_sources_turn(monkeypatch, tmp_path, wording):
-    async def scenario():
-        fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        agent.state['web_search_enabled'] = True
-        async def api(method, path, body=None):
-            if path == '/agent/admit':
-                return {'allowed': True}
-            if path == '/chat/context':
-                return {**CONTEXT, 'revision': 0}
-            return {'ok': True}
-        fri.api = api
-        url = 'https://safebooru.donmai.us/posts/123'
-        fri.chat.respond = AsyncMock(side_effect=[
-            ChatResult(status='completed', action={'kind': 'web_search', 'query': wording}),
-            ChatResult(status='completed', reply=f'here’s the [artwork]({url})')])
-        receipt = {'answer': 'Selected public artwork', 'sources': [url], 'checked_at': '2026-10-22T00:00:00+00:00'}
-        try:
-            with patch('fri.fri_actions.lookup', new=AsyncMock(return_value=(receipt, {}, 'completed'))):
-                result = await fri.talk(123, 1, 20, wording, 'public', event=event(user=20, channel=1, content=wording))
-            assert result.reply == f'here’s the [artwork](<{url}>)'
-            assert fri.chat.respond.await_count == 2
-        finally:
-            await fri.close()
     asyncio.run(scenario())
 
 

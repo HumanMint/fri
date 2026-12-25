@@ -8,7 +8,7 @@ import pytest
 
 from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_runtime import configured
-from fri.fri import UNATTRIBUTED, UNAVAILABLE
+from fri.fri import UNATTRIBUTED
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
 from fri.panels import PrivatePanels
@@ -92,33 +92,6 @@ def test_displayed_panel_answer_is_recorded(monkeypatch):
         await fri.close()
     asyncio.run(scenario())
 
-
-
-def test_unresolved_fri_reference_is_withheld_from_the_model(monkeypatch, tmp_path):
-    from compat_tests.test_fri_endings import source
-    async def scenario():
-        fri, agent, store, _, channel, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        old = message('ash is moving to denver next month', user=99, age=20)
-        old.author.bot = True
-        store.save_chat('123', 'public:1', '20', 0, 'where is ash moving', old.content, 'm', 'high',
-                        source=source(age=30, channel='1'), provenance=[{'user_id': '30', 'revision': 0}],
-                        reply_message_id=str(old.id), verbatim=True)
-        store.personal_control('30', 'disable')  # The Fri reply's source erases.
-        event = message('fri wait where?', user=40)
-        event.reference = SimpleNamespace(message_id=old.id, channel_id=channel.id)
-        fri.chat_once.return_value = ChatResult(status='completed', reply='which one? i dont have that anymore')
-        try:
-            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
-                await agent.handle(event)
-            context = fri.chat_once.await_args.args[1]
-            assert context['reply_target'][0]['text'] == UNAVAILABLE and context['unattributed_reference']
-            assert 'denver' not in str(context['reply_target'])
-            event.reply.assert_awaited_once()
-            saved = store.chat_context('123', 'public:1', '40')['turns']
-            assert saved and saved[-1]['reply'] == UNATTRIBUTED
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
 
 
 def test_nested_diagnosis_is_kept_only_as_a_breadcrumb(monkeypatch, tmp_path):
@@ -324,22 +297,6 @@ def test_gene_error_text_reaches_only_the_repair_investigation(monkeypatch, tmp_
     asyncio.run(scenario())
 
 
-def relabel_ash_mid_turn(fri, store):
-    """Ash clears chats after Bo's history was read; a fresh summary then labels ash with the new revision."""
-    import time
-    controller, changed = fri.api, []
-
-    async def api(method, path, payload=None):
-        if path == '/agent/context' and not changed:
-            changed.append(True)
-            store.clear_chats('30')
-            with store.connection() as db:
-                db.execute('INSERT INTO agent_summaries(channel_id,body,authors,at,revisions) VALUES (?,?,?,?,?)',
-                           ('1', 'ash now likes chess', '["30"]', time.time(), '{"30": 1}'))
-        return await controller(method, path, payload)
-    fri.api = api
-
-
 def test_own_erasure_after_the_draft_fence_refuses_the_request(monkeypatch, tmp_path):
     from fri.fri_requests import DraftView
     async def scenario():
@@ -432,19 +389,6 @@ def test_an_answer_sent_while_the_question_is_being_saved_is_not_lost(monkeypatc
             await task
             await fri.close()
     asyncio.run(scenario())
-
-
-def hold_first_save(fri):
-    saving, release = asyncio.Event(), asyncio.Event()
-    controller = fri.api
-
-    async def api(method, path, body=None):
-        if path == '/chat/turn' and not saving.is_set():
-            saving.set()
-            await release.wait()
-        return await controller(method, path, body)
-    fri.api = api
-    return saving, release
 
 
 @pytest.mark.parametrize('text', ['fri forget me', '<@99> forget me'])

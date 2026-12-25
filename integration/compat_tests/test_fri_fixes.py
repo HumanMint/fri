@@ -17,7 +17,7 @@ from fri import fri_fixes
 from fri.fri_agent import Agent
 from fri.fri_agent_settings import DEFAULTS
 from fri.fri_errors import ControllerRejected
-from fri.fri_fixes import TellReporter, check, follow, offers_tell, tell, tell_component
+from fri.fri_fixes import check, follow, offers_tell, tell, tell_component
 from fri.fri_reviews import review_message
 from fri.reviews import request_reference
 from fri.state import runtime_state
@@ -323,4 +323,3 @@ def test_tell_takes_back_reply_if_erased_mid_send_and_gates_component(world, mon
                                message=SimpleNamespace(author=SimpleNamespace(id=FRI)),
                                data={'custom_id': f'fri:tell:{job_id}'})
     assert tell_component(owner_dm, FRI, OWNER) and not tell_component(other_dm, FRI, OWNER)
-    assert isinstance(TellReporter(job_id), discord.ui.DynamicItem)

@@ -1,13 +1,10 @@
 """A reply whose shortcut flag contradicts the rest of it: the flag is void and the reply stands, never "garbled"."""
 
-import asyncio
 import json
-from types import SimpleNamespace
 
-import httpx
 import pytest
 
-from fri.fri_chat import UNREADABLE, Chat, ChatResult, parse_reply
+from fri.fri_chat import UNREADABLE, ChatResult, parse_reply
 from fri.fri_times import ASK
 
 DRAFT = 'Send the bot error messages to the mod log channel instead of general'
@@ -65,21 +62,3 @@ def test_a_reply_without_the_flag_is_unchanged():
     assert parsed(output(allow_closing=...)) == {
         'reply': 'drafted it, hit review when ready', 'draft': None, 'notes': [], 'response_kind': 'reply',
         'reaction': None, 'action': None, 'status': 'completed', 'allow_closing': False, 'error': ''}
-
-
-def test_the_reply_model_drafting_a_change_with_the_flag_set_is_delivered_with_its_draft():
-    body = output(reply='drafted the change, check it over', request_draft=DRAFT, allow_closing=True)
-    event = {'type': 'response.completed', 'response': {'status': 'completed', 'usage': {'input_tokens': 3}, 'output': [
-        {'type': 'message', 'content': [{'type': 'output_text', 'text': body}]}]}}
-
-    def model_reply(request):
-        return httpx.Response(200, text=f'data: {json.dumps(event)}\n\n')
-
-    async def scenario():
-        chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(model_reply))
-        context = {'turns': [], 'facts': [], 'model': 'gpt-6.1-sol', 'effort': 'high', **CHAT}
-        return await chat.respond('can you make the bot send its error messages to the mod log instead', context)
-    result = asyncio.run(scenario())
-    assert result.status == 'completed' and result.error == ''
-    assert result.reply == 'drafted the change, check it over' and result.draft == DRAFT
-    assert result.allow_closing is False

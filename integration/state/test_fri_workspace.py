@@ -9,7 +9,6 @@ import discord
 import pytest
 from fastapi.testclient import TestClient
 
-from fri.fri_errors import ControllerRejected
 from fri.fri_workspace import execute, post_component
 from fri.state.api import create_app
 from fri.state.config import Settings
@@ -25,8 +24,8 @@ def source(offset=0, kind='discord_message', user='10', channel='999', guild=Non
     return ChatSource(id=snowflake, kind=kind, user_id=user, display_name='HumanMint', channel_id=channel, guild_id=guild)
 
 
-def saved(work, *, text='exact text\nwith spacing  ', scope=SCOPE, event=None):
-    return work.save(scope, event or source(), 0, '', 0, 'Intro', text, 'open')
+def saved(work, *, text='exact text\nwith spacing  ', event=None):
+    return work.save(SCOPE, event or source(), 0, '', 0, 'Intro', text, 'open')
 
 
 def prepared(work):
@@ -127,33 +126,26 @@ def test_disabled_memory_limits_and_credentials(store):
 def api(tmp_path):
     settings = Settings(tmp_path/'api.db', '123', '10', 'runtime', 'worker', 'deploy',
                         workshop_channel_id='456', fri_token='fri')
-    client = TestClient(create_app(settings))
-    async def call(method, path, body=None):
-        result = client.request(method, path, json=body, headers={'Authorization': 'Bearer fri'})
-        if result.status_code >= 400:
-            raise ControllerRejected(str(result.json()))
-        return result.json()
-    return client, call
+    return TestClient(create_app(settings))
 
 
 def test_controller_auth_and_owner_boundaries(api):
-    client, _ = api
     body = {**SCOPE, 'source': source().model_dump(), 'revision': 0, 'work_id': '', 'version': 0,
             'title': 'Intro', 'body': 'hello', 'state': 'open'}
     for role in ('runtime', 'worker', 'deploy'):
-        assert client.post('/workspace/save', json=body, headers={'Authorization': 'Bearer '+role}).status_code == 401
+        assert api.post('/workspace/save', json=body, headers={'Authorization': 'Bearer '+role}).status_code == 401
     body['user_id'] = '20'
     body['source']['user_id'] = '20'
-    draft = client.post('/workspace/save', json=body, headers={'Authorization': 'Bearer fri'}).json()
+    draft = api.post('/workspace/save', json=body, headers={'Authorization': 'Bearer fri'}).json()
     post = {**body, 'work_id': draft['id'], 'version': 1, 'target_id': '777'}
     for key in ('title', 'body', 'state'):
         post.pop(key)
-    assert client.post('/workspace/posts/prepare', json=post, headers={'Authorization': 'Bearer fri'}).status_code == 403
+    assert api.post('/workspace/posts/prepare', json=post, headers={'Authorization': 'Bearer fri'}).status_code == 403
     body['guild_id'] = '999'
-    assert client.post('/workspace/save', json=body, headers={'Authorization': 'Bearer fri'}).status_code == 403
+    assert api.post('/workspace/save', json=body, headers={'Authorization': 'Bearer fri'}).status_code == 403
 
 
-def test_read_member_history_cannot_be_saved(monkeypatch):
+def test_read_member_history_cannot_be_saved():
     async def scenario():
         event = Mock(spec=discord.Message)
         event.content, event.author.id, event.webhook_id = 'save this', 10, None

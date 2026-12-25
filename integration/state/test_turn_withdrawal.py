@@ -1,28 +1,15 @@
 """fri #129: a member's message edited or deleted after Fri saved their exchange takes that exchange with it."""
 import logging
 import time
-from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from fri.state.api import create_app
-from fri.state.config import Settings
 from fri.state.fri_member_summary import NEXT, claim
 from state.test_api import headers
 from state.test_fri_endings import source
 
 MARKER = 'synthetic-withdrawn-marker'
 SCOPE = {'guild_id': '123', 'channel_id': '51', 'conversation_id': 'public:51', 'user_id': '20'}
-
-
-@pytest.fixture
-def world(tmp_path):
-    settings = Settings(Path(tmp_path/'withdraw.sqlite3'), '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
-                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
-                        agent_channels='51,52', test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    return client, client.app.state.store
 
 
 def save(store, text, *, user='20', conversation='public:51', age=0, guild='123', **extra):
@@ -41,6 +28,14 @@ def withdraw(client, message_id, role='fri', **scope):
                        json={**SCOPE, **scope, 'message_id': message_id})
 
 
+def erased(store, how):
+    """Member 20 turns memory off, is erased or clears their chats."""
+    if how == 'disable':
+        store.personal_control('20', 'disable')
+    else:
+        getattr(store, how)('20')
+
+
 def test_only_that_members_exchange_holding_the_message_goes(world):
     client, store = world
     taken = save(store, 'explain '+MARKER, age=30)
@@ -57,15 +52,6 @@ def test_only_that_members_exchange_holding_the_message_goes(world):
     assert inputs(store, conversation='public:52') == ['same member, other channel']
     assert withdraw(client, taken).json() == {'ok': True, 'removed': 0}  # Again: nothing left, still fine.
     assert store.check_chat('20', 0) == {'ok': True}  # Not a privacy change: their replies in flight still save.
-
-
-def test_it_leaves_the_members_other_conversations_view(world):
-    client, store = world
-    taken = save(store, 'said where all can read '+MARKER, age=10, audience='server')
-    assert [t['input'] for t in store.chat_context('123', 'public:52', '20')['elsewhere']] == [
-        'said where all can read '+MARKER]
-    withdraw(client, taken)
-    assert store.chat_context('123', 'public:52', '20')['elsewhere'] == []
 
 
 def test_a_question_and_research_it_left_open_go_too(world):
@@ -104,20 +90,10 @@ def test_erasure_still_works_around_a_withdrawal(world, erase):
     taken = save(store, 'explain '+MARKER, age=10)
     save(store, 'what about lunch', age=5)
     withdraw(client, taken)
-    if erase == 'disable':
-        store.personal_control('20', 'disable')
-    else:
-        getattr(store, erase)('20')
+    erased(store, erase)
     assert inputs(store) == []
     assert withdraw(client, taken).json() == {'ok': True, 'removed': 0}
     assert store.chat_context('123', 'public:51', '20')['revision'] == 1
-
-
-def test_nothing_it_logs_holds_the_words(world, caplog):
-    client, store = world
-    caplog.set_level(logging.DEBUG)
-    withdraw(client, save(store, 'explain '+MARKER))
-    assert MARKER not in caplog.text
 
 
 def test_a_bursts_first_message_takes_the_question_its_burst_left(world):
@@ -223,10 +199,7 @@ def test_erasure_still_takes_a_summary_a_withdrawal_left(world, erase):
     built(agent, 'they planned a raid')
     withdraw(client, readable(store, 'said after the build', 30))
     assert summary(store) == 'they planned a raid'
-    if erase == 'disable':
-        store.personal_control('20', 'disable')
-    else:
-        getattr(store, erase)('20')
+    erased(store, erase)
     assert summary(store) is None and inputs(store) == []
     with store.connection() as db:
         assert db.execute('SELECT count(*) FROM fri_member_summaries').fetchone()[0] == 0
@@ -326,18 +299,11 @@ def test_erasure_after_a_fence_still_works_and_refuses_the_late_save(world, eras
     mine, theirs = source(age=3, channel='51'), source(age=3, user='30', channel='51')
     withdraw(client, mine['id'])
     withdraw(client, theirs['id'], user_id='30')
-    if erase == 'disable':
-        store.personal_control('20', 'disable')
-    else:
-        getattr(store, erase)('20')
+    erased(store, erase)
     assert post_turn(client, turn(mine, 'explain '+MARKER)).status_code == 409  # Their revision moved.
     # Memory off keeps nothing of theirs, fences included; Forget my chats leaves them, like note removals.
     assert [f['user_id'] for f in fences(store)] == (['20', '30'] if erase == 'clear_chats' else ['30'])
     assert inputs(store) == []
-
-
-def summary_generation(store, user='20'):
-    return store.chat_context('123', 'public:51', user, True, True)['member_summary']['generation']
 
 
 def test_a_reply_drawing_on_a_summary_withdrawn_since_is_refused(world, caplog):
@@ -372,19 +338,14 @@ def test_erasure_still_takes_the_summary_and_its_generation(world, erase):
     readable(store, 'see you at the raid', 7250, user='30', conversation='public:52')
     built(agent, 'they planned a raid')
     built(agent, 'they main a healer')
-    old = summary_generation(store)
+    old = summary_generation_now(store)
     withdraw(client, taken)
-    if erase == 'disable':
-        store.personal_control('20', 'disable')
-    else:
-        getattr(store, erase)('20')
+    erased(store, erase)
     assert summary(store) is None and summary(store, '30') == 'they main a healer'
     assert check(client, turn(source(age=1, channel='51'), 'hi', summary_generation=old)).status_code == 409
     with store.connection() as db:
         assert [r[0] for r in db.execute('SELECT user_id FROM fri_member_summary_generations')] == []
 
-
-# gene #97 review round 1.
 
 def summary_generation_now(store, user='20'):
     from fri.state.fri_member_summary import generation

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "fri-agent"
 version = "0.1.0"
-description = "Private Discord companion using a bounded Gene controller contract"
+description = "Private Discord companion with its own embedded controller"
 license = "MIT"
 requires-python = ">=3.11,<3.12"
 dependencies = [

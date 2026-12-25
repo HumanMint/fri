@@ -11,7 +11,6 @@ import pytest
 
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_heartbeat import heartbeat as heartbeat  # noqa: F401
-from compat_tests.test_fri_learning import learning as learning  # noqa: F401
 from fri.fri_agent_model import ATTENTION, analyze
 from fri.fri_chat import Chat
 from fri.fri_watch import STALL, Watch
@@ -39,7 +38,7 @@ QUIET = json.dumps({'action': 'quiet', 'source_id': '', 'reason': ''})
 
 
 def test_a_model_call_that_only_keeps_its_stream_alive_ends_at_its_deadline(monkeypatch):
-    monkeypatch.setattr('fri.fri_agent_model.DEADLINE', 0.3, raising=False)
+    monkeypatch.setattr('fri.fri_agent_model.DEADLINE', 0.3)
 
     class KeepAlive(httpx.AsyncByteStream):  # SSE comments only: never an event, never an idle read timeout.
         async def __aiter__(self):

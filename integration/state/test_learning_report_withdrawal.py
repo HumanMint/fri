@@ -5,19 +5,15 @@ Its report (the summary and the exact disclosure line), the report's card and th
 owner's DM, the owner's learning tool and Fri's context in that channel. Once a message the pass read is withdrawn
 (edited or deleted, by ID or by its exchange's scope), none of that may keep its words: the report and card keep a
 wordless breadcrumb, delivered or not, and the channel summary goes. One that read neither stays.
-
-Reports and summaries from before this (or saved since by an older controller) don't say what they read: a report goes
-to its breadcrumb if the message was sent within the range it examined, and a summary goes if the message was sent
-before it was made.
 """
 from dataclasses import replace
 
 import pytest
+from compat_tests.test_fri_learning import learning  # noqa: F401 (the fixture)
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.fri_agent_store import AgentStore, snowflake_floor
-from state.test_fri_learning import learning  # noqa: F401 (the fixture)
 from state.test_saved_withdrawal import withdraw_saved
 
 LIKE, OTHER, SUMMARY = 'I love trance', 'see you at the rave at nine', 'They planned a trance night'
@@ -44,7 +40,7 @@ def passed(learning):  # noqa: F811
     return scheduler, report['id'], said, other
 
 
-def unsent(scheduler, at):
+def unsent(at):
     """A message ID sent at `at` (Discord's time) that the pass never read."""
     return str(int(snowflake_floor(at))+7)
 
@@ -98,12 +94,6 @@ def test_a_message_the_pass_never_read_leaves_everything(learning):  # noqa: F81
     clock, store, _, _ = learning
     scheduler, report_id, _, _ = passed(learning)
     for how in (True, False):
-        store.withdraw_saved('123', [unsent(scheduler, clock[0]-7200+650)], deleted=how)
+        store.withdraw_saved('123', [unsent(clock[0]-7200+650)], deleted=how)
     assert kept_words(scheduler, report_id)
     assert scheduler.reports()[0]['card']['summary'] == SUMMARY
-
-
-WHERES = ['another channel, by its scope', 'a DM, by its scope', 'the same channel, by its scope', 'by ID',
-          'by ID, over the API']
-
-

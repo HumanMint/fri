@@ -211,21 +211,6 @@ def test_pending_withdrawals_hold_no_words_and_tolerate_a_damaged_record(monkeyp
     asyncio.run(scenario())
 
 
-# Sol round 1 of fri #224.
-
-def held_answers(w, path):
-    """Each call to `path` reaches the controller, and its answer is held until released."""
-    api, asked, gate = w.fri.api, asyncio.Event(), asyncio.Event()
-    async def calling(method, called, payload=None):
-        result = await api(method, called, payload)
-        if called == path:
-            asked.set()
-            await gate.wait()
-        return result
-    w.fri.api = calling
-    return api, asked, gate
-
-
 def queued(tmp_path):
     path = tmp_path/'withdrawals.json'
     return json.loads(path.read_text())['pending'] if path.exists() else {}
@@ -346,21 +331,3 @@ def test_memory_views_hold_back_what_a_pending_withdrawal_holds(monkeypatch, tmp
         finally:
             await w.fri.close()
     asyncio.run(scenario())
-
-
-# Sol round 2 of fri #224.
-
-def on_disk(tmp_path):
-    path = tmp_path/'withdrawals.json'
-    return path.read_text() if path.exists() else ''
-
-
-def holds(tmp_path):
-    """Each entry on disk, and whether it's only a hold: its message's ID, never sent, naming no member (fri #252),
-    with when it was queued (fri #329)."""
-    found = json.loads(on_disk(tmp_path) or '{"pending": {}}')['pending']
-    return {i: entry.get('hold') is True and set(entry) <= {'hold', 'queued_at'} for i, entry in found.items()}
-
-
-# Sol round 3 of fri #224.
-

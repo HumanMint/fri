@@ -13,12 +13,9 @@ def configured(monkeypatch):
 
 
 def test_fri_identity_keeps_its_intents_and_invisible_status(monkeypatch):
-    """Commands and controls each check their own server, channel and person (tests/test_interaction_routing.py):
-    discord.py routes them before any dispatch, so Fri keeps no interaction filter there."""
     async def scenario():
         fri = configured(monkeypatch)
         assert fri.intents.message_content is True
         assert fri._connection._status == 'invisible'
-        assert 'dispatch' not in vars(Fri)
         await fri.close()
     asyncio.run(scenario())

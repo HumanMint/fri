@@ -1,6 +1,6 @@
 """gene #147, #148, #161, #162: what depends on a member's summary while an older controller serves this database.
 
-A rollback window: an older controller, the live release say, knows nothing of the summaries other members' saved
+A rollback window: a controller from before gene #137 knows nothing of the summaries other members' saved
 replies, drafts and reminders depend on (fri #193, fri #216). Its withdrawals, erasures and rebuilds drop or replace a
 member's summary the way they always have, and leave other members' copies of its words in place until this code
 starts again and settles. Triggers on the summaries' own table, which it runs too, retire those copies the moment the
@@ -8,14 +8,9 @@ summary goes, as this controller does. A start also stops trusting a dependency 
 without moving its generation (gene #148).
 """
 
-import time
-from contextlib import contextmanager
 
 import pytest
-from fastapi.testclient import TestClient
 
-from fri.state.api import create_app
-from fri.state.config import Settings
 from state.test_dependent_writes import privacy_change, task_body, task_row
 from state.test_fri_endings import source
 from state.test_saved_dependencies import (
@@ -35,7 +30,6 @@ from state.test_turn_withdrawal import (
     claimed,
     post_turn,
     readable,
-    save,
     turn,
     withdraw,
 )
@@ -43,62 +37,12 @@ from state.test_turn_withdrawal import (
 ASKED = 'the '+MARKER+' song from their raid, or another one?'
 
 
-def make(path):
-    settings = Settings(path, '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32,
-                        workshop_channel_id='50', fri_token='fri-'+'x'*32, agent_channels='51,52',
-                        test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    return client, client.app.state.store
-
-
-@pytest.fixture
-def world(tmp_path):
-    return make(tmp_path/'window.sqlite3')
-
-
-@pytest.fixture
-def older(monkeypatch):
-    """The live release (`34dbbb3`), before gene #137 and #154, as far as summaries go: a summary going retires the
-    member's own replies that drew on it, never what depends on it elsewhere, and a retired reply keeps any dependencies
-    it had, as it knows of none. A covered rebuild carries only the member's own replies on to the new generation (gene
-    #170). Its functions below are that release's own; everything else is this controller's code, so the same events
-    are also run with the real older code (see the PR)."""
-    import fri.state.fri_member_summary as summaries
-
-    def advance(db, guild, user, covered=False):
-        db.execute('INSERT INTO fri_member_summary_generations VALUES (?,?,1) ON CONFLICT(guild_id, user_id) '
-                   'DO UPDATE SET generation=generation+1', (guild, user))
-        if covered:
-            db.execute('UPDATE chat_turns SET summary_generation=(SELECT generation FROM fri_member_summary_generations '
-                       'WHERE guild_id=? AND user_id=?) WHERE guild_id=? AND user_id=? AND summary_generation IS NOT NULL',
-                       (guild, user, guild, user))
-        else:
-            retire(db, 'guild_id=? AND user_id=?', (guild, user))
-
-    def retire(db, where, args=()):
-        turns = f'({where}) AND summary_generation IS NOT NULL'
-        db.execute("DELETE FROM chat_pending WHERE (guild_id,user_id,source_id) IN (SELECT guild_id,user_id,"
-                   f"json_extract(NULLIF(source,''),'$.id') FROM chat_turns WHERE {turns})", args)
-        db.execute(f'UPDATE chat_turns SET reply=?,verbatim=0,summary_generation=NULL WHERE {turns}',
-                   (summaries.RETIRED, *args))
-
-    @contextmanager
-    def running():
-        with monkeypatch.context() as patched:
-            for name in ('retire_dependents', 'retire_writes'):
-                patched.setattr(summaries, name, lambda *args, **kwargs: None)
-            patched.setattr(summaries, 'advance', advance)
-            patched.setattr(summaries, 'retire', retire)
-            yield
-    return running
-
-
-def asking(client, generation, message_id='800', on='20'):
-    """Member 30's music request in #51, whose reply repeats member `on`'s summary-derived one and leaves a question
+def asking(client, generation):
+    """Member 30's music request in #51, whose reply repeats member 20's summary-derived one and leaves a question
     pending."""
     body = turn(source(age=1, user='30', channel='51'), 'fri play a song', user='30', reply=ASKED,
-                reply_message_id=message_id, verbatim=True, summary_dependencies=depending(generation, on),
-                provenance=[{'user_id': on, 'revision': 0}],
+                reply_message_id='800', verbatim=True, summary_dependencies=depending(generation),
+                provenance=[{'user_id': '20', 'revision': 0}],
                 clarification={'goal': 'play', 'topic': '', 'question': ASKED})
     saved = post_turn(client, body)
     assert saved.status_code == 200, saved.text
@@ -119,31 +63,10 @@ def inputs(store, user='30'):
         return [row[0] for row in db.execute('SELECT input FROM chat_turns WHERE user_id=? ORDER BY id', (user,))]
 
 
-def triggers(store):
-    with store.connection() as db:
-        return sorted(row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'"))
-
-
-def without_triggers(store):
-    """A database a release before these triggers wrote, and an older controller ran on."""
-    with store.connection() as db:
-        for name in triggers(store):
-            db.execute(f'DROP TRIGGER {name}')
-
-
-def drawing_on(store, user='40', conversation='public:52', on='20'):
-    """Member `user`'s readable exchanges whose words drew on member `on`'s, so a summary of them names `on` too."""
-    for text, age in (('i main a healer like they said', 7300), ('see you at the raid', 7250)):
-        save(store, text, user=user, conversation=conversation, age=age, audience='server',
-             provenance=[{'user_id': on, 'revision': 0}])
-        with store.connection() as db:
-            db.execute('UPDATE chat_turns SET at=? WHERE id=(SELECT max(id) FROM chat_turns)', (time.time()-age+1,))
-
-
-def rebuilding(client, store, conversation='public:52'):
-    """New readable exchanges of member 20's (in #52, unless said) and a build of them claimed: its claim, for finish."""
-    readable(store, 'new plans over here', 5000, conversation=conversation)
-    readable(store, 'and more of them', 4900, conversation=conversation)
+def rebuilding(client, store):
+    """New readable exchanges of member 20's in #52 and a build of them claimed: its claim, for finish."""
+    readable(store, 'new plans over here', 5000, conversation='public:52')
+    readable(store, 'and more of them', 4900, conversation='public:52')
     with store.connection() as db:
         db.execute("DELETE FROM fri_member_summary_calls WHERE user_id='20'")
     return claimed(client.app.state.agent)
@@ -203,11 +126,6 @@ def test_an_older_controllers_rebuild_not_sent_the_old_summary_retires_what_depe
         assert finish(client.app.state.agent, claim_id, 'they made new plans', 'completed', conversations, False)['kept']
     assert retired(saved_reply(store)) and pending(store) == 0
     assert not holds(store) and dependencies(store) == []
-
-
-EVENTS = ['withdraw', 'disable', 'expire', 'rebuild', 'same-origin rebuild', 'covered rebuild']
-
-
 
 
 TASK_EVENTS = {'older withdrawal': True, 'older privacy change': True, 'uncovered rebuild': True,

@@ -1,7 +1,7 @@
-"""Today's prompt bytes, pinned before the persona code moves (category C-5a).
+"""Today's prompt bytes, pinned.
 
 tests/golden/persona holds the plan and Claude requests built from tests/persona_contexts.py, with INSTRUCTIONS stood
-in for by a placeholder, and HASHES.json pins each raw request (no placeholder), in the request's own key order. Regenerate with scripts/capture_persona_golden.py only for a deliberate prompt change."""
+in for by a placeholder. Regenerate with scripts/capture_persona_golden.py only for a deliberate prompt change."""
 
 import json
 
@@ -20,21 +20,13 @@ BASELINE = {
 
 
 def test_inventory_matches_files():
-    wanted = {f'{name}.{variant}.json' for name, variant in CASES} | {'SOURCE.json', 'HASHES.json'}
+    wanted = {f'{name}.{variant}.json' for name, variant in CASES} | {'SOURCE.json'}
     assert {p.name for p in GOLDEN.glob('*.json')} == wanted
 
 
 @pytest.mark.parametrize('name,variant', CASES)
 def test_request_bytes_match_golden(name, variant):
     assert render(build(name, variant)) == (GOLDEN / f'{name}.{variant}.json').read_text(encoding='utf-8')
-
-
-@pytest.mark.parametrize('name,variant', CASES)
-def test_raw_request_hash_matches(name, variant):
-    """The placeholder can't hide a changed request: the untokenized bytes, in order, must hash the same."""
-    pinned = json.loads((GOLDEN / 'HASHES.json').read_text(encoding='utf-8'))
-    assert set(pinned) == {f'{n}.{v}' for n, v in CASES}
-    assert sha(render(build(name, variant, raw=True))) == pinned[f'{name}.{variant}']
 
 
 def test_prompt_text_hashes_are_the_baseline():

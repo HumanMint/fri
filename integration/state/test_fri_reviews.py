@@ -1,5 +1,4 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import discord
 
@@ -13,21 +12,10 @@ def notice():
             'channel_id': '100', 'message_id': '200'}
 
 
-def interaction():
-    cog = SimpleNamespace(owner_id=10, guild_id=123, api=AsyncMock())
-    bot = cog
-    bot.user = SimpleNamespace(id=99)
-    event = SimpleNamespace(guild_id=None, type=discord.InteractionType.component,
-        user=SimpleNamespace(id=10), client=bot,
-        message=SimpleNamespace(author=SimpleNamespace(id=99)),
-        data={'custom_id': 'fri:review:i:a:012345abcdef:' + 'a' * 64},
-        response=SimpleNamespace(defer=AsyncMock()), edit_original_response=AsyncMock(),
-        followup=SimpleNamespace(send=AsyncMock()))
-    return cog, event
-
-
 def test_only_owner_review_components_on_bot_dms_are_admitted():
-    _, event = interaction()
+    event = SimpleNamespace(guild_id=None, type=discord.InteractionType.component, user=SimpleNamespace(id=10),
+        message=SimpleNamespace(author=SimpleNamespace(id=99)),
+        data={'custom_id': 'fri:review:i:a:012345abcdef:' + 'a' * 64})
     assert owner_dm_component(event, 99, 10)
     for attribute, value in [('user', SimpleNamespace(id=11)), ('guild_id', 123),
                              ('message', SimpleNamespace(author=SimpleNamespace(id=11))),

@@ -1,1 +1,1 @@
-"""Synthetic full-handler replay against the real Gene controller. Test-only; never shipped."""
+"""Synthetic full-handler replay against the embedded controller. Test-only; never shipped."""

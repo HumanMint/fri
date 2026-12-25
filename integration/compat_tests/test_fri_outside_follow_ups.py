@@ -84,8 +84,6 @@ def follow_up(w, target, *, user=40, age=30):
     return reply_to(w.message('<@99> why that one tho', user=user, age=age), target)
 
 
-# Fail on main: the answer is never read.
-
 def test_a_reply_to_fris_outside_answer_reads_that_answer(monkeypatch, tmp_path):
     async def scenario():
         w = world(monkeypatch, tmp_path)
@@ -140,8 +138,6 @@ def test_an_opt_out_by_an_author_the_answer_drew_on_stops_the_follow_up(monkeypa
             await w.fri.close()
     asyncio.run(scenario())
 
-
-# Guards: each passes on main, and must still behave as today.
 
 @pytest.mark.parametrize('elapsed', [15*60+1, 3600])
 def test_an_answer_older_than_fifteen_minutes_is_read_as_before(monkeypatch, tmp_path, elapsed):
@@ -212,42 +208,3 @@ def test_a_restart_forgets_every_answer(monkeypatch, tmp_path):
         finally:
             await w.fri.close()
     asyncio.run(scenario())
-
-
-# Review round 1: a withdrawal or expiry during a check's last wait still stops the answer reaching the model or a reply.
-
-def taking_back(w, target, post, active):
-    """Its API, with `post` taken back (`target`: how) during the second privacy read of a check while `active`."""
-    api, reads, done = w.fri.api, [0], [False]
-
-    async def watched(method, path, payload=None):
-        result = await api(method, path, payload)
-        if active[0] and path == '/chat/mentions/profiles':
-            reads[0] += 1
-            if reads[0] == 2:  # The check's last wait, after every refetch.
-                if target == 'delete':
-                    w.rows.pop(post.id)
-                    w.agent.unsend(w.channel.id, [post.id])
-                else:
-                    changed = copy.copy(post)
-                    changed.content = 'TAKEN BACK'
-                    changed.edited_at = dt.datetime.now(dt.timezone.utc)
-                    w.rows[post.id] = changed
-                    w.agent.edit(w.channel.id, changed)
-                done[0] = True
-        return result
-    return watched, done
-
-
-# With fri #150 (link cards): a card's picture an answer may have described is part of what its receipt names.
-
-PICTURE = 'https://images-ext-1.discordapp.net/external/abc/https/site.test/card.png'
-
-
-def carded(w, *, age=7*3600):
-    """A member's post whose link card has a picture Fri can look at (see fri_images.stills)."""
-    post = w.message('https://site.test/page', user=30, age=age)
-    post.embeds = [discord.Embed.from_dict({'type': 'article', 'url': 'https://site.test/page', 'title': 'A page',
-        'image': {'url': 'https://site.test/card.png', 'proxy_url': PICTURE, 'width': 100, 'height': 100}})]
-    return post
-

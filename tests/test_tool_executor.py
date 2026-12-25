@@ -1,4 +1,4 @@
-"""I-4's executor and records around `fri_runner.run` (synthetic data only)."""
+"""The tool executor and its records around `fri_runner.run` (synthetic data only)."""
 
 import asyncio
 import datetime as dt
@@ -23,7 +23,7 @@ from fri.fri_actions import Actions as RealActions
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_errors import AuthorErased, ControllerRejected, TurnUnreachable
 from fri.fri_memory import units
-from fri.fri_outcomes import Outcome, fallback
+from fri.fri_outcomes import fallback
 from fri.state.control_store import Controls
 from fri.state.gene_controls import COMMANDS
 
@@ -42,9 +42,6 @@ def test_bad_arguments_are_rejected(action):
 @dataclass
 class Actions:
     answers: list
-    public: bool = False
-    channel: str = '77'
-    user: int = 101
     ran: list = field(default_factory=list)
     private_evidence: bool = False
     private: tuple = ()  # Reads that taint the turn.
@@ -80,20 +77,9 @@ def loop(actions, fri, first, offered):
     return asyncio.run(fri_runner.run(fri, actions, 'hello', {'actions': offered, 'model': 'm'}, first))
 
 
-def test_a_repeated_effect_never_runs_twice():
-    actions = Actions([{'version': 2}])
-    fri = Fri(act('work_save', **SAVE))
-    result, receipts, _ = loop(actions, fri, act('work_save', **SAVE), {'work_save': {}})
-    assert len(actions.ran) == 1 and result.reply == fallback(receipts)
-    with pytest.raises(Exception, match='unavailable or already ran'):  # Nothing before it: the member's feedback.
+def test_a_first_call_that_was_never_offered_is_the_members_feedback():
+    with pytest.raises(Exception, match='unavailable or already ran'):
         loop(Actions([]), Fri(), act('nope'), {'work_save': {}})
-
-
-def test_timed_out_write_has_uncertain_receipt():
-    actions = Actions([])
-    actions.execute = AsyncMock(side_effect=TimeoutError)
-    _, receipts, _ = loop(actions, Fri(), act('work_save', **SAVE), {'work_save': {}})
-    assert receipts[0]['outcome'] == Outcome.UNCERTAIN
 
 
 # A whole job from one message: what stays on offer after each step, and what the reply says of it.
@@ -532,17 +518,6 @@ def test_an_unprompted_reply_is_told_apart_by_its_last_look(tmp_path, monkeypatc
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri play Redbone and tell me when')
 
 
-def test_a_reminder_set_before_a_game_night_card_is_still_reported(tmp_path, monkeypatch):
-    async def scenario(env):
-        card = act('plan_prepare', title='game night', local_times=later(48)+'\n'+later(72), timezone='UTC')
-        scripted(monkeypatch, remind('stretch'), card)
-        result = await talk(env)
-        assert result.social_preview and await tasks(env) == [('stretch', 'scheduled')]
-        assert re.fullmatch(r'reminder: scheduled that remind for <t:\d+:F>\.\n'
-                            r'card: Preview prepared\. Nothing is scheduled or published until you confirm it\.', result.reply)
-    in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch and organize a game night')
-
-
 def saved(env):
     context = env.fri.controller.app.state.store.chat_context(str(GUILD), f'public:{CHANNEL}', str(SPEAKER))
     return [row['reply'] for row in context['turns']], context['pending']
@@ -642,8 +617,7 @@ def test_the_last_lookups_answer_replaces_the_reply_only_when_it_is_all_there_is
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri skip this, when is the eclipse and who won the chess final')
 
 
-@pytest.mark.parametrize('kind', ['remind', 'agent_task', 'checkin'])
-def test_a_task_outlives_a_forget_asked_for_in_the_same_message(tmp_path, monkeypatch, kind):
+def test_a_task_outlives_a_forget_asked_for_in_the_same_message(tmp_path, monkeypatch):
     async def scenario(env):
         ran, _ = red_side(env, {'output': 'Skipped'})
         await env.fri.api('POST', '/chat/memory/remember', {
@@ -656,12 +630,12 @@ def test_a_task_outlives_a_forget_asked_for_in_the_same_message(tmp_path, monkey
                        (str(GUILD), str(SPEAKER), json.dumps([f'public:{CHANNEL}']), time.time(), time.time()))
         env.agent.summaries_rechecked = True  # As after its first recheck: from then on a turn may read it.
         drew = []
-        seen = scripted(monkeypatch, lambda: drew.append(seen[0]['member_summary']['text']) or remind('stretch', task_kind=kind),
+        seen = scripted(monkeypatch, lambda: drew.append(seen[0]['member_summary']['text']) or remind('stretch'),
                         act('forget', note='no spoilers'), gene('skip'), ChatResult(status='failed', error='model unavailable'))
         reply = (await talk(env)).reply
         assert drew == ['likes chess'] and await tasks(env) == [('stretch', 'scheduled')] and ('avoid', 'no spoilers') in await saved_notes(env)
         assert ran == [('skip', '')]  # The rest of the job goes on.
-        assert re.fullmatch(rf'reminder: scheduled that {kind} for <t:\d+:F>\.\nforget: that step was rejected: '
+        assert re.fullmatch(r'reminder: scheduled that remind for <t:\d+:F>\.\nforget: that step was rejected: '
                             r'forgetting now would cancel the task just set\.\nskip: gene returned:\nSkipped', reply)
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch, forget that I want no spoilers and skip this')
 

@@ -7,7 +7,6 @@ import datetime as dt
 import pytest
 
 from compat_tests.fri_read_fences_helpers import read_world as read_world
-from compat_tests.fri_read_fences_helpers import snowflake as snowflake
 from compat_tests.test_fri_member_profiles import DM
 
 

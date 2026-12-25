@@ -9,10 +9,7 @@ reports each reply's dependencies, so a turn answering one carries them on.
 
 
 import pytest
-from fastapi.testclient import TestClient
 
-from fri.state.api import create_app
-from fri.state.config import Settings
 from state.test_fri_endings import source
 from state.test_summary_generation_retention import (
     lapsed,
@@ -25,6 +22,7 @@ from state.test_turn_withdrawal import (
     MARKER,
     built,
     check,
+    erased,
     post_turn,
     readable,
     summary,
@@ -34,15 +32,6 @@ from state.test_turn_withdrawal import (
 )
 
 ECHOED = 'like they said, the raid with the '+MARKER
-
-
-@pytest.fixture
-def world(tmp_path):
-    settings = Settings(tmp_path/'dependencies.sqlite3', '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
-                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
-                        agent_channels='51,52', test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    return client, client.app.state.store
 
 
 def depending(generation, user='20'):
@@ -126,10 +115,7 @@ def test_the_summarized_members_privacy_change_retires_dependents(world, erase):
     client, store = world
     _, generation = summarized(client, store)
     repeated(client, generation, provenance=[])
-    if erase == 'disable':
-        store.personal_control('20', 'disable')
-    else:
-        getattr(store, erase)('20')
+    erased(store, erase)
     assert summary(store) is None and retired(saved_reply(store))
 
 

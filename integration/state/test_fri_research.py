@@ -3,14 +3,11 @@ import time
 from unittest.mock import patch
 
 import pytest
+from compat_tests.shared_helpers import RECEIPT, control_body
 
 from fri.fri_web import cite_reply
 from fri.state.fri_research import ResearchReceipt
 from fri.state.store import Conflict, Store
-from state.test_gene_controls import control_body
-
-RECEIPT = {'query': 'Python release', 'answer': 'Public facts only.',
-           'sources': ['https://www.python.org/downloads/'], 'checked_at': '2026-10-19T20:00:00+00:00'}
 
 
 def save(store, receipt=RECEIPT, revision=0):

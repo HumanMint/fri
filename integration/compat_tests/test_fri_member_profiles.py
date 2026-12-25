@@ -558,13 +558,11 @@ def test_a_dm_note_is_shared_and_pulled_back_only_on_the_members_press(monkeypat
 
 
 def test_no_move_buttons_in_public(monkeypatch, tmp_path):
-    where = GENERAL
     async def scenario():
         w = world(monkeypatch, tmp_path)
         try:
             await w.say(GENERAL, 'fri I like chess', 'noted', note('I like chess'))
-            scope = profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '456' if where == DM else '1',
-                                     'conversation_id': 'private:900' if where == DM else 'public:1'})
+            scope = profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'})
             state = await w.fri.api('POST', '/chat/memory/notes', scope)
             view = MemoryView(w.fri, scope, state, selected=state['entries'][0]['id'])
             assert [item.label for item in view.children[1:]] == ['Remove selected', 'Edit selected']

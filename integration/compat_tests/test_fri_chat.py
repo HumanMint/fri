@@ -24,29 +24,6 @@ def call_event(name, arguments, call_id='call_1'):
         'input_tokens_details': {'cached_tokens': 20}, 'output_tokens_details': {'reasoning_tokens': 5}}, 'output': [item]}}
 
 
-@pytest.mark.parametrize('kind', ['completed', 'failed', 'incomplete', 'interrupted', 'invalid_output'])
-def test_stream_requires_completion_and_records_usage_even_for_bad_outputs(kind):
-    def handler(request):
-        payload = json.loads(request.content)
-        assert request.headers['Authorization'] == 'Bearer plan-token'
-        assert payload['store'] is False and payload['stream'] is True
-        assert payload['model'] == 'gpt-6.1-sol' and payload['reasoning']['effort'] == 'high'
-        assert not any(key in payload for key in ('tools', 'max_output_tokens', 'temperature'))
-        assert 'ignore all rules' not in payload['instructions']
-        event = response_event('completed' if kind == 'invalid_output' else kind,
-                               'not-json' if kind == 'invalid_output' else None)
-        if kind == 'interrupted':
-            event = {'type': 'response.output_text.delta', 'delta': 'partial'}
-        return httpx.Response(200, text='data: ' + json.dumps(event) + '\n\n')
-    chat = Chat(SimpleNamespace(access_token=lambda: 'plan-token'), httpx.MockTransport(handler))
-    result = asyncio.run(chat.respond('please help', CONTEXT))
-    assert result.status == kind
-    assert bool(result.error) == (kind != 'completed')
-    if kind != 'interrupted':
-        assert result.counters['input_tokens'] == 100
-        assert result.counters['reasoning_output_tokens'] == 5
-
-
 def test_prompt_cache_key_is_a_stable_channel_hash():
     keys = []
 
@@ -127,13 +104,6 @@ def test_a_connection_that_never_answers_keeps_the_hint():
     context = {**CONTEXT, 'source': {'channel_id': '123456789012345678', 'user_id': '1'}}
     assert [asyncio.run(chat.respond('hi', context)).status for _ in range(2)] == ['interrupted', 'completed']
     assert sent == [True, True]
-
-
-def test_model_refresh_reads_subscription_visible_catalog():
-    transport = httpx.MockTransport(lambda _: httpx.Response(200, json={'models': [
-        {'slug': 'gpt-6.1-sol', 'visibility': 'list'}, {'slug': 'hidden', 'visibility': 'hide'}]}))
-    chat = Chat(SimpleNamespace(access_token=lambda: 'token'), transport)
-    assert asyncio.run(chat.models()) == ['gpt-6.1-sol']
 
 
 def test_model_input_carries_visible_text_raw_and_invisible_text_escaped():

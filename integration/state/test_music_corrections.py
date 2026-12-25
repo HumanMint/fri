@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import discord
 from compat_tests.red import red, runtime
+from compat_tests.shared_helpers import control_body
 
 from fri.state.control_store import Controls
-from state.test_gene_controls import control_body
 
 FIX = 'not the one, i meant join us for a bite'
 

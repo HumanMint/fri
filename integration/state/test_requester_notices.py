@@ -9,14 +9,9 @@ from state.test_api import headers
 from state.test_repairs import proposal, queued
 
 
-def shipped(store, verified=True):
+def shipped(store):
     job = queued(store)
-    candidate = proposal(job)
-    if not verified:
-        candidate['repair_verification']['review']['decision'] = 'manual'
-    store.finish_build(job['id'], job['lease'], candidate)
-    if not verified:
-        store.approve(job['id'], 'b'*40, 'owner')
+    store.finish_build(job['id'], job['lease'], proposal(job))
     deploying = store.claim_deploy()
     store.finish_deploy(deploying['id'], deploying['lease'], True, 'Repair release checks passed.')
     return store.get(job['id'])
@@ -33,7 +28,7 @@ def test_a_shipped_member_repair_replies_once(store):
     finish(store, job['id'], first['lease'], 'sent', '555')
     with pytest.raises(Conflict, match='already told'):
         claim(store, job['id'], 'owner')
-    # Its answer lost, the same finish hears what was recorded (see test_recording_again_after_a_lost_answer...).
+    # Its answer lost, the same finish hears what was recorded.
     assert finish(store, job['id'], first['lease'], 'failed') == {'state': 'sent', 'reason': None}
     with store.connection() as db:
         row = db.execute('SELECT * FROM requester_notices WHERE job_id=?', (job['id'],)).fetchone()

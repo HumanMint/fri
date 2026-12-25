@@ -88,33 +88,3 @@ def test_the_model_sees_dates_and_withdrawals_not_raw_rows(store):
     assert "don't call it rejected or say the owner turned it down" in ' '.join(sent[0]['instructions'].split())
 
 
-def careful_answer(text, rows):
-    """An accurate reply for each request-status case, as a stand-in for a good model."""
-    if 'raid' in text:
-        return 'who approved that strategy lmao'  # Banter that merely uses request-ish words.
-    if not rows:
-        return "can't see it from here. check Requests in the /fri panel"
-    states = [row['state'] for row in rows]
-    if len(rows) > 1:
-        return 'you have two: one is ' + ' and one is '.join(states) + '. which one?'
-    if rows[0].get('withdrawn'):
-        # Neutral: an owner's earlier rejection looks the same once a privacy change removes the text.
-        return 'its text got removed after a privacy change, so it was withdrawn. want me to redraft it?'
-    if 'modpack' in text and 'title' not in rows[0]:
-        return "the only one i can see shipped, can't tell if that's the modpack one"
-    return {'queued': 'not started, waiting for a worker', 'building': 'being built, not done',
-            'approved': 'allowed but not deployed yet', 'deployed': "it shipped. can't promise nobody rolled it back",
-            'awaiting_owner': 'you already have that one waiting on the owner'}[states[0]]
-
-
-def test_the_model_is_told_when_requests_are_unavailable():
-    sent = []
-    def handler(request):
-        sent.append(json.loads(request.content))
-        return httpx.Response(200, text='data: ' + json.dumps(response_event()) + '\n\n')
-    chat = Chat(SimpleNamespace(access_token=lambda: 'plan-token'), httpx.MockTransport(handler))
-    asyncio.run(chat.respond('fri did my fix go through', CONTEXT))  # E.g. an invitation or an older controller.
-    assert json.loads(sent[0]['input'][-1]['content'])['your_gene_requests'] is None
-    assert 'null means' in sent[0]['instructions']
-
-

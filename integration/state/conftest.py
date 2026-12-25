@@ -1,62 +1,62 @@
-import datetime as dt
-import os
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from zoneinfo import ZoneInfo
+from contextlib import contextmanager
 
-import app_memo
 import pytest
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.reviews import request_reference
-from fri.state.store import Store
-
-
-def pytest_configure(config):
-    config.addinivalue_line('markers', 'red: needs a real Red bot; runs in the red leg (Gene venv)')
-
-
-app_memo.install()
-gene_test_config = TemporaryDirectory(prefix='gene-test-config-')
-os.environ['XDG_CONFIG_HOME'] = gene_test_config.name
-# Tomorrow's window, not a fixed date: gene #65 allows one deployment per local day, counted from rows the store
-# dates with the real clock. Real rows always fall on an earlier day than the window, so a test's own deployments
-# never use up that day (a fixed date broke every test with two deployments once it arrived).
-def inside_window():
-    """Tomorrow's 04:05, worked out on every call, so a run that crosses midnight still dates its rows the day before."""
-    zone = ZoneInfo('America/Los_Angeles')
-    return dt.datetime.combine(dt.datetime.now(zone).date()+dt.timedelta(days=1), dt.time(4, 5), zone).timestamp()
-
-
-@pytest.fixture(autouse=True)
-def inside_maintenance_window(monkeypatch):
-    """Deployments start only in the production window; tests not about the window run inside it."""
-    monkeypatch.setattr('fri.state.maintenance.clock', inside_window)
 
 
 @pytest.fixture
-def store(tmp_path):
-    result = Store(tmp_path / 'gene.sqlite3')
-    result.bootstrap('a' * 40)
-    result.update_models([{'id': 'gpt-6-astra', 'name': 'GPT-6 Astra',
-                           'efforts': ['medium', 'high'], 'default_effort': 'medium'}])
-    result.select_model('gpt-6-astra', 'medium', 'owner')
-    result.set_paused(False, 'owner')
-    return result
+def world(tmp_path):
+    settings = Settings(tmp_path/'world.sqlite3', '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
+                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
+                        agent_channels='51,52', agent_history_channels='51', agent_role_id='admin',
+                        test_guild_id='777', test_channel_id='78')
+    client = TestClient(create_app(settings))
+    client.settings = settings
+    return client, client.app.state.store
 
 
 @pytest.fixture
-def client(tmp_path):
-    settings = Settings(Path(tmp_path / 'api.sqlite3'), 'guild', 'owner',
-                        'runtime-' + 'x' * 32, 'worker-' + 'x' * 32, 'deploy-' + 'x' * 32,
-                        workshop_channel_id='workshop', fri_token='fri-' + 'x' * 32)
-    return TestClient(create_app(settings))
+def older(monkeypatch):
+    """A controller from before gene #137 and #154, as far as summaries go: a summary going retires the member's own
+    replies that drew on it, never what depends on it elsewhere, and a retired reply keeps any dependencies it had, as
+    it knows of none. A covered rebuild carries only the member's own replies on to the new generation (gene #170). Its
+    functions below are that release's own; everything else is this controller's code."""
+    import fri.state.fri_member_summary as summaries
+
+    def advance(db, guild, user, covered=False):
+        db.execute('INSERT INTO fri_member_summary_generations VALUES (?,?,1) ON CONFLICT(guild_id, user_id) '
+                   'DO UPDATE SET generation=generation+1', (guild, user))
+        if covered:
+            db.execute('UPDATE chat_turns SET summary_generation=(SELECT generation FROM fri_member_summary_generations '
+                       'WHERE guild_id=? AND user_id=?) WHERE guild_id=? AND user_id=? AND summary_generation IS NOT NULL',
+                       (guild, user, guild, user))
+        else:
+            retire(db, 'guild_id=? AND user_id=?', (guild, user))
+
+    def retire(db, where, args=()):
+        turns = f'({where}) AND summary_generation IS NOT NULL'
+        db.execute("DELETE FROM chat_pending WHERE (guild_id,user_id,source_id) IN (SELECT guild_id,user_id,"
+                   f"json_extract(NULLIF(source,''),'$.id') FROM chat_turns WHERE {turns})", args)
+        db.execute(f'UPDATE chat_turns SET reply=?,verbatim=0,summary_generation=NULL WHERE {turns}',
+                   (summaries.RETIRED, *args))
+
+    @contextmanager
+    def running():
+        with monkeypatch.context() as patched:
+            for name in ('retire_dependents', 'retire_writes'):
+                patched.setattr(summaries, name, lambda *args, **kwargs: None)
+            patched.setattr(summaries, 'advance', advance)
+            patched.setattr(summaries, 'retire', retire)
+            yield
+    return running
 
 
-def request(store, user='member', source='message-1'):
-    job = store.request('guild', user, source, 'https://discord.com/channels/1/2/3',
+def request(store, source='message-1'):
+    job = store.request('guild', 'member', source, 'https://discord.com/channels/1/2/3',
                         'Add a useful feature for our server')
     if job['state'] == 'awaiting_owner':
         store.review_decision(job['id'], 'intake', request_reference(job), 'approve', 'owner')

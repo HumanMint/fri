@@ -8,34 +8,14 @@ from unittest.mock import AsyncMock, patch
 import discord
 import pytest
 from compat_tests.red import red, runtime
+from compat_tests.shared_helpers import RECEIPT, control_body
+from compat_tests.test_fri_continuity import answer, arm, origin
 
 from fri.state.control_store import Controls
 from fri.state.fri_pending import research_query
 from fri.state.fri_research import start as start_research
 from fri.state.store import Store
 from state.test_api import headers
-from state.test_fri_research import RECEIPT
-from state.test_gene_controls import control_body, controls_api  # noqa: F401
-
-
-def origin(goal='play', text='can you join the VC and play music', **scope):
-    body = control_body(**scope)
-    body['source'] = {**body['source'], 'id': str(discord.utils.time_snowflake(
-        dt.datetime.now(dt.timezone.utc)-dt.timedelta(seconds=60)))}
-    return {**body, 'request_text': text, 'goal': goal}
-
-
-def arm(store, body=None, topic=''):
-    body = body or origin()
-    question = {'goal': body['goal'], 'question': 'what song do you want?' if body['goal'] == 'play' else 'which one?', 'topic': topic}
-    store.save_chat(body['guild_id'], body['conversation_id'], body['user_id'], body['revision'],
-        body['request_text'], question['question'], 'model', 'high', source=body['source'], clarification=question)
-    return store.chat_context(body['guild_id'], body['conversation_id'], body['user_id'])['pending']
-
-
-def answer(pending, **changes):
-    return control_body(request_text='blind melon no rain', argument='blind melon no rain',
-                        continuation_id=pending['source']['id'], **changes)
 
 
 def test_pending_request_survives_restart_and_only_one_answer_can_enqueue(store):

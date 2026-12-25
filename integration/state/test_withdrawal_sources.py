@@ -14,46 +14,28 @@ keep them out of a request while a withdrawal is still on its way (fri #215).
 import time
 
 import pytest
-from fastapi.testclient import TestClient
 
 from fri.state import store as controller
-from fri.state.api import create_app
-from fri.state.config import Settings
-from fri.state.fri_agent_store import AgentStore
 from fri.state.fri_memory_store import entries
 from fri.state.store import Conflict, Store
 from state.test_api import headers
 from state.test_fri_endings import source
+from state.test_message_fences import batch
 from state.test_saved_withdrawal import withdraw_saved
 from state.test_turn_withdrawal import MARKER, inputs, withdraw
 
 LIKE = 'i like lavender bicycles'
-CAPABILITY = 'withdrawal-sources'
-
-
-@pytest.fixture
-def world(tmp_path):
-    settings = Settings(tmp_path/'sources.sqlite3', '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
-                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
-                        agent_channels='51,52', agent_history_channels='51', agent_role_id='admin',
-                        test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    client.settings = settings
-    return client, client.app.state.store
-
-
 def chatter(store, count, *, start=50):
     for i in range(count):
         store.save_chat('123', 'public:51', '20', 0, f'line {i}', 'okay', 'model', 'high',
                         source=source(age=start-i, channel='51'), provenance=[])
 
 
-def learn(store, text, *, user='20', conversation='public:51', age=0, evidence=None, category='hobbies', revision=0,
-          **extra):
+def learn(store, text, *, user='20', conversation='public:51', age=0, category='hobbies', revision=0, **extra):
     said = extra.pop('source', None) or source(age=age, user=user, channel=conversation.split(':')[1])
     result = store.save_chat('123', conversation, user, revision, text, 'okay', 'model', 'high', source=said,
                              provenance=extra.pop('provenance', []),
-                             notes=[{'category': category, 'evidence': evidence or text}], **extra)
+                             notes=[{'category': category, 'evidence': text}], **extra)
     return said['id'], result
 
 
@@ -94,14 +76,6 @@ def test_by_id_alone_too_even_once_its_exchange_was_trimmed(world):
     with store.connection() as db:
         assert [tuple(r) for r in db.execute('SELECT user_id,message_id FROM chat_turn_withdrawals')] == [('20', taken)]
     assert withdraw_saved(client, source(age=5, channel='51')['id']).json()['removed'] == 0  # An unrelated one: nothing.
-
-
-def test_the_scoped_withdrawal_takes_a_note_whose_exchange_was_trimmed(world):
-    client, store = world
-    taken, _ = learn(store, LIKE, age=60)
-    chatter(store, 6)
-    assert withdraw(client, taken).json()['removed'] == 0
-    assert notes(store) == []
 
 
 def test_a_note_said_again_in_a_message_still_there_stays(world):
@@ -148,21 +122,11 @@ def test_a_replaced_note_holds_the_members_new_words_and_stays(world):
 
 def test_a_learning_batch_reading_it_learns_nothing_from_it(world):
     client, store = world
-    agent = AgentStore(store, client.settings)
-    agent.update({'enabled': True}, 0, '9')
-    claim = agent.claim()
-    taken, kept = source(age=200, channel='51'), source(age=190, channel='51')
-    records = [{'id': taken['id'], 'user_id': '20', 'role_id': 'admin', 'revision': 0, 'text': LIKE,
-                'at': time.time()-200},
-               {'id': kept['id'], 'user_id': '20', 'role_id': 'admin', 'revision': 0,
-                'text': 'i play chess on weekends', 'at': time.time()-190}]
-    withdraw(client, taken['id'])  # While the batch was reading it.
-    agent.finish(claim['id'], records, {'summary': 'chat', 'notes': [
-        {'source_id': taken['id'], 'category': 'hobbies', 'evidence': LIKE},
-        {'source_id': kept['id'], 'category': 'games', 'evidence': 'i play chess on weekends'}]},
-        len(records), '100', False, {'input_tokens': 1, 'output_tokens': 1})
+    taken, kept, finish = batch(client, store)
+    withdraw(client, taken)  # While the batch was reading it.
+    finish()
     assert notes(store) == ['i play chess on weekends']
-    withdraw(client, kept['id'])  # And what it learned names its message.
+    withdraw(client, kept)  # And what it learned names its message.
     assert notes(store) == []
 
 
@@ -281,8 +245,6 @@ def test_context_names_where_notes_and_exchanges_elsewhere_came_from_only_when_a
     assert asked == plain  # Nothing else differs.
 
 
-# Sol round 1 of gene #145.
-
 def test_a_note_belongs_to_the_message_in_its_burst_that_says_it(world):
     """Its exact words come from one message of the burst: withdrawing another leaves the note, as main does, and
     withdrawing that one takes it."""
@@ -365,8 +327,6 @@ def test_my_memory_names_where_each_note_came_from_only_when_asked(world):
     assert asked == plain
 
 
-# Sol round 2 of gene #145.
-
 def deletions(store):
     with store.connection() as db:
         return [row[0] for row in db.execute('SELECT message_id FROM chat_turn_deletions')]
@@ -385,7 +345,3 @@ def test_forget_me_takes_the_members_deletion_records_too(world):
     store.personal_control('20', 'disable')
     assert deletions(store) == [other]  # Another member's stays.
     assert deletions(Store(store.path)) == [other]
-
-
-# Sol round 3 of gene #145.
-

@@ -1,6 +1,5 @@
-"""A learning or exploration pass never sends a message deleted or edited while it holds it (fri #325): its summary
-request drops the record, and its planner the historical topic that came from it. When Fri can't tell, the pass stops
-and keeps its progress."""
+"""A learning pass never sends a message deleted or edited while it holds it (fri #325): its summary request drops the
+record. When Fri can't tell, the pass stops and keeps its progress."""
 
 import asyncio
 import datetime as dt
@@ -26,9 +25,8 @@ def edited(message_id, user):
 @pytest.mark.parametrize('change', ['deleted', 'edited'])
 def test_a_learning_pass_never_sends_a_message_taken_back_while_it_holds_it(learning, monkeypatch, when,  # noqa: F811
                                                                              change):
-    """Member 11's message is deleted or edited while the pass holds it: while Discord answers the history request, or
-    while the summary request signs in. The request carried its words anyway, and Gene refused the result only at the
-    finish. It's dropped right before the request, from the finish too; member 14's goes, and the pass completes."""
+    """It's dropped right before the summary request, from the finish too; member 14's message goes, and the pass
+    completes."""
     async def scenario():
         agent, store, (first, second), finishes, asked, signing = batch(learning, monkeypatch)
 
@@ -60,10 +58,8 @@ def test_a_learning_pass_never_sends_a_message_taken_back_while_it_holds_it(lear
 
 @pytest.mark.parametrize('change', ['deleted', 'edited'])
 def test_a_learning_pass_reads_what_it_holds_again_before_it_sends_it(learning, monkeypatch, change):  # noqa: F811
-    """fri #335 item 1, the issue's first repro: member 11's message is deleted or edited in Discord while the summary
-    request signs in, and its gateway event never reaches Fri. Main's protection depended on Fri seeing it, so the
-    captured words went. Signed in, the pass reads the batch's history again: a message that's gone, or reads otherwise
-    now, is dropped before anything is sent, from the finish too; member 14's goes, and the pass completes."""
+    """fri #335: no gateway event says member 11's message was deleted or edited. Signed in, the pass reads the batch's
+    history again: a message that's gone, or reads otherwise now, is dropped before anything is sent."""
     async def scenario():
         agent, store, (first, second), finishes, asked, signing = batch(learning, monkeypatch)
         channel = agent.fri.get_channel(1)
@@ -85,10 +81,8 @@ def test_a_learning_pass_reads_what_it_holds_again_before_it_sends_it(learning, 
 
 @pytest.mark.parametrize('change', ['deleted', 'edited'])
 def test_a_learning_pass_never_sends_what_only_gene_knows_was_withdrawn(learning, monkeypatch, change):  # noqa: F811
-    """fri #335 item 1, the issue's second repro: member 11's message is withdrawn by its ID through Gene alone while
-    the summary request signs in (another process of Fri's heard of it), and Discord still shows it here. Gene refused
-    what the pass learned from it only at the finish, after the model had it. Right before the request, Gene says which
-    of the messages the pass holds it knows were withdrawn, and those are dropped."""
+    """fri #335: Discord still shows the message here. Right before the request, Gene says which of the messages the
+    pass holds it knows were withdrawn, and those are dropped."""
     async def scenario():
         agent, store, (first, second), finishes, asked, signing = batch(learning, monkeypatch)
         signing.append(lambda: store.withdraw_saved('123', [first], deleted=change == 'deleted'))
@@ -102,7 +96,7 @@ def test_a_learning_pass_never_sends_what_only_gene_knows_was_withdrawn(learning
 def test_a_learning_pass_holds_back_where_gene_cant_say_what_was_withdrawn(learning, monkeypatch):  # noqa: F811
     """A controller that stopped saying which messages it knows were withdrawn after the batch was claimed (rolled back
     under the pass): nothing is sent, and the pass stops as a failed read does, keeping its progress, so its batch is
-    read again (fri #335). One that doesn't say before the claim gets none asked for (see test_fri_pass_pause)."""
+    read again (fri #335)."""
     async def scenario():
         agent, store, (first, second), finishes, asked, signing = batch(learning, monkeypatch)
         api = agent.fri.api
@@ -145,8 +139,8 @@ def test_a_learning_pass_sends_nothing_on_a_withdrawn_list_it_cant_trust(learnin
 @pytest.mark.parametrize('why', ['the withdrawal record is found unreadable', 'too much was taken back to keep'])
 def test_a_learning_pass_that_cant_tell_stops_and_keeps_its_progress(learning, monkeypatch, tmp_path, why):  # noqa: F811
     """When Fri can't tell what was taken back, nothing is sent and the pass stops as a failed one does, so its batch
-    is read again: the withdrawal queue's record is found unreadable once the pass is under way (one closed before it
-    asks for its batch asks for none, see test_fri_pass_pause), or more was deleted meanwhile than a pass keeps."""
+    is read again: the withdrawal queue's record is found unreadable once the pass is under way, or more was deleted
+    meanwhile than a pass keeps."""
     import fri.fri_agent as fri_agent
 
     async def scenario():

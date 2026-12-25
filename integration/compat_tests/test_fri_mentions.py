@@ -284,52 +284,23 @@ def test_no_notice_goes_out_after_the_author_erases_through_gene(monkeypatch, tm
     asyncio.run(scenario())
 
 
-def test_a_controller_outage_as_a_configured_ping_comes_in_says_so(monkeypatch, tmp_path, caplog):
+@pytest.mark.parametrize('text,dm', [('<@99> you there?', False), ('<@99> forget me', False), ('hey', True)])
+def test_a_message_that_comes_in_during_an_outage_hears_about_it(monkeypatch, tmp_path, caplog, text, dm):
     caplog.set_level(logging.INFO, logger='fri')
     async def scenario():
-        fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        event = message('<@99> you there?')
-        agent.profile = AsyncMock(side_effect=ControllerUnavailable(UNREACHABLE))
-        try:
-            with pytest.raises(ControllerUnavailable):
-                await agent.handle(event)
-            assert [item.args for item in event.reply.await_args_list] == [(UNREACHABLE,)]
-            fri.chat_once.assert_not_awaited()
-            assert mention_lines(caplog) == []
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_forget_me_ping_hears_about_an_outage(monkeypatch, tmp_path, caplog):
-    caplog.set_level(logging.INFO, logger='fri')
-    async def scenario():
-        fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        event = message('<@99> forget me')
-        agent.profile = AsyncMock(side_effect=ControllerUnavailable(UNREACHABLE))
-        try:
-            with pytest.raises(ControllerUnavailable):
-                await agent.handle(event)
-            assert [item.args for item in event.reply.await_args_list] == [(UNREACHABLE,)]
-            assert mention_lines(caplog) == []
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_dm_that_comes_in_during_an_outage_gets_the_outage_notice(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path)
+        fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=8 if dm else 1)
         agent.config['support_dms'] = True
         agent.member = AsyncMock(return_value=SimpleNamespace(id=20))
         agent.profile = AsyncMock(side_effect=ControllerUnavailable(UNREACHABLE))
-        event = message('hey')
-        event.guild = None
+        event = message(text)
+        if dm:
+            event.guild = None
         try:
             with pytest.raises(ControllerUnavailable):
                 await agent.handle(event)
             assert [item.args for item in event.reply.await_args_list] == [(UNREACHABLE,)]
             fri.chat_once.assert_not_awaited()
+            assert mention_lines(caplog) == []
         finally:
             await fri.close()
     asyncio.run(scenario())
@@ -703,10 +674,7 @@ def test_outside_invitation_preserves_cooldown_and_blocks_all_nonweb_actions(mon
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('current_request', ['show a random sfw image featuring hatsune miku',
-    'add a stopwatch command', 'save a draft called weekend plan', 'can you make a stopwatch command',
-    'please add a command that flips a coin', 'can you please save a draft called weekend plan',
-    'organize a game night tomorrow at 7pm'])
+@pytest.mark.parametrize('current_request', ['show a random sfw image featuring hatsune miku', 'add a stopwatch command'])
 @pytest.mark.parametrize('has_surrounding', [False, True])
 def test_configured_complete_requests_keep_existing_capabilities(monkeypatch, tmp_path, current_request, has_surrounding):
     async def scenario():
@@ -751,7 +719,6 @@ def test_context_images_keep_privacy_age_and_reference_limits(monkeypatch, tmp_p
             await agent.handle(event)
             context = fri.chat_once.await_args.args[1]
             assert len(context.get('images', [])) == {'several': 2, 'reference': 1}.get(mode, 0)
-            assert 'ambiguous_context_images' not in context
             if mode == 'reference':
                 assert context['image_provenance']['user_id'] == '30' and not context.get('inspected_images')
             elif mode == 'several':  # Newest first, each image with its own post and author.

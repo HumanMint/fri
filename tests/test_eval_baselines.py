@@ -48,19 +48,24 @@ def test_key_shape_and_id():
     assert 'bundle' not in value and b.key('sass', PLAN, PLAN, 'abc')['bundle'] == 'abc'
 
 
-def controller_for(status):
+def controller_for(status, posted, stored):
     def controller(request):
         if request.url.path == '/status':
             return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', **status})
         if request.url.path == '/agent/state':
             return httpx.Response(200, json={'config': {'voice_notes': ''}})
-        return httpx.Response(200, json={'ok': True, 'metadata_stored': True})
+        assert request.url.path == '/chat/usage/report'
+        posted.append(json.loads(request.content))
+        return httpx.Response(200, json={'ok': True, **({'metadata_stored': True} if stored else {})})
     return controller
 
 
-def run_main(monkeypatch, tmp_path, respond, suite='sass', status=None, analyzer=None, key='fictional-key', **options):
-    chat = SimpleNamespace(force_provider=None, claude_chat_model='', respond=respond)
-    client_type = httpx.AsyncClient
+def run_main(monkeypatch, tmp_path, respond=None, suite='sass', status=None, analyzer=None, key='fictional-key',
+             chat=None, stored=True, **options):
+    """One offline fri_eval.main: the chat, its exit text and the receipts it posted. `stored`: they are acknowledged."""
+    chat = chat or SimpleNamespace(force_provider=None, claude_chat_model='', respond=respond)
+    client_type, posted = httpx.AsyncClient, []
+    transport = httpx.MockTransport(controller_for(status or {}, posted, stored))
     monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://fictional-controller.test')
     monkeypatch.setenv('GENE_FRI_TOKEN', 'fictional-token')
     monkeypatch.setenv('FRI_DATA', str(tmp_path))
@@ -71,12 +76,12 @@ def run_main(monkeypatch, tmp_path, respond, suite='sass', status=None, analyzer
     exit_text = None
     with patch.object(fri_eval, 'Chat', return_value=chat), patch.object(
             fri_eval.httpx, 'AsyncClient',
-            side_effect=lambda **kw: client_type(transport=httpx.MockTransport(controller_for(status or {})), **kw)):
+            side_effect=lambda **kw: client_type(**{'transport': transport, **kw})):
         try:
             asyncio.run(fri_eval.main(suite, **options))
         except SystemExit as stopped:
             exit_text = str(stopped.code)
-    return chat, exit_text
+    return chat, exit_text, posted
 
 
 async def good_reply(text, context):
@@ -100,7 +105,7 @@ def test_record_has_the_i12_schema_and_stdout_is_unchanged(monkeypatch, tmp_path
     path = tmp_path / 'run.json'
     run_main(monkeypatch, tmp_path, good_reply, suite='pronouns')
     plain = capsys.readouterr().out
-    _, exit_text = run_main(monkeypatch, tmp_path, good_reply, suite='pronouns', record=str(path))
+    _, exit_text, _ = run_main(monkeypatch, tmp_path, good_reply, suite='pronouns', record=str(path))
     assert capsys.readouterr().out == plain and exit_text is None
     rows = [json.loads(line) for line in plain.splitlines()]
     assert rows and all(list(row) == PRINTED for row in rows)  # No new key, none reordered.
@@ -121,7 +126,7 @@ def test_a_failed_grader_is_unresolved_and_the_exit_lists_both(monkeypatch, tmp_
         graded.append(1)
         # The first graded case fails honestly; the second's grader is down.
         return ({'verdict': 'fail', 'reason': 'x'}, {}, 'completed') if len(graded) == 1 else ({}, {}, 'failed')
-    _, exit_text = run_main(monkeypatch, tmp_path, good_reply, analyzer=analyzer, record=str(path))
+    _, exit_text, _ = run_main(monkeypatch, tmp_path, good_reply, analyzer=analyzer, record=str(path))
     cases = json.loads(path.read_text())['cases']
     failed = [n for n, c in cases.items() if c['outcome'] == 'fail']
     unresolved = [n for n, c in cases.items() if c['outcome'] == 'unresolved']
@@ -137,7 +142,7 @@ def test_a_judged_suite_marks_its_case_unresolved_when_the_judge_fails(monkeypat
 
     async def reply(text, context):
         return ChatResult(status='completed', reply='sure.', provider='chatgpt', model='gpt-6.1-sol')
-    _, exit_text = run_main(monkeypatch, tmp_path, reply, suite='requests', record=str(path))
+    _, exit_text, _ = run_main(monkeypatch, tmp_path, reply, suite='requests', record=str(path))
     cases = json.loads(path.read_text())['cases']
     assert {c['outcome'] for c in cases.values()} == {'unresolved'}
     assert 'Evaluation failed' not in exit_text
@@ -148,7 +153,7 @@ def test_a_reply_from_another_model_is_unresolved(monkeypatch, tmp_path):
 
     async def reply(text, context):
         return ChatResult(status='completed', reply='sure.', provider='claude', model='claude-opus-4-8')
-    _, exit_text = run_main(monkeypatch, tmp_path, reply, suite='pronouns', status={'provider': 'claude'},
+    _, exit_text, _ = run_main(monkeypatch, tmp_path, reply, suite='pronouns', status={'provider': 'claude'},
                             record=str(path))
     record = json.loads(path.read_text())
     assert record['key']['responder'] == OPUS
@@ -187,7 +192,7 @@ def test_the_grader_option_reaches_the_judge_and_the_key(monkeypatch, tmp_path):
 
 
 def test_a_claude_grader_needs_a_key(monkeypatch, tmp_path):
-    _, exit_text = run_main(monkeypatch, tmp_path, good_reply, key=None, grader={'provider': 'claude'})
+    _, exit_text, _ = run_main(monkeypatch, tmp_path, good_reply, key=None, grader={'provider': 'claude'})
     assert exit_text == 'No Claude key file (FRI_ANTHROPIC_KEY_FILE) for the Claude grader'
 
 

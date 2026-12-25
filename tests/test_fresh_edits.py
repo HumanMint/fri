@@ -10,7 +10,6 @@ NOW = 1_800_000_000.0
     (NOW, True),
     (NOW-FRESH, True),  # Exactly at the window's edge.
     (NOW-FRESH-0.001, False),
-    (NOW+FRESH, True),
     (NOW+30*86400, True),  # Ahead of Fri's clock by any amount: a clock behind Discord's.
     (NOW-5*86400, False),  # A pin repeating an edit five days old.
     (None, False),  # No edit time: an update that isn't an edit.

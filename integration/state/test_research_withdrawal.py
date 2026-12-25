@@ -2,9 +2,10 @@
 import json
 
 import pytest
+from compat_tests.shared_helpers import RECEIPT
 
 from state.test_fri_endings import source
-from state.test_fri_research import ASKED, RECEIPT, TOPIC, look_again, said
+from state.test_fri_research import ASKED, TOPIC, look_again, said
 
 
 def research(store):
@@ -69,8 +70,6 @@ def test_other_messages_and_members_leave_it(store):
     withdraw(store, theirs, user='30')
     assert store.chat_context('123', 'public:1', '30')['web_research'] == []
 
-
-# Review round 1 of gene #297: each fails on db4fe8a.
 
 def test_a_clarification_topic_withdrawn_in_flight_keeps_no_receipt(store):
     from fri.state.fri_research import start

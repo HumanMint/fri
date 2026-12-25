@@ -34,12 +34,11 @@ def test_every_row_fits_and_the_pages_can_be_turned(models, page, buttons):
     assert [item.label for item in view.children if getattr(item, 'label', None) in ('Previous', 'Next')] == buttons
 
 
-@pytest.mark.parametrize('models', [1, 60])
 @pytest.mark.parametrize('provider,claude,stored', [
     ('chatgpt', '', 'chatgpt'), ('chatgpt', 'claude-opus-5-6', 'chatgpt'), ('claude', '', 'automatic'),
     ('claude', 'claude-opus-5-6', 'claude-opus-5-6'), ('claude', 'claude-sonnet-5-5', 'claude-sonnet-5-5')])
-def test_the_provider_menu_offers_each_model_and_marks_the_stored_one(models, provider, claude, stored):
-    [menu] = [item for item in panel(models, provider=provider, claude=claude).children
+def test_the_provider_menu_offers_each_model_and_marks_the_stored_one(provider, claude, stored):
+    [menu] = [item for item in panel(provider=provider, claude=claude).children
               if getattr(item, 'placeholder', None) == 'Reply provider and Claude model']
     assert [(option.label, option.value) for option in menu.options] == CHOICES
     assert [option.value for option in menu.options if option.default] == [stored]

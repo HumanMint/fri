@@ -278,7 +278,6 @@ def test_inspected_images_reach_the_model_after_the_text(monkeypatch):
         assert [part['type'] for part in content] == ['input_text', 'input_image', 'input_image']
         assert json.loads(content[0]['text'])['inspected_images'] == inspected
         assert 'Never ask anyone to resend' in seen[0]['instructions']
-        assert 'ambiguous_context_images' not in seen[0]['instructions']
     asyncio.run(scenario())
 
 

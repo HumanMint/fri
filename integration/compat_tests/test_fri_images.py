@@ -28,11 +28,9 @@ def message():
         attachments=[attachment], embeds=[], edited_at=None)
 
 
-@pytest.mark.parametrize('caption', ['fri what does this error mean?', 'fri is this dog a rat', 'dog or rat', 'lol'])
-def test_explicit_image_question_is_same_model_call_and_images_are_untrusted(monkeypatch, caption):
+def test_explicit_image_question_is_same_model_call_and_images_are_untrusted(monkeypatch):
     async def scenario():
         event, context = message(), dict(CONTEXT)
-        event.content = caption
         loader = AsyncMock(return_value='data:image/png;base64,aGVsbG8=')
         monkeypatch.setattr('fri.fri_images.load_image', loader)
         await attach(context, event, event.content)

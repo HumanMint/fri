@@ -1,6 +1,4 @@
-"""Builds the requests the golden files pin: today's Chat.payload and claude_request, INSTRUCTIONS swapped for a placeholder.
-
-Each golden file is the tokenized request; HASHES.json pins the raw, untokenized one."""
+"""Builds the requests the golden files pin: today's Chat.payload and claude_request, INSTRUCTIONS swapped for a placeholder."""
 
 import copy
 import hashlib
@@ -11,7 +9,6 @@ from persona_contexts import CLAUDE_EFFORT, CLAUDE_MODEL, CONTEXTS
 
 from fri import fri_chat, fri_memes
 
-HAIKU_MODEL = 'claude-haiku-5-5'
 GOLDEN = Path(__file__).parent / 'golden' / 'persona'
 PLACEHOLDER = '\u0000INSTRUCTIONS\u0000'
 HASHED = {'VOICE': fri_chat.VOICE, 'INSTRUCTIONS': fri_chat.INSTRUCTIONS,
@@ -32,15 +29,13 @@ def tokenize(value):
     return [tokenize(item) for item in value] if isinstance(value, list) else value
 
 
-def build(name, variant, raw=False):
-    """The request for one golden file; raw=True leaves INSTRUCTIONS in place, for the hash of what is really sent."""
+def build(name, variant):
     case = CONTEXTS[name]
     context = copy.deepcopy(case['context'])
     payload = fri_chat.Chat(None).payload(case['text'], context)
     if variant != 'chatgpt':
-        payload = fri_chat.claude_request(payload, context, HAIKU_MODEL if variant == 'claude_haiku' else CLAUDE_MODEL,
-                                          CLAUDE_EFFORT)
-    return payload if raw else tokenize(payload)
+        payload = fri_chat.claude_request(payload, context, CLAUDE_MODEL, CLAUDE_EFFORT)
+    return tokenize(payload)
 
 
 def render(value):

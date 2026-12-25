@@ -3,7 +3,7 @@
 A tool runs only while the summary the turn's model request had is still the controller's, whether or not typing
 started before the model ran, and a write of the model's words sends that summary's generation, so the controller
 refuses it once moved. A saved reply that drew on the summary comes back only as a breadcrumb once it goes. Against the
-real controller; an older one runs Fri as before."""
+real controller."""
 
 import datetime as dt
 from unittest.mock import AsyncMock, Mock

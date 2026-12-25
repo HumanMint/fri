@@ -15,8 +15,6 @@ from fri.fri_agent import Agent
 from fri.fri_chat import ChatResult
 from fri.privacy import clean
 
-GONE = discord.NotFound(SimpleNamespace(status=404, reason='Not Found'), 'Unknown Message')
-
 
 def bare_agent():
     return Agent(SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, user=SimpleNamespace(id=99), busy=set()))

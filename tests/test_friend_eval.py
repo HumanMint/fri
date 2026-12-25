@@ -3,10 +3,10 @@ import asyncio
 import hashlib
 import json
 from types import SimpleNamespace
-from unittest.mock import patch
 
 import httpx
 import pytest
+from test_eval_baselines import run_main
 
 from fri import fri_eval
 from fri.fri_chat import Chat, ChatResult
@@ -194,32 +194,9 @@ def test_negated_success_claim_has_no_brittle_word_ban(monkeypatch):
 @pytest.mark.parametrize('verdict', ['pass', 'fail'])
 def test_cli_writes_results_offline(monkeypatch, tmp_path, capsys, verdict):
     chat, _, _ = scripted_chat(verdict=verdict)
-
-    def controller(request):
-        if request.url.path == '/status':
-            return httpx.Response(200, json={'chat_model': 'mock-model', 'chat_effort': 'low'})
-        if request.url.path == '/agent/state':
-            return httpx.Response(200, json={'config': {'voice_notes': ''}})
-        assert request.url.path == '/chat/usage/report'
-        return httpx.Response(200, json={'ok': True})
-
-    client_type = httpx.AsyncClient
-
-    def client(**kwargs):
-        if 'transport' not in kwargs:
-            kwargs['transport'] = httpx.MockTransport(controller)
-        return client_type(**kwargs)
-
-    monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://fictional-controller.test')
-    monkeypatch.setenv('GENE_FRI_TOKEN', 'fictional-token')
-    monkeypatch.setenv('FRI_DATA', str(tmp_path))
-    with patch.object(fri_eval, 'Chat', return_value=chat), patch.object(
-            fri_eval.httpx, 'AsyncClient', side_effect=client):
-        if verdict == 'fail':
-            with pytest.raises(SystemExit, match='Evaluation failed'):
-                asyncio.run(fri_eval.main('friend'))
-        else:
-            asyncio.run(fri_eval.main('friend'))
+    _, exit_text, _ = run_main(monkeypatch, tmp_path, suite='friend', chat=chat, stored=False,
+                               status={'chat_model': 'mock-model', 'chat_effort': 'low'})
+    assert exit_text.startswith('Evaluation failed') if verdict == 'fail' else exit_text is None
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert len(rows) == 34
     assert all(row['status'] == 'completed' for row in rows)

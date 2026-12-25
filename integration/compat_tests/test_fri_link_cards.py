@@ -7,7 +7,6 @@ import asyncio
 import copy
 import json
 from types import MethodType, SimpleNamespace
-from unittest.mock import Mock
 
 import discord
 import httpx
@@ -287,23 +286,6 @@ def png(width, height):
     out = io.BytesIO()
     Image.new('RGB', (width, height), 'white').save(out, format='PNG')
     return out.getvalue()
-
-
-def test_a_card_picture_without_a_size_is_never_looked_at(monkeypatch):
-    """The reviewer's probe: a 25-megapixel PNG of 84 KB behind a card that gives no size."""
-    from fri.fri_images import look
-    fetched = []
-
-    async def load(url, channel, **kwargs):
-        fetched.append(url)
-        return await load_image(url, channel, transport=serve(png(5000, 5000)), **kwargs)
-    monkeypatch.setattr('fri.fri_images.load_image', load)
-    post = Mock(spec=discord.Message, id=10, content='https://site.test/page', attachments=[],
-                embeds=[private_card()], edited_at=None, webhook_id=None, channel=SimpleNamespace(id=8),
-                author=SimpleNamespace(id=30, bot=False, display_name='member'), guild=SimpleNamespace(id=123))
-    context = {}
-    assert asyncio.run(look(context, [post])) == {'images_inspected': 0, 'images_not_inspected': 1}
-    assert not context and fetched == []
 
 
 def serve(body, mime='image/png'):

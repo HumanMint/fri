@@ -4,7 +4,6 @@ Against the real controller. One that offers turn-withdrawal drops the exchange;
 """
 import asyncio
 import copy
-import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -170,31 +169,6 @@ def test_withdrawal_is_sent_with_the_embedded_controller(monkeypatch, tmp_path):
             await later_unrelated_request(w)
             assert WITHDRAW in [p for p, _ in w.calls]
             assert MARKER not in saved(w)
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_failed_withdrawal_is_logged_without_words_and_the_turn_goes_on(monkeypatch, tmp_path, caplog):
-    caplog.set_level(logging.DEBUG)
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        api = w.fri.api
-        async def failing(method, path, payload=None):
-            if path == WITHDRAW:
-                raise TimeoutError()
-            return await api(method, path, payload)
-        w.fri.api = failing
-        try:
-            earlier = w.said('fri explain '+MARKER)
-            await w.agent.handle(earlier)
-            await w.fri.on_raw_message_delete(SimpleNamespace(channel_id=1, message_id=earlier.id))
-            later = w.said('fri hi')
-            await settled(w)
-            await w.agent.handle(later)
-            later.reply.assert_awaited()
-            assert any('not dropped' in line and 'TimeoutError' in line for line in caplog.messages)
-            assert MARKER not in caplog.text
         finally:
             await w.fri.close()
     asyncio.run(scenario())

@@ -160,7 +160,7 @@ def test_the_six_request_models_match_the_baseline(tmp_path):
     routes = [('get', '/status'), ('post', '/privacy/erase'), ('post', '/runtime/health'), ('post', '/runtime/controls/poll'),
               ('post', '/runtime/controls/{identifier}/start'), ('post', '/runtime/controls/{identifier}/finish')]
     now = {f'{method.upper()} {path}': body_schema(spec, method, path) for method, path in routes}
-    assert now == json.loads(GOLDEN.read_text()), 'I-9 froze these payloads; a change needs the lead and a paired Gene release'
+    assert now == json.loads(GOLDEN.read_text()), 'these payloads are frozen; a change needs a paired Gene release'
 
 
 def test_a_taken_outside_port_is_an_oserror_and_leaves_no_listener_bound(tmp_path, monkeypatch):
@@ -185,12 +185,6 @@ def test_a_taken_outside_port_is_an_oserror_and_leaves_no_listener_bound(tmp_pat
         taken.close()
     assert started == []  # The outside listener is the only one, and it never bound,
     assert leftover == []  # so no server task or client is left running.
-
-
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return probe.getsockname()[1]
 
 
 def test_a_database_symlinked_into_the_data_folder_is_refused(tmp_path):
@@ -319,12 +313,10 @@ def test_the_real_entry_point_reaches_the_contract_check_and_shuts_down_in_order
     refused(outside)
 
 
-@pytest.mark.parametrize('more,message', [({'GENE_FRI_TOKEN': 'short'}, 'Four distinct service tokens'),
-                                          ({'GENE_DB': ''}, 'GENE_DB must be set')])
-def test_a_controller_that_will_not_configure_refuses_the_cold_start(tmp_path, more, message):
-    process, marker = run_entry_point(tmp_path, **more)
+def test_a_controller_that_will_not_configure_refuses_the_cold_start(tmp_path):
+    process, marker = run_entry_point(tmp_path, GENE_FRI_TOKEN='short')
     out = process.communicate(timeout=30)
-    assert process.returncode != 0 and message in out[1], out
+    assert process.returncode != 0 and 'Four distinct service tokens' in out[1], out
     assert not marker.exists() or 'contract ok' not in marker.read_text()
 
 

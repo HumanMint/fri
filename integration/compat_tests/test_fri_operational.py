@@ -12,18 +12,13 @@ from compat_tests.shared_helpers import (
     control_body,  # noqa: F401
     event,
     headers,
+    routed,
 )
 from compat_tests.test_fri_continuity import arm, origin
 from compat_tests.test_fri_endings import context as closing_context
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
 from fri.state.store import Store
-
-
-def body(text='fri queue', **changes):
-    value = control_body()
-    return {**{k: value[k] for k in ('guild_id', 'user_id', 'channel_id', 'conversation_id', 'source', 'revision')},
-            'input': text, 'continuation': False, **changes}
 
 
 def test_exact_control_works_during_cooldown_without_model_and_keeps_red_refusal(monkeypatch, tmp_path, controls_api):  # noqa: F811
@@ -60,24 +55,6 @@ def test_exact_control_works_during_cooldown_without_model_and_keeps_red_refusal
             with controls.store.connection() as db:
                 assert db.execute('SELECT count(*) FROM jobs').fetchone()[0] == 0
             assert controls.store.status()['paused']
-            fri.chat.respond.assert_not_awaited()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_inference_free_closing_does_not_charge_social_allowance(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        ctx = closing_context()
-        fri.api = AsyncMock(return_value=ctx)
-        fri.chat.respond = AsyncMock()
-        actual = event(user=20, channel=456, content='gotcha gotcha')
-        actual.id = int(ctx['source']['id'])
-        try:
-            result = await fri.talk(123, 456, 20, actual.content, 'public', event=actual)
-            assert result.response_kind == 'react'
-            assert all(call.args[1] != '/agent/admit' for call in fri.api.await_args_list)
             fri.chat.respond.assert_not_awaited()
         finally:
             await fri.close()
@@ -173,13 +150,7 @@ def test_accepted_web_clarification_uses_only_public_research_during_cooldown(mo
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
         agent.state['web_search_enabled'] = True
         paths = []
-        async def api(method, path, value=None):
-            paths.append(path)
-            response = client.request(method, path, headers=headers('fri'), json=value)
-            if response.status_code >= 400:
-                raise ControllerRejected(response.json()['detail'])
-            return response.json()
-        fri.api = api
+        routed(fri, client, paths)
         actual = event(user=20, channel=1, content='the stable one')
         actual.id = int(control_body()['source']['id'])
         actual.webhook_id = None
@@ -304,5 +275,3 @@ def test_confirmed_exact_control_is_not_hidden_by_breadcrumb_recording_outage(mo
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-

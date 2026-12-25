@@ -4,11 +4,21 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.shared_helpers import CONTEXT, RECEIPT, event
+from compat_tests.shared_helpers import CONTEXT, RECEIPT, canned, event
 from compat_tests.test_fri_chat import call_event
 from compat_tests.test_fri_web import transport
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
+
+
+def playing(agent):
+    actions = Actions(agent, 20, 1, True)
+    actions.event = event(user=20, channel=1, content='fri play Sad Machine')
+    actions.event.webhook_id = None
+    actions.event.channel.fetch_message = AsyncMock(return_value=actions.event)
+    actions.message = actions.event.content
+    actions.scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'}
+    return actions
 
 
 @pytest.mark.parametrize('action,expected', [('play', 'completed'), ('eval', 'invalid_output')])
@@ -22,12 +32,7 @@ def test_model_cannot_choose_arbitrary_red_commands(action, expected):
 def test_fri_rechecks_message_and_revision_before_enqueuing_and_never_offers_lab_controls(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, channels, _ = harness(monkeypatch, tmp_path)
-        actions = Actions(agent, 20, 1, True)
-        actions.event = event(user=20, channel=1, content='fri play Sad Machine')
-        actions.event.webhook_id = None
-        actions.event.channel.fetch_message = AsyncMock(return_value=actions.event)
-        actions.message = 'fri play Sad Machine'
-        actions.scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'}
+        actions = playing(agent)
         actions.revision = 0
         fri.api = AsyncMock(return_value={'revision': 1})
         result = await actions.execute({'kind': 'gene_command', 'action': 'play', 'argument': 'Sad Machine'})
@@ -48,15 +53,7 @@ def test_fri_rechecks_message_and_revision_before_enqueuing_and_never_offers_lab
 def test_web_to_gene_chain_is_bounded_and_requires_original_request(monkeypatch, tmp_path, scenario):
     async def run():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        calls = []
-        async def api(method, path, body=None):
-            calls.append((path, body))
-            if path == '/agent/admit':
-                return {'allowed': True}
-            if path == '/chat/context':
-                return {**CONTEXT, 'revision': 0}
-            return {'ok': True}
-        fri.api = api
+        calls = canned(fri)
         text = 'fri play Python release'
         lookup = {'kind': 'web_search', **RECEIPT}
         if scenario == 'failure':
@@ -90,12 +87,7 @@ def test_web_to_gene_chain_is_bounded_and_requires_original_request(monkeypatch,
 def test_receipt_timeout_never_resubmits_or_cancels_the_gene_command(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        actions = Actions(agent, 20, 1, True)
-        actions.event = event(user=20, channel=1, content='fri play Sad Machine')
-        actions.event.webhook_id = None
-        actions.event.channel.fetch_message = AsyncMock(return_value=actions.event)
-        actions.message = 'fri play Sad Machine'
-        actions.scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'}
+        actions = playing(agent)
         fri.api = AsyncMock(side_effect=[{'revision': 0}, {'id': 'one-command'}])
         actions.diagnose = AsyncMock(return_value={'kind': 'gene_diagnose', 'assessment': 'Unconfirmed command'})
         with patch('fri.fri_actions.asyncio.sleep', new=AsyncMock(side_effect=TimeoutError)):
@@ -114,12 +106,7 @@ def test_an_embedded_controller_wakes_the_command_wait_the_moment_the_result_lan
 
         from fri.state.control_api import ControlSignals
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        actions = Actions(agent, 20, 1, True)
-        actions.event = event(user=20, channel=1, content='fri play Sad Machine')
-        actions.event.webhook_id = None
-        actions.event.channel.fetch_message = AsyncMock(return_value=actions.event)
-        actions.message = actions.event.content
-        actions.scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'}
+        actions = playing(agent)
         signals = ControlSignals()
         fri.controller = SimpleNamespace(signals=signals, stop=AsyncMock())
         answers = iter([{'done': False}, {'done': True, 'output': 'Track Enqueued'}])
@@ -141,12 +128,7 @@ def test_a_closing_controller_ends_the_command_wait_instead_of_parking_again(mon
 
         from fri.state.control_api import ControlSignals
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        actions = Actions(agent, 20, 1, True)
-        actions.event = event(user=20, channel=1, content='fri play Sad Machine')
-        actions.event.webhook_id = None
-        actions.event.channel.fetch_message = AsyncMock(return_value=actions.event)
-        actions.message = actions.event.content
-        actions.scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'}
+        actions = playing(agent)
         actions.diagnose = AsyncMock(return_value={})
         signals = ControlSignals()
         fri.controller = SimpleNamespace(signals=signals, stop=AsyncMock())
@@ -163,12 +145,7 @@ def test_a_closing_controller_ends_the_command_wait_instead_of_parking_again(mon
 def test_uncertain_receipt_diagnosis_runs_once_outside_command_wait_deadline(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        actions = Actions(agent, 20, 1, True)
-        actions.event = event(user=20, channel=1, content='fri play Sad Machine')
-        actions.event.webhook_id = None
-        actions.event.channel.fetch_message = AsyncMock(return_value=actions.event)
-        actions.message = actions.event.content
-        actions.scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'}
+        actions = playing(agent)
         fri.api = AsyncMock(side_effect=[{'revision': 0}, {'id': 'one'}, {'done': True, 'uncertain': 'Gene restarted'}])
         class Deadline:
             entered = False

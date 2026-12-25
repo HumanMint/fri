@@ -1,6 +1,5 @@
-"""fri.persona.assemble in parity mode (C-5a.2): the core texts are the baseline's, the parts come in the I-6 order,
-and nothing outside fri/persona builds request text from INSTRUCTIONS. Byte equality with today's requests is
-tests/test_persona_golden.py."""
+"""fri.persona.assemble: the core texts are the baseline's, and the parts come in a fixed order: core, rules, voice notes,
+history, then the turn. Byte equality with today's requests is tests/test_persona_golden.py."""
 
 import copy
 import json
@@ -72,7 +71,7 @@ def test_parts_come_in_the_contract_order(name, provider):
     assert (rules.CLAUDE in [p.content for p in system]) == (provider == 'claude')
 
 
-@pytest.mark.parametrize('name', ['saved_turns', 'member_summary'])
+@pytest.mark.parametrize('name', ['saved_turns', 'personal_memory'])
 def test_an_unaddressed_followup_adds_its_flag_and_rule_and_other_turns_stay_byte_identical(name):
     case, text = CONTEXTS[name], clean(CONTEXTS[name]['text'], 4000)
     plain_turn, flagged = (fri_chat.legacy_turn(text, {**copy.deepcopy(case['context']), **extra})

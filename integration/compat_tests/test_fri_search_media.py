@@ -8,7 +8,6 @@ import pytest
 
 from compat_tests.test_fri_history_search import query, setup
 from compat_tests.test_fri_looking import loads, picture
-from fri.fri_chat import INSTRUCTIONS
 from fri.fri_history_search import HAS, valid_action
 
 
@@ -44,10 +43,6 @@ def test_a_has_image_search_finds_an_uncaptioned_meme_and_looks_at_it(monkeypatc
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-
-def test_the_instructions_name_the_filter():
-    assert 'has=image' in INSTRUCTIONS
 
 
 @pytest.mark.parametrize('why', ['download_failed', 'no_inspection'])

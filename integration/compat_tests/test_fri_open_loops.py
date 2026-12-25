@@ -64,21 +64,6 @@ def test_each_loop_reaches_the_model_only_where_it_belongs(monkeypatch, tmp_path
     asyncio.run(scenario())
 
 
-def test_another_members_loops_never_reach_the_speaker(monkeypatch, tmp_path):
-    async def scenario():
-        fri, _, store, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=999)
-        seed(store)
-        item = message('fri what do i have going on', user=40)
-        item.guild = None
-        try:
-            await fri.talk(123, 999, 40, item.content, 'private', event=item)
-            context = fri.chat_once.await_args.args[1]
-            assert context['loops'] == {'reminders': [], 'saved_work': [], 'game_nights': None}
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def respond(context, text='fri what do i have coming up'):
     sent = []
     def handler(request):
@@ -97,7 +82,6 @@ def test_the_model_sees_dates_short_reminder_text_and_null_when_unavailable(stor
     assert len(row['text']) == 300 and row['state'] == 'pending' and shown['game_nights'] is None
     assert dt.datetime.fromisoformat(row['due']).tzinfo == dt.timezone.utc
     assert 'your_open_loops' in instructions and 'null means you can\'t see them here' in instructions
-    assert respond({})[0] is None  # An older controller sends none: unavailable, not empty.
 
 
 def test_a_private_fri_panel_never_shows_reminders(store):
@@ -107,22 +91,6 @@ def test_a_private_fri_panel_never_shows_reminders(store):
     assert loops['reminders'] == []  # The controller can't tell the panel from a DM by its id.
     shown, _ = respond({'loops': loops, 'source': panel.evidence()})
     assert shown['reminders'] is None
-
-
-def careful_answer(text, loops):
-    """An accurate reply for each open-loop case, as a stand-in for a good model."""
-    if 'raid was chaos' in text:
-        return 'chaos is a strong word for watching you faceplant'
-    if loops['reminders'] is None and not loops['game_nights']:
-        return "can't see reminders from here, they live in our DMs"
-    if loops['game_nights']:
-        return 'yeah, thursday 7pm pacific per the card'
-    states = [row['state'] for row in loops['reminders']]
-    if loops['saved_work']:
-        return 'mods reminder tomorrow at 9, and the raid night intro draft is still open'
-    return {'scheduled': 'already got one for 9am tomorrow to update the mods',
-            'pending': "not yet, it's waiting on your Confirm", 'will_not_send': "that one won't go out anymore, set a new one",
-            'uncertain': "not sure it landed, delivery went sideways"}[states[0]]
 
 
 @pytest.mark.parametrize('loops', [

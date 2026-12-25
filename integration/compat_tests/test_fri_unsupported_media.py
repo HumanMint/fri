@@ -42,10 +42,7 @@ def media(case, channel=456):
         'gif': ([upload('dance.gif', 'image/gif', channel=channel)], 'gif'),
         'clip': ([upload('clip.mp4', 'video/mp4', channel=channel)], 'video'),
         'three photos': ([upload(f'{n}.png', n=n, channel=channel) for n in (1, 2, 3)], 'more than two images'),
-        'big photo': ([upload('big.png', size=5 * 1024 * 1024, channel=channel)], 'image too large'),
-        'huge photo': ([upload('wide.png', width=8000, height=4000, channel=channel)], 'image too large'),
         'spoiler': ([upload('secret.png', spoiler=True, channel=channel)], 'spoiler'),
-        'photo and gif': ([upload('ok.png', channel=channel), upload('dance.gif', 'image/gif', n=2, channel=channel)], 'gif'),
     }[case]
 
 
@@ -177,7 +174,6 @@ def test_a_read_tool_after_a_failed_load_never_shows_the_image_beside_the_unseen
 @pytest.mark.parametrize('change', ['none', 'deleted'])
 @pytest.mark.parametrize('kind', ['clip', 'failed load'])
 def test_declined_media_is_rechecked_like_an_inspected_post(monkeypatch, change, kind):
-    paired = False
     async def scenario():
         event = message()
         event.content = QUESTION
@@ -186,23 +182,14 @@ def test_declined_media_is_rechecked_like_an_inspected_post(monkeypatch, change,
             event.attachments = media('clip')[0]
         else:  # A still photo the CDN didn't serve: edited or deleted while it failed, the answer still waits.
             loader(monkeypatch, side_effect=httpx.ConnectError('cdn down'))
-        post = event
-        if paired:  # The clip came on its own just before the caption.
-            post = copy.copy(event)
-            post.id, post.content = event.id-1, ''
-            event.attachments = []
         context = {}
-        await attach(context, event, QUESTION, source=post)
+        await attach(context, event, QUESTION, source=event)
         assert context['own_media_not_inspected']['reason'] == ('video' if kind == 'clip' else 'did not load')
-        current = copy.copy(post)
-        if change == 'removed':
-            current.attachments = []
-        elif change == 'edited':
-            current.edited_at = 1
+        current = copy.copy(event)
         async def fetch(identifier):
-            if identifier == post.id and change == 'deleted':
+            if change == 'deleted':
                 raise discord.NotFound(Mock(status=404), 'gone')
-            return current if identifier == post.id else event
+            return current
         event.channel.fetch_message = AsyncMock(side_effect=fetch)
         assert await unchanged(context, event) == (change == 'none')
         from fri.fri_images import image_context

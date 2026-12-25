@@ -1,5 +1,4 @@
 import json
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import parse_qs
@@ -90,38 +89,7 @@ def test_refused_refresh_needs_the_owner_and_logs_only_its_cause(tmp_path, caplo
     assert 'private' not in caplog.text and json.loads(path.read_text()) == saved
 
 
-NESTED = '[' * 1100 + '0' + ']' * 1100  # Valid JSON that Python's parser gives up on with RecursionError.
-MALFORMED = [{}, [], {'access_token': 'private-a', 'token_type': 'Bearer', 'expires_in': 0},
-             {'access_token': 'private-a', 'token_type': 'Bearer', 'expires_in': None},
-             {'access_token': 'private-a', 'token_type': None, 'expires_in': 60},
-             {'access_token': 123, 'token_type': 'Bearer', 'expires_in': 60},
-             {'access_token': 'private-a', 'token_type': 'Bearer', 'expires_in': 60, 'scope': 7}]
-
-
-class Corrupt(httpx.SyncByteStream):
-    """A gzip-labelled body that isn't gzip. httpx asks for gzip by default, so error replies often are."""
-
-    def __iter__(self):
-        yield b'private, not gzip'
-
-
-def corrupt(status):
-    return httpx.Response(status, headers={'Content-Encoding': 'gzip'}, stream=Corrupt())
-
-
-def test_renewal_without_the_plan_scope_is_a_refusal(tmp_path, caplog):
-    path = tmp_path / 'session.json'
-    expired(path)
-    withdrawn = httpx.Response(200, json={'access_token': 'private-a', 'refresh_token': 'private-r', 'scope': 'openid',
-                                          'token_type': 'Bearer', 'expires_in': 60})
-    session = Subscription(path, httpx.MockTransport(lambda _: withdrawn))
-    with pytest.raises(SubscriptionError, match='Reconnect') as exc:
-        session.access_token()
-    assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
-    assert 'renewal rejected: plan scope missing' in caplog.text and 'private' not in caplog.text
-
-
-def test_a_withdrawn_plan_stays_refused_and_a_reconnect_still_works(tmp_path):
+def test_a_withdrawn_plan_stays_refused_and_a_reconnect_still_works(tmp_path, caplog):
     path = tmp_path / 'session.json'
     saved = expired(path)
     spent = []
@@ -139,6 +107,7 @@ def test_a_withdrawn_plan_stays_refused_and_a_reconnect_still_works(tmp_path):
             session.access_token()
         assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
     assert session.refusals == 1
+    assert 'renewal rejected: plan scope missing' in caplog.text and 'private' not in caplog.text
     # Neither the plan-less token nor its scopes are kept, so a renewal that leaves out scope can't revive the
     # plan, and scripts/connect_chatgpt.py builds the new record on the one it had.
     assert json.loads(path.read_text()) == saved
@@ -156,35 +125,3 @@ def test_rotated_refresh_token_is_kept_even_when_the_rest_of_the_renewal_is_unus
     with pytest.raises(SubscriptionUnavailable):
         Subscription(path, httpx.MockTransport(lambda _: rotated)).access_token()
     assert json.loads(path.read_text()) == {**saved, 'refresh_token': 'rotated'}  # Still expired, so the next call renews.
-
-
-class Unreadable:
-    """The session path, except that reading it fails after the existence check passed."""
-
-    def __init__(self, path, error):
-        self.path, self.error = path, error
-
-    def read_text(self):
-        raise self.error
-
-    def __getattr__(self, name):
-        return getattr(self.path, name)
-
-
-class Paused:
-    """The session path, except that one thread's existence check stalls and then sees no file."""
-
-    def __init__(self, path):
-        self.path, self.checking, self.release = path, threading.Event(), threading.Event()
-
-    def exists(self):
-        if threading.current_thread().name == 'stale':
-            self.checking.set()
-            self.release.wait(5)
-            return False
-        return self.path.exists()
-
-    def __getattr__(self, name):
-        return getattr(self.path, name)
-
-

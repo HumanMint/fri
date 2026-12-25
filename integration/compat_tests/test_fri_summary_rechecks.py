@@ -6,7 +6,7 @@ other channels until the summary expired, 30 days on. Fri now claims a few kept 
 offering summary-rechecks, reads their messages again (no model call), and says how it went: one gone, or edited
 after its exchange was saved, is withdrawn as its event would have withdrawn it, and the summary goes; one Discord
 can't vouch for now is held back until it can. The first claim after Fri starts holds every summary back until it's
-rechecked. Without that controller, Fri uses no summary at all.
+rechecked.
 """
 import asyncio
 import datetime as dt
@@ -27,11 +27,11 @@ from compat_tests.test_fri_member_profiles import (
     run,
     world,
 )
-from compat_tests.test_fri_member_summaries import settled, summarizer
+from compat_tests.test_fri_member_summaries import summarizer
+from compat_tests.test_fri_summary_withdrawals import exchanges
 from fri.fri_member_summary import build
 
 SAID = 'they planned the lavender bicycle thing'  # The kept summary, naming what one message said.
-WORDS = ('fri raid tonight?', 'fri which build for it', 'fri the lavender bicycle plan stays between us')
 RECHECKS = 'summary-rechecks'
 DUE = 13*3600  # Past the controller's recheck interval (12 hours) since the build checked it.
 
@@ -42,7 +42,7 @@ def rechecks(w):
 
 
 async def recheck(agent):
-    """A recheck pass, as the heartbeat runs one (nothing, before fri #349)."""
+    """A recheck pass, as the heartbeat runs one."""
     import fri.fri_member_summary as summaries
     passing = getattr(summaries, 'recheck', None)
     result = await passing(agent) if passing else None
@@ -53,12 +53,7 @@ async def recheck(agent):
 async def kept(monkeypatch, w):
     """Member 20's three exchanges in #general, summarized; their messages."""
     rechecks(w)
-    events = []
-    for text in WORDS:
-        event = w.message(GENERAL, text)
-        await w.say(GENERAL, text, event=event)
-        events.append(event)
-    settled(w)
+    events = await exchanges(w)
     summarizer(monkeypatch, w, reply=SAID)
     assert await build(w.fri.agent) == {'kept': True}
     return events
@@ -128,7 +123,7 @@ def test_the_repro_a_message_deleted_unheard_after_its_exchanges_aged_out_takes_
 
 @pytest.mark.parametrize('edit', ['after its exchange was saved', 'before it was saved'])
 def test_an_edit_takes_the_summary_only_once_it_came_after_the_save(monkeypatch, tmp_path, edit):
-    """As a build reads one (Sol round 1 of #348, B3): an edit before the save may be what was summarized, so it stays."""
+    """As a build reads one (#348): an edit before the save may be what was summarized, so it stays."""
     async def scenario():
         w = world(monkeypatch, tmp_path)
         try:
@@ -184,28 +179,6 @@ def test_fris_first_pass_after_it_starts_holds_every_summary_back_until_rechecke
         finally:
             await w.fri.close()
     run(scenario)
-
-
-def test_a_summary_whose_messages_check_out_reaches_the_model_as_before_and_no_model_is_called(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await kept(monkeypatch, w)
-            agent = w.fri.agent
-            before = await asked(w)
-
-            async def never(*args, **kwargs):
-                raise AssertionError('no model call in a recheck')
-            monkeypatch.setattr('fri.fri_member_summary.analyze', never)
-            requests = len(w.requests) if hasattr(w, 'requests') else None
-            await recheck(agent)
-            assert requests is None or len(w.requests) == requests
-            assert await asked(w) == before
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
 
 
 # Sol round 1 of #354.

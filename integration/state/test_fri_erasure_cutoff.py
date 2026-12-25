@@ -4,13 +4,13 @@ the member said before it is learned or stamped with a later revision (HumanMint
 import time
 from dataclasses import replace
 
+from compat_tests.test_fri_learning import learning as learning
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.fri_agent_store import AgentStore, snowflake_floor
 from fri.state.fri_memory_store import HORIZON, removed
 from state.test_api import headers
-from state.test_fri_learning import learning as learning
 
 
 def profile(client, user='11'):
@@ -22,9 +22,8 @@ def profile(client, user='11'):
 
 
 def test_memory_turned_off_and_on_again_keeps_its_cutoff(learning):
-    """fri #321: turning memory off erased the member's removals with everything else, so turned back on, their profile
-    said enabled, a new revision and no removal cutoff, and Fri stamped their older words with that revision. The time
-    it was turned off stays as their cutoff."""
+    """fri #321: turned back on, the member's profile is enabled, with a new revision, and the time it was turned off
+    stays as their cutoff."""
     clock, store, settings, _ = learning
     client = TestClient(create_app(settings))
     before = profile(client)

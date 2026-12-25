@@ -25,7 +25,6 @@ from state.test_saved_dependencies import (
     reminder,
     rows,
     work,
-    world,  # noqa: F401 (the fixture)
     written,
 )
 from state.test_summary_dependencies import depending, repeated, saved_reply
@@ -38,8 +37,6 @@ from state.test_summary_generation_retention import (
     summarized,
 )
 from state.test_turn_withdrawal import MARKER, check, post_turn, summary_generation_now, turn
-
-HOLDS = 'summary-holds'
 
 
 def held_back(client):
@@ -66,7 +63,7 @@ def stored_replies(store):
 
 
 @pytest.mark.parametrize('route', [check, post_turn])
-def test_a_turn_drawing_on_a_held_summary_is_refused_until_it_checks_out(world, route):  # noqa: F811
+def test_a_turn_drawing_on_a_held_summary_is_refused_until_it_checks_out(world, route):
     """Item 1: the turn copied member 20's summary, which is then held back before its checks. The check before the
     model request, before delivery and the save refuse it; nothing is retired, and once a recheck says ok it passes."""
     client, store = world
@@ -81,7 +78,7 @@ def test_a_turn_drawing_on_a_held_summary_is_refused_until_it_checks_out(world, 
 
 
 @pytest.mark.parametrize('conversation', ['private:9', 'public:51'])
-def test_a_saved_reply_drawing_on_a_held_summary_is_withheld_until_it_checks_out(world, conversation):  # noqa: F811
+def test_a_saved_reply_drawing_on_a_held_summary_is_withheld_until_it_checks_out(world, conversation):
     """Item 2: member 20's own saved reply on their summary, in a DM or the channel it came from. While the summary is
     held, the reply comes back as withheld, as history and as a reference to it; it's kept, not retired."""
     client, store = world
@@ -92,14 +89,14 @@ def test_a_saved_reply_drawing_on_a_held_summary_is_withheld_until_it_checks_out
     assert MARKER not in reply and not retired(reply)
     assert QUOTING not in str(store.chat_context('123', conversation, '20', True, True, dependencies=True))
     assert referenced(store)['verbatim'] is False and 'summaries' not in referenced(store)
-    assert referenced(store).get('held') is True  # Not retired: Fri keeps its copy (Sol round 1, S1).
+    assert referenced(store).get('held') is True  # Not retired: Fri keeps its copy.
     assert QUOTING in stored_replies(store)
     answered(client, claim, 'ok')
     assert QUOTING in replies(store, conversation) and referenced(store)['verbatim'] is True
     assert 'held' not in referenced(store)
 
 
-def test_once_a_recheck_finds_the_summary_changed_what_drew_on_it_is_retired(world):  # noqa: F811
+def test_once_a_recheck_finds_the_summary_changed_what_drew_on_it_is_retired(world):
     """As before: only a summary that goes retires what drew on it."""
     client, store = world
     _, generation = summarized(client, store)
@@ -109,7 +106,7 @@ def test_once_a_recheck_finds_the_summary_changed_what_drew_on_it_is_retired(wor
     assert retired(replies(store)[-1]) and retired(saved_reply(store))
 
 
-def test_drafts_and_reminders_depending_on_a_held_summary_are_kept_out_until_it_checks_out(world):  # noqa: F811
+def test_drafts_and_reminders_depending_on_a_held_summary_are_kept_out_until_it_checks_out(world):
     """Item 3: member 30's draft and reminder drew on member 20's summary. While it's held, neither is listed, shown in
     the DM's open loops, or given when asked for by itself; their own others are. Nothing is retired."""
     client, store = world
@@ -133,7 +130,7 @@ def test_drafts_and_reminders_depending_on_a_held_summary_are_kept_out_until_it_
     assert theirs(client, f"/social/reminders/{note['id']}/read").json()['body'] == SAID
 
 
-def test_a_reminder_or_post_depending_on_a_held_summary_waits_to_be_delivered(world):  # noqa: F811
+def test_a_reminder_or_post_depending_on_a_held_summary_waits_to_be_delivered(world):
     """Due while member 20's summary is held: not claimed for delivery, so not sent, and still scheduled; another
     member's goes. Claimed once a recheck says ok."""
     client, store = world
@@ -157,20 +154,3 @@ def test_a_reminder_or_post_depending_on_a_held_summary_waits_to_be_delivered(wo
     answered(client, claim, 'ok')
     assert client.post('/social/reminders/claim', headers=headers('fri')).json()['id'] == note['id']
     assert client.post('/workspace/outbox/claim', headers=headers('fri')).json()['id'] == 'p1'
-
-
-def held(store, user):
-    """A kept summary of the member's, held back until it's read again."""
-    now = time.time()
-    with store.connection() as db:
-        db.execute("INSERT INTO fri_member_summaries VALUES ('123',?,'they planned a raid',0,'[]','[\"public:1\"]',?,?)",
-                   (user, now, now))
-        db.execute("INSERT INTO fri_member_summary_rechecks(guild_id,user_id,through,checked,held) VALUES "
-                   "('123',?,?,0,1)", (user, now))
-
-
-# Sol round 1: B1, a delivery claimed before the hold; B3, work drawn on the writer's own summary.
-
-OWN = {'guild_id': '123', 'channel_id': '50', 'conversation_id': 'private:19', 'user_id': '20'}
-
-

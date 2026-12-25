@@ -52,7 +52,7 @@ def test_undeliverable_report_card_no_longer_silences_attention_or_memes(heartbe
     agent.learn.assert_awaited_once()
     agent.attend.assert_awaited_once()
     agent.check_memes.assert_awaited_once()
-    assert agent.heartbeat_status == 'deferred'
+    assert agent.heartbeat_status == 'deferred' and agent.heartbeat_finished >= agent.heartbeat_started > 0
     assert agent.stages['reports']['error'] == 'KeyError' and agent.stages['reports']['last_ok'] is None
     assert all(agent.stages[name]['error'] is None for name in ('posts', 'reminders', 'tasks', 'learning', 'attention', 'fixes', 'memes'))
     assert ('POST', '/agent/reports/'+'a'*32+'/delivered') not in [c.args[:2] for c in heartbeat.fri.api.await_args_list]
@@ -98,14 +98,9 @@ def test_reply_checks_run_as_their_own_stage(heartbeat, monkeypatch):
     assert check.await_count == 3 and 'reply_checks' in agent.stages
 
 
-@pytest.mark.parametrize('stage', ['state', 'memes'])
-def test_unexpected_errors_never_end_the_heartbeat_loop(heartbeat, stage):
+def test_unexpected_errors_never_end_the_heartbeat_loop(heartbeat):
     agent = heartbeat.agent
-    error = RuntimeError('not in the old exception list')
-    if stage == 'state':
-        heartbeat.fri.api.side_effect = error
-    else:
-        agent.check_memes.side_effect = error
+    heartbeat.fri.api.side_effect = RuntimeError('not in the old exception list')
 
     async def ticks():
         while agent.heartbeat.current_loop < 3 and not agent.heartbeat.failed():
@@ -118,8 +113,7 @@ def test_unexpected_errors_never_end_the_heartbeat_loop(heartbeat, stage):
         assert agent.heartbeat.is_running() and not agent.heartbeat.failed()
         agent.heartbeat.cancel()
     asyncio.run(scenario())
-    assert agent.heartbeat_status == 'deferred'
-    assert (agent.stages == {}) if stage == 'state' else agent.stages['memes']['error'] == 'RuntimeError'
+    assert agent.heartbeat_status == 'deferred' and agent.stages == {}
 
 
 class Owner:
@@ -130,13 +124,11 @@ class Owner:
         self.create_dm = AsyncMock(return_value=self.dm)
 
 
-def notice_runtime(tmp_path, rejected=False):
+def notice_runtime(tmp_path):
     owner = Owner()
     subscription = Subscription(tmp_path/'session.json')
     fri = SimpleNamespace(owner_id=10, noticed_refusal=None, sign_in_notice=None, get_user=lambda _: owner,
                           chat=SimpleNamespace(subscription=subscription))
-    if rejected:
-        refuse(subscription)
     return fri, owner
 
 
@@ -210,31 +202,6 @@ def test_refused_usage_receipts_are_set_aside_and_later_ones_still_deliver(clien
     assert {row['model']: row['attempts'] for row in totals} == {'gpt-6-luna': 1, 'gpt-6.1-sol': 1}
 
 
-class Unreadable:
-    """A controller (or something in front of it) answering every request with an unreadable body."""
-
-    def __init__(self, status, error):
-        self.status, self.error, self.calls = status, error, 0
-
-    def request(self, method, url, **_):
-        self.calls += 1
-        reply = self
-
-        class Reply:
-            status = reply.status
-
-            async def json(self):
-                raise reply.error
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *_):
-                return False
-        return Reply()
-
-
-# RecursionError is what json.loads raises on a body nested about 1,000 deep.
 def test_a_usage_delivery_failure_never_discards_a_finished_reply(tmp_path):
     result = SimpleNamespace(status='completed', counters={'input_tokens': 1}, error=None, model=None, effort=None,
                              failover=None, cost_micros=None, provider=None)
@@ -251,5 +218,3 @@ def test_a_usage_delivery_failure_never_discards_a_finished_reply(tmp_path):
     agent = Agent(fri)
     asyncio.run(agent.record('attention', 'gpt-6-luna', 'low', {'input_tokens': 1}, 'completed'))
     assert len(list((tmp_path/'usage').glob('*.json'))) == 2  # Both stay queued for the next flush.
-
-

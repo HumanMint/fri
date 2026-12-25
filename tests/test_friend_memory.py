@@ -47,7 +47,7 @@ async def turn_env(tmp_path, monkeypatch, text='fri remember that I prefer short
     agent.member = AsyncMock(return_value=SimpleNamespace(id=SPEAKER))
     agent.arrived[post.id] = time.time()
 
-    async def talk(work):
+    async def talk(work, visibility='public', **kwargs):
         async def respond(self, text, context, *, ready=None):
             await ready()
             await work(context['fence']['actions'], context['fence']['actions'].turn_context)
@@ -56,7 +56,7 @@ async def turn_env(tmp_path, monkeypatch, text='fri remember that I prefer short
 
         async def typing(stage):
             return True
-        return await fri.talk(GUILD, CHANNEL, SPEAKER, post.content, 'public', event=post, typing=typing)
+        return await fri.talk(GUILD, CHANNEL, SPEAKER, post.content, visibility, event=post, typing=typing, **kwargs)
     try:
         yield SimpleNamespace(fri=fri, agent=agent, post=post, talk=talk, world=world)
     finally:
@@ -906,25 +906,6 @@ def test_lore_and_self_model_leave_the_request_when_their_channel_closes_or_a_so
     run(tmp_path, monkeypatch, scenario, text='fri when is movie night')
 
 
-def turn_contexts(env, monkeypatch):
-    """`await turn(visibility, **kwargs)` runs one turn on the post and returns the context the model was given."""
-    seen = []
-
-    async def respond(self, text, context, *, ready=None):
-        await ready()
-        seen.append(context['fence']['actions'].turn_context)
-        return ChatResult(status='completed', reply='ok', response_kind='reply')
-    monkeypatch.setattr(Chat, 'respond', respond)
-
-    async def typing(stage):
-        return True
-
-    async def turn(visibility='public', **kwargs):
-        await env.fri.talk(GUILD, CHANNEL, SPEAKER, env.post.content, visibility, event=env.post, typing=typing, **kwargs)
-        return seen[-1]
-    return turn
-
-
 def test_lore_is_steered_only_by_this_turns_scrubbed_recent_lines_never_a_private_turns_or_an_erased_ones(tmp_path, monkeypatch):
     async def scenario(env):
         asked, shaped = [], env.fri.shaped
@@ -933,10 +914,9 @@ def test_lore_is_steered_only_by_this_turns_scrubbed_recent_lines_never_a_privat
         line = lambda n, text, **kw: {'id': str(snowflake(90-n)), 'user_id': str(SPEAKER), 'name': 'x', 'text': text,  # noqa: E731
                                       'at': time.time(), 'revision': 0, 'gene_error': False, **kw}
         env.agent.recent[CHANNEL].extend([line(1, 'zebra'), line(2, 'erased words', revision=9), line(3, 'bear', gene_error=True)])
-        turn = turn_contexts(env, monkeypatch)
-        await turn('private')  # A /fri panel: the channel's buffer isn't theirs to steer anything, nor to fill.
+        await env.talk(AsyncMock(), 'private')  # A /fri panel: the channel's buffer isn't theirs to steer anything, nor to fill.
         assert 'zebra' not in asked[-1][0] and asked[-1][1] == '' and len(env.agent.recent[CHANNEL]) == 3
-        await turn()
+        await env.talk(AsyncMock())
         assert 'zebra' in asked[-1][0] and str(asked[-1][1]) == str(CHANNEL)
         assert 'erased' not in asked[-1][0] and 'bear' not in asked[-1][0]  # Dropped by the privacy check, or an error row.
     run(tmp_path, monkeypatch, scenario)
@@ -960,7 +940,7 @@ def test_lore_is_not_steered_by_a_summary_echo_an_unsent_row_or_a_withheld_turn(
         env.agent.summarized[rows[1]['id']] = time.time()
         env.agent.unsent[int(rows[2]['id'])] = time.monotonic()
         env.agent.saved_turns.marked['77'] = time.time()
-        await turn_contexts(env, monkeypatch)()
+        await env.talk(AsyncMock())
         assert all(word in asked[-1] for word in ('zebra', 'tapir', 'wombat'))
         assert not any(word in asked[-1] for word in ('lemur', 'okapi', 'quokka'))
     run(tmp_path, monkeypatch, scenario)
@@ -1063,10 +1043,8 @@ def test_lore_a_tool_follow_up_promotes_is_checked_and_kept_in_the_turns_provena
             seen.append(json.dumps(context.get('server_lore', [])))
             return ChatResult(status='completed', reply='ok', response_kind='reply')
         monkeypatch.setattr(Chat, 'respond', respond)
-
-        async def typing(stage):
-            return True
-        talk = env.fri.talk(GUILD, CHANNEL, SPEAKER, env.post.content, 'public', event=env.post, typing=typing)
+        talk = env.fri.talk(GUILD, CHANNEL, SPEAKER, env.post.content, 'public', event=env.post,
+                            typing=AsyncMock(return_value=True))
         if erased:
             with pytest.raises(ControllerRejected):
                 await talk
@@ -1113,13 +1091,15 @@ def test_lore_is_not_steered_by_a_turn_withheld_after_the_context_was_read(tmp_p
 
 def test_a_pending_clarification_turn_gets_no_unaddressed_followup_flag(tmp_path, monkeypatch):
     async def scenario(env):
-        turn, api = turn_contexts(env, monkeypatch), env.fri.api
+        work, api = AsyncMock(), env.fri.api
 
         async def pending(method, path, *args, **kwargs):
             result = await api(method, path, *args, **kwargs)
             return {**result, 'pending': {'goal': 'x', 'provenance': [], 'revision': 0, 'request_text': 'x', 'source': {'id': '1', 'user_id': '0', 'channel_id': '0'}}} if path == '/chat/context' else result
-        assert (await turn(unaddressed_followup=True)).get('unaddressed_followup') is True
+        await env.talk(work, unaddressed_followup=True)
+        assert work.await_args.args[1].get('unaddressed_followup') is True
         env.fri.api = pending
-        context = await turn(unaddressed_followup=True)
+        await env.talk(work, unaddressed_followup=True)
+        context = work.await_args.args[1]
         assert context.get('pending') and 'unaddressed_followup' not in context  # Quiet or a react isn't allowed with it.
     run(tmp_path, monkeypatch, scenario)

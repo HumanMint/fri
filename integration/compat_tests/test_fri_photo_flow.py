@@ -126,7 +126,6 @@ def test_separate_photo_removed_during_inference_invalidates_answer(monkeypatch)
 
 def test_proactive_reply_keeps_photos_out_of_background_inference(monkeypatch, tmp_path):
     async def scenario():
-        from fri.fri_chat import ChatResult
         fri, agent, channels, _ = harness(monkeypatch, tmp_path)
         event = message()
         event.author.display_name = 'Member'
@@ -179,9 +178,7 @@ def test_ambient_attention_does_not_race_a_direct_reply(monkeypatch, tmp_path, p
 
 
 @pytest.mark.parametrize('phase', ['answered', 'busy'])
-def test_ambient_yields_to_direct_reply_during_typing(monkeypatch, tmp_path, phase):
-    # Ambient attention no longer types before its reply, so the last wait it can race a direct reply
-    # through is its own fetch of the message.
+def test_ambient_yields_to_a_direct_reply_while_it_fetches_the_message(monkeypatch, tmp_path, phase):
     async def scenario():
         fri, agent, channels, _ = harness(monkeypatch, tmp_path)
         channel = channels[1]

@@ -4,49 +4,19 @@ import datetime as dt
 import time
 
 import pytest
+from compat_tests.test_fri_social import (
+    DM,
+    PUBLIC,
+    confirmed,
+    due,
+    future,
+    published,
+    reminder,
+    source,
+)
 
-from fri.state.fri_context import ChatSource
 from fri.state.fri_social_store import Social, local_timestamp
 from fri.state.store import Store
-
-DM = {'guild_id': '123', 'user_id': '10', 'channel_id': '456', 'conversation_id': 'private:999'}
-PUBLIC = {**DM, 'conversation_id': 'public:456'}
-
-
-def source(offset=0, *, interaction=False, public=False, user='10', channel=None):
-    return ChatSource(id=str(((int(time.time()*1000)-1420070400000) << 22) | offset),
-        kind='discord_interaction' if interaction else 'discord_message', user_id=user,
-        display_name='Test member', channel_id=channel or ('456' if public else '999'),
-        guild_id='123' if public else None)
-
-
-def future(days=1):
-    return dt.datetime.fromtimestamp(time.time()+days*86400, dt.timezone.utc).strftime('%Y-%m-%dT%H:%M')
-
-
-def reminder(social, offset=0):
-    return social.reminder_prepare(DM, source(offset), 0, 'update the mods', future(), 'UTC')
-
-
-def confirmed(social, offset=0):
-    row = reminder(social, offset)
-    social.bind('reminder', row['id'], DM, '888')
-    return social.reminder_decide(row['id'], DM, source(offset+1, interaction=True), 0, 'confirm', '888')
-
-
-def plan(social, offset=0):
-    return social.plan_prepare(PUBLIC, source(offset, public=True), 0, 'Helldivers', future()+'\n'+future(2), 'UTC', 'help us choose times for Helldivers')
-
-
-def published(social):
-    row = plan(social)
-    social.bind('plan', row['id'], PUBLIC, '777')
-    return social.plan_decide(row['id'], PUBLIC, source(1, interaction=True, public=True), 0, 'publish', '777')
-
-
-def due(store, item):
-    with store.connection() as db:
-        db.execute('UPDATE fri_reminders SET due=? WHERE id=?', (time.time()-1, item))
 
 
 def test_times_reject_dst_gaps_folds_missing_zone_and_implicit_offsets():
@@ -188,13 +158,13 @@ def task_rows(store):
         return {row['id']: dict(row) for row in db.execute('SELECT * FROM fri_tasks')}
 
 
-def sent(social, store, item, offset=0):
+def sent(social, store, item):
     """Delivered through every step: due, claimed, fenced, finished."""
     task_due(store, item)
     claim = social.task_claim()
     assert claim['id'] == item
     social.task_sending(item, claim['lease'])
-    return social.task_finish(item, claim['lease'], 'sent', '555'+str(offset))
+    return social.task_finish(item, claim['lease'], 'sent', '5550')
 
 
 def test_tasks_leave_reminders_and_plans_untouched_and_legacy_reminders_still_work(store):

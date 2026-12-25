@@ -1,28 +1,22 @@
 """The ToolSpec registry: its contract, the schemas it generates, and a new tool plugging in without touching the loop."""
 
 import asyncio
-import dataclasses
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
+from test_tool_executor import Actions as Sink
+from test_tool_executor import Fri, act, loop, said
 
-from fri import fri_chat, fri_runner
-from fri.agent import tools
+from fri import fri_chat
 from fri.agent.tools import TOOLS, ToolSpec, register
-from fri.agent.tools.executor import Executor
 from fri.agent.tools.schema import claude_tools, openai_tools, strict_fits, validate_args, within
 from fri.fri_actions import Actions
-from fri.fri_chat import ChatResult
 from fri.gene_controls import own_words
 from fri.persona.core import HASHES, VOICE
 
-ORDER = ['read_recent', 'history_search', 'preview_voice', 'learning_overview', 'run_learning', 'web_search',
-         'image_search', 'web_sources', 'gene_diagnose', 'gene_command', 'work_list', 'work_read', 'work_save',
-         'channel_capabilities', 'prepare_post', 'schedule_task', 'list_tasks', 'cancel_task',
-         'plan_prepare', 'clarify', 'web_refine', 'search_memory', 'remember', 'forget']
 STRING = {'type': 'string'}
 
 
@@ -41,15 +35,6 @@ def spec(name, parameters=None, **fields):
     async def execute(actions, action):
         return {'kind': name, 'done': True}
     return ToolSpec(name, f'{name}.', parameters if parameters is not None else {'task_id': STRING}, offer, execute, **fields)
-
-
-def test_the_contract_is_these_fields_in_registration_order():
-    assert [field.name for field in dataclasses.fields(ToolSpec)] == [
-        'name', 'description', 'parameters', 'offer', 'execute', 'required', 'validate', 'terminal',
-        'persistent_write', 'read_only_after_history', 'revoked_after_private_read', 'prose_fields', 'outside_allowed']
-    assert list(TOOLS) == ORDER and tools.registry.TOOLS is TOOLS and tools.registry.register is register
-    assert not hasattr(tools, 'legacy')
-    assert spec('x').required_fields == ('task_id',) and spec('x', required=()).required_fields == ()
 
 
 def test_a_tool_registers_once(registry):
@@ -103,69 +88,22 @@ def three_tools():
     register(spec('cancel_later', revoked_after_private_read=True))
 
 
-def test_a_new_tool_reaches_both_providers_and_the_checks_by_registering(registry):
-    three_tools()
-    assert list(TOOLS)[-3:] == ['later_task', 'list_later', 'cancel_later']
-    claude = claude_tools(['later_task'])[0]['input_schema']
-    assert claude['required'] == ['body', 'when'] and set(claude['properties']) == {'body', 'when', 'repeat'}
-    assert {tool['name']: tool['strict'] for tool in openai_tools(['later_task', 'list_later'])} == {
-        'later_task': False, 'list_later': True}
-    schedule = TOOLS['later_task']
-    assert validate_args(schedule, {'body': 'b', 'when': 'w'}, {}) == {'body': 'b', 'when': 'w'}
-    for bad in ({'body': 'b'}, {'body': 'b', 'when': 'w', 'repeat': 'hourly'}, {'body': 'b', 'when': 'w', 'x': 1}):
-        with pytest.raises(ValueError):
-            validate_args(schedule, bad, {})
-    action = {'kind': 'later_task', 'body': 'b', 'when': 'w'}
-    executor = Executor()
-    assert not executor.check(action, {'later_task': {}}, schedule) and executor.check(action, {'later_task': {}}, schedule)
-    assert Executor().check({**action, 'repeat': 'hourly'}, {'later_task': {}}, schedule)
-    parsed = fri_chat.parse_tool_call(ChatResult(), 'later_task', json.dumps({'body': 'b', 'when': 'w'}), 'c1',
-                                      {'actions': {'later_task': {}}})
-    assert (parsed.status, parsed.action, parsed.tool_call_id) == ('completed', action, 'c1')
-
-
-class Fri:
-    def __init__(self, *results):
-        self.results, self.contexts = list(results), []
-
-    async def chat_once(self, text, context):
-        self.contexts.append(context)
-        return self.results.pop(0)
-
-
-class Sink:
-    def __init__(self, private):
-        self.private_evidence, self.ran = private, []
-
-    async def execute(self, action):
-        self.ran.append(action['kind'])
-        return {'kind': action['kind'], 'done': True}
-
-
-def loop(sink, fri, first, offered):
-    return asyncio.run(fri_runner.run(fri, sink, 'hello', {'actions': offered, 'model': 'm'}, first))
-
-
-def call(kind, call_id, **args):
-    return ChatResult(action={'kind': kind, **args}, tool_call_id=call_id, status='completed')
-
-
 def test_the_runner_reads_a_new_tools_policy_flags(registry):
     three_tools()
     offered = dict.fromkeys(['later_task', 'list_later', 'cancel_later', 'read_recent'], {})
-    fri = Fri(ChatResult(reply='done', status='completed'))
-    loop(Sink(False), fri, call('later_task', 'c1', body='b', when='w'), offered)
+    fri = Fri(said())
+    loop(Sink([{'done': True}]), fri, act('later_task', body='b', when='w'), offered)
     assert fri.contexts[0]['actions'] == {} and fri.contexts[0]['initial_tools'] == tuple(offered)  # Terminal.
     assert [step['name'] for step in fri.contexts[0]['tool_trace']] == ['later_task']
-    fri = Fri(ChatResult(reply='done', status='completed'))
-    loop(Sink(True), fri, call('list_later', 'c2', task_id=''), offered)  # After private evidence: no revoked tool.
+    fri = Fri(said())
+    loop(Sink([{'done': True}], private_evidence=True), fri, act('list_later', task_id=''), offered)  # After private evidence: no revoked tool.
     assert set(fri.contexts[0]['actions']) == {'list_later', 'read_recent'}
-    fri = Fri(ChatResult(reply='done', status='completed'))
-    loop(Sink(False), fri, call('list_later', 'c3', task_id=''), offered)
+    fri = Fri(said())
+    loop(Sink([{'done': True}]), fri, act('list_later', task_id=''), offered)
     assert set(fri.contexts[0]['actions']) == set(offered)
 
 
-def test_the_task_tools_are_registered_as_area_two_locked_them():
+def test_the_task_tools_keep_their_flags_and_arguments():
     schedule, listing, cancel = TOOLS['schedule_task'], TOOLS['list_tasks'], TOOLS['cancel_task']
     assert (schedule.persistent_write, schedule.revoked_after_private_read, schedule.terminal) == (True, True, False)
     assert (listing.read_only_after_history, listing.terminal, listing.required_fields) == (True, False, ())

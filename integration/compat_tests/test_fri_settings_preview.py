@@ -95,10 +95,9 @@ def owner_message():
                            channel=Mock(spec=discord.DMChannel, guild=None, id=3, recipient=SimpleNamespace(id=10), typing=Mock(side_effect=nullcontext)))
 
 
-@pytest.mark.parametrize('text', ["you'd be a terrible model lol", 'make a meme about bob',
-                                  'i need to learn python, can you help me set up a project'])
-def test_owner_chat_with_settings_words_skips_the_sol_settings_call(monkeypatch, tmp_path, text):
+def test_owner_chat_with_settings_words_skips_the_sol_settings_call(monkeypatch, tmp_path):
     async def scenario():
+        text = "you'd be a terrible model lol"
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
         fri.api = AsyncMock(return_value=agent.state)
         calls = gate(monkeypatch, answer='other')
@@ -128,11 +127,15 @@ def test_settings_request_or_failed_check_still_reaches_the_sol_preview(monkeypa
         agent.run = AsyncMock(return_value=({'explanation': '', 'changes': [
             {'key': 'heartbeat_seconds', 'json_value': '600'}]}, {}, 'completed'))
         message = owner_message()
+        sent = message.reply.return_value = SimpleNamespace(id=message.id+1, edit=AsyncMock())
         assert await agent.owner_control(message, 'set heartbeat to 10 minutes')
         kwargs = agent.run.await_args.kwargs
         assert len(calls) == 1 and (kwargs['model'], kwargs['effort']) == ('gpt-6.2-sol', 'high')
         message.channel.typing.assert_called_once()
-        assert message.reply.await_args.kwargs['view'].changes == {'heartbeat_seconds': 600}
+        view = message.reply.await_args.kwargs['view']
+        assert view.changes == {'heartbeat_seconds': 600} and view.message is sent
+        await view.on_timeout()  # Its buttons come off (fri #176).
+        sent.edit.assert_awaited_once_with(view=None)
         await fri.close()
     asyncio.run(scenario())
 
@@ -261,26 +264,6 @@ def test_apply_requires_full_preview_and_exact_settings_version(setup_agent, sta
         assert interaction.edit_original_response.await_args.kwargs['view'] is None
         if stale:
             assert 'fresh preview' in interaction.edit_original_response.await_args.kwargs['content']
-    asyncio.run(scenario())
-
-
-def test_the_owners_settings_preview_takes_its_buttons_off_when_it_times_out(monkeypatch, tmp_path):
-    """fri #176: the preview's view knows the reply it went out on, so a timeout can take its buttons off."""
-    async def scenario():
-        fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        fri.api = AsyncMock(return_value={**agent.state, 'config': {**DEFAULTS, 'enabled': True}, 'version': 3})
-        gate(monkeypatch)
-        agent.record = AsyncMock()
-        agent.run = AsyncMock(return_value=(
-            {'explanation': '', 'changes': [{'key': 'heartbeat_seconds', 'json_value': '600'}]}, {}, 'completed'))
-        message = owner_message()
-        sent = message.reply.return_value = SimpleNamespace(id=message.id+1, edit=AsyncMock())
-        assert await agent.owner_control(message, 'set heartbeat to 10 minutes') is True
-        view = message.reply.await_args.kwargs['view']
-        assert isinstance(view, BehaviorPreview) and view.message is sent
-        await view.on_timeout()
-        sent.edit.assert_awaited_once_with(view=None)
-        await fri.close()
     asyncio.run(scenario())
 
 

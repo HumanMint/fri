@@ -3,8 +3,7 @@ after Fri restarts too.
 
 Against the real controller. Fri withdraws what it saved since it started, as before, and an edit now counts however
 long ago a model request carried the message. Anything else edited or deleted where Fri chats, young enough to be
-saved still, is asked about by ID from a controller offering saved-turn-withdrawal, which drops only an exchange that
-holds it. An older controller is asked nothing by ID.
+saved still, is asked about by ID, which drops only an exchange that holds it.
 """
 import asyncio
 import copy
@@ -133,9 +132,8 @@ def test_what_fri_couldnt_have_saved_asks_nothing(monkeypatch, tmp_path):
             await delete(w, unrelated.id, channel=2)
             await edit(w, edited(unrelated), guild=456, channel=3)  # Another server.
             await edit(w, edited(unrelated), guild=456, channel=4)  # One whose channel Fri hasn't cached.
-            # An update of one older than any exchange the controller keeps, or any note, which one offering
-            # withdrawal-sources drops with its message too (gene #141), repeating an edit made long ago (a pin, say). A
-            # fresh edit of it is asked about (fri #358 E1, see test_fri_fresh_edits).
+            # An update of one older than any exchange or note the controller keeps (gene #141), repeating an edit made
+            # long ago (a pin, say). A fresh edit of it is asked about (fri #358 E1, see tests/test_fresh_edits.py).
             days = 91 if 'withdrawal-sources' in w.fri.capabilities else 8
             sent = discord.utils.utcnow()-dt.timedelta(days=days)
             old = SimpleNamespace(id=discord.utils.time_snowflake(sent), content='x', edited_at=sent+dt.timedelta(days=1),

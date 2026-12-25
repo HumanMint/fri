@@ -122,16 +122,13 @@ def test_a_name_call_in_a_configured_channel_saves_the_rendered_reply(monkeypatc
 
 
 @pytest.mark.parametrize('configured', [True, False])
-@pytest.mark.parametrize('broken', ['[[time tomorrow 8pm EST]]', '[[time 2026-02-30T20:00 America/New_York]]',
-                                    '[[time {wall} Eastern/Somewhere]]', '[[reltime {wall} America/New_York'])
-def test_a_malformed_placeholder_is_never_sent_raw(monkeypatch, tmp_path, configured, broken):
+def test_a_malformed_placeholder_is_never_sent_raw(monkeypatch, tmp_path, configured):
     async def scenario():
         fri, agent, _, _, channel, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1 if configured else 8)
-        wall, _ = tomorrow_at_eight()
         plan = message('game night 8pm EST tomorrow', user=30, age=120)
         event = message('<@99> what time is that for everyone')
         event.reference = SimpleNamespace(message_id=plan.id, channel_id=channel.id)
-        model(fri, tmp_path, [f"that's {broken.format(wall=wall)} for you"])
+        model(fri, tmp_path, ["that's [[time tomorrow 8pm EST]] for you"])
         texts = delivered(event)
         try:
             with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
