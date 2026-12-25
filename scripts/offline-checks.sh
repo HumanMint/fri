@@ -305,9 +305,26 @@ suite() {
   fi
 }
 
+# stop STATUS: end split's running step, all of its process group, and leave.
+stop() {
+  kill -- "-$!" 2>/dev/null || :
+  wait || :
+  exit "$1"
+}
+
+# step COMMAND...: run one step of split and wait for it; sets failed=1. It runs in the background, because bash runs a
+# trap only after a foreground command has ended. perl gives it a process group of its own, which stop() ends, and
+# undoes bash's ignoring of SIGINT in background commands, which breaks signal tests.
+step() {
+  local status=0
+  perl -e 'setpgrp; $SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec @ARGV or die "$ARGV[0]: $!\n"' "$@" <&0 &
+  wait "$!" || status=$?
+  [ "$status" -le 128 ] || stop "$status"  # A signal ended it.
+  [ "$status" = 0 ] || failed=1
+}
+
 # split JOBS LEG...: unit, state and integration as shares, JOBS at a time, then their timed tests with nothing beside
-# them, then the other legs. Through xargs, not `&`: bash starts `&` jobs with SIGINT ignored, which breaks signal
-# tests, and xargs fails when any of its commands fails.
+# them, then the other legs. xargs fails when any of its commands fails.
 split() {
   local jobs=$1 self=$FRI/scripts/offline-checks.sh leg shares i pieces='' timed='' rest='' failed=0
   shift
@@ -322,14 +339,18 @@ split() {
     i=0
     while [ "$i" -lt "$shares" ]; do pieces="$pieces$i/$shares $leg "; i=$((i + 1)); done
   done
-  # 255 stops xargs from starting more shares once this script is gone.
-  # shellcheck disable=SC2086,SC2016  # Words are split on purpose; $0 to $3 are for the inner shell.
-  printf '%s %s\n' $pieces | xargs -P "$jobs" -n 2 \
-    sh -c 'kill -0 "$1" 2>/dev/null || exit 255; FRI_SHARD=$2 exec "$0" check "$3"' "$self" "$$" || failed=1
+  trap 'stop 129' HUP
+  trap 'stop 130' INT
+  trap 'stop 143' TERM
+  # A KILL leaves no time to stop the running shares, but 255 keeps xargs from starting more once this script is gone
+  # or a zombie.
+  # shellcheck disable=SC2016  # $0 to $3 are for the inner shell.
+  step xargs -P "$jobs" -n 2 sh -c 'case $(ps -o stat= -p "$1") in "" | Z*) exit 255 ;; esac
+    FRI_SHARD=$2 exec "$0" check "$3"' "$self" "$$" <<< "$pieces"
+  # shellcheck disable=SC2086  # Words are split on purpose.
+  if [ -n "$timed" ]; then FRI_SHARD=alone step "$self" check $timed; fi
   # shellcheck disable=SC2086
-  if [ -n "$timed" ]; then FRI_SHARD=alone "$self" check $timed || failed=1; fi
-  # shellcheck disable=SC2086
-  if [ -n "$rest" ]; then "$self" check $rest || failed=1; fi
+  if [ -n "$rest" ]; then step "$self" check $rest; fi
   [ "$failed" = 0 ] || die 'one or more offline checks failed'
   echo 'check: every share passed'
 }
