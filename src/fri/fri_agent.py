@@ -1948,10 +1948,6 @@ class Agent:
             return (not any(event.id in self.unsent for event in events) and
                     any(self.taken_back(event.id, arrival) for event in events))
 
-        def missed(reason):
-            for event in events:
-                self.miss(event, reason)
-
         def outage():
             return self.outage(message, events, burst, invitation, since, ambient=ambient)
 
@@ -1987,20 +1983,20 @@ class Agent:
                     **({'unaddressed_followup': True} if not (addressed or dm or ambient or (
                         message.channel.id == self.dedicated and not self.calling(message.channel.id))) else {}))
         except AuthorErased:
-            return missed('author privacy changed')
+            return self.missed(events, 'author privacy changed')
         except GateClosed as exc:
-            return missed(str(exc))
+            return self.missed(events, str(exc))
         except ReplyInProgress:
             if invitation and await refused():
                 return
             if ambient:
-                return missed('earlier reply still running')
+                return self.missed(events, 'earlier reply still running')
             return BUSY
         except ControllerUnavailable:
             return await outage()
         except commands.UserFeedbackCheckFailure as exc:
             if ambient:  # Nobody asked: an unprompted reply that can't go out just stays quiet.
-                return missed('reply withheld: '+type(exc).__name__)
+                return self.missed(events, 'reply withheld: '+type(exc).__name__)
             if invitation and await refused():
                 return
             if isinstance(exc, ControllerRejected) and (pings := self.pings(events, since, invitation)):
@@ -2021,22 +2017,21 @@ class Agent:
             from .fri_mentions import force_text
             result = force_text(result)
         if dm and memory_intent(text) not in MEMORY_CONTROLS and (closed := await self.dm_closed(message.author.id)):
-            return missed(closed)  # Left, or DMs went off, while Fri wrote it: nothing goes out or is saved.
+            return self.missed(events, closed)  # Left, or DMs went off, while Fri wrote it: nothing goes out or is saved.
         # Last before sending. Talk ended on Gene's fence, but a ping's reads above came after it, and so did a DM's
         # membership lookup (fri #266): Gene is asked again for those. A rerun edited into a memory listing is held
         # to its first handling's baseline (see rerun), Gene's too, after talk's read of it (fri #264).
         if since and (fb := getattr(result, 'forgotten_baseline', None)) and fb[0] == since[0]+1 and (since[1] is None or fb[1] == since[1]+1):
             since, counts[str(message.author.id)] = (fb[0], None if since[1] is None else fb[1]), fb[0]  # Its own forget, nothing else's.
-        fence = since
-        if fence and (reason := await self.erasure(message.author.id, fence[0],
-                                                   fence[1] if invitation or dm or not since else None)):
-            return await self.dropped(message, events, reason, invitation, fence, burst)
+        if since and (reason := await self.erasure(message.author.id, since[0],
+                                                   since[1] if invitation or dm else None)):
+            return await self.dropped(message, events, reason, invitation, since, burst)
         def dms_off():
             """DMs turned off since: a DM's reply doesn't go out, as dm_closed checks after its lookup. A memory
             control is carried out either way. Read after each awaited fence from here to the send (fri #379 item 1)."""
             return dm and memory_intent(text) not in MEMORY_CONTROLS and not self.config['support_dms']
         if dms_off():
-            return missed('dms off')  # Gone off during that read.
+            return self.missed(events, 'dms off')  # Gone off during that read.
         def taken_back():
             """Why what the model made can't go out, or be saved, now: a message it answers or one it was shown,
             deleted since. Checked again after each wait below, up to the save (the delivered part stays)."""
@@ -2073,16 +2068,16 @@ class Agent:
                     await message.reply(WITHDRAWN_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
                     self.answered(events, told='message withdrawn')
                 else:
-                    missed('message deleted')
+                    self.missed(events, 'message deleted')
                 await self.fri.waiting_notices.clear(message.author.id)
                 return True
             if stale() or (invitation and not invitation.standing()):
                 # Someone took back a message the model was shown: the reply may repeat it, and a reaction or a quiet
                 # decision answers it. None goes out or is saved; only a reply's words are worth saying why.
                 if ambient:
-                    missed('nearby message deleted')
+                    self.missed(events, 'nearby message deleted')
                 elif result.response_kind in ('react', 'quiet'):
-                    missed('nearby message deleted')
+                    self.missed(events, 'nearby message deleted')
                     await self.fri.waiting_notices.clear(message.author.id)
                 else:
                     await self.withheld(message, events, 'nearby message changed', invitation, fenced=since is not None,
@@ -2099,14 +2094,14 @@ class Agent:
                     message, result.reaction, stop)):
                 self.answered(events)
             elif reason := taken_back():  # While the reaction waited its turn.
-                missed(reason)
+                self.missed(events, reason)
                 await self.fri.waiting_notices.clear(message.author.id)
                 return
             else:
-                missed('reaction withheld' if result.response_kind == 'react' else 'chose quiet')
+                self.missed(events, 'reaction withheld' if result.response_kind == 'react' else 'chose quiet')
             if (dm and result.response_kind == 'react' and memory_intent(text) not in MEMORY_CONTROLS and
                     (closed := await self.dm_closed(message.author.id))):
-                missed(closed)  # Left, or DMs went off, while the reaction went out: it stays, but isn't saved.
+                self.missed(events, closed)  # Left, or DMs went off, while the reaction went out: it stays, but isn't saved.
                 await self.fri.waiting_notices.clear(message.author.id)
                 return
             if not taken_back():  # Deleted while the reaction went out: it stays, but isn't saved.
@@ -2123,17 +2118,17 @@ class Agent:
         whole = fenced if held else None
         async def failed_fence():
             if dms_off():
-                return missed('dms off')
+                return self.missed(events, 'dms off')
             if fenced.unavailable:
                 return await outage()
             if (self.forgotten.get(message.author.id, 0) != counts.get(author, 0) or
-                    (fence and fence[1] is not None and await self.erasure(message.author.id, *fence))):
-                return missed('author privacy changed')
+                    (since and since[1] is not None and await self.erasure(message.author.id, *since))):
+                return self.missed(events, 'author privacy changed')
             if invitation:
                 return await self.withheld(message, events, 'nearby privacy changed', invitation,
                                            fenced=since is not None, control=since is None)
             if dms_off():
-                return missed('dms off')
+                return self.missed(events, 'dms off')
             await message.reply(PANEL_SKIPPED_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
             self.explained(events, 'source privacy changed')
             await self.fri.waiting_notices.clear(message.author.id)
@@ -2172,7 +2167,7 @@ class Agent:
             if result.status == 'cooldown' and not ambient and await self.recharging(message, dm, since):
                 self.explained(events, 'social cooldown')
             else:
-                missed('social cooldown' if result.status == 'cooldown' else 'empty reply')
+                self.missed(events, 'social cooldown' if result.status == 'cooldown' else 'empty reply')
             await self.fri.waiting_notices.clear(message.author.id)
             return
         view = None
@@ -2195,16 +2190,16 @@ class Agent:
             actions = getattr(result, 'read_actions', None)
             revisions = {int(i): self.forgotten.get(int(i), 0) for i in drew | {author} if i.isdigit()}
             if actions and actions.sources and not actions.sources <= set(await actions.channels(fresh=True, around=True)):
-                missed('source access changed')
+                self.missed(events, 'source access changed')
                 return False
             if actions and not await actions.history.dm_valid():
-                missed('read changed')
+                self.missed(events, 'read changed')
                 return False
             if any(self.forgotten.get(i, 0) != revision for i, revision in revisions.items()):
-                missed('author privacy changed')
+                self.missed(events, 'author privacy changed')
                 return False
             if taken_back() or dms_off():
-                missed(taken_back() or 'dms off')
+                self.missed(events, taken_back() or 'dms off')
                 return False
             return True
         fence_failed = media_fence_failed = False
@@ -2232,7 +2227,7 @@ class Agent:
                     if await gone():
                         return
                     return await failed_fence()
-                missed(taken_back() or ('dms off' if dms_off() else 'image share withdrawn'))
+                self.missed(events, taken_back() or ('dms off' if dms_off() else 'image share withdrawn'))
                 await self.fri.waiting_notices.clear(message.author.id)
                 return
             if view is not None:
@@ -2316,27 +2311,24 @@ class Agent:
                 LOG.info('Conversation reaction was not confirmed; leaving the turn quiet')
 
     async def send_reports(self):
-        async with self.report_lock:
-            await self._send_reports()
-
-    async def _send_reports(self):
         """The pending learning report, to the owner. Nothing pending, nobody is looked up. The owner is found before
         the report is fetched again, so no wait comes between its fetch and its send but the fetch itself: one
         withdrawn while Fri looked them up goes as the controller holds it now (fri #373). A channel's withdrawal
         accepted, or a message's queued here, during that fetch leaves it for the next round, when the controller has
         it (fri #378). Their DM channel is opened before it as well: a User's send() opens one it hasn't got first, a
         wait after the last check (fri #385). Nor does one go while reports are held (see reports_held, fri #390)."""
-        if not await self.fri.api('GET', '/agent/reports'):
-            return
-        owner = self.fri.get_user(self.fri.owner_id) or await self.fri.fetch_user(self.fri.owner_id)
-        channel = await owner.create_dm()  # The cached one when it's open, with no wait.
-        before = self.taken_back_mark()
-        for report in await self.fri.api('GET', '/agent/reports'):
-            if self.taken_back_mark() != before or self.reports_held():
+        async with self.report_lock:
+            if not await self.fri.api('GET', '/agent/reports'):
                 return
-            content, view = report_message(report)
-            await channel.send(content, view=view, allowed_mentions=NO_MENTIONS, suppress_embeds=True)
-            await self.fri.api('POST', '/agent/reports/'+report['id']+'/delivered')
+            owner = self.fri.get_user(self.fri.owner_id) or await self.fri.fetch_user(self.fri.owner_id)
+            channel = await owner.create_dm()  # The cached one when it's open, with no wait.
+            before = self.taken_back_mark()
+            for report in await self.fri.api('GET', '/agent/reports'):
+                if self.taken_back_mark() != before or self.reports_held():
+                    return
+                content, view = report_message(report)
+                await channel.send(content, view=view, allowed_mentions=NO_MENTIONS, suppress_embeds=True)
+                await self.fri.api('POST', '/agent/reports/'+report['id']+'/delivered')
 
     def taken_back_mark(self):
         """Where withdrawals and privacy controls stand here. A message's withdrawal queued moves it, and so does a
@@ -2794,12 +2786,12 @@ class Agent:
             self.memes = Memes(self)
         return self.memes
 
-    async def stage(self, name, step, *switches, when=None):
+    async def stage(self, name, step, *switches):
         """One heartbeat stage. A failure is logged by class and recorded, and never skips later stages."""
         now = time.time()
         try:
             # Older controllers send no reply_check_* settings; a missing switch is off.
-            if not all(self.config.get(key) for key in switches) or (when and not when()):
+            if not all(self.config.get(key) for key in switches):
                 self.stages.pop(name, None)
                 return True
             self.running(name)
@@ -2881,17 +2873,17 @@ class Agent:
 
             await checkpoint()
             results.append(await self.stage('reports', self.send_reports))
-            for name, step, switches, when in (
-                ('learning', self.learn, ('enabled',), None),
-                ('attention', self.attend, ('enabled',), None),
-                ('fixes', lambda: check_fixes(self), ('enabled',), None),
-                ('memes', self.check_memes, ('enabled', 'meme_enabled'), None),
-                ('reply_checks', lambda: check_replies(self), ('enabled', 'reply_check_enabled'), None),
-                ('member_summaries', lambda: build_summary(self), ('enabled', 'learning_enabled'), None),
+            for name, step, switches in (
+                ('learning', self.learn, ('enabled',)),
+                ('attention', self.attend, ('enabled',)),
+                ('fixes', lambda: check_fixes(self), ('enabled',)),
+                ('memes', self.check_memes, ('enabled', 'meme_enabled')),
+                ('reply_checks', lambda: check_replies(self), ('enabled', 'reply_check_enabled')),
+                ('member_summaries', lambda: build_summary(self), ('enabled', 'learning_enabled')),
                 # Kept summaries are rechecked even with learning off (fri #349); no model call.
-                ('summary_rechecks', lambda: recheck_summaries(self), (), None)):
+                ('summary_rechecks', lambda: recheck_summaries(self), ())):
                 await checkpoint()
-                results.append(await self.stage(name, step, *switches, when=when))
+                results.append(await self.stage(name, step, *switches))
             # Also drain after the last stage, rather than waiting for the next tick.
             await checkpoint()
             self.heartbeat_status = 'ok' if all(results) else 'deferred'
