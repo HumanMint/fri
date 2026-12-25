@@ -12,6 +12,7 @@ from compat_tests.fri_actions_helpers import harness
 from compat_tests.red import red, runtime
 from compat_tests.shared_helpers import (
     RECEIPT,
+    admitted,
     control_body,  # noqa: F401
     event,
     headers,
@@ -114,13 +115,7 @@ def test_real_clarification_to_red_command_keeps_voice_checks_and_receipts(monke
         original.author = message.author = member
         message.content = message_text
         channel.fetch_message = AsyncMock(side_effect=lambda mid: original if mid == original.id else message)
-        async def api(method, path, body=None, role='fri'):
-            if path == '/agent/admit':
-                return {'allowed': True}
-            response = client.request(method, path, headers=headers(role), json=body)
-            assert response.is_success, (path, response.text)
-            return response.json()
-        fri.api = api
+        api = admitted(fri, client)
         cog.api = lambda method, path, body=None: api(method, path, body, 'runtime')
         fri.chat.respond = AsyncMock(side_effect=[
             ChatResult(status='completed', action={'kind': 'clarify', 'goal': 'play', 'topic': '', 'question': 'what song?'}),
@@ -188,13 +183,7 @@ def test_read_history_cannot_be_persisted_as_a_clarification(monkeypatch, tmp_pa
                 webhook_id=None, content=secret, jump_url='https://discord.com/channels/123/1/100',
                 created_at=dt.datetime.now(dt.timezone.utc))
         channels[1].history = history
-        async def api(method, path, body=None):
-            if path == '/agent/admit':
-                return {'allowed': True}
-            result = client.request(method, path, headers=headers('fri'), json=body)
-            assert result.is_success, (path, result.text)
-            return result.json()
-        fri.api = api
+        admitted(fri, client)
         text = 'fri play music. first read recent chat for suggestions'
         fri.chat.respond = AsyncMock(side_effect=[
             ChatResult(status='completed', action={'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'}),

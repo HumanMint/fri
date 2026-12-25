@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.shared_helpers import CONTEXT, event
+from compat_tests.shared_helpers import canned, event
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 
@@ -76,15 +76,7 @@ def test_diagnosis_is_available_with_empty_catalog_and_offers_real_review_withou
         fri.api = AsyncMock(return_value={'actions': []})
         offered = await actions.available()
         assert 'gene_diagnose' in offered and 'gene_command' not in offered
-        calls = []
-        async def api(method, path, body=None):
-            calls.append((path, body))
-            if path == '/agent/admit':
-                return {'allowed': True}
-            if path == '/chat/context':
-                return {**CONTEXT, 'revision': 0}
-            return {}
-        fri.api = api
+        calls = canned(fri)
         fri.chat.respond = AsyncMock(side_effect=[
             ChatResult(status='completed', action={'kind': 'gene_diagnose', 'channel_id': ''}),
             ChatResult(status='completed', reply='gene restarted, cause is still unclear. got a repair preview for you')])
@@ -155,13 +147,7 @@ def test_auto_repair_receipt_does_not_attach_a_duplicate_request_preview(monkeyp
     async def scenario():
         fri,_,_,_=harness(monkeypatch,tmp_path)
         source=event(user=20,channel=1,content='gene count broke')
-        async def api(method,path,body=None):
-            if path=='/agent/admit':
-                return {'allowed':True}
-            if path=='/chat/context':
-                return {**CONTEXT,'revision':0}
-            return {}
-        fri.api=api
+        canned(fri)
         fri.chat.respond=AsyncMock(side_effect=[
             ChatResult(status='completed',action={'kind':'gene_diagnose','channel_id':''}),
             ChatResult(status='completed',reply='got it, the worker is checking it',draft='incorrect duplicate draft')])

@@ -14,6 +14,7 @@ from compat_tests.shared_helpers import (
     control_body,  # noqa: F401
     event,
     headers,
+    routed,
 )
 from compat_tests.test_fri_runtime import configured
 from fri.fri import patiently
@@ -33,17 +34,6 @@ def beat(controls, age=0, **changes):
 def stale_catalog(controls):
     with controls.store.connection() as db:
         db.execute('UPDATE gene_control_catalog SET at=? WHERE id=1', (time.time()-60,))
-
-
-def routed(fri, client, paths=None):
-    async def api(method, path, value=None):
-        if paths is not None:
-            paths.append(path)
-        response = client.request(method, path, headers=headers('fri'), json=value)
-        if response.status_code >= 400:
-            raise ControllerRejected(response.json()['detail'])
-        return response.json()
-    fri.api = api
 
 
 def owner_dm(fri):

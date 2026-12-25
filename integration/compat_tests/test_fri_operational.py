@@ -12,6 +12,7 @@ from compat_tests.shared_helpers import (
     control_body,  # noqa: F401
     event,
     headers,
+    routed,
 )
 from compat_tests.test_fri_continuity import arm, origin
 from compat_tests.test_fri_endings import context as closing_context
@@ -149,13 +150,7 @@ def test_accepted_web_clarification_uses_only_public_research_during_cooldown(mo
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
         agent.state['web_search_enabled'] = True
         paths = []
-        async def api(method, path, value=None):
-            paths.append(path)
-            response = client.request(method, path, headers=headers('fri'), json=value)
-            if response.status_code >= 400:
-                raise ControllerRejected(response.json()['detail'])
-            return response.json()
-        fri.api = api
+        routed(fri, client, paths)
         actual = event(user=20, channel=1, content='the stable one')
         actual.id = int(control_body()['source']['id'])
         actual.webhook_id = None

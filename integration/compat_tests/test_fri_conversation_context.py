@@ -14,8 +14,8 @@ from compat_tests.fri_actions_helpers import harness
 from compat_tests.red import red, runtime
 from compat_tests.shared_helpers import (
     CONTEXT,
+    admitted,
     control_body,  # noqa: F401
-    headers,
 )
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_endings import context as closing_context
@@ -54,13 +54,7 @@ def test_split_command_reaches_real_red_checks_once_and_fences_replay(monkeypatc
         source_channel = message.channel
         source_channel.fetch_message = AsyncMock(side_effect=lambda mid: original if mid == original.id else message)
         member.voice = SimpleNamespace(channel=SimpleNamespace(id=8))
-        async def api(method, path, data=None, role='fri'):
-            if path == '/agent/admit':
-                return {'allowed': True}
-            result = client.request(method, path, headers=headers(role), json=data)
-            assert result.is_success, (path, result.text)
-            return result.json()
-        fri.api = api
+        api = admitted(fri, client)
         cog.api = lambda method, path, data=None: api(method, path, data, 'runtime')
         fri.chat.respond = AsyncMock(side_effect=[
             ChatResult(status='completed', action={'kind': 'gene_command', 'action': 'play', 'argument': body['argument']}),
@@ -282,13 +276,7 @@ def test_reply_derived_answer_persists_only_until_the_other_member_erases(monkey
         message.content = 'what did they recommend, fri?'
         message.reference = SimpleNamespace(message_id=original.id, channel_id=channel.id)
         channel.fetch_message = AsyncMock(return_value=original)
-        async def api(method, path, data=None):
-            if path == '/agent/admit':
-                return {'allowed': True}
-            result = client.request(method, path, headers=headers('fri'), json=data)
-            assert result.is_success, (path, result.text)
-            return result.json()
-        fri.api = api
+        admitted(fri, client)
         fri.chat.respond = AsyncMock(return_value=ChatResult(status='completed',
             reply='they said '+original.content, allow_closing=True))
         try:

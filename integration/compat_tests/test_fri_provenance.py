@@ -8,7 +8,7 @@ import httpx
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.shared_helpers import CONTEXT, actor, event, headers
+from compat_tests.shared_helpers import CONTEXT, actor, canned, event, headers
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_runtime import configured
 from fri.fri_chat import Chat, ChatResult
@@ -103,15 +103,7 @@ def test_payload_has_current_id_nickname_and_attributed_past_turns():
 def test_runtime_uses_event_author_not_supplied_display_name_and_saves_source(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        calls = []
-        async def api(method, path, body=None):
-            calls.append((path, body))
-            if path == '/agent/admit':
-                return {'allowed': True}
-            if path == '/chat/context':
-                return {**CONTEXT, 'revision': 0}
-            return {'ok': True}
-        fri.api = api
+        calls = canned(fri)
         fri.chat.respond = AsyncMock(return_value=ChatResult(reply='yo', status='completed'))
         source = event(user=20, channel=1, name='current nickname')
         await fri.record_turn(await fri.talk(123, 1, 20, 'yo', 'public', 'forged name', event=source))

@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
-from compat_tests.shared_helpers import CONTEXT, RECEIPT, event
+from compat_tests.shared_helpers import CONTEXT, RECEIPT, canned, event
 from compat_tests.test_fri_chat import call_event
 from compat_tests.test_fri_web import transport
 from fri.fri_actions import Actions
@@ -53,15 +53,7 @@ def test_fri_rechecks_message_and_revision_before_enqueuing_and_never_offers_lab
 def test_web_to_gene_chain_is_bounded_and_requires_original_request(monkeypatch, tmp_path, scenario):
     async def run():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        calls = []
-        async def api(method, path, body=None):
-            calls.append((path, body))
-            if path == '/agent/admit':
-                return {'allowed': True}
-            if path == '/chat/context':
-                return {**CONTEXT, 'revision': 0}
-            return {'ok': True}
-        fri.api = api
+        calls = canned(fri)
         text = 'fri play Python release'
         lookup = {'kind': 'web_search', **RECEIPT}
         if scenario == 'failure':
