@@ -27,21 +27,18 @@ MAX_AUTHORS = 25  # Their authors, besides whoever pings (Gene fences 26 with th
 CHANGED = 'That mention or its context changed while I was replying. Ask again for a fresh reply.'
 # Said instead of a reply that can't go out, while the ping itself is still there to answer. Gates
 # that close access (permissions, thread state, a deleted or un-pinged message) stay quiet.
-CONTEXT_CHANGED_FIXED = ('things changed while i was typing. ping me again and i’ll catch up.')
-CONTEXT_CHANGED = CONTEXT_CHANGED_FIXED
-_NOTICES = {'stale event': ('took me too long on that one. ping me again if you still need me.'),
-            'message changed': ('you edited that before i could answer. ping me again with the new version.'),
-            'nearby message changed': CONTEXT_CHANGED_FIXED, 'nearby privacy changed': CONTEXT_CHANGED_FIXED,
-            'image changed': CONTEXT_CHANGED_FIXED,
-            'check failed: ControllerRejected': CONTEXT_CHANGED_FIXED}
-NOTICES = _NOTICES
-GLITCH_FIXED = ('that one glitched on my end. ping me again.')
-GLITCH = GLITCH_FIXED
+CONTEXT_CHANGED = 'things changed while i was typing. ping me again and i’ll catch up.'
+NOTICES = {'stale event': ('took me too long on that one. ping me again if you still need me.'),
+           'message changed': ('you edited that before i could answer. ping me again with the new version.'),
+           'nearby message changed': CONTEXT_CHANGED, 'nearby privacy changed': CONTEXT_CHANGED,
+           'image changed': CONTEXT_CHANGED,
+           'check failed: ControllerRejected': CONTEXT_CHANGED}
+GLITCH = 'that one glitched on my end. ping me again.'
 
 
 def notice_for(reason):
     """The fixed notice to say instead of a reply, or None."""
-    return _NOTICES.get(reason, GLITCH_FIXED if reason.startswith('check failed: ') else None)
+    return NOTICES.get(reason, GLITCH if reason.startswith('check failed: ') else None)
 
 
 def fingerprint(message):
@@ -329,9 +326,9 @@ class Invitation:
                     current.webhook_id or not explicit_mention(current, self.fri.user.id)):
                 return None
             if reason == 'message changed' and fingerprint(current) == self.original:
-                text = CONTEXT_CHANGED_FIXED  # Another message in its burst changed, not this one.
+                text = CONTEXT_CHANGED  # Another message in its burst changed, not this one.
             elif reason == 'message changed' and current.edited_at is None:
-                text = GLITCH_FIXED  # Not the member's edit, so don't say it was.
+                text = GLITCH  # Not the member's edit, so don't say it was.
             # Last, so an erasure during the checks above still counts.
             if fenced and await self.agent.erasure(self.event.author.id, self.forgotten, revision):
                 return None
