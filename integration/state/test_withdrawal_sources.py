@@ -25,21 +25,17 @@ from state.test_saved_withdrawal import withdraw_saved
 from state.test_turn_withdrawal import MARKER, inputs, withdraw
 
 LIKE = 'i like lavender bicycles'
-CAPABILITY = 'withdrawal-sources'
-
-
 def chatter(store, count, *, start=50):
     for i in range(count):
         store.save_chat('123', 'public:51', '20', 0, f'line {i}', 'okay', 'model', 'high',
                         source=source(age=start-i, channel='51'), provenance=[])
 
 
-def learn(store, text, *, user='20', conversation='public:51', age=0, evidence=None, category='hobbies', revision=0,
-          **extra):
+def learn(store, text, *, user='20', conversation='public:51', age=0, category='hobbies', revision=0, **extra):
     said = extra.pop('source', None) or source(age=age, user=user, channel=conversation.split(':')[1])
     result = store.save_chat('123', conversation, user, revision, text, 'okay', 'model', 'high', source=said,
                              provenance=extra.pop('provenance', []),
-                             notes=[{'category': category, 'evidence': evidence or text}], **extra)
+                             notes=[{'category': category, 'evidence': text}], **extra)
     return said['id'], result
 
 
@@ -367,7 +363,3 @@ def test_forget_me_takes_the_members_deletion_records_too(world):
     store.personal_control('20', 'disable')
     assert deletions(store) == [other]  # Another member's stays.
     assert deletions(Store(store.path)) == [other]
-
-
-# Sol round 3 of gene #145.
-

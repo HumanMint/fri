@@ -8,7 +8,6 @@ summary goes, as this controller does. A start also stops trusting a dependency 
 without moving its generation (gene #148).
 """
 
-import time
 from contextlib import contextmanager
 
 import pytest
@@ -32,7 +31,6 @@ from state.test_turn_withdrawal import (
     claimed,
     post_turn,
     readable,
-    save,
     turn,
     withdraw,
 )
@@ -77,12 +75,12 @@ def older(monkeypatch):
     return running
 
 
-def asking(client, generation, message_id='800', on='20'):
-    """Member 30's music request in #51, whose reply repeats member `on`'s summary-derived one and leaves a question
+def asking(client, generation):
+    """Member 30's music request in #51, whose reply repeats member 20's summary-derived one and leaves a question
     pending."""
     body = turn(source(age=1, user='30', channel='51'), 'fri play a song', user='30', reply=ASKED,
-                reply_message_id=message_id, verbatim=True, summary_dependencies=depending(generation, on),
-                provenance=[{'user_id': on, 'revision': 0}],
+                reply_message_id='800', verbatim=True, summary_dependencies=depending(generation),
+                provenance=[{'user_id': '20', 'revision': 0}],
                 clarification={'goal': 'play', 'topic': '', 'question': ASKED})
     saved = post_turn(client, body)
     assert saved.status_code == 200, saved.text
@@ -103,31 +101,10 @@ def inputs(store, user='30'):
         return [row[0] for row in db.execute('SELECT input FROM chat_turns WHERE user_id=? ORDER BY id', (user,))]
 
 
-def triggers(store):
-    with store.connection() as db:
-        return sorted(row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'"))
-
-
-def without_triggers(store):
-    """A database a release before these triggers wrote, and an older controller ran on."""
-    with store.connection() as db:
-        for name in triggers(store):
-            db.execute(f'DROP TRIGGER {name}')
-
-
-def drawing_on(store, user='40', conversation='public:52', on='20'):
-    """Member `user`'s readable exchanges whose words drew on member `on`'s, so a summary of them names `on` too."""
-    for text, age in (('i main a healer like they said', 7300), ('see you at the raid', 7250)):
-        save(store, text, user=user, conversation=conversation, age=age, audience='server',
-             provenance=[{'user_id': on, 'revision': 0}])
-        with store.connection() as db:
-            db.execute('UPDATE chat_turns SET at=? WHERE id=(SELECT max(id) FROM chat_turns)', (time.time()-age+1,))
-
-
-def rebuilding(client, store, conversation='public:52'):
-    """New readable exchanges of member 20's (in #52, unless said) and a build of them claimed: its claim, for finish."""
-    readable(store, 'new plans over here', 5000, conversation=conversation)
-    readable(store, 'and more of them', 4900, conversation=conversation)
+def rebuilding(client, store):
+    """New readable exchanges of member 20's in #52 and a build of them claimed: its claim, for finish."""
+    readable(store, 'new plans over here', 5000, conversation='public:52')
+    readable(store, 'and more of them', 4900, conversation='public:52')
     with store.connection() as db:
         db.execute("DELETE FROM fri_member_summary_calls WHERE user_id='20'")
     return claimed(client.app.state.agent)
@@ -187,11 +164,6 @@ def test_an_older_controllers_rebuild_not_sent_the_old_summary_retires_what_depe
         assert finish(client.app.state.agent, claim_id, 'they made new plans', 'completed', conversations, False)['kept']
     assert retired(saved_reply(store)) and pending(store) == 0
     assert not holds(store) and dependencies(store) == []
-
-
-EVENTS = ['withdraw', 'disable', 'expire', 'rebuild', 'same-origin rebuild', 'covered rebuild']
-
-
 
 
 TASK_EVENTS = {'older withdrawal': True, 'older privacy change': True, 'uncovered rebuild': True,

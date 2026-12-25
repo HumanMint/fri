@@ -38,8 +38,6 @@ from state.test_summary_generation_retention import (
 )
 from state.test_turn_withdrawal import MARKER, check, post_turn, summary_generation_now, turn
 
-HOLDS = 'summary-holds'
-
 
 def held_back(client):
     """Fri's first recheck claim since it started: every summary is held back until it's read again. Its claim."""
@@ -156,20 +154,3 @@ def test_a_reminder_or_post_depending_on_a_held_summary_waits_to_be_delivered(wo
     answered(client, claim, 'ok')
     assert client.post('/social/reminders/claim', headers=headers('fri')).json()['id'] == note['id']
     assert client.post('/workspace/outbox/claim', headers=headers('fri')).json()['id'] == 'p1'
-
-
-def held(store, user):
-    """A kept summary of the member's, held back until it's read again."""
-    now = time.time()
-    with store.connection() as db:
-        db.execute("INSERT INTO fri_member_summaries VALUES ('123',?,'they planned a raid',0,'[]','[\"public:1\"]',?,?)",
-                   (user, now, now))
-        db.execute("INSERT INTO fri_member_summary_rechecks(guild_id,user_id,through,checked,held) VALUES "
-                   "('123',?,?,0,1)", (user, now))
-
-
-# Sol round 1: B1, a delivery claimed before the hold; B3, work drawn on the writer's own summary.
-
-OWN = {'guild_id': '123', 'channel_id': '50', 'conversation_id': 'private:19', 'user_id': '20'}
-
-
