@@ -308,7 +308,7 @@ check() {
   local legs=${*:-unit state integration red ruff} leg
   LEGS=$legs
   for leg in $legs; do
-    case $leg in unit | state | integration | red | ruff) ;; *) die "unknown leg: $leg (use unit, state, integration, red, ruff)" ;; esac
+    case $leg in unit | state | integration | red | ruff | repeat-unit | repeat-integration) ;; *) die "unknown leg: $leg (use unit, state, integration, red, ruff)" ;; esac
   done
   case " $legs " in
     *" red "*)
@@ -353,6 +353,12 @@ check() {
         "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard -m 'not red' integration/compat_tests integration/replay ;;
       red) suite red run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
         env FRI_RED_LEG=1 "$GENE_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -m red integration/compat_tests integration/state ;;
+      # Experiment only: the real-time tests of one leg (FRI_SHARD=0/1) or the ALONE tests (FRI_SHARD=alone), results in $EXP_OUT-LEG.xml.
+      repeat-unit) suite repeat-unit run "$WORK/guard:$FRI/integration" 1 env FRI_SHARD="$FRI_SHARD" \
+        "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard --junitxml="$EXP_OUT-unit.xml" $EXP_UNIT ;;
+      repeat-integration) suite repeat-integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_SHARD="$FRI_SHARD" \
+        "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard -m 'not red' \
+        -k 'not test_fri_mentions or redelivery' --junitxml="$EXP_OUT-integration.xml" $EXP_INTEGRATION ;;
       ruff) suite ruff run '' 1 "$FRI_VENV/bin/ruff" check --no-cache . ;;
     esac
   done
