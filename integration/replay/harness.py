@@ -11,7 +11,6 @@ import os
 import pkgutil
 import re
 import sys
-import tempfile
 import threading
 import time
 import types
@@ -25,7 +24,6 @@ import discord
 import httpx
 from fastapi.testclient import TestClient
 
-from fri import fri_agent_model, fri_chat, fri_panel
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
 from fri.fri_protocol import compatible
@@ -83,23 +81,12 @@ class _RealDatetime(type):
     def __instancecheck__(cls, value):
         return isinstance(value, dt.datetime)
 
-    def __subclasscheck__(cls, value):
-        return issubclass(value, dt.datetime)
-
 
 def clock_patches(clock):
     class VirtualDatetime(dt.datetime, metaclass=_RealDatetime):
         @classmethod
         def now(cls, tz=None):
             return dt.datetime.fromtimestamp(clock(), tz)
-
-        @classmethod
-        def utcnow(cls):
-            return dt.datetime.fromtimestamp(clock(), dt.timezone.utc).replace(tzinfo=None)
-
-        @classmethod
-        def today(cls):
-            return dt.datetime.fromtimestamp(clock())
 
     import fri
     for info in pkgutil.iter_modules(fri.__path__):
@@ -108,7 +95,7 @@ def clock_patches(clock):
     proxy.__dict__.update({key: value for key, value in vars(dt).items() if not key.startswith('__')})
     proxy.datetime = VirtualDatetime
     return [patch.object(module, 'dt', proxy) for name, module in list(sys.modules.items())
-            if name.split('.')[0] in ('fri', 'gene') and getattr(module, 'dt', None) is dt]
+            if name.split('.')[0] == 'fri' and getattr(module, 'dt', None) is dt]
 
 
 @dataclass
@@ -568,14 +555,11 @@ class Replay:
                        'GENE_CONTROLLER_URL': BASE, 'FRI_DATA': str(self.root/'data'),
                        'FRI_CHATGPT_AUTH': str(self.root/'unused-session.json'), 'FRI_PRESENCE': 'invisible',
                        'GENE_BOT_ID': '0', 'FRI_CHAT_CHANNEL_ID': '0',
-                       'XDG_CONFIG_HOME': str(self.root/'config'),
                        'FRI_ANTHROPIC_KEY_FILE': str(self.root/'no-claude-key')}
         with contextlib.ExitStack() as stack:
             kept = {k: v for k, v in os.environ.items() if not CREDENTIAL_ENV.search(k)}
             stack.enter_context(patch.dict(os.environ, {**kept, **environment}, clear=True))
             stack.enter_context(patch.object(time, 'time', clock))
-            for module in (fri_chat, fri_agent_model, fri_panel):
-                stack.enter_context(patch.object(module, 'claude_key', lambda: None))
             stack.enter_context(patch.object(asyncio, 'sleep', sleep))
             stack.enter_context(patch.object(Actions, 'execute', self._spy(Actions.execute)))
             for item in clock_patches(clock):
@@ -667,10 +651,5 @@ def failures(report):
             [f'unused scripted {kind} responses: {count}' for kind, count in report['unused_script'].items()])
 
 
-def run(scenario, root=None):
-    def finish(directory):
-        return Replay(scenario, directory).run().report()
-    if root is not None:
-        return finish(root)
-    with tempfile.TemporaryDirectory(prefix='fri-replay-') as directory:
-        return finish(directory)
+def run(scenario, root):
+    return Replay(scenario, root).run().report()
