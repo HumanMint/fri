@@ -145,7 +145,7 @@ through `state/embed.py`, and it is the authority for everything Fri may remembe
   are inert.
 - *Legacy mode.* The `fri` process always requires `GENE_DB` at startup. `GENE_CONTROLLER_URL` (a separately deployed
   controller) is still understood by `local_client()` (used by `fri_eval.py` and `fri_patch_notes.py`) when
-  `GENE_DB` is unset, and for compatibility and rollback paths. It is not the 1.1.0 default.
+  `GENE_DB` is unset.
 
 ## Gene (HumanMint/gene)
 

@@ -812,7 +812,7 @@ Moving Fri from Gene's repository to this one is finished, and the command that 
 (`python -m gene.fri_release`) no longer releases anything. A new server follows
 [Gene's setup guide](https://github.com/HumanMint/gene/blob/main/docs/setup.md); every later release goes
 through the [release script](https://github.com/HumanMint/gene/blob/main/ops/maintainer/batch-release.md).
-Both build Fri's image from a reviewed commit:
+The guide has you build Fri's image from a reviewed commit; the script builds it itself when Fri changes:
 
 ```sh
 docker build -f ops/Dockerfile --build-arg FRI_RELEASE_SHA=<full-reviewed-sha> \
@@ -825,7 +825,8 @@ permissions. CI builds from owner-only source and imports the image as that UID
 without network access. Auth and state mounts retain their separate permissions.
 
 The setup guide writes `/srv/fri/install.json`, mode `0600`, with the paths of Fri's private environment
-file, data directory and login directory, and the network. The release script reads it.
+file, data directory and login directory (`auth_dir`), and the network. The release script reads it and
+refuses it if a key is missing, so don't edit it by hand.
 
 A release keeps the complete data directory in place: `usage/`, `post-receipts/`,
 `reminder-receipts/`, status/meme state and health files. Keep the complete writable
@@ -838,9 +839,10 @@ Pure client validation supplements the controller's authorization; it does not r
 
 `/srv/fri/release.env` is separate from Gene's `release.env`. Releases and rollbacks both go through
 Gene's `ops/maintainer/batch-release.sh`; its
-[guide](https://github.com/HumanMint/gene/blob/main/ops/maintainer/batch-release.md) has the phases. It
-rolls back only to the release that was live before: `rollback-fri` when the release changed only Fri,
-`rollback-gene` when it changed Gene, then `resume-old`.
+[guide](https://github.com/HumanMint/gene/blob/main/ops/maintainer/batch-release.md) has the phases. A
+release rolls back only to the one that was live just before it: `rollback-fri` if it changed only Fri,
+`rollback-gene` if it changed Gene, alone or with Fri. `resume-old` follows either. To go back further,
+undo the releases one at a time, newest first.
 
 On 25 December 2026 the live server still had an older version of the script (Gene `8d3e4d4a`). Its phases
 have the same names, and the old `gene.fri_release` command already refuses to run there.
@@ -851,7 +853,7 @@ removes profile notes, copies their removals to every configured channel so an o
 no note from the member's earlier messages, and keeps every conversation's own notes and chats. It
 refuses to run when it can't tell the channels. It never migrates the database, so going below both member
 profiles and turn provenance, it and `gene.provenance_downgrade` can run in either order.
-Since 1.1.0 Fri and its controller ship in one image, so `rollback-fri` takes both back.
+Since 1.1.0 Fri and its controller ship in one image, so either rollback takes both back together.
 
 Before rolling the controller back past member summaries, stop it and run
 `python -m gene.fri_member_summary purge <controller database>`. The release script no longer does this
@@ -860,7 +862,9 @@ itself, and it can't roll back that far.
 Rollback changes the image/configuration against **current** data. It never restores
 an old controller database, reminder/post receipt, erased memory or subscription
 session. Data snapshots are disaster-recovery evidence, not automatic rollback inputs.
-The rollback phases put the previous image back. A failed recovery requires operator attention.
+The rollback phases put the previous image back. A failed `gene` switch starts its rollback by itself; after
+a failed `fri` phase, check `status` and run the rollback yourself. A failed recovery requires operator
+attention.
 
 Do not start the old Gene companion profile after migration. The shared data-directory
 lock prevents overlapping processes, but repeatedly restarting a retired service is
