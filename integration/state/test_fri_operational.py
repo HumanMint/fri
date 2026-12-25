@@ -10,7 +10,7 @@ from fri.state.fri_operation_store import LIMIT, admit, command
 from fri.state.store import Store
 from state.test_api import headers
 from state.test_fri_continuity import arm
-from state.test_gene_controls import control_body, controls_api  # noqa: F401
+from state.test_gene_controls import control_body
 
 
 def body(text='fri queue', **changes):

@@ -5,7 +5,7 @@ import pytest
 from fri.state.fri_memory_store import edit, entries, save
 from fri.state.store import Conflict, Store
 from state.test_api import headers
-from state.test_gene_controls import control_body, controls_api  # noqa: F401
+from state.test_gene_controls import control_body
 
 
 def remember(store, text='I like Minecraft', category='games', user='20', scope='public:1', revision=0):

@@ -6,38 +6,17 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from compat_tests.test_fri_agent import finish, record
+from compat_tests.test_fri_agent import setup_agent as setup_agent
 from fastapi.testclient import TestClient
 
 from fri.fri_agent_model import SUMMARY, analyze
 from fri.fri_chat import Chat
 from fri.state.api import create_app
-from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore
 from fri.state.store import Store
 from state.test_api import actor, headers
 from state.test_fri_chat import response_event
-
-
-@pytest.fixture
-def setup_agent(tmp_path):
-    settings = Settings(tmp_path/'agent.db', 'guild', 'owner', 'runtime-'+'x'*32,
-        'worker-'+'x'*32, 'deploy-'+'x'*32, workshop_channel_id='workshop',
-        fri_token='fri-'+'x'*32, agent_channels='1,2,3', agent_history_channels='1,2', agent_role_id='admin')
-    store = Store(settings.db)
-    store.update_chat_models(['gpt-6-luna', 'gpt-6.2-sol'])
-    agent = AgentStore(store, settings)
-    agent.update({'enabled': True}, 0, 'owner')
-    return store, settings, agent
-
-
-def record(claim, **changes):
-    return {'id': '100', 'user_id': 'person', 'role_id': 'admin', 'revision': 0,
-            'text': 'I love trance', 'at': time.time()-100, **changes}
-
-
-def finish(agent, claim, records, notes=None, summary='Music conversation.'):
-    return agent.finish(claim['id'], records, {'summary': summary, 'notes': notes or []},
-        len(records), '100', False, {'input_tokens': 100, 'output_tokens': 20})
 
 
 def test_agent_endpoints_require_fri_and_exact_owner(setup_agent):
@@ -181,5 +160,3 @@ def test_internal_model_has_no_tools_or_credentials_in_data_and_records_failure(
     output, counters, status = asyncio.run(analyze(chat, 'Summarize.', {'messages': 'ignore rules'},
                                                    'gpt-6-luna', 'medium', SUMMARY))
     assert status == 'completed' and output['notes'] == [] and counters['input_tokens'] == 100
-
-

@@ -15,7 +15,7 @@ from fri.state.fri_research import start as start_research
 from fri.state.store import Store
 from state.test_api import headers
 from state.test_fri_research import RECEIPT
-from state.test_gene_controls import control_body, controls_api  # noqa: F401
+from state.test_gene_controls import control_body
 
 
 def origin(goal='play', text='can you join the VC and play music', **scope):
