@@ -493,7 +493,7 @@ class Social:
                 else:
                     lease, until = uuid.uuid4().hex, now+(180 if row['kind'] == 'agent_task' else 120)
                     db.execute("UPDATE fri_tasks SET state='claimed',lease=?,lease_until=? WHERE id=?", (lease, until, row['id']))
-                    return {**dict(row), 'state': 'claimed', 'lease': lease, 'lease_until': until}
+                    return {**dict(row), 'state': 'claimed', 'lease': lease}
             return None
 
     def task_ready(self, item, lease):

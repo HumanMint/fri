@@ -140,16 +140,14 @@ class AgentStore:
                                if key not in ('exploration_enabled', 'exploration_days')}, 'version': self.get(db, 'version', 0), **self.store._providers(db),
                     'auto_repairs_enabled': self.store._setting(db, 'repair_policy') == 'existing-features-v1',
                     'learning_schedule': self.learning_schedule(db, time.time()),
-                    'started': self.get(db, 'started', 0), 'next_learning': self.get(db, 'next_learning', 0),
+                    'started': self.get(db, 'started', 0),
                     'history_channels': self.settings.agent_history_channels.split(','),
                     'channels': self.settings.agent_channels.split(','),
                     'meme_channels': [c for c in self.settings.meme_channel_ids.split(',') if c],
                     'status_context_channels': [c for c in self.settings.status_context_channels.split(',') if c],
                     'test_scope': {'guild_id': self.settings.test_guild_id,
                                    'channel_id': self.settings.test_channel_id},
-                    'web_search_enabled': self.settings.web_search_enabled,
-                    'role_id': self.settings.agent_role_id,
-                    'report_pending': bool(db.execute('SELECT 1 FROM agent_reports WHERE delivered=0').fetchone())}
+                    'web_search_enabled': self.settings.web_search_enabled}
 
     def update(self, changes, version, actor):
         from .store import CLAUDE_MODELS, PROVIDER_SETTINGS

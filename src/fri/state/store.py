@@ -309,7 +309,6 @@ class Store:
                 'effort': self._setting(db, 'code_effort') or 'model default',
                 'chat_model': self._setting(db, 'chat_model'),
                 'chat_effort': self._setting(db, 'chat_effort'),
-                'auto_repairs_enabled': self._setting(db, 'repair_policy') == 'existing-features-v1',
                 **self._providers(db),
                 'jobs': {r['state']: r['n'] for r in db.execute(
                     'SELECT state, count(*) AS n FROM jobs GROUP BY state')},
@@ -1796,7 +1795,7 @@ class Store:
             return {'selected': self._setting(db, 'chat_model'),
                     'effort': self._setting(db, 'chat_effort'),
                     'models': [row[0] for row in db.execute('SELECT id FROM chat_models ORDER BY id')],
-                    'claude_models': list(CLAUDE_MODELS), 'provider': self._providers(db)['provider']}
+                    'provider': self._providers(db)['provider']}
 
     def update_chat_models(self, models):
         if not models or len(models) > 500 or any(not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', m) for m in models):
@@ -1832,7 +1831,6 @@ class Store:
             selected = self._setting(db, 'code_model')
             return {'selected': selected, 'effort': self._setting(db, 'code_effort') or 'model default',
                     'models': models, 'selected_available': any(m['id'] == selected for m in models),
-                    'refreshed_at': float(self._setting(db, 'models_refreshed_at')),
                     'refresh_pending': float(self._setting(db, 'models_requested_at')) >
                                        float(self._setting(db, 'models_refreshed_at')),
                     'error': self._setting(db, 'models_error')}
