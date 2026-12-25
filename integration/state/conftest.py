@@ -1,5 +1,3 @@
-
-
 from fri.state.reviews import request_reference
 
 
