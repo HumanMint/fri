@@ -85,7 +85,6 @@ def test_disabled_stages_do_not_run_or_report(heartbeat, monkeypatch):
 def test_reply_checks_run_as_their_own_stage(heartbeat, monkeypatch):
     agent, check = heartbeat.agent, AsyncMock(side_effect=RuntimeError('unexpected'))
     monkeypatch.setattr('fri.fri_reply_checks.check', check)
-    heartbeat.fri.capabilities = frozenset({'reply-checks'})
     monkeypatch.setitem(STATE, 'config', {**STATE['config'], 'reply_check_enabled': True})
     agent.check_memes.side_effect = KeyError('meme')
     asyncio.run(agent.heartbeat.coro(agent))
@@ -94,9 +93,6 @@ def test_reply_checks_run_as_their_own_stage(heartbeat, monkeypatch):
     agent.check_memes.side_effect = check.side_effect = None
     asyncio.run(agent.heartbeat.coro(agent))
     assert agent.heartbeat_status == 'ok' and agent.stages['reply_checks']['error'] is None
-    heartbeat.fri.capabilities = frozenset()  # The controller refused reply checks or predates them.
-    asyncio.run(agent.heartbeat.coro(agent))
-    assert check.await_count == 3 and 'reply_checks' in agent.stages
 
 
 def test_unexpected_errors_never_end_the_heartbeat_loop(heartbeat):

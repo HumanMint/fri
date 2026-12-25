@@ -24,7 +24,6 @@ LABELS = {'conversation': 'chat', 'web_search': 'web lookups', 'attention': 'att
           'evaluation': 'isolated tests', 'reply_check': 'reply checks'}
 
 
-CAPABILITY = 'usage-window'
 PERIOD = re.compile(r'(?:last|past)\s+(?:(?P<count>[1-9][0-9]{0,2})\s*)?(?P<unit>hours?|hrs?|h|days?|d|weeks?|wks?|w|months?)\b'
                     r'|(?P<today>today)|this\s+(?P<this>week|month)')
 UNITS = {'h': ('hour', 3600), 'd': ('day', 86400), 'w': ('week', 7*86400), 'm': ('month', 30*86400)}
@@ -54,31 +53,12 @@ def usage_window(text):
     return count*seconds, f'the last {name}' if count == 1 else f'the last {count} {name}s'
 
 
-def usage_query(text, capabilities, now):
-    """The window to ask for, its label, and whether one was asked for that this controller can't apply."""
-    window = usage_window(text)
-    if window is None:
-        return {}, None, window is not None
-    seconds, label = window
-    return {'since': max(0.0, now-seconds)}, label, False
-
-
-def window_applied(rows, query):
-    """Whether the controller says every row covers the since Fri sent. One rolled back under a running Fri,
-    still listed as offering windows since startup, ignores since and marks nothing."""
-    since = query.get('since')
-    return since is not None and isinstance(rows, list) and all(
-        isinstance(row, dict) and type(row.get('since')) in (int, float) and abs(row['since']-since) < 0.001
-        for row in rows)
-
-
-def describe_usage(rows, *, by_model=False, window=None, windowless=False):
-    """window: the label of the period rows cover. windowless: one was asked for, but these are all-time totals."""
+def describe_usage(rows, *, by_model=False, window=None):
+    """window: the label of the period rows cover."""
     if not rows:
         if window:
             return f'nothing recorded for fri in {window}. this tracker covers fri activity, not the whole subscription.'
-        return (("the controller can't cut usage by time yet, and nothing's recorded for fri anyway." if windowless
-                 else 'nothing recorded for fri yet.') + ' this tracker covers fri activity, not the whole subscription.')
+        return 'nothing recorded for fri yet. this tracker covers fri activity, not the whole subscription.'
     # Cached input and reasoning output are only summed over calls that reported them, so they show as
     # counts with a coverage note, never as shares of totals that include calls without them.
     groups = defaultdict(lambda: {'tokens': 0, 'calls': 0, 'cached': None, 'reasoning': None})
@@ -93,9 +73,8 @@ def describe_usage(rows, *, by_model=False, window=None, windowless=False):
     total = sum(value['tokens'] for value in groups.values())
     attempts = sum(value['calls'] for value in groups.values())
     qualifier = 'at least ' if missing else ''
-    lines = ["the controller can't cut usage by time yet, so this is everything so far."] if windowless else []
-    lines.append(f"fri has logged **{qualifier}{total:,} tokens** across **{attempts:,} calls** "
-                 + (f'in {window}:' if window else 'so far:'))
+    lines = [f"fri has logged **{qualifier}{total:,} tokens** across **{attempts:,} calls** "
+             + (f'in {window}:' if window else 'so far:')]
     ranked = sorted(groups.items(), key=lambda item: item[1]['tokens'], reverse=True)
     if len(ranked) > 6:
         rest = {'tokens': 0, 'calls': 0, 'cached': None, 'reasoning': None}

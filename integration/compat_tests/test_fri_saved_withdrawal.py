@@ -19,7 +19,6 @@ from compat_tests.test_fri_turn_withdrawal import MARKER, WITHDRAW, saved, settl
 from compat_tests.test_fri_turn_withdrawal import world as world
 
 SAVED = '/chat/turn/withdraw/saved'
-SAVED_CAPABILITY = 'saved-turn-withdrawal'
 
 
 def asked(w, path=SAVED):
@@ -134,8 +133,7 @@ def test_what_fri_couldnt_have_saved_asks_nothing(monkeypatch, tmp_path):
             await edit(w, edited(unrelated), guild=456, channel=4)  # One whose channel Fri hasn't cached.
             # An update of one older than any exchange or note the controller keeps (gene #141), repeating an edit made
             # long ago (a pin, say). A fresh edit of it is asked about (fri #358 E1, see tests/test_fresh_edits.py).
-            days = 91 if 'withdrawal-sources' in w.fri.capabilities else 8
-            sent = discord.utils.utcnow()-dt.timedelta(days=days)
+            sent = discord.utils.utcnow()-dt.timedelta(days=91)
             old = SimpleNamespace(id=discord.utils.time_snowflake(sent), content='x', edited_at=sent+dt.timedelta(days=1),
                                   author=SimpleNamespace(id=20, bot=False))
             await edit(w, old)
@@ -149,7 +147,7 @@ def test_what_fri_couldnt_have_saved_asks_nothing(monkeypatch, tmp_path):
             # Its deletion is asked about, whatever its age: a note learned from it may be newer (fri #342).
             await delete(w, old.id)
             assert asked(w)[1:] == [{'guild_id': '123', 'message_ids': [str(old.id)],
-                                     **({'deleted': True} if 'withdrawal-sources' in w.fri.capabilities else {})}]
+                                     'deleted': True}]
         finally:
             await w.fri.close()
     asyncio.run(scenario())

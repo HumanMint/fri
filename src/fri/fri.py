@@ -49,7 +49,7 @@ from .fri_memory_tools import schedule_reflect
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_outcomes import fallback
 from .fri_panel import DraftView, HomeView, authorized, card, reply, sessions
-from .fri_protocol import PROTOCOL, contract
+from .fri_protocol import PROTOCOL
 from .fri_provider import SPOOL, metadata_stored, save_receipt
 from .fri_reports import ReportButton
 from .fri_responses import quick_closure
@@ -58,9 +58,8 @@ from .fri_turn_withdrawal import exchange, held, unreadable
 from .fri_usage import (
     claude_month_to_date,
     describe_usage,
-    usage_query,
     usage_requested,
-    window_applied,
+    usage_window,
 )
 from .panels import defer_panel
 from .privacy import clean
@@ -303,7 +302,6 @@ class Fri(discord.Client):
         self.session = None
         self.agent = None
         self._controls_catalog = None  # (when, Gene's command catalog): kept 60 s, dropped when Fri's state is read.
-        self.capabilities = frozenset(contract()['capabilities'])
         from .fri_watch import Watch
         self.watcher = Watch(self)
         self.watching = None
@@ -927,20 +925,17 @@ class Fri(discord.Client):
                     await self.api('POST', '/chat/turn/check', result.turn)  # Fence even a reaction.
                     return result
                 if user_id == self.owner_id and guild_id == self.guild_id and usage_requested(text):
-                    window, label, windowless = usage_query(text, self.capabilities, time.time())
-                    usage = await self.api('POST', '/agent/usage',
-                                           {'guild_id': str(guild_id), 'user_id': str(user_id), **window})
-                    if label and not window_applied(usage, window):
-                        label, windowless = None, True  # The controller didn't apply it, so these are all-time.
+                    seconds, label = usage_window(text) or (None, None)
+                    usage = await self.api('POST', '/agent/usage', {
+                        'guild_id': str(guild_id), 'user_id': str(user_id),
+                        **({'since': max(0.0, time.time()-seconds)} if seconds else {})})
                     report = describe_usage(usage, by_model='by model' in ' '.join(text.casefold().split()),
-                                            window=label, windowless=windowless)
+                                            window=label)
                     month = dt.datetime.now(dt.timezone.utc).replace(
                         day=1, hour=0, minute=0, second=0, microsecond=0)
-                    monthly = {'since': month.timestamp()}
-                    rows = await self.api('POST', '/agent/usage',
-                                          {'guild_id': str(guild_id), 'user_id': str(user_id), **monthly})
-                    if window_applied(rows, monthly):
-                        report += '\n' + claude_month_to_date(rows)
+                    rows = await self.api('POST', '/agent/usage', {
+                        'guild_id': str(guild_id), 'user_id': str(user_id), 'since': month.timestamp()})
+                    report += '\n' + claude_month_to_date(rows)
                     result = self.stage_turn(scope, source, text, context, ChatResult(reply=report, status='completed'),
                                              model='local-usage-report', derived=False)
                     await self.api('POST', '/chat/turn/check', result.turn)  # An erasure mid-turn stops it.

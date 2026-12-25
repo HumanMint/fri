@@ -94,7 +94,6 @@ def test_what_changes_while_the_first_provider_fails_never_reaches_the_second(mo
     async def scenario():
         fri, agent, _, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=channel_id)
         fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
         controller.update({'model_provider': primary}, 1, '10')  # After environment's own update.
         key = tmp_path / 'anthropic-key'
         key.write_text('fictional-key\n')
@@ -149,7 +148,6 @@ def test_a_clean_failover_reply_is_delivered_after_an_earlier_context_message_is
     async def scenario():
         fri, agent, _, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
         fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
         controller.update({'model_provider': primary}, 1, '10')
         key = tmp_path / 'anthropic-key'
         key.write_text('fictional-key\n')
@@ -194,7 +192,6 @@ def test_new_install_uses_claude_first_and_chatgpt_as_fallback(monkeypatch, tmp_
         fri, agent, _, controller, channel, message, _, rows = environment(
             monkeypatch, tmp_path, channel_id=1, provider=None)
         fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
         assert controller.state()['provider'] == 'claude'
         key = tmp_path / 'anthropic-key'
         key.write_text('fictional-key\n')
@@ -235,7 +232,6 @@ def test_a_reply_that_failed_its_schema_saves_no_turn_and_runs_no_tool(monkeypat
     async def scenario():
         fri, agent, store, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
         fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
         controller.update({'model_provider': 'claude'}, 1, '10')
         key = tmp_path / 'anthropic-key'
         key.write_text('fictional-key\n')
@@ -275,7 +271,6 @@ def test_the_real_controllers_spend_guard_blocks_claude_when_the_plan_fails(monk
     async def scenario():
         fri, agent, store, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=channel_id)
         fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
         controller.update({'model_provider': 'claude'}, 1, '10')
         store.add_chat_usage('x'*32, 'claude-opus-5-5', 'high', 'completed', {}, provider='claude',
                              cost_micros=CLAUDE_SOFT_LIMIT)
@@ -307,7 +302,6 @@ def test_a_provider_taking_over_mid_turn_keeps_the_turn_and_runs_nothing_twice(m
     async def scenario():
         fri, agent, store, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1, provider='claude')
         fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
         key = tmp_path / 'anthropic-key'
         key.write_text('fictional-key\n')
         monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))

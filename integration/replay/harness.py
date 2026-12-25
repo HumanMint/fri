@@ -597,7 +597,6 @@ class Replay:
             contract = await fri.api('GET', '/fri/contract')
             if not compatible(contract):
                 raise RuntimeError('synthetic controller contract is incompatible')
-            fri.capabilities = frozenset(contract['capabilities'])
             self.agent = fri.agent = Agent(fri)
             self.agent.state = await fri.api('GET', '/agent/state')
             for index, action in enumerate(self.scenario.steps, 1):

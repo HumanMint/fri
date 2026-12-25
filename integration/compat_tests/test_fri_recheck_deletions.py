@@ -7,10 +7,9 @@ import pytest
 from compat_tests.panel_helpers import batch
 from compat_tests.test_fri_learning import learning  # noqa: F401
 from compat_tests.test_fri_looking import read_harness
-from compat_tests.test_fri_saved_withdrawal import SAVED, SAVED_CAPABILITY
+from compat_tests.test_fri_saved_withdrawal import SAVED
 from fri.fri_actions import Actions
 from fri.fri_agent import Agent
-from fri.fri_turn_withdrawal import SOURCES
 
 TRANCE = 'I love trance'
 
@@ -43,10 +42,6 @@ def test_the_repro_a_learning_pass_that_finds_a_message_deleted_takes_back_the_n
         learning, monkeypatch):  # noqa: F811
     async def scenario():
         agent, store, (first, second), finishes, asked, signing = batch(learning, monkeypatch)
-        capabilities = frozenset((await agent.fri.api('GET', '/fri/contract'))['capabilities'])
-        if not {SAVED_CAPABILITY, SOURCES} <= capabilities:
-            pytest.skip('needs saved-withdrawal capability')
-        agent.fri.capabilities = capabilities
         noted(store, first)
         assert notes(store) == [TRANCE]
         channel, api, sent = agent.fri.get_channel(1), agent.fri.api, []

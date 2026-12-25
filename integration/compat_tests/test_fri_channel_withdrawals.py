@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import discord
-import pytest
 
 from compat_tests.test_fri_member_profiles import (
     DM,
@@ -77,13 +76,6 @@ async def thread_deleted(w, tid, settle=True):
         await landed(w)
 
 
-def needs_channels(w):
-    """A test whose deletion must reach the controller: against one without channel-withdrawals (a mixed pair with an
-    older controller), Fri holds back instead, which the hold's own test covers."""
-    if 'channel-withdrawals' not in w.fri.capabilities:
-        pytest.skip('needs a controller offering channel-withdrawals')
-
-
 def restarted(w):
     """Fri started again on the same disk: only what's on it carries over."""
     before = w.fri.agent
@@ -105,7 +97,6 @@ def test_a_deleted_channel_takes_the_profile_note_learned_there(monkeypatch, tmp
     no longer reaches a later private-panel request. One learned in #gaming still does."""
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        needs_channels(w)
         try:
             await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
             await w.say(GAMING, 'fri I like chess', 'cool', note('I like chess'))
@@ -121,7 +112,6 @@ def test_a_deleted_channel_takes_the_profile_note_learned_there(monkeypatch, tmp
 def test_a_deleted_thread_takes_what_was_learned_in_it(monkeypatch, tmp_path):
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        needs_channels(w)
         try:
             await w.say(THREAD, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
             await w.say(GENERAL, 'fri I like chess', 'cool', note('I like chess'))
@@ -139,7 +129,6 @@ def test_a_deleted_channel_takes_its_threads_whether_fri_still_held_them_or_not(
     async def scenario():
         for cached in ((), (THREAD,)):
             w = world(monkeypatch, tmp_path/str(len(cached)))
-            needs_channels(w)
             try:
                 await w.say(THREAD, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
                 await w.say(GAMING, 'fri I like chess', 'cool', note('I like chess'))
@@ -156,7 +145,6 @@ def test_a_deletion_fri_missed_is_found_by_a_later_read(monkeypatch, tmp_path):
     have it. A thread whose read answers the same goes too."""
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        needs_channels(w)
         try:
             await w.say(GAMING, 'fri I like chess', 'cool', note('I like chess'))
             await w.say(THREAD, 'fri I like osu', 'cool', note('I like osu'))
@@ -218,7 +206,6 @@ def test_a_queue_that_cant_be_read_holds_everything_back_until_a_sweep(monkeypat
     found nothing gone that isn't withdrawn, nothing saved reaches a request."""
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        needs_channels(w)
         try:
             await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
             (tmp_path/'channel-withdrawals.json').write_text('{"pending": {')
@@ -259,7 +246,6 @@ def test_a_copy_read_before_the_channel_went_never_reaches_the_reply_model(monke
     the note from #general never reaches the model; and My memory reads again."""
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        needs_channels(w)
         try:
             await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
             await w.say(GAMING, 'fri I like chess', 'cool', note('I like chess'))

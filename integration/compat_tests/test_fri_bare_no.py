@@ -33,7 +33,6 @@ async def world(monkeypatch, tmp_path, answer=None):
     fri, agent, store, controller, _, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1)
     no_debounce(monkeypatch)
     fri.data = tmp_path
-    fri.capabilities = frozenset((await fri.api('GET', '/fri/contract'))['capabilities'])
     Controls(store).poll(['play', 'volume'])  # Gene offers both, so clarify offers every goal.
     sent = []
     answer = answer or (lambda request: {'reply': f'reply to {said(request)}'})

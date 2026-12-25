@@ -75,7 +75,6 @@ async def answered(monkeypatch, tmp_path, how, *, during=None):
     fri, agent, store, _, channel, message, calls, rows = environment(monkeypatch, tmp_path, channel_id=1)
     no_debounce(monkeypatch)
     fri.data = tmp_path
-    fri.capabilities = frozenset((await fri.api('GET', '/fri/contract'))['capabilities'])
     everyone = SimpleNamespace(id=123, name='@everyone')
     channel.guild.default_role, readable = everyone, [True]
     channel.is_nsfw, channel.overwrites = (lambda: False), {}

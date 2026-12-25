@@ -46,7 +46,6 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
     fri = configured(monkeypatch)
     fri.data = tmp_path
     fri._connection.user = SimpleNamespace(id=99)
-    fri.capabilities = frozenset(client.get('/fri/contract', headers=headers('fri')).json()['capabilities'])
     agent = fri.agent = Agent(fri)
     agent.state = controller.state()
     agent.record = AsyncMock()

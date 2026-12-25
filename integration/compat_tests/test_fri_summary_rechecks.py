@@ -32,13 +32,7 @@ from compat_tests.test_fri_summary_withdrawals import exchanges
 from fri.fri_member_summary import build
 
 SAID = 'they planned the lavender bicycle thing'  # The kept summary, naming what one message said.
-RECHECKS = 'summary-rechecks'
 DUE = 13*3600  # Past the controller's recheck interval (12 hours) since the build checked it.
-
-
-def rechecks(w):
-    if RECHECKS not in w.fri.capabilities:
-        pytest.skip('needs a controller offering '+RECHECKS)
 
 
 async def recheck(agent):
@@ -52,7 +46,6 @@ async def recheck(agent):
 
 async def kept(monkeypatch, w):
     """Member 20's three exchanges in #general, summarized; their messages."""
-    rechecks(w)
     events = await exchanges(w)
     summarizer(monkeypatch, w, reply=SAID)
     assert await build(w.fri.agent) == {'kept': True}
@@ -182,16 +175,6 @@ def test_fris_first_pass_after_it_starts_holds_every_summary_back_until_rechecke
 
 
 # Sol round 1 of #354.
-
-GATES = ['before the first recheck claim']
-
-
-def gated(w, gate):
-    if gate.startswith('before'):
-        w.fri.agent.summaries_rechecked = False  # Started again.
-    else:
-        w.fri.capabilities = w.fri.capabilities - {RECHECKS}
-
 
 def panel(monkeypatch, w):
     """My memory, opened in a DM; what it shows lands in the returned mock."""

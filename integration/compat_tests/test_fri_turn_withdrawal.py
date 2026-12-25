@@ -19,13 +19,10 @@ MARKER = 'synthetic-private-marker'
 WITHDRAW = '/chat/turn/withdraw'
 
 
-async def world(monkeypatch, tmp_path, capable=True):
+async def world(monkeypatch, tmp_path):
     fri, agent, store, _, channel, message, calls, rows = environment(monkeypatch, tmp_path, channel_id=1)
     no_debounce(monkeypatch)
     fri.data = tmp_path
-    offered = frozenset((await fri.api('GET', '/fri/contract'))['capabilities'])
-    assert CAPABILITY in offered
-    fri.capabilities = offered if capable else offered-{CAPABILITY}
     requests = []
     real_model(fri, requests)
     fri.chat_once = type(fri).chat_once.__get__(fri)
