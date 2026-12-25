@@ -681,15 +681,7 @@ class SavedTurns:
         one of its own messages would; and the member's summary while a message taken back may be one of its sources
         (see summary_sources: fri #332, #324). member: the summary's, where the caller knows it."""
         if self.closed():
-            context['turns'], context['pending'], context['elsewhere'] = [], None, []
-            if context.get('personal_memory'):
-                context['personal_memory']['notes'] = []
-            for key in ('note_sources', 'profile_origins'):
-                if context.get(key) is not None:
-                    context[key] = {}
-            context['member_summary'] = None
-            context['server_lore'] = context['self_model'] = []
-            context.pop('lore_pool', None)
+            drop_saved(context)
             return set()
         found = held(context)
         gone = self.withheld(found)
@@ -1020,6 +1012,19 @@ def exchange(turn):
     """The messages a saved exchange answered: its own and its burst's, as strings."""
     rows = turn.get('burst') or ()
     return {str((item or {}).get('id', '')) for item in [turn.get('source'), *(row.get('source') for row in rows)]}
+
+
+def drop_saved(context):
+    """Every saved context of a request, lore and self-model included."""
+    context['turns'], context['pending'], context['elsewhere'] = [], None, []
+    if context.get('personal_memory'):
+        context['personal_memory']['notes'] = []
+    for key in ('note_sources', 'profile_origins'):
+        if context.get(key) is not None:
+            context[key] = {}
+    context['member_summary'] = None
+    context['server_lore'] = context['self_model'] = []
+    context.pop('lore_pool', None)
 
 
 def held(context):

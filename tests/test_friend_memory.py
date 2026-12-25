@@ -899,7 +899,7 @@ def test_lore_and_self_model_leave_the_request_when_their_channel_closes_or_a_so
         from fri.fri_channel_withdrawal import ChannelWithdrawals
         context = {'server_lore': [row], 'self_model': [row], 'personal_memory': None}
         ChannelWithdrawals.drop(context)
-        assert 'server_lore' not in context and 'self_model' not in context
+        assert context['server_lore'] == [] and context['self_model'] == []
     run(tmp_path, monkeypatch, scenario, text='fri when is movie night')
 
 
