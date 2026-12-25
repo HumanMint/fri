@@ -11,14 +11,11 @@ Exit codes: 0 sent (or already sent) and, in a channel, pinned; 2 refused; 1 Dis
 
 import argparse
 import asyncio
-import fcntl
 import hashlib
 import json
 import os
 import re
 import sys
-import time
-from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -30,11 +27,9 @@ from .persona import joined, side
 from .private_files import private_json
 
 LIMIT = 2000  # Discord's message length, in UTF-16 units.
-MAX_PARTS = 4
 RELEASE_PAGE = 'https://github.com/HumanMint/fri/releases/tag/v{version}'
 VERSION = re.compile(r'(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,5})')
 ID = re.compile(r'[1-9]\d{0,19}')
-HASH = re.compile(r'[0-9a-f]{64}')
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
@@ -50,24 +45,14 @@ class PinFailed(Exception):
     """The notes are posted, but Discord didn't pin them; a rerun only tries the pin again."""
 
 
-def parts(text):
-    """Packs whole paragraphs (split at blank lines) into as few messages as fit."""
+def one_message(text):
+    """The notes as the one message they go out as."""
     text = text.replace('\r\n', '\n').strip()
     if not text:
         raise NotesRefused('the notes are empty')
-    chunks = ['']
-    for paragraph in re.split(r'\n\s*\n', text):
-        paragraph = paragraph.strip('\n')
-        if units(paragraph) > LIMIT:
-            raise NotesRefused(f'a paragraph is over {LIMIT} characters')
-        joined_text = f'{chunks[-1]}\n\n{paragraph}' if chunks[-1] else paragraph
-        if units(joined_text) <= LIMIT:
-            chunks[-1] = joined_text
-        else:
-            chunks.append(paragraph)
-    if len(chunks) > MAX_PARTS:
-        raise NotesRefused(f'the notes need {len(chunks)} messages; at most {MAX_PARTS} are sent')
-    return chunks
+    if units(text) > LIMIT:
+        raise NotesRefused(f'the notes are {units(text)} characters; one message holds {LIMIT}, so shorten them')
+    return text
 
 
 def release_link(version):
@@ -89,52 +74,17 @@ def channel_post(version, text):
     return f'{summary}\n\n{release_link(version)}'
 
 
-def nonce(version, digest, index, place=''):
-    seed = f'patch-notes/{version}/{digest}/{index}{place}'.encode()
+def nonce(version, digest, place=''):
+    seed = f'patch-notes/{version}/{digest}/1{place}'.encode()
     return int.from_bytes(hashlib.sha256(seed).digest()[:7], 'big')
 
 
-@contextmanager
-def locked(directory):
-    directory.mkdir(parents=True, exist_ok=True)
-    fd = os.open(directory / 'patch-notes.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise NotesRefused('another patch-notes send is running') from None
-        yield
-    finally:
-        os.close(fd)
-
-
 def load(path):
-    """Read a patch-notes record, refusing damaged or malformed JSON rather than guessing."""
+    """A patch-notes record. `parts` holds one message, or several for notes sent before they had to fit one."""
     try:
-        state = json.loads(path.read_text())
+        return json.loads(path.read_text())
     except FileNotFoundError:
         return {'versions': {}}
-    except (OSError, ValueError, RecursionError):
-        state = None
-    versions = state.get('versions') if isinstance(state, dict) else None
-    if not isinstance(versions, dict):
-        raise NotesRefused(f'{path.name} is not a patch-notes record')
-    seen = set()
-    for entry in versions.values():
-        states = entry.get('parts') if isinstance(entry, dict) else None
-        if not (isinstance(states, list) and 1 <= len(states) <= MAX_PARTS
-                and isinstance(entry.get('sha256'), str) and HASH.fullmatch(entry['sha256'])):
-            raise NotesRefused(f'{path.name} is not a patch-notes record')
-        for part in states:
-            if not isinstance(part, dict):
-                raise NotesRefused(f'{path.name} is not a patch-notes record')
-            if 'message_id' in part:
-                if not (isinstance(part['message_id'], str) and ID.fullmatch(part['message_id'])
-                        and isinstance(part.get('channel_id'), str) and ID.fullmatch(part['channel_id'])
-                        and part['message_id'] not in seen):
-                    raise NotesRefused(f'{path.name} is not a patch-notes record')
-                seen.add(part['message_id'])
-    return state
 
 
 async def destination(client, *, owner_id, guild_id, channel):
@@ -176,73 +126,47 @@ async def pin(room, entry, version, out):
     out(f'{version}: message {message_id} is pinned in {where}')
 
 
-async def pin_posted(version, *, token, data, guild_id, channel, out=print):
-    path = data / 'patch-notes-server.json'
-    with locked(data):
-        state = load(path)
-        entry = state['versions'].get(version)
+async def send(version, text, *, token, owner_id, data, out=print, guild_id=None, channel=None):
+    """Send the notes once, and pin them in a channel. No text: only pin what the record says was posted there."""
+    path = data / ('patch-notes.json' if channel is None else 'patch-notes-server.json')
+    state = load(path)
+    entry = state['versions'].get(version)
+    if text is None:
         if not entry or not all(part.get('message_id') for part in entry['parts']):
             raise NotesRefused(f'{version} is not fully posted in a channel; send it first')
-        client = discord.Client(intents=discord.Intents.none())
+    else:
+        text = one_message(text if channel is None else channel_post(version, text))
+        digest = hashlib.sha256(json.dumps([text]).encode()).hexdigest()
+        if entry and entry['sha256'] != digest:
+            raise NotesRefused(f'{version} was already sent with different notes; use a new version')
+        entry = state['versions'].setdefault(version, {'sha256': digest, 'parts': [{}]})
+    posted = all(part.get('message_id') for part in entry['parts'])
+    if posted and channel is None:
+        out(f'{version}: already sent')
+        return
+    client = discord.Client(intents=discord.Intents.none())
+    try:
+        await client.login(token)
         try:
-            await client.login(token)
-            try:
-                room = await destination(client, owner_id=None, guild_id=guild_id, channel=channel)
-            except Exception as exc:
-                raise PinFailed(f'#{channel} could not be read ({type(exc).__name__}: {exc})') from None
+            room = await destination(client, owner_id=owner_id, guild_id=guild_id, channel=channel)
+        except Exception as exc:
+            if not posted:
+                raise
+            raise PinFailed(f'#{channel} could not be read ({type(exc).__name__}: {exc})') from None
+        if not posted:
+            private_json(path, state)
+            message = await room.send(text, nonce=nonce(version, digest, '' if channel is None else f'#{room.id}'),
+                                      allowed_mentions=NO_MENTIONS, suppress_embeds=True)
+            if not (ID.fullmatch(str(message.id)) and ID.fullmatch(str(room.id))):
+                raise SendFailed(f'Discord answered with message id {message.id!r} in {room.id!r}')
+            entry['parts'][0].update(message_id=str(message.id), channel_id=str(room.id))
+            private_json(path, state)
+            out(f'{version}: sent as message {message.id} ({units(text)} chars)')
+        if channel is not None:
             await pin(room, entry, version, out)
             private_json(path, state)
-        finally:
-            await client.close()
-
-
-async def send(version, text, *, token, owner_id, data, out=print, guild_id=None, channel=None):
-    if channel is not None:
-        text = channel_post(version, text)
-    chunks = parts(text)
-    if channel is not None and len(chunks) != 1:
-        raise NotesRefused(f'a channel post is one message, and this summary needs {len(chunks)}; shorten it')
-    digest = hashlib.sha256(json.dumps(chunks).encode()).hexdigest()
-    hashes = [hashlib.sha256(chunk.encode()).hexdigest() for chunk in chunks]
-    path = data / ('patch-notes.json' if channel is None else 'patch-notes-server.json')
-    with locked(data):
-        state = load(path)
-        entry = state['versions'].get(version)
-        if entry and (entry['sha256'] != digest or len(entry['parts']) != len(chunks)):
-            raise NotesRefused(f'{version} was already sent with different notes; use a new version')
-        if entry is None:
-            entry = state['versions'][version] = {'sha256': digest, 'parts': [{} for _ in chunks]}
-        posted = all(part.get('message_id') for part in entry['parts'])
-        if posted and channel is None:
-            out(f'{version}: all {len(chunks)} parts were already sent')
-            return
-        client = discord.Client(intents=discord.Intents.none())
-        try:
-            await client.login(token)
-            try:
-                dm = await destination(client, owner_id=owner_id, guild_id=guild_id, channel=channel)
-            except Exception as exc:
-                if not posted:
-                    raise
-                raise PinFailed(f'#{channel} could not be read ({type(exc).__name__}: {exc})') from None
-            for index, (chunk, part) in enumerate(zip(chunks, entry['parts']), 1):
-                if part.get('message_id'):
-                    out(f'part {index}/{len(chunks)}: already sent')
-                    continue
-                part.update(attempted_at=time.time(), sha256=hashes[index - 1])
-                private_json(path, state)
-                message = await dm.send(chunk, nonce=nonce(version, digest, index, '' if channel is None else f'#{dm.id}'),
-                                        allowed_mentions=NO_MENTIONS, suppress_embeds=True)
-                if not (ID.fullmatch(str(message.id)) and ID.fullmatch(str(dm.id))):
-                    raise SendFailed(f'Discord answered part {index} with message id {message.id!r} in {dm.id!r}')
-                part.update(message_id=str(message.id), channel_id=str(dm.id))
-                private_json(path, state)
-                out(f'part {index}/{len(chunks)}: sent as message {message.id} ({units(chunk)} chars)')
-            if channel is not None:
-                await pin(dm, entry, version, out)
-                private_json(path, state)
-        finally:
-            await client.close()
+    finally:
+        await client.close()
 
 
 DRAFT = obj({'notes': STRING})
@@ -259,9 +183,7 @@ async def draft(version, facts, *, chat, model, effort, voice_notes='', **routin
 def drafted(text, status):
     if status != 'completed' or not text:
         raise SendFailed(f'the draft came back {status}')
-    if len(parts(text)) != 1:
-        raise NotesRefused('the draft needs more than one message; ask for it again, shorter')
-    return text
+    return one_message(text)
 
 
 async def draft_from_controller(version, facts):
@@ -323,20 +245,16 @@ def main(argv=None):
             token, guild = os.getenv('DISCORD_TOKEN', ''), os.getenv('GENE_GUILD_ID', '')
             if not token or not ID.fullmatch(guild):
                 raise NotesRefused('DISCORD_TOKEN and GENE_GUILD_ID must be set')
-            asyncio.run(pin_posted(args.version, token=token, data=Path(os.getenv('FRI_DATA', '/data')),
-                                   guild_id=int(guild), channel=args.channel))
+            asyncio.run(send(args.version, None, token=token, owner_id=None, data=Path(os.getenv('FRI_DATA', '/data')),
+                             guild_id=int(guild), channel=args.channel))
             return 0
         try:
             text = sys.stdin.buffer.read().decode('utf-8')
         except UnicodeDecodeError:
             raise NotesRefused('the notes are not UTF-8') from None
         if args.command == 'preview':
-            post = text if args.channel is None else channel_post(args.version, text)
-            chunks = parts(post)
-            if args.channel is not None and len(chunks) != 1:
-                raise NotesRefused(f'a channel post is one message, and this summary needs {len(chunks)}; shorten it')
-            for index, chunk in enumerate(chunks, 1):
-                print(f'--- part {index} ({units(chunk)} chars)\n{chunk}')
+            post = one_message(text if args.channel is None else channel_post(args.version, text))
+            print(f'--- {units(post)} chars\n{post}')
             return 0
         if args.command == 'draft':
             if not text.strip():

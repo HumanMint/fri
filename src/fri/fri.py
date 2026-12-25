@@ -1446,15 +1446,14 @@ class Fri(discord.Client):
     def posted_notes(self):
         """Message id -> channel id of every patch-notes part Discord confirmed, in #fri-chat or the owner's DM.
         A damaged record names none, so those posts stay unavailable."""
-        from .fri_patch_notes import NotesRefused, load
+        from .fri_patch_notes import load
         posted = {}
         for name in ('patch-notes-server.json', 'patch-notes.json'):
             try:
-                state = load(self.data/name)
-            except NotesRefused:
+                posted.update([(part['message_id'], part['channel_id']) for entry in load(self.data/name)['versions'].values()
+                               for part in entry['parts'] if 'message_id' in part])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
-            posted.update((part['message_id'], part['channel_id']) for entry in state['versions'].values()
-                          for part in entry['parts'] if 'message_id' in part)
         return posted
 
     @staticmethod
