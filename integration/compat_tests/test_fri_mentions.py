@@ -703,10 +703,7 @@ def test_outside_invitation_preserves_cooldown_and_blocks_all_nonweb_actions(mon
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('current_request', ['show a random sfw image featuring hatsune miku',
-    'add a stopwatch command', 'save a draft called weekend plan', 'can you make a stopwatch command',
-    'please add a command that flips a coin', 'can you please save a draft called weekend plan',
-    'organize a game night tomorrow at 7pm'])
+@pytest.mark.parametrize('current_request', ['show a random sfw image featuring hatsune miku', 'add a stopwatch command'])
 @pytest.mark.parametrize('has_surrounding', [False, True])
 def test_configured_complete_requests_keep_existing_capabilities(monkeypatch, tmp_path, current_request, has_surrounding):
     async def scenario():

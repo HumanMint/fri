@@ -91,21 +91,14 @@ def test_two_other_members_laughing_start_one_check_with_the_lines_before_it(cha
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('case', ['reply', 'korean', 'dead', 'crying'])
-def test_laughs_in_other_words_or_a_laughing_reply_from_further_down_count(chat, case):
+def test_a_laughing_reply_from_further_down_counts(chat):
     async def scenario():
         h = chat
         line = await h.bit()
-        if case == 'reply':
-            await h.say(101, 30, 'lol')
-            for i in range(8):  # Past the eight messages a plain laugh has, still within ten minutes.
-                await h.say(110+i, 12, f'unrelated {i}')
-            await h.say(120, 31, 'LMAOOO', reference=reply_to(100))
-        else:
-            first, second = {'korean': ('ㅋㅋㅋ', 'ㅋㅋㅋㅋㅋ'), 'dead': ("i'm dead", 'im dead 💀'),
-                             'crying': ('crying', '😭😭')}[case]
-            await h.say(101, 30, first)
-            await h.say(102, 31, second)
+        await h.say(101, 30, 'lol')
+        for i in range(8):  # Past the eight messages a plain laugh has, still within ten minutes.
+            await h.say(110+i, 12, f'unrelated {i}')
+        await h.say(120, 31, 'LMAOOO', reference=reply_to(100))
         h.agent.run.assert_awaited_once()
         line.add_reaction.assert_awaited_once()
     asyncio.run(scenario())

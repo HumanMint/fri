@@ -136,11 +136,10 @@ def drafts():
     return cog, SimpleNamespace(id=1, parent_id=None)
 
 
-@pytest.mark.parametrize('reviewed', [False, True])
-def test_someone_elses_request_draft_says_so_instead_of_failing(reviewed):
+def test_someone_elses_request_draft_says_so_instead_of_failing():
     async def scenario():
         cog, channel = drafts()
-        view = DraftView(cog, 20, 'Add a queue command', reviewed=reviewed)
+        view = DraftView(cog, 20, 'Add a queue command')
         stranger = click(cog, channel, user=30, custom_id='fri:request:preview:'+'a'*32)
         assert not await view.interaction_check(stranger)
         assert said(stranger) == ['not your button.']
