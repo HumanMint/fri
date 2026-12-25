@@ -367,14 +367,10 @@ async def tell(fri, job_id, actor):
         return notice_text(str(exc)), False
     except TAP_FAILURES:
         return 'didn’t send it. tap again later.', False
-    lease = claimed.get('lease') if isinstance(claimed, dict) else None
-    if not isinstance(lease, str) or not lease:
-        LOG.warning('Requester notice claim for %s came back without a lease; nothing sent', job_id)
-        return 'didn’t send it. tap again later.', False
+    lease = claimed['lease']
     state, message_id, sending = 'failed', '', False
     try:
-        if not isinstance(claimed.get('job'), dict) or any(
-                str(claimed['job'].get(key)) != str(job.get(key)) for key in ('user_id', 'source_url', 'approved_sha')):
+        if any(str(claimed['job'].get(key)) != str(job.get(key)) for key in ('user_id', 'source_url', 'approved_sha')):
             raise Unreachable('their report changed while i looked. tap again')
         if fetched:
             channel = await fri.fetch_channel(channel.id)
@@ -387,8 +383,7 @@ async def tell(fri, job_id, actor):
             raise Unreachable(notice_text(str(exc)).strip().rstrip('.')[:300] or 'gene said no') from None
         postable(fri, channel)
         sending = True
-        post_id = job_id+lease[:8] if re.fullmatch(r'[0-9a-f]{8,}', lease) else job_id
-        result = await send_once(fri, {'id': post_id, 'target_id': str(channel.id),
+        result = await send_once(fri, {'id': job_id+lease[:8], 'target_id': str(channel.id),
                                        'body': told_line(job['approved_sha'])}, reply_to=message.id)
         message_id, state = str(int(result['id'])), 'sent'
         text = f'told them: {message.jump_url}'
@@ -410,10 +405,8 @@ async def tell(fri, job_id, actor):
                                  {**scope, 'lease': lease, 'state': state, 'message_id': message_id})
     except (commands.UserFeedbackCheckFailure, *TAP_FAILURES):
         LOG.warning('Requester notice outcome for %s not recorded; it stays unretried', job_id)
-    if state == 'sent' and isinstance(recorded, dict) and recorded.get('state') == 'invalidated':
-        reason = recorded.get('reason')
-        why = (reason.strip().rstrip('.')[:300] if isinstance(reason, str) and reason.strip() else '') or (
-            'gene’s checks stopped holding while it went out')
+    if state == 'sent' and recorded and recorded['state'] == 'invalidated':
+        why = recorded['reason'].strip().rstrip('.')[:300]
         try:
             await channel.get_partial_message(int(message_id)).delete()
             return notice_text(f'took the reply back: {why}.'), False
