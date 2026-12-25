@@ -437,10 +437,8 @@ class Agent:
         return await analyze(self.fri.chat, instruction, data, model, effort, schema, headers=headers, **options)
 
     async def profile(self, channel, user):
-        # A history channel's narrower answer says the removal cutoff on Discord's clock to a Fri that asks, where the
-        # controller offers it (#368); older Fris check that answer field for field, so it's only on request.
         return await self.fri.api('POST', '/agent/context', {
-            **self.identity(user, self.fri.guild_id), 'channel_id': str(channel), 'discord_cutoffs': True})
+            **self.identity(user, self.fri.guild_id), 'channel_id': str(channel)})
 
     async def profiles(self, channel, users):
         """Many members' profiles in one controller call; one by one where profile is replaced or the controller lacks it."""
@@ -450,8 +448,7 @@ class Agent:
         try:
             for start in range(0, 0 if one_by_one else len(users), 100):  # The controller takes at most 100 ids a call.
                 got = await self.fri.api('POST', '/agent/contexts', {
-                    'guild_id': str(self.fri.guild_id), 'channel_id': str(channel), 'user_ids': users[start:start+100],
-                    'discord_cutoffs': True})
+                    'guild_id': str(self.fri.guild_id), 'channel_id': str(channel), 'user_ids': users[start:start+100]})
                 if not isinstance(got, dict) or not isinstance(got.get('profiles'), dict):
                     break  # An older controller (or a stand-in) that doesn't know the path.
                 found.update(got['profiles'])

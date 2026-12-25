@@ -27,16 +27,12 @@ class Admission(Identity):
 
 class Context(Identity):
     channel_id: str
-    # A Fri that holds a history channel's link target to the removal on Discord's clock asks for it in the narrower
-    # answer (HumanMint/fri#368, the history-cutoffs capability); older Fris check that answer field for field.
-    discord_cutoffs: bool = False
 
 
 class Contexts(BaseModel):
     guild_id: str
     channel_id: str
     user_ids: list[str] = Field(max_length=100)
-    discord_cutoffs: bool = False
 
 
 class Author(BaseModel):
@@ -120,15 +116,14 @@ def register(app, store, settings, auth, actor):
     def context(body: Context):
         if not context_scope(settings, body):
             profile = agent.context(body.channel_id, body.user_id, body.guild_id)
-            keys = ('enabled', 'revision', 'removed_at', *(('removed_at_discord',) if body.discord_cutoffs else ()))
-            return {key: profile[key] for key in keys}
+            return {key: profile[key] for key in ('enabled', 'revision', 'removed_at', 'removed_at_discord')}
         return agent.context(body.channel_id, body.user_id, body.guild_id)
 
     @app.post('/agent/contexts', dependencies=[auth('fri')])
     def contexts(body: Contexts):
         wide = context_scope(settings, body)
         profiles = agent.contexts(body.channel_id, body.user_ids, body.guild_id)
-        keys = ('enabled', 'revision', 'removed_at', *(('removed_at_discord',) if body.discord_cutoffs else ()))
+        keys = ('enabled', 'revision', 'removed_at', 'removed_at_discord')
         return {'profiles': profiles if wide else {u: {k: p[k] for k in keys} for u, p in profiles.items()}}
 
     @app.post('/agent/authors/check', dependencies=[auth('fri')])

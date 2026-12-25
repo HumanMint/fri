@@ -100,7 +100,7 @@ def test_gene_ahead_of_discord_a_message_sent_just_after_the_reenable_is_kept(ge
 def test_the_profile_says_the_cutoffs_on_discords_clock_beside_gene_s_own(gene):
     """Fri holds a member's words to the same cutoff (fri #331, #337), so the profile says it: erased_at and
     removed_at as before, on Gene's clock, which an older Fri reads, and the same on Discord's clock beside them.
-    A history channel's narrower answer, which older Fris check field for field, is as before."""
+    A history channel's narrower answer says the removal alone, on both."""
     now = REAL()
     before = profile(gene)
     assert before['erased_at_discord'] == before['removed_at_discord'] == 0
@@ -111,7 +111,7 @@ def test_the_profile_says_the_cutoffs_on_discords_clock_beside_gene_s_own(gene):
     asked = discord.utils.snowflake_time(int(source(now)['id'])).timestamp()
     assert answer['erased_at_discord'] == answer['removed_at_discord'] == pytest.approx(asked, abs=0.002)
     assert within(answer['erased_at'], erasing, -2)
-    assert set(profile(gene, channel='3')) == {'enabled', 'revision', 'removed_at'}
+    assert set(profile(gene, channel='3')) == {'enabled', 'revision', 'removed_at', 'removed_at_discord'}
 
 
 def test_an_erasure_with_no_discord_event_holds_a_few_seconds_past_gene_s_stamp(gene):
