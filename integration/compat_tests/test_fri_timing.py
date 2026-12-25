@@ -213,8 +213,12 @@ def test_a_bare_fri_waits_for_the_question_and_answers_both_once(monkeypatch, tm
         question = message('is the end portal under spawn or the other one')  # No "fri" in it.
         tasks = [asyncio.create_task(agent.handle(bare))]
         try:
-            while agent.bursts.group(bare) is None:
-                await asyncio.sleep(0)
+            async with asyncio.timeout(2):
+                while agent.bursts.group(bare) is None and not tasks[0].done():
+                    await asyncio.sleep(0)
+            if tasks[0].done():
+                tasks[0].result()
+            assert agent.bursts.group(bare) is not None
             await asyncio.sleep(3)  # Twice the usual 1.5 s debounce: without the longer wait, the bare line is answered here.
             fri.chat_once.assert_not_awaited()
             tasks.append(asyncio.create_task(agent.handle(question)))
