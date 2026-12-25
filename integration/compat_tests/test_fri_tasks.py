@@ -253,7 +253,6 @@ def test_my_memory_lists_tasks_and_cancels_one_from_the_select(api):
             assert '**Scheduled tasks & check-ins**' in embed.description and 'update the mods' in embed.description
             select = next(item for item in view.children if getattr(item, 'placeholder', '') == 'Cancel a scheduled task or check-in')
             assert [o.value for o in select.options] == [row['id']] and select.custom_id.startswith('fri:memory:cancel_task:')
-            assert panel.COMPONENT.fullmatch(select.custom_id)
             select._values = [row['id']]
             click.data = {}
             interaction = SimpleNamespace(**{**vars(click), 'id': int(source(9, interaction=True).id)})

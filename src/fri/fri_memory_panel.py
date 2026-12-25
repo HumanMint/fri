@@ -1,6 +1,5 @@
 """Private, member-bound controls for a member's exact personal preferences."""
 
-import re
 import uuid
 
 import discord
@@ -13,16 +12,7 @@ from .fri_reports import privacy_change
 
 NO_MENTIONS = discord.AllowedMentions.none()
 SHOWN = 25  # Discord's limit for one select menu.
-COMPONENT = re.compile(r'^fri:memory:(?:(?:open|choose|remove|replace|edit|share|confirm|keep|summary|clear|rewrite|previous|next|cancel_task):'
-                       r'[a-f0-9]{32}|open:[0-9]{1,20})$')
 OPEN = r'fri:memory:open:(?P<member>[0-9]{1,20})'
-
-
-def memory_component(interaction, bot_id):
-    kind = getattr(getattr(interaction, 'type', None), 'value', None)
-    return bool(interaction.guild_id is None and kind in (3, 5) and
-        COMPONENT.fullmatch(str((interaction.data or {}).get('custom_id', ''))) and
-        (kind == 5 or getattr(getattr(getattr(interaction, 'message', None), 'author', None), 'id', None) == bot_id))
 
 
 def scope_for(cog, interaction):

@@ -10,7 +10,7 @@ from discord.state import ConnectionState
 from discord.ui.view import ViewStore
 
 from compat_tests.fri_actions_helpers import harness
-from fri.fri_memory_panel import MemoryLauncher, memory_component
+from fri.fri_memory_panel import MemoryLauncher
 from fri.fri_requests import DraftView
 
 FRI = 99
@@ -113,14 +113,6 @@ def test_edit_my_memory_opens_only_the_clickers_own_and_says_why_otherwise(monke
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-
-def test_dm_dispatch_admits_the_persistent_memory_button():
-    interaction = SimpleNamespace(guild_id=None, type=SimpleNamespace(value=3),
-        message=SimpleNamespace(author=SimpleNamespace(id=FRI)), data={'custom_id': 'fri:memory:open:20'})
-    assert memory_component(interaction, FRI)
-    interaction.data['custom_id'] = 'fri:memory:open:20x'
-    assert not memory_component(interaction, FRI)
 
 
 def test_fri_registers_the_persistent_and_ended_buttons():

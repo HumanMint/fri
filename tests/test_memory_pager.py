@@ -94,7 +94,7 @@ def test_other_member_cannot_turn_pages():
     asyncio.run(scenario())
 
 
-def test_pager_components_pass_dm_routing_and_fit_discord_rows():
+def test_pager_components_fit_discord_rows():
     async def scenario():
         cog, scope, state, click = fixture()
         cog.profiles = True
@@ -106,10 +106,6 @@ def test_pager_components_pass_dm_routing_and_fit_discord_rows():
         view.to_components()  # discord.py validates the 5-row component budget.
         assert len(view.children[0].options) == 25
         assert button(view, 'Yes, share server-wide')
-        for label in ('previous', 'next'):
-            click.type = NS(value=3)
-            click.data = {'custom_id': button(view, label).custom_id}
-            assert panel.memory_component(click, 99)
     asyncio.run(scenario())
 
 
