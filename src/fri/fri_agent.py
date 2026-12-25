@@ -1067,10 +1067,7 @@ class Agent:
     async def revision(self, user):
         """The member's privacy revision, which erasing through Fri, the panel, Gene or Red advances."""
         profile = await self.profile(self.fri.workshop_id, user)
-        current = profile['revision']
-        if not isinstance(current, int) or isinstance(current, bool):
-            return current  # As the controller gave it, so callers check it as before.
-        read = Revision(current)
+        read = Revision(profile['revision'])
         read.erased_at = (valid_time(profile.get('erased_at_discord')) or 0) if profile.get('enabled') else 0
         return read
 
@@ -2364,22 +2361,13 @@ class Agent:
 
     async def gene_withdrawn(self, batch, held):
         """Of these (message ID, author) a learning pass is about to send, those Gene knows were withdrawn, as its
-        finish would refuse them: a withdrawal only Gene knows about, one Fri never saw (fri #335). A controller that
-        can't say, or an answer that isn't one, raises ValueError: nothing is sent, and the pass stops as a failed read
-        does, its batch read again."""
+        finish would refuse them: a withdrawal only Gene knows about, one Fri never saw (fri #335)."""
         held = [(str(i), str(user)) for i, user in held]
         if not held:
             return set()
         answer = await self.fri.api('POST', f'/agent/learning/{batch}/withdrawn',
                                     {'messages': [{'id': i, 'user_id': user} for i, user in held]})
-        withdrawn = answer.get('withdrawn') if isinstance(answer, dict) else None
-        asked = {i for i, _ in held}
-        # Only the IDs it was asked about, as strings: anything else (null, an object, a number, another ID) means the
-        # answer can't be trusted at all, so nothing is sent (fri #346).
-        if (not isinstance(withdrawn, list) or len(withdrawn) > len(asked)
-                or not all(isinstance(i, str) and i in asked for i in withdrawn)):
-            raise ValueError("What Gene knows was taken back couldn't be read; this pass waits")
-        return set(withdrawn)
+        return set(answer['withdrawn'])
 
     def unmoved(self, channel, records, held, window=None, verify=None):
         """A learning pass's summary request's fence (Agent.run's `erased`, see learn), so no erased
@@ -2571,7 +2559,7 @@ class Agent:
                 'authors': [{'user_id': str(user), 'revision': revision} for user, revision in sorted(authors)]})
         except ControllerRejected:
             return False
-        return isinstance(answer, dict) and answer.get('ok') is True
+        return answer.get('ok') is True
 
     def versions(self, channel):
         """The live view's rows by ID, as when each was taken in."""
