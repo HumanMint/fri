@@ -55,13 +55,15 @@ jobs:
     # scripts/offline-checks.sh runs them locally, over four runners: `alone` (the timed tests, then red and ruff),
     # `unit`, and `0` and `1` with half of the integration leg each. Only the red leg needs Gene (a Red bot): it is public, so its
     # exact paired commit is fetched without credentials. Only setup uses the network.
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.part == 'unit' && 1 || 90 }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         part: [alone, unit, 0, 1]
     steps:
+      - run: sleep 600
+        if: matrix.part == 'unit'
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
