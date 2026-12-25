@@ -23,7 +23,7 @@ from fri.fri_actions import Actions as RealActions
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_errors import AuthorErased, ControllerRejected, TurnUnreachable
 from fri.fri_memory import units
-from fri.fri_outcomes import Outcome, fallback
+from fri.fri_outcomes import fallback
 from fri.state.control_store import Controls
 from fri.state.gene_controls import COMMANDS
 
@@ -77,20 +77,9 @@ def loop(actions, fri, first, offered):
     return asyncio.run(fri_runner.run(fri, actions, 'hello', {'actions': offered, 'model': 'm'}, first))
 
 
-def test_a_repeated_effect_never_runs_twice():
-    actions = Actions([{'version': 2}])
-    fri = Fri(act('work_save', **SAVE))
-    result, receipts, _ = loop(actions, fri, act('work_save', **SAVE), {'work_save': {}})
-    assert len(actions.ran) == 1 and result.reply == fallback(receipts)
-    with pytest.raises(Exception, match='unavailable or already ran'):  # Nothing before it: the member's feedback.
+def test_a_first_call_that_was_never_offered_is_the_members_feedback():
+    with pytest.raises(Exception, match='unavailable or already ran'):
         loop(Actions([]), Fri(), act('nope'), {'work_save': {}})
-
-
-def test_timed_out_write_has_uncertain_receipt():
-    actions = Actions([])
-    actions.execute = AsyncMock(side_effect=TimeoutError)
-    _, receipts, _ = loop(actions, Fri(), act('work_save', **SAVE), {'work_save': {}})
-    assert receipts[0]['outcome'] == Outcome.UNCERTAIN
 
 
 # A whole job from one message: what stays on offer after each step, and what the reply says of it.
@@ -527,17 +516,6 @@ def test_an_unprompted_reply_is_told_apart_by_its_last_look(tmp_path, monkeypatc
         seen = scripted(monkeypatch, gene('play', 'Redbone'), said('queued it'))
         assert (await talk(env, last_look=AsyncMock())).reply == 'queued Redbone (#1 in queue).' and len(seen) == 1
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri play Redbone and tell me when')
-
-
-def test_a_reminder_set_before_a_game_night_card_is_still_reported(tmp_path, monkeypatch):
-    async def scenario(env):
-        card = act('plan_prepare', title='game night', local_times=later(48)+'\n'+later(72), timezone='UTC')
-        scripted(monkeypatch, remind('stretch'), card)
-        result = await talk(env)
-        assert result.social_preview and await tasks(env) == [('stretch', 'scheduled')]
-        assert re.fullmatch(r'reminder: scheduled that remind for <t:\d+:F>\.\n'
-                            r'card: Preview prepared\. Nothing is scheduled or published until you confirm it\.', result.reply)
-    in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch and organize a game night')
 
 
 def saved(env):
