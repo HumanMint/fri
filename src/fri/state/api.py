@@ -5,6 +5,7 @@ import hmac
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Request as HTTPRequest
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .config import Settings
@@ -345,7 +346,10 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
     app.state.store = store
 
     def auth(*roles):
-        def verify(authorization: str = Header(default=''), x_fri_contract: str = Header(default='')):
+        # Read from the request: as Header parameters, FastAPI would build two validators again for each of 129 routes.
+        def verify(request: HTTPRequest):
+            authorization = request.headers.get('authorization', '')
+            x_fri_contract = request.headers.get('x-fri-contract', '')
             if not any(service_ready(settings, role, authorization) for role in roles):
                 raise HTTPException(401, 'Invalid service credentials')
             if x_fri_contract and x_fri_contract != PROTOCOL:
