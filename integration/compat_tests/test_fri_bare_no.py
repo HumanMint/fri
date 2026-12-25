@@ -106,8 +106,6 @@ async def next_message_is_ordinary(w):
     assert texts == ['reply to fri how are you']
 
 
-# N2(a): the answer reaches the reply model.
-
 @pytest.mark.parametrize('text,goal', CASES)
 def test_a_bare_no_to_fris_question_reaches_the_model(monkeypatch, tmp_path, text, goal):
     async def scenario():
@@ -122,8 +120,6 @@ def test_a_bare_no_to_fris_question_reaches_the_model(monkeypatch, tmp_path, tex
             await w.fri.close()
     asyncio.run(scenario())
 
-
-# N2(a) extra and N2(f): an unaddressed bare "no" inside Fri's follow-up window.
 
 @pytest.mark.parametrize('asked', [True, False], ids=['question-pending', 'nothing-pending'])
 def test_an_unaddressed_no_in_the_follow_up_window(monkeypatch, tmp_path, asked):
@@ -147,8 +143,6 @@ def test_an_unaddressed_no_in_the_follow_up_window(monkeypatch, tmp_path, asked)
             await w.fri.close()
     asyncio.run(scenario())
 
-
-# N2(b): whatever the answer turn does, it leaves no question pending.
 
 def test_an_answer_that_tries_to_ask_again_leaves_nothing_pending(monkeypatch, tmp_path):
     async def scenario():
@@ -224,8 +218,6 @@ def test_an_answer_whose_save_is_refused_leaves_nothing_pending(monkeypatch, tmp
             await w.fri.close()
     asyncio.run(scenario())
 
-
-# N2(g) (and N2(b) case 5): the social allowance refuses the answer turn.
 
 def test_an_answer_refused_by_the_social_allowance_gets_the_fixed_line(monkeypatch, tmp_path):
     async def scenario():
@@ -313,8 +305,6 @@ def test_an_answer_in_a_ping_with_the_allowance_free_reaches_the_model(monkeypat
     asyncio.run(scenario())
 
 
-# N2(c): unchanged from the base.
-
 @pytest.mark.parametrize('text', CANCELLATIONS)
 def test_a_cancellation_still_gets_the_fixed_line(monkeypatch, tmp_path, text):
     async def scenario():
@@ -358,8 +348,6 @@ def test_a_bare_no_older_than_the_question_cancels_nothing(monkeypatch, tmp_path
     asyncio.run(scenario())
 
 
-# N2(d): the B3 case, an outage exactly at the cancel write (unchanged).
-
 def test_an_outage_at_the_cancel_write_keeps_the_question(monkeypatch, tmp_path):
     async def scenario():
         w = await world(monkeypatch, tmp_path)
@@ -379,8 +367,6 @@ def test_an_outage_at_the_cancel_write_keeps_the_question(monkeypatch, tmp_path)
             await w.fri.close()
     asyncio.run(scenario())
 
-
-# N2(e): a bare "no" while Fri is still replying to the same member (unchanged).
 
 def test_a_bare_no_while_fri_is_replying_gets_the_fixed_line_once(monkeypatch, tmp_path):
     async def scenario():
@@ -404,8 +390,6 @@ def test_a_bare_no_while_fri_is_replying_gets_the_fixed_line_once(monkeypatch, t
             await w.fri.close()
     asyncio.run(scenario())
 
-
-# N2(h): a second bare "no" after an answered one is a bare "no" with nothing pending.
 
 def test_a_second_bare_no_is_an_ordinary_turn(monkeypatch, tmp_path):
     async def scenario():
