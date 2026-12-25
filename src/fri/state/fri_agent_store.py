@@ -87,6 +87,10 @@ def initialize(db):
         # Authors' privacy revisions observed when the summary was made; older rows fail closed.
         db.execute("ALTER TABLE agent_summaries ADD COLUMN revisions TEXT NOT NULL DEFAULT '{}'")
     ls.initialize(db)  # What each report and channel summary read (gene #244).
+    # Archive exploration is gone: a claim it left holds members' words, and its settings mean nothing now.
+    db.execute("DELETE FROM agent_state WHERE key='learning_claim' AND json_valid(value) "
+               "AND json_extract(value,'$.mode')='explore'")
+    db.execute("UPDATE agent_state SET value=json_remove(value,'$.exploration_enabled','$.exploration_days') WHERE key='config'")
 
 
 class AgentStore:
@@ -136,8 +140,7 @@ class AgentStore:
     def state(self):
         with self.store.connection() as db:
             # Provider settings sit beside config, not in it: Fri's owner-settings model reads config whole.
-            return {'config': {key: value for key, value in self.config(db).items()
-                               if key not in ('exploration_enabled', 'exploration_days')}, 'version': self.get(db, 'version', 0), **self.store._providers(db),
+            return {'config': self.config(db), 'version': self.get(db, 'version', 0), **self.store._providers(db),
                     'auto_repairs_enabled': self.store._setting(db, 'repair_policy') == 'existing-features-v1',
                     'learning_schedule': self.learning_schedule(db, time.time()),
                     'started': self.get(db, 'started', 0),
@@ -255,8 +258,6 @@ class AgentStore:
                     if type(deadline) in (int, float) and deadline >= at:
                         self.put(db, key, deadline-(at-now))
                 return interrupted()
-            if pending and pending.get('mode') == 'explore':
-                return interrupted()
             if manual and now < self.get(db, 'manual_learning_after', 0):
                 return blocked('An owner-requested pass can run at most once every five minutes.')
             if not manual and now < self.get(db, 'next_learning', 0):
@@ -342,8 +343,6 @@ class AgentStore:
         now = time.time()
         if not isinstance(result.get('notes', []), list) or not isinstance(result.get('summary', ''), str):
             raise ValueError('Invalid summary output')
-        if not isinstance(result.get('observations', []), list):
-            raise ValueError('Invalid historical observations')
         # Each proposed note is read against the words of every record it may come from, before the write lock is
         # taken (gene #203); which record counts is decided inside.
         checked = {(index, row['text']): personal_note(candidate, row['text'])
@@ -356,8 +355,6 @@ class AgentStore:
             claim = self.get(db, 'learning_claim')
             if not claim or claim['id'] != batch_id:
                 raise ValueError('Learning claim expired or already completed')
-            if claim.get('mode') == 'explore':
-                raise ValueError('Archive exploration is no longer supported')
             from .store import WITHDRAWN_SECONDS
             # Fences past their week go first, so one the claim depends on invalidates it as it goes (gene #163).
             db.execute('DELETE FROM chat_message_fences WHERE at<?', (now-WITHDRAWN_SECONDS,))
