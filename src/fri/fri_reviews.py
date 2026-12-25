@@ -132,7 +132,7 @@ async def deliver_review(cog, notice):
     """Send to the configured owner only, or edit that request's previous DM."""
     if not cog.owner_id:
         raise ValueError('Fri owner is not configured')
-    owner = cog.bot.get_user(cog.owner_id) or await cog.bot.fetch_user(cog.owner_id)
+    owner = cog.get_user(cog.owner_id) or await cog.fetch_user(cog.owner_id)
     channel = await owner.create_dm()
     previous = None
     if str(channel.id) == notice.get('channel_id') and notice.get('message_id'):
@@ -144,7 +144,7 @@ async def deliver_review(cog, notice):
     embed, attachment, view = review_message(notice, tell=offers_tell(cog, notice))
     try:
         if previous:
-            if previous.author.id != cog.bot.user.id:
+            if previous.author.id != cog.user.id:
                 raise ValueError('Review message is not authored by Fri')
             return await previous.edit(content=None, embed=embed, attachments=[attachment], view=view,
                                        allowed_mentions=NO_MENTIONS)

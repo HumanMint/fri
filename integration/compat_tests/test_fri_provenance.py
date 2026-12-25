@@ -23,7 +23,7 @@ def test_live_chat_rejects_synthetic_calls_before_reading_or_saving_anything(mon
         fri.api = AsyncMock()
         fri.chat.respond = AsyncMock()
         with pytest.raises(ValueError, match='Discord event'):
-            await fri.talk(123, 456, 10, 'just finished work, absolutely cooked', 'public', 'humanmint')
+            await fri.talk(123, 456, 10, 'just finished work, absolutely cooked', 'public')
         fri.api.assert_not_awaited()
         fri.chat.respond.assert_not_awaited()
         await fri.close()
@@ -100,13 +100,13 @@ def test_payload_has_current_id_nickname_and_attributed_past_turns():
     assert asyncio.run(chat.respond('who said that?', context)).status == 'completed'
 
 
-def test_runtime_uses_event_author_not_supplied_display_name_and_saves_source(monkeypatch, tmp_path):
+def test_runtime_uses_event_author_and_saves_source(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
         calls = canned(fri)
         fri.chat.respond = AsyncMock(return_value=ChatResult(reply='yo', status='completed'))
         source = event(user=20, channel=1, name='current nickname')
-        await fri.record_turn(await fri.talk(123, 1, 20, 'yo', 'public', 'forged name', event=source))
+        await fri.record_turn(await fri.talk(123, 1, 20, 'yo', 'public', event=source))
         context = fri.chat.respond.await_args.args[1]
         assert context['speaker'] == {'user_id': '20', 'display_name': 'current nickname'}
         saved = next(body for path, body in calls if path == '/chat/turn')

@@ -123,7 +123,7 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
     async def say(cid, text, reply='bold of you', notes=(), user=20, age=0, event=None):
         fri.chat_once.return_value = ChatResult(status='completed', reply=reply, notes=list(notes))
         event = event or message(cid, text, user, age)
-        result = await fri.talk(123, cid, user, text, 'private' if cid == DM else 'public', f'member {user}', event=event)
+        result = await fri.talk(123, cid, user, text, 'private' if cid == DM else 'public', event=event)
         sent = SimpleNamespace(id=event.id+1, content=result.reply, edit=AsyncMock(), reply=AsyncMock(), channel=event.channel)
         saved = await fri.record_turn(result, sent) if result.turn else None
         return result, saved, sent

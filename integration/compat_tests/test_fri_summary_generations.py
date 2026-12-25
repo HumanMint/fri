@@ -127,7 +127,7 @@ def test_a_draft_built_on_a_withdrawn_summary_is_refused_on_its_next_check(monke
             async def respond(text, context):
                 return ChatResult(status='completed', reply='on it', draft='a raid planner that remembers builds')
             model(w, respond)
-            result = await w.fri.talk(123, GAMING, 20, 'fri make that a feature', 'public', 'member 20',
+            result = await w.fri.talk(123, GAMING, 20, 'fri make that a feature', 'public',
                                       event=w.message(GAMING, 'fri make that a feature'))
             assert result.draft and result.turn['summary_generation'] == 0
             view = DraftView(w.fri, 20, result.draft, public=True, fence=result.turn)
@@ -220,7 +220,7 @@ def test_a_summary_withdrawn_after_delivery_keeps_the_reply_unsaved(monkeypatch,
                 return ChatResult(status='completed', reply=CONTINUATION)
             model(w, respond)
             event = w.message(GAMING, 'fri what were we on about')
-            result = await w.fri.talk(123, GAMING, 20, event.content, 'public', 'member 20', event=event)
+            result = await w.fri.talk(123, GAMING, 20, event.content, 'public', event=event)
             assert result.reply == CONTINUATION  # Checked and delivered; then its source is deleted.
             await deleted(w, events[0])
             assert await w.fri.record_turn(result, SimpleNamespace(id=event.id+1, content=CONTINUATION)) is None

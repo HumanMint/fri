@@ -65,7 +65,7 @@ async def authorized(cog, interaction, user_id=None, owner=False):
     if user_id is not None and interaction.user.id != user_id:
         await notice(interaction, 'This menu belongs to another person. Open your own Fri panel.')
         return False
-    if owner and not await cog.bot.is_owner(interaction.user):
+    if owner and not await cog.is_owner(interaction.user):
         await notice(interaction, 'Only Fri’s owner can use these settings.')
         return False
     return True
@@ -184,7 +184,7 @@ async def show_requests(cog, interaction):
                     await selected(page_event, target)
                 navigate.callback = change_page
                 controls.add_item(navigate)
-        if job['state'] == 'awaiting_owner' and page == len(pages) - 1 and await cog.bot.is_owner(event.user):
+        if job['state'] == 'awaiting_owner' and page == len(pages) - 1 and await cog.is_owner(event.user):
             from .reviews import request_reference
             allow = discord.ui.Button(label='Allow coding', style=discord.ButtonStyle.primary)
 
@@ -207,7 +207,7 @@ async def show_requests(cog, interaction):
                 controls.add_item(discord.ui.Button(label='View code changes', url=url))
             if job['state'] == 'review' and not job.get('proposal_current', True):
                 description += '\n\nA newer release is live. This saved proposal needs rebuilding before approval.'
-            if job['state'] == 'review' and job.get('proposal_current', True) and await cog.bot.is_owner(event.user):
+            if job['state'] == 'review' and job.get('proposal_current', True) and await cog.is_owner(event.user):
                 approve = discord.ui.Button(label='Review release approval', style=discord.ButtonStyle.primary)
 
                 async def review(approval_event):
@@ -221,7 +221,7 @@ async def show_requests(cog, interaction):
                 controls.add_item(approve)
         if job.get('result'):
             description += '\n\n' + job['result'][:700]
-        if job['state'] in ('awaiting_owner', 'queued', 'review') and await cog.bot.is_owner(event.user):
+        if job['state'] in ('awaiting_owner', 'queued', 'review') and await cog.is_owner(event.user):
             reject = discord.ui.Button(label='Reject request', style=discord.ButtonStyle.danger)
 
             async def reject_request(rejection):

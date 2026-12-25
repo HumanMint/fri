@@ -1959,7 +1959,7 @@ class Agent:
                 return
             async with Typing(message.channel, addressed and not ambient) as typing:
                 result = await self.fri.talk(self.fri.guild_id if dm else message.guild.id, message.channel.id, message.author.id,
-                    text, 'private' if dm else 'public', message.author.display_name, event=message,
+                    text, 'private' if dm else 'public', event=message,
                     burst=burst, inspect_images=not ambient, typing=typing, **({'invitation': invitation} if invitation else {}),
                     **({'revision': since[1], 'forgotten': since[0]} if since else {}),
                     **({'last_look': room} if ambient else {}),

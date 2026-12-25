@@ -285,7 +285,6 @@ class Fri(discord.Client):
         visibility = discord.Status.online if env.get('FRI_PRESENCE') == 'online' else discord.Status.invisible
         super().__init__(intents=intents, status=visibility,
                          allowed_mentions=NO_MENTIONS, max_messages=None)
-        self.bot = self
         self.guild_id = int(env['GENE_GUILD_ID'])
         self.owner_id = int(env['GENE_OWNER_ID'])
         self.workshop_id = int(env['GENE_WORKSHOP_CHANNEL_ID'])
@@ -342,11 +341,11 @@ class Fri(discord.Client):
     def first_memory(self, saved):
         return '\n\n'+self.first_alone(saved)
 
-    async def _start_controller(self, env=None):
+    async def _start_controller(self):
         from .state.embed import Controller
         # Any failure here ends the cold start: Controller.start stops what it began, then close() runs.
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))  # For an external controller URL.
-        self.controller = await Controller.start() if env is None else await Controller.start(env)
+        self.controller = await Controller.start()
         self.url = self.controller.url
 
     async def setup_hook(self):
@@ -787,7 +786,7 @@ class Fri(discord.Client):
         result.channels = (context.get('fence') or {}).get('channels')  # As its last read was (see ready).
         return result
 
-    async def talk(self, guild_id, channel_id, user_id, text, visibility, display_name='', *, event=None, burst=(), inspect_images=True, invitation=None, revision=None, forgotten=None, typing=None, last_look=None, addressed=False, unaddressed_followup=False):
+    async def talk(self, guild_id, channel_id, user_id, text, visibility, *, event=None, burst=(), inspect_images=True, invitation=None, revision=None, forgotten=None, typing=None, last_look=None, unaddressed_followup=False):
         # `revision`: the author's privacy revision as their message came in, if known. Gene fences the
         # reply against the one read below, so an erasure before that read must stop it here. `forgotten`: their
         # local erasures then (see Agent.erasure), which the turn's fence carries beside it (fri #265).
@@ -1701,8 +1700,7 @@ class Fri(discord.Client):
             if held and before_erasure(interaction.id, getattr(revision, 'erased_at', 0)):
                 raise AuthorErased()
             result = await self.talk(interaction.guild_id, interaction.channel_id, user, text, 'private',
-                                     interaction.user.display_name, event=interaction, revision=revision,
-                                     forgotten=forgotten)
+                                     event=interaction, revision=revision, forgotten=forgotten)
             # Last before it's shown, with nothing to wait on: their erasures here since it came in, and those of
             # everyone it drew on (fri #301). talk() ends on Gene's check of the whole turn, everyone it drew on and
             # their own revision (held to the one above), so a read here would reopen that fence for them alone (fri

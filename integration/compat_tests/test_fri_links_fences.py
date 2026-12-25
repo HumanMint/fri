@@ -85,10 +85,10 @@ def test_a_revoke_the_cache_has_not_seen_closes_a_link_from_public(monkeypatch, 
         try:
             if when == 'while_signing_in':
                 with pytest.raises(commands.UserFeedbackCheckFailure):
-                    await w.fri.talk(123, GENERAL, 20, text, 'public', 'member 20', event=event)
+                    await w.fri.talk(123, GENERAL, 20, text, 'public', event=event)
                 assert sent == []
                 return
-            await w.fri.talk(123, GENERAL, 20, text, 'public', 'member 20', event=event)
+            await w.fri.talk(123, GENERAL, 20, text, 'public', event=event)
             opened = when == 'never'
             assert [row['text'] for row in sent[0]['reply_target']] == (['kev cooked with this one'] if opened else [])
             assert bool(sent[0]['images']) == (opened and image)
@@ -170,7 +170,7 @@ def test_a_link_to_a_forum_or_a_category_opens_nothing_and_crashes_nothing(monke
         event = w.message(GENERAL, text)
         try:
             assert (await evidence(w.fri.agent, event, []))['reply_target'] == []
-            await w.fri.talk(123, GENERAL, 20, text, 'public', 'member 20', event=event)
+            await w.fri.talk(123, GENERAL, 20, text, 'public', event=event)
             w.fri.chat_once.assert_awaited_once()
         finally:
             await w.fri.close()

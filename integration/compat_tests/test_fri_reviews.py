@@ -64,8 +64,8 @@ def test_delivery_edits_same_owners_dm_and_disables_mentions():
         previous = SimpleNamespace(author=SimpleNamespace(id=99), edit=AsyncMock())
         channel = SimpleNamespace(id=100, fetch_message=AsyncMock(return_value=previous), send=AsyncMock())
         owner = SimpleNamespace(create_dm=AsyncMock(return_value=channel))
-        cog = SimpleNamespace(owner_id=10, bot=SimpleNamespace(user=SimpleNamespace(id=99),
-            get_user=Mock(return_value=owner), fetch_user=AsyncMock()))
+        cog = SimpleNamespace(owner_id=10, user=SimpleNamespace(id=99),
+            get_user=Mock(return_value=owner), fetch_user=AsyncMock())
         await deliver_review(cog, notice())
         previous.edit.assert_awaited_once()
         channel.send.assert_not_awaited()
@@ -74,14 +74,14 @@ def test_delivery_edits_same_owners_dm_and_disables_mentions():
         other = {**notice(), 'channel_id': '666'}
         await deliver_review(cog, other)
         channel.send.assert_awaited_once()
-        cog.bot.get_user.assert_called_with(10)
+        cog.get_user.assert_called_with(10)
     asyncio.run(scenario())
 
 
 def test_failed_dm_reports_failure_without_approving_request():
     async def scenario():
         owner = SimpleNamespace(create_dm=AsyncMock(side_effect=TimeoutError))
-        cog = SimpleNamespace(owner_id=10, bot=SimpleNamespace(get_user=Mock(return_value=owner)),
+        cog = SimpleNamespace(owner_id=10, get_user=Mock(return_value=owner),
                               api=AsyncMock(side_effect=[notice(), {'ok': True}]))
         await notify_owner(cog)
         assert cog.api.await_args_list[1].args == (
