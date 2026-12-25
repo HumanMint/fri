@@ -11,6 +11,10 @@ worker/deployer credentials.
   `red`, which need a real Red bot) uses a Gene checkout; `setup fri` and `check unit state integration ruff`
   don't. Gene's ported controller tests live in `integration/state`, so `uv run pytest` stays fast.
   Reviewers use the same script.
+- Waiting: let the pull request's checks run the whole suites (about 4 minutes, 14 locally). Locally
+  run the tests your change touches, and a whole suite only when the checks can't answer the
+  question. Wait with one command that ends when the job does, never a chain of fixed sleeps, and
+  don't send quick calls in the same batch as a slow one.
 - Scratch space (owner, 2026-11-24): remove each review or experiment worktree or clone when its task
   ends, keeping only logs, results and evidence. Share one dependency cache (uv's default cache;
   reuse an existing environment through `UV_PROJECT_ENVIRONMENT` when the lockfile matches) instead
