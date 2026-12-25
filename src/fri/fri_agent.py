@@ -292,7 +292,6 @@ class Agent:
         self.unsent = {}  # In-flight Discord message ID -> when it was deleted (monotonic), oldest first.
         self.passes = weakref.WeakSet()  # Each running learning or exploration pass's Watch, while it runs (fri #325).
         self.learning_paused = False  # The last scheduled pass asked for no batch: the withdrawal queue is closed.
-        # Or the controller doesn't say which messages a pass holds it knows were withdrawn (fri #346).
         self.saving = set()  # Fri's delivered replies whose turn is still being saved.
         # Messages a turn's model request carried -> (when (monotonic), whether Fri or Gene wrote it), oldest first:
         # see unsend and edit.
@@ -2782,7 +2781,6 @@ class Agent:
         """One heartbeat stage. A failure is logged by class and recorded, and never skips later stages."""
         now = time.time()
         try:
-            # Older controllers send no reply_check_* settings; a missing switch is off.
             if not all(self.config.get(key) for key in switches):
                 self.stages.pop(name, None)
                 return True
