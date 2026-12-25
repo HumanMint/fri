@@ -12,6 +12,7 @@
 # fri.state. `setup fri` and `check unit state integration ruff` never touch Gene.
 # FRI_SHARD=i/n runs one share of unit, state or integration. Unit and integration shards leave out the timed tests
 # (listed in integration/shard.py), which FRI_SHARD=alone runs with nothing beside them; state shards keep theirs.
+# FRI_OFFLINE_JOBS=n (default 2) is how many shares of those legs run side by side when FRI_SHARD is unset; 1 runs each leg whole.
 # Environment overrides: GENE_SHA, GENE_REPO (default ../gene), FRI_OFFLINE_CACHE, FRI_OFFLINE_KEEP (cached Gene commits kept besides the current one, default 10;
 # setup removes older ones unused for 7 days), FRI_VENV (default .venv), FRI_OFFLINE_LEG_TIMEOUT (a coreutils `timeout` duration per leg, default 45m), OFFLINE_ISOLATION=python to accept the Python-only
 # guard (best effort) inside an outer network-denied sandbox. Bash 3.2 compatible (macOS /bin/bash).
@@ -304,12 +305,39 @@ suite() {
   fi
 }
 
+# split JOBS LEG...: unit, state and integration as shares, JOBS at a time, then their timed tests with nothing beside
+# them, then the other legs. Through xargs, not `&`: bash starts `&` jobs with SIGINT ignored, which breaks signal
+# tests, and xargs fails when any of its commands fails.
+split() {
+  local jobs=$1 self=$FRI/scripts/offline-checks.sh leg shares i pieces='' timed='' rest='' failed=0
+  shift
+  for leg in "$@"; do
+    case $leg in
+      integration) shares=$((jobs * 2)) timed="$timed $leg" ;;  # The longest leg first.
+      state) shares=$jobs ;;
+      unit) shares=1 timed="$timed $leg" ;;
+      *) rest="$rest $leg"; continue ;;
+    esac
+    i=0
+    while [ "$i" -lt "$shares" ]; do pieces="$pieces$i/$shares $leg "; i=$((i + 1)); done
+  done
+  # shellcheck disable=SC2086,SC2016  # Words are split on purpose; $0 to $2 are for the inner shell.
+  printf '%s %s\n' $pieces | xargs -P "$jobs" -n 2 sh -c 'FRI_SHARD=$1 exec "$0" check "$2"' "$self" || failed=1
+  # shellcheck disable=SC2086
+  if [ -n "$timed" ]; then FRI_SHARD=alone "$self" check $timed || failed=1; fi
+  # shellcheck disable=SC2086
+  if [ -n "$rest" ]; then "$self" check $rest || failed=1; fi
+  [ "$failed" = 0 ] || die 'one or more offline checks failed'
+  echo 'check: every share passed'
+}
+
 check() {
-  local legs=${*:-unit state integration red ruff} leg
+  local legs=${*:-unit state integration red ruff} leg jobs=${FRI_OFFLINE_JOBS:-2}
   LEGS=$legs
   for leg in $legs; do
     case $leg in unit | state | integration | red | ruff) ;; *) die "unknown leg: $leg (use unit, state, integration, red, ruff)" ;; esac
   done
+  case $jobs in '' | *[!0-9]* | 0) die "FRI_OFFLINE_JOBS must be a whole number from 1, got: $jobs" ;; esac
   case " $legs " in
     *" red "*)
       need_gene
@@ -323,6 +351,11 @@ check() {
       ;;
   esac
   [ -x "$FRI_VENV/bin/python" ] || die "no Fri environment at $FRI_VENV; run: scripts/offline-checks.sh setup"
+  case " $legs " in
+    *" unit "* | *" state "* | *" integration "*)
+      # shellcheck disable=SC2086
+      if [ "$jobs" -gt 1 ] && [ -z "${FRI_SHARD:-}" ]; then split "$jobs" $legs; return; fi ;;
+  esac
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/fri-offline.XXXXXX")
   trap 'rm -rf "$WORK"' EXIT
   mkdir -p "$WORK/home" "$WORK/tmp" "$WORK/config" "$WORK/cache" "$WORK/guard" "$WORK/logs"
