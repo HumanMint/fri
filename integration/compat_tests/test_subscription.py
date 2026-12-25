@@ -109,19 +109,7 @@ def corrupt(status):
     return httpx.Response(status, headers={'Content-Encoding': 'gzip'}, stream=Corrupt())
 
 
-def test_renewal_without_the_plan_scope_is_a_refusal(tmp_path, caplog):
-    path = tmp_path / 'session.json'
-    expired(path)
-    withdrawn = httpx.Response(200, json={'access_token': 'private-a', 'refresh_token': 'private-r', 'scope': 'openid',
-                                          'token_type': 'Bearer', 'expires_in': 60})
-    session = Subscription(path, httpx.MockTransport(lambda _: withdrawn))
-    with pytest.raises(SubscriptionError, match='Reconnect') as exc:
-        session.access_token()
-    assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
-    assert 'renewal rejected: plan scope missing' in caplog.text and 'private' not in caplog.text
-
-
-def test_a_withdrawn_plan_stays_refused_and_a_reconnect_still_works(tmp_path):
+def test_a_withdrawn_plan_stays_refused_and_a_reconnect_still_works(tmp_path, caplog):
     path = tmp_path / 'session.json'
     saved = expired(path)
     spent = []
@@ -139,6 +127,7 @@ def test_a_withdrawn_plan_stays_refused_and_a_reconnect_still_works(tmp_path):
             session.access_token()
         assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
     assert session.refusals == 1
+    assert 'renewal rejected: plan scope missing' in caplog.text and 'private' not in caplog.text
     # Neither the plan-less token nor its scopes are kept, so a renewal that leaves out scope can't revive the
     # plan, and scripts/connect_chatgpt.py builds the new record on the one it had.
     assert json.loads(path.read_text()) == saved
