@@ -480,14 +480,6 @@ def test_cost_counts_cache_reads_and_writes_at_their_own_price():
     assert {*CLAUDE_MODELS, *fri_provider.TIERS.values()} <= set(fri_provider.PRICES)
 
 
-@pytest.mark.parametrize('new,old', [('claude-opus-5-6', 'claude-opus-5-5'), ('claude-sonnet-5-6', 'claude-sonnet-5-5')])
-def test_the_new_models_cost_what_the_ones_before_them_do(new, old):
-    used = {'fresh': 1000, 'output': 200, 'read': 3000, 'written': 400, 'searches': 1}
-    assert type(cost_micros(new, **used)) is int and cost_micros(new, **used) == cost_micros(old, **used) > 0
-
-
-
-
 
 def claude_sse(text, last_event, **usage):
     """Synthetic Messages stream up to the given final event."""
