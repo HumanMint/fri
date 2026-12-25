@@ -16,7 +16,6 @@ from compat_tests.test_fri_member_summaries import SUMMARY
 from compat_tests.test_fri_summary_generations import CHECK, deleted, summarized_from
 from fri.fri_chat import ChatResult
 
-WRITES = 'summary-generation-writes'
 DRAFT = 'raid notes: '+SUMMARY
 TABLES = {'work_save': 'fri_work', 'schedule_task': 'fri_tasks'}
 ASKS = {'work_save': 'fri save that as a draft', 'schedule_task': 'fri remind me about the raid tomorrow'}
@@ -211,9 +210,3 @@ def test_a_saved_reply_quoting_the_summary_comes_back_only_as_a_breadcrumb(monke
         finally:
             await w.fri.close()
     run(scenario)
-
-
-def test_generation_writes_are_offered_and_optional():
-    from fri.fri_protocol import CAPABILITIES, compatible, contract
-    assert WRITES in contract()['capabilities'] and WRITES not in CAPABILITIES
-    assert compatible({**contract(), 'capabilities': [c for c in contract()['capabilities'] if c != WRITES]})

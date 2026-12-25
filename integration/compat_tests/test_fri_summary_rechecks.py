@@ -26,6 +26,7 @@ from compat_tests.test_fri_member_profiles import (
 )
 from compat_tests.test_fri_member_summaries import summarizer
 from compat_tests.test_fri_summary_withdrawals import exchanges
+from fri import fri_member_summary
 from fri.fri_member_summary import build
 
 SAID = 'they planned the lavender bicycle thing'  # The kept summary, naming what one message said.
@@ -34,9 +35,7 @@ DUE = 13*3600  # Past the controller's recheck interval (12 hours) since the bui
 
 async def recheck(agent):
     """A recheck pass, as the heartbeat runs one."""
-    import fri.fri_member_summary as summaries
-    passing = getattr(summaries, 'recheck', None)
-    result = await passing(agent) if passing else None
+    result = await fri_member_summary.recheck(agent)
     await asyncio.gather(*agent.saved_turns.tasks)
     return result
 
