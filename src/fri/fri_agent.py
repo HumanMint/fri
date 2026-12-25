@@ -48,9 +48,9 @@ from .fri_memory import before_erasure, before_removal, erased_cutoff, memory_in
 from .fri_mentions import Invitation, Receipts, force_text, notice_for
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_outcomes import fallback
-from .fri_panel import DraftView
 from .fri_provider import Failover, save_receipt
 from .fri_reports import report_message
+from .fri_requests import DraftView
 from .fri_responses import REACTIONS
 from .fri_turn_withdrawal import SavedTurns
 from .fri_turns import Arrivals, Turns
@@ -2157,7 +2157,7 @@ class Agent:
             view.still = standing
         elif result.memory_scope:
             from .fri_memory_panel import MemoryLauncher
-            view = MemoryLauncher(self.fri, result.memory_scope)
+            view = MemoryLauncher(result.memory_scope)
         elif result.draft:
             if dm or message.guild.id == self.fri.guild_id:
                 view = DraftView(self.fri, message.author.id, result.draft, public=True, fence=result.turn)

@@ -236,7 +236,7 @@ async def screened(cog, scope, state):
     return turns.screen(place_notes(cog.get_channel, context, scope['conversation_id']), state, scope.get('user_id'))
 
 
-def movable(cog, scope):
+def movable(scope):
     """A note moves only from a private chat, where the member sees all of it, and only if the controller can."""
     return scope.get('profiles') and scope['conversation_id'].startswith('private:')
 
@@ -274,7 +274,7 @@ class MemoryLauncher(discord.ui.View):
     """A reply's Edit my memory button (see MemoryOpen). No timeout: discord.py drops a dynamic item's
     registration when a view holding one stops."""
 
-    def __init__(self, cog, scope):
+    def __init__(self, scope):
         super().__init__(timeout=None)
         self.add_item(MemoryOpen(scope['user_id']))
 
@@ -334,7 +334,7 @@ class MemoryView(discord.ui.View):
             replace = discord.ui.Button(label='Edit selected', custom_id='fri:memory:replace:'+uuid.uuid4().hex)
             replace.callback = self.replace
             self.add_item(replace)
-            if movable(cog, scope):
+            if movable(scope):
                 # Only the member's press moves a note between their profile and this private chat.
                 # Sharing widens who sees a note, so it takes a second press; keeping it here narrows, so it doesn't.
                 server = self.selected.get('scope') == 'server'

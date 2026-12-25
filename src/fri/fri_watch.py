@@ -120,10 +120,10 @@ class Watch:
             self.state.setdefault(key, value)
         return self.state
 
-    def alerted(self, kinds=GENE):
+    def alerted(self):
         """Whether the owner's DM shows this outage now: one whose edit hasn't landed may still say recovered."""
         alert = self.load()['alert']
-        return bool(alert and alert.get('open') and alert.get('kind') in kinds and alert.get('message_id')
+        return bool(alert and alert.get('open') and alert.get('kind') in GENE and alert.get('message_id')
                     and alert.get('shown') == alert['text'])
 
     def since(self):

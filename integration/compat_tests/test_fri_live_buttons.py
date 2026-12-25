@@ -60,7 +60,7 @@ def memory_open(fri, interaction):
 def test_edit_my_memory_is_keyed_by_its_member_and_never_times_out():
     from fri.fri_memory_panel import MemoryOpen
     scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'}
-    launcher = MemoryLauncher(SimpleNamespace(), scope)
+    launcher = MemoryLauncher(scope)
     [button] = launcher.children
     assert isinstance(button, MemoryOpen) and button.custom_id == 'fri:memory:open:20'
     # No timeout: discord.py drops a dynamic item's registration when a view holding one stops.

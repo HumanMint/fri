@@ -48,10 +48,11 @@ from .fri_memory import (
 from .fri_memory_tools import schedule_reflect
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_outcomes import fallback
-from .fri_panel import DraftView, HomeView, authorized, card, reply, sessions
+from .fri_panel import HomeView, authorized, card, reply, sessions
 from .fri_protocol import PROTOCOL
 from .fri_provider import SPOOL, metadata_stored, save_receipt
 from .fri_reports import ReportButton
+from .fri_requests import DraftView
 from .fri_responses import quick_closure
 from .fri_reviews import ReviewButton, notify_owner
 from .fri_turn_withdrawal import exchange, held, unreadable

@@ -18,7 +18,6 @@ from .privacy import clean
 from .subscription import private_json
 from .surface.tools.text import CHANNEL_CAPABILITIES, PREPARE_POST, WORK_LIST, WORK_READ, WORK_SAVE
 
-KINDS = {'work_list', 'work_read', 'work_save', 'channel_capabilities', 'prepare_post'}
 POST_ID = re.compile(r'^fri:post:(?P<post_id>[a-f0-9]{32}):(?P<decision>send|cancel)$')
 NO_MENTIONS = discord.AllowedMentions.none()
 CHANGED = 'Your original request changed. Send a fresh message.'

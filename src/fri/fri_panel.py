@@ -9,7 +9,6 @@ import discord
 from . import feedback as commands
 from .fri_chat import CLAUDE_MODEL, claude_key
 from .fri_notices import notice_text
-from .fri_requests import DraftView as DraftView
 from .panels import PrivatePanels, defer_panel
 from .subscription import SubscriptionError
 
@@ -110,14 +109,14 @@ class ScopedView(discord.ui.View):
 
 
 class InputModal(discord.ui.Modal):
-    def __init__(self, cog, interaction, kind, default=None):
+    def __init__(self, cog, interaction, kind):
         titles = {'chat': 'Chat with Fri', 'request': 'Request a feature or fix', 'memory': 'Save a server fact'}
         super().__init__(title=titles[kind], timeout=600)
         self.cog, self.kind, self.user_id = cog, kind, interaction.user.id
         self.original = interaction.message
         labels = {'chat': 'What’s on your mind?', 'request': 'What feature or fix would you like?',
                   'memory': 'A small fact Fri should remember'}
-        self.value = discord.ui.TextInput(label=labels[kind], max_length=1000 if kind == 'memory' else 4000, default=default,
+        self.value = discord.ui.TextInput(label=labels[kind], max_length=1000 if kind == 'memory' else 4000,
                                          style=discord.TextStyle.paragraph)
         self.add_item(self.value)
 
