@@ -342,7 +342,7 @@ class Watch:
         private_json(self.path, self.state)
 
     async def report(self):
-        """Inference-free, recorded nowhere, and DM-only: it names releases, loops and Lab-free ops detail."""
+        """Inference-free, recorded nowhere, and DM-only: it names releases, loops and ops detail."""
         fri, agent, now = self.fri, self.fri.agent, time.time()
         guild = fri.get_guild(fri.guild_id)
         connected = bool(fri.is_ready() and guild and not guild.unavailable)
@@ -395,7 +395,7 @@ class Watch:
                          + ('; to end it early, remove withdrawals.closed.json once nothing it holds back matters (see '
                             'docs/operations.md)' if past else ''))
         channels = getattr(agent, 'channel_withdrawals', None) if agent else None
-        if channels is not None and (state := channels.status())['holding']:  # Every saved context (fri #372 r2, S1).
+        if channels is not None and (state := channels.status())['holding']:  # Every saved context (fri #372).
             parts = []
             if state['pending']:
                 parts.append(f"{state['pending']} waits for the controller to take it" if state['pending'] == 1

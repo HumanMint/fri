@@ -1,4 +1,4 @@
-"""Trusted Fri conversation, request and owner controls, outside feature-editable cogs."""
+"""Trusted Fri conversation, request and owner controls."""
 
 from __future__ import annotations
 
@@ -52,8 +52,7 @@ async def notice(interaction, text):
 
 
 async def authorized(cog, interaction, user_id=None, owner=False):
-    # Component and modal callbacks have their own checks; they do not pass through
-    # Red's command checks or the slash-command tree's interaction_check.
+    # Component and modal callbacks don't pass the command tree's interaction_check.
     channel = getattr(interaction.channel, 'parent_id', None) or interaction.channel_id
     in_scope = channel == cog.workshop_id or (getattr(cog, 'agent', None) and cog.agent.allowed(interaction.channel))
     if interaction.guild_id != cog.guild_id:

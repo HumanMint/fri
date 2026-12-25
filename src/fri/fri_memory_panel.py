@@ -100,7 +100,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
                channels=None, page=0):
     """My memory, as Gene lists it. `state`: the listing as an earlier answer read it, with `erased`, every member's
     "forget me"s here (see forgets), and `channels`, where channel withdrawals stood (see channel_generation), from
-    before that read, so one taken in since still counts (fri #315; Sol round 3 of #372)."""
+    before that read, so one taken in since still counts (fri #315, #372)."""
     scope = profiled(cog, scope or scope_for(cog, interaction))
     # Taken before anything here waits, the membership lookup included (fri #315), unless the listing came with its own.
     baselines = dict(erased) if state is not None and erased is not None else forgets(getattr(cog, 'agent', None))
@@ -109,7 +109,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         return
     state = state or await cog.api('POST', '/chat/memory/notes', scope)
     state = await screened(cog, scope, state)
-    if state.get('summary') and not summaries_usable(cog):  # As a request would use it (Sol round 1 of #354).
+    if state.get('summary') and not summaries_usable(cog):  # As a request would use it (fri #354).
         state = {**state, 'summary': None}
     screening = withdrawals(cog)  # As the screen just left them, with nothing awaited between (fri #322).
     profiles = getattr(cog, 'profiles', False)
@@ -178,7 +178,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         # And no withdrawal taken in here since the screen (fri #322): one still on its way to Gene, which accepts
         # the summary's generation until it arrives, or just taken, may be of a message under the summary or a note,
         # and only reading the listing again can tell. Held back until then; nothing listed rests on none. A summary
-        # listed only while one may be shown at all (Sol round 1 of #354).
+        # listed only while one may be shown at all (fri #354).
         if (summary or any(task.get('summary_derived') for task in tasks)) and not summaries_usable(cog):
             return False
         return (withdrawals(cog) == screening and channel_generation(cog) == before) or not (summary or state['entries'] or tasks)
@@ -224,7 +224,7 @@ async def screened(cog, scope, state):
     couldn't read them (fri #215). Asked again with where each note came from, and with the member's chat context, only
     while something is held back."""
     turns = getattr(getattr(cog, 'agent', None), 'saved_turns', None)
-    if turns is not None and turns.closed():  # A withdrawals record couldn't be read: nothing saved shows (round 4).
+    if turns is not None and turns.closed():  # A withdrawals record couldn't be read: nothing saved shows.
         return turns.screen(None, state)
     if turns is None or not turns.withholding():
         return state
