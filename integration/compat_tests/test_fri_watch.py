@@ -1,8 +1,6 @@
 import asyncio
-import datetime
 import itertools
 import json
-import sys
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -49,51 +47,24 @@ def routed(fri, client, paths=None):
 
 
 def owner_dm(fri):
-    """The owner's DM channel. Like Discord's enforce_nonce, a repeated nonce returns the first message."""
-    dm = SimpleNamespace(id=777, messages={}, nonces={}, sends=[], edits=[], hang=None, fail_send=None,
-                         landed=False, fail_edit=None, tries=0)
-    async def send(content, *, nonce=None, **options):
-        dm.tries += 1
-        if dm.hang:
-            await dm.hang.wait()
-        if nonce is not None and nonce in dm.nonces:
-            return dm.nonces[nonce]
-        if dm.fail_send and not dm.landed:
-            raise dm.fail_send
-        made = sys.modules['fri.fri_watch'].time.time()  # Discord's clock, which agrees with Fri's, faked or not.
-        sent = SimpleNamespace(id=556+len(dm.messages), channel=dm, content=content, author=SimpleNamespace(id=99),
-                               created_at=datetime.datetime.fromtimestamp(made, datetime.timezone.utc))
+    """The owner's DM channel, recording what is sent to it and edited in it."""
+    dm = SimpleNamespace(id=777, messages={}, sends=[], edits=[])
+    async def send(content, **options):
+        sent = SimpleNamespace(id=556+len(dm.messages), channel=dm, content=content, author=SimpleNamespace(id=99))
         dm.messages[sent.id] = sent
         dm.sends.append(content)
-        if nonce is not None:
-            dm.nonces[nonce] = sent
-        if dm.fail_send:  # Discord took it; Fri never heard back.
-            raise dm.fail_send
         return sent
-    async def history(limit=100, after=None, oldest_first=None):
-        found = sorted(dm.messages.values(), key=lambda sent: sent.created_at,
-                       reverse=not (after is not None if oldest_first is None else oldest_first))
-        for sent in [sent for sent in found if after is None or sent.created_at > after][:limit]:
-            yield sent
     def message(mid):
         async def edit(*, content, **options):
-            if dm.fail_edit:
-                raise dm.fail_edit
             dm.messages[mid].content = content
             dm.edits.append((mid, content))
         return SimpleNamespace(edit=edit)
-    dm.send, dm.history, dm.get_partial_message = send, history, message
+    dm.send, dm.get_partial_message = send, message
     owner = SimpleNamespace(id=10, send=send, dm_channel=None, create_dm=AsyncMock(return_value=dm))
     fri.get_user = lambda uid: owner if uid == 10 else None
     fri.get_channel = lambda cid: dm if cid == 777 else None
     fri._connection.user = SimpleNamespace(id=99)
     return dm
-
-
-def http(status, code=0):
-    import discord
-    kind = {404: discord.NotFound, 403: discord.Forbidden}.get(status, discord.HTTPException)
-    return kind(SimpleNamespace(status=status, reason='x'), {'code': code, 'message': 'x'})
 
 
 def test_gene_outage_gets_one_owner_dm_edited_on_recovery_and_survives_restart(monkeypatch, tmp_path, controls_api):  # noqa: F811
@@ -156,16 +127,6 @@ def test_a_live_but_broken_gene_is_an_outage_too(monkeypatch, tmp_path, controls
     asyncio.run(scenario())
 
 
-def stuck_tick(monkeypatch, fri, stage):
-    """Fri's heartbeat tick, started now and running `stage`, on a fake clock the watch reads too."""
-    clock = [time.time()]
-    monkeypatch.setattr('fri.fri_watch.time', SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
-    agent = fri.agent = Agent(fri)
-    agent.heartbeat_ticking, agent.heartbeat_current = clock[0], {'stage': stage, 'since': clock[0]}
-    agent.heartbeat_progress = clock[0]
-    return agent, clock
-
-
 @pytest.mark.parametrize('failure,expected', [
     (ControllerUnavailable(UNREACHABLE), 'haven’t reached gene’s controller'),
     (TimeoutError(), 'haven’t reached gene’s controller'),
@@ -185,13 +146,6 @@ def test_controller_trouble_is_its_own_outage(monkeypatch, tmp_path, failure, ex
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-
-class Crash(BaseException):
-    """Fri's process dying mid-call: no handler of Fri's runs."""
-
-
-GOOD = {'heartbeat_age_seconds': 1, 'runtime': {'guild_connected': True, 'controls_running': True}}
 
 
 def test_quick_control_with_gene_down_answers_at_once_without_charging_or_queueing(monkeypatch, tmp_path, controls_api):  # noqa: F811
