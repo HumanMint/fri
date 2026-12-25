@@ -11,7 +11,7 @@ import pytest
 
 from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import RECEIPT, event, headers
-from fri.fri_actions import OWN_TURNS, Actions
+from fri.fri_actions import Actions
 
 ASKED = 'can you explain the lantern heist quest in skyforge 3 and what not to do'
 TOPIC = 'the lantern heist quest in skyforge 3'
@@ -32,11 +32,10 @@ def said(store, text=ASKED, user='20', reply='nothing verified yet'):
     return asked
 
 
-def turn_b(monkeypatch, tmp_path, client, *, capable=True, invitation=None):
+def turn_b(monkeypatch, tmp_path, client, *, invitation=None):
     """Turn B's actions, with the context the real controller gives and every call going to it."""
     fri, agent, _, _ = harness(monkeypatch, tmp_path)
     agent.state['web_search_enabled'] = True
-    fri.capabilities = frozenset({OWN_TURNS} if capable else ())
     calls = []
 
     async def api(method, path, body=None):

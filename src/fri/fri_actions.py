@@ -36,7 +36,6 @@ from .state.web_policy import public_query
 LOOKUPS = 3  # Web lookups one message can use, refinements included.
 TOO_MANY = {'blocked': 'Three lookups per message is the limit. Use what they found, or ask for the rest in a new message.'}
 CATCH_UP_MESSAGES, CATCH_UP_SECONDS = 100, 12 * 3600
-OWN_TURNS = 'research-own-turns'  # A controller that lets a lookup reuse the speaker's own saved words here.
 CATCH_UP_CHARS = 20000  # Serialized rows, so emoji-heavy chat can't blow up the prompt.
 RETURN_SECONDS = 5 * 60  # The speaker's own recent messages ("yo", "back") are part of coming back.
 MAX_THREADS = 6  # Active public threads a read can pick from, most recently active first.
@@ -79,7 +78,6 @@ class Actions:
         self.search_count = 0
         self.executed = 0  # Steps this turn has run, to keep an own-DM search a fresh turn's only one.
         self.image_context = {}
-        self.music_receipts = []  # This member's Gene receipts here, as the controller has them.
         self.media_allowed = False
         self.invitation, self.ambient = None, False
         self.turn_context = None
@@ -690,10 +688,10 @@ class Actions:
             result = {'uncertain': 'Gene has not confirmed completion. Check the player before retrying.'}
         if result.get('uncertain') and not getattr(self, 'operational', False):
             # The command-wait deadline must not cancel diagnosis and cause a second model run.
-            result['diagnostic'] = await self.diagnose(channels)
+            result['diagnostic'] = await self.diagnose()
         return {'kind': 'gene_command', 'action': verb, **result}
 
-    async def diagnose(self, channels):
+    async def diagnose(self):
         if self.guild != self.fri.guild_id or not isinstance(self.event, discord.Message):
             return {'blocked': 'Gene diagnosis is available only in its server or verified member DMs.'}
         channels = await self.channels(fresh=True)

@@ -332,9 +332,8 @@ class Memes:
         self.expire()
         return dict(self.noted)
 
-    def expire(self, now=None):
-        now = now or time.time()
-        self.noted = {key: note for key, note in self.noted.items() if note['at'] > now-KEEP}
+    def expire(self):
+        self.noted = {key: note for key, note in self.noted.items() if note['at'] > time.time()-KEEP}
 
     def drop(self, message_ids):
         """Forget the notes on these posts: the post or its author's privacy changed since."""

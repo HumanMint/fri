@@ -83,7 +83,7 @@ async def control(actions, action):
 
 
 async def diagnose(actions, action):
-    return await actions.diagnose(actions.live)
+    return await actions.diagnose()
 
 
 STRING, INTEGER = {'type': 'string'}, {'type': 'integer'}
