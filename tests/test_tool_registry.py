@@ -7,12 +7,13 @@ from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
+from test_tool_executor import Actions as Sink
+from test_tool_executor import Fri, act, loop, said
 
-from fri import fri_chat, fri_runner
+from fri import fri_chat
 from fri.agent.tools import TOOLS, ToolSpec, register
 from fri.agent.tools.schema import claude_tools, openai_tools, strict_fits, validate_args, within
 from fri.fri_actions import Actions
-from fri.fri_chat import ChatResult
 from fri.gene_controls import own_words
 from fri.persona.core import HASHES, VOICE
 
@@ -87,44 +88,18 @@ def three_tools():
     register(spec('cancel_later', revoked_after_private_read=True))
 
 
-class Fri:
-    def __init__(self, *results):
-        self.results, self.contexts = list(results), []
-
-    async def chat_once(self, text, context):
-        self.contexts.append(context)
-        return self.results.pop(0)
-
-
-class Sink:
-    def __init__(self, private):
-        self.private_evidence, self.ran = private, []
-
-    async def execute(self, action):
-        self.ran.append(action['kind'])
-        return {'kind': action['kind'], 'done': True}
-
-
-def loop(sink, fri, first, offered):
-    return asyncio.run(fri_runner.run(fri, sink, 'hello', {'actions': offered, 'model': 'm'}, first))
-
-
-def call(kind, call_id, **args):
-    return ChatResult(action={'kind': kind, **args}, tool_call_id=call_id, status='completed')
-
-
 def test_the_runner_reads_a_new_tools_policy_flags(registry):
     three_tools()
     offered = dict.fromkeys(['later_task', 'list_later', 'cancel_later', 'read_recent'], {})
-    fri = Fri(ChatResult(reply='done', status='completed'))
-    loop(Sink(False), fri, call('later_task', 'c1', body='b', when='w'), offered)
+    fri = Fri(said())
+    loop(Sink([{'done': True}]), fri, act('later_task', body='b', when='w'), offered)
     assert fri.contexts[0]['actions'] == {} and fri.contexts[0]['initial_tools'] == tuple(offered)  # Terminal.
     assert [step['name'] for step in fri.contexts[0]['tool_trace']] == ['later_task']
-    fri = Fri(ChatResult(reply='done', status='completed'))
-    loop(Sink(True), fri, call('list_later', 'c2', task_id=''), offered)  # After private evidence: no revoked tool.
+    fri = Fri(said())
+    loop(Sink([{'done': True}], private_evidence=True), fri, act('list_later', task_id=''), offered)  # After private evidence: no revoked tool.
     assert set(fri.contexts[0]['actions']) == {'list_later', 'read_recent'}
-    fri = Fri(ChatResult(reply='done', status='completed'))
-    loop(Sink(False), fri, call('list_later', 'c3', task_id=''), offered)
+    fri = Fri(said())
+    loop(Sink([{'done': True}]), fri, act('list_later', task_id=''), offered)
     assert set(fri.contexts[0]['actions']) == set(offered)
 
 
