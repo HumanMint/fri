@@ -105,3 +105,9 @@ def test_the_turn_is_encoded_by_the_encoder_it_carries():
 
 TOOLS = sorted({tool for piece in PIECES for tool in piece.tools})
 SECTIONS = [piece for piece in PIECES if piece.tools]
+
+
+def test_the_pieces_concatenate_back_to_instructions_exactly():
+    assert VOICE + ''.join(piece.text for piece in PIECES) == INSTRUCTIONS == CORE
+    assert sha(INSTRUCTIONS) == HASHES['INSTRUCTIONS'] and sha(VOICE) == HASHES['VOICE']
+    assert TOOLS and len({piece.name for piece in PIECES if piece.tools}) == len(SECTIONS)

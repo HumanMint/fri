@@ -284,6 +284,11 @@ def test_tasks_refuse_role_pings_any_case_and_bad_bodies(store, body):
         task(Social(store), body=body)
 
 
+def test_tasks_refuse_ambiguous_daylight_saving_times(store):
+    with pytest.raises(ValueError, match='ambiguous'):
+        task(Social(store), when='2026-11-01T01:30', timezone='America/Los_Angeles')
+
+
 def test_a_lease_that_runs_out_settles_a_claimed_task_as_failed_and_a_sending_one_as_uncertain(store):
     social = Social(store)
     claimed, sending = task(social, 1), task(social, 2)

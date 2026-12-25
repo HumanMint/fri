@@ -84,7 +84,9 @@ def cache_calls(response):
 
 @pytest.mark.parametrize('rejection', [
     lambda: httpx.Response(400, json={'error': REJECTION}),
+    lambda: httpx.Response(422, json={'detail': 'Unsupported parameter: prompt_cache_key'}),
     lambda: httpx.Response(502, text='upstream rejected PROMPT_CACHE_KEY: unsupported parameter'),
+    lambda: httpx.Response(500, json={'error': {'type': 'server_error', 'message': 'boom'}}),
     lambda: sse({'type': 'error', **REJECTION}),
     lambda: sse({'type': 'response.created'}, {'type': 'response.failed', 'response': {
         'error': {'code': 'invalid_request_error', 'message': 'Invalid request.'}}}),

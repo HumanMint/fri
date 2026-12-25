@@ -250,7 +250,7 @@ def test_a_refused_sign_in_fails_over_after_the_full_checks(claude):
     assert [(a[0], a[3].error, a[4]) for a in seen] == [('chatgpt', 'reconnect me', 'auth'), ('claude', '', None)]
 
 
-@pytest.mark.parametrize('answer', [400, 401, 403,
+@pytest.mark.parametrize('answer', [400, 401, 403, 404,
                                     (200, sse({'type': 'response.failed', 'response': {'status': 'failed', 'output': [
                                         {'type': 'message'}], 'error': {'code': 'usage_limit_reached'}}})),
                                     (200, sse({'type': 'response.failed', 'response': {'status': 'failed',

@@ -49,11 +49,13 @@ def test_live_lookup_uses_subscription_and_only_public_topic():
     assert result['sources'][0] in cite_reply('here you go', result, include_sources=True)
 
 
-@pytest.mark.parametrize('kind,searched,cited', [('failed', True, True), ('interrupted', True, True), ('completed', False, True), ('completed', True, False)])
+@pytest.mark.parametrize('kind,searched,cited', [('failed', True, True), ('incomplete', True, True),
+    ('interrupted', True, True), ('completed', False, True), ('completed', True, False)])
 def test_web_requires_completed_search_and_provider_citation(kind, searched, cited):
     chat = Chat(SimpleNamespace(access_token=lambda: 'plan'), transport(search_events(kind, searched=searched, cited=cited)))
     result, _, status = asyncio.run(lookup(chat, 'Python', 'model', 'high'))
-    assert status != 'completed' and 'error' in result and 'answer' not in result
+    assert status == (kind if searched and cited else 'invalid_output')
+    assert 'error' in result and 'answer' not in result
 
 
 def test_web_call_limit_and_denial_do_not_reveal_unverified_text():
@@ -67,7 +69,7 @@ def test_web_call_limit_and_denial_do_not_reveal_unverified_text():
 
 
 @pytest.mark.parametrize('query', ['member@private.com', 'owner 123456789012345678',
-    'http://127.0.0.1/config', 'http://metadata.google.internal',
+    'http://127.0.0.1/config', 'https://10.0.0.1', 'http://metadata.google.internal',
     'https://user:pass@example.com', 'token=private', 'ghp_abcdefghijklmno', 'localhost secrets'])
 def test_web_queries_reject_private_identifiers_and_local_addresses(query):
     assert not public_query(query, 'fri look up '+query)
