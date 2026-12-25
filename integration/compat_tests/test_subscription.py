@@ -84,7 +84,7 @@ def test_refused_refresh_needs_the_owner_and_logs_only_its_cause(tmp_path, caplo
     session = Subscription(path, httpx.MockTransport(lambda _: refused))
     with pytest.raises(SubscriptionError, match='Reconnect') as exc:
         session.access_token()
-    assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
+    assert not isinstance(exc.value, SubscriptionUnavailable) and session.refused is not None
     assert 'renewal rejected: HTTP 400 invalid_grant' in caplog.text
     assert 'private' not in caplog.text and json.loads(path.read_text()) == saved
 
@@ -105,7 +105,7 @@ def test_a_withdrawn_plan_stays_refused_and_a_reconnect_still_works(tmp_path, ca
     for _ in range(2):
         with pytest.raises(SubscriptionError, match='Reconnect') as exc:
             session.access_token()
-        assert not isinstance(exc.value, SubscriptionUnavailable) and session.rejected
+        assert not isinstance(exc.value, SubscriptionUnavailable) and session.refused is not None
     assert session.refusals == 1
     assert 'renewal rejected: plan scope missing' in caplog.text and 'private' not in caplog.text
     # Neither the plan-less token nor its scopes are kept, so a renewal that leaves out scope can't revive the
@@ -113,7 +113,7 @@ def test_a_withdrawn_plan_stays_refused_and_a_reconnect_still_works(tmp_path, ca
     assert json.loads(path.read_text()) == saved
     tokens = {'access_token': 'new', 'refresh_token': 'new-refresh', 'token_type': 'Bearer', 'expires_in': 3600}
     private_json(path, token_record(tokens, json.loads(path.read_text()), client_id='client', host_id='vm'))
-    assert session.access_token() == 'new' and not session.rejected
+    assert session.access_token() == 'new' and session.refused is None
 
 
 @pytest.mark.parametrize('expires_in', [None, 10**400], ids=['missing expiry', 'huge expiry'])
