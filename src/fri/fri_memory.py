@@ -9,24 +9,6 @@ from .fri_scope import server_wide
 from .state.fri_memory_search import STOP
 
 CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects', 'preferences', 'avoid')  # Gene keeps projects where said.
-MAX_NOTES = 10
-PER_CATEGORY = 3
-TTL = 90 * 86400
-PROFILES = 'member-profiles'  # The controller keeps one profile per member across readable channels.
-MOVES = 'memory-moves'  # The controller moves a note into or out of the profile on the member's press.
-SUMMARIES = 'member-summaries'  # The controller keeps Fri's own short summary of each member's readable chats.
-# It returns the summary's generation, which a withdrawal dropping that summary moves (gene #91).
-GENERATIONS = 'summary-generations'
-# It also takes that generation on writes of the model's words (saved work, reminders) and refuses a moved one (fri #171).
-GENERATION_WRITES = 'summary-generation-writes'
-# It reports the summaries a reply of Fri's drew on, and takes a turn's dependencies on them through Fri's earlier replies
-# it carried, refusing and retiring it once one goes (fri #193).
-DEPENDENCIES = 'summary-dependencies'
-# It drops notes and retires replies a withdrawn message reached, and names where notes came from when asked (gene #141).
-SOURCES = 'withdrawal-sources'
-# It names the summaries each saved exchange drew on when asked, and takes a turn's dependencies on writes of the model's
-# words (saved work, reminders), refusing and retiring them once one goes (fri #216).
-SAVED = 'saved-dependencies'
 
 
 def place_notes(get_channel, context, conversation):

@@ -32,7 +32,6 @@ from .fri_errors import ControllerRejected, ControllerUnavailable
 from .guild_channels import guild_channels
 from .subscription import private_json
 
-CAPABILITY = 'channel-withdrawals'
 RECORD = 'channel-withdrawals.json'
 SAVED = 'channel-withdrawals.saved'  # See ChannelWithdrawals.marker.
 KEPT_SECONDS = 90*86400  # As long as a note, the longest anything withdrawn here could otherwise be kept.

@@ -21,22 +21,10 @@ from .fri_agent_model import (
     routing_enabled,
 )
 from .fri_errors import ControllerRejected, message_gone
-from .fri_memory import SUMMARIES, server_wide
+from .fri_memory import server_wide
 from .subscription import SubscriptionError
 
 LOG = logging.getLogger('fri.member_summary')
-CAPABILITY = SUMMARIES
-# The controller names a claim's messages, and those its earlier summary drew on, so each is checked against Discord
-# before any of it is sent or carried on (fri #333). Without it a claim can't be checked, so none is made.
-SOURCES = 'summary-sources'
-# The controller offers kept summaries to be rechecked against those messages, rebuilt or not (fri #349, see recheck).
-# Without it a kept one may hold a message deleted where Fri never heard of it, so none is used (see Fri.member_summary)
-# and none is built.
-RECHECKS = 'summary-rechecks'
-# And while one is held back until it's read again, it keeps what was made from it out of use too: a turn that copied
-# it, saved replies, drafts and reminders (fri #355). Without it those reach members while the summary can't be vouched
-# for, so none is used.
-HOLDS = 'summary-holds'
 SKEW = 5  # Seconds Discord's clock and the controller's may differ by, when an edit is placed against a save.
 SCHEMA = obj({'summary': STRING})
 INSTRUCTION = '''You keep a short running summary of what one member talked about with Fri lately, so Fri

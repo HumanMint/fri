@@ -13,7 +13,6 @@ import pytest
 from compat_tests.mention_helpers import environment
 from compat_tests.mention_helpers import model as real_model
 from compat_tests.test_fri_unsend import no_debounce
-from fri.fri_turn_withdrawal import CAPABILITY
 
 MARKER = 'synthetic-private-marker'
 WITHDRAW = '/chat/turn/withdraw'
@@ -155,11 +154,9 @@ def test_withdrawn_after_a_save_whose_reply_was_lost(monkeypatch, tmp_path):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('capable', [True, False])
-def test_the_panel_and_mentions_ask_nothing(capable):
+def test_the_panel_and_mentions_ask_nothing():
     from fri.fri_turn_withdrawal import SavedTurns
-    agent = SimpleNamespace(fri=SimpleNamespace(capabilities=frozenset({CAPABILITY} if capable else ())),
-                            withdrawn={}, revised={}, unsent={}, withdrawn_from=lambda ids: ())
+    agent = SimpleNamespace(fri=SimpleNamespace(), withdrawn={}, revised={}, unsent={}, withdrawn_from=lambda ids: ())
     turns = SavedTurns(agent)
     scope = {'guild_id': '123', 'channel_id': '1', 'conversation_id': 'public:1', 'user_id': '20'}
     turns.kept({**scope, 'source': {'kind': 'discord_interaction', 'id': '5'}}, {'ok': True}, (0, 0))

@@ -17,7 +17,6 @@ from .fri_errors import ControllerRejected
 from .subscription import SubscriptionError
 
 LOG = logging.getLogger('fri.reply_checks')
-CAPABILITY = 'reply-checks'
 CATEGORIES = ['wrong_info', 'misunderstood', 'ignored_request', 'failed_action', 'too_long', 'vague',
               'repetitive', 'tone', 'refused', 'other']
 TOPICS = ['games', 'music_playback', 'media_and_shows', 'current_events_research', 'reminders_and_plans',

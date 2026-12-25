@@ -35,11 +35,6 @@ from pydantic import ValidationError
 from .fri_errors import ControllerRejected
 from .private_files import private_json
 
-CAPABILITY = 'turn-withdrawal'
-SAVED_CAPABILITY = 'saved-turn-withdrawal'
-# The controller also drops notes learned from it and retires replies that carried it (gene #141), keeps the messages
-# a turn carried (drew_on), and names where notes and exchanges elsewhere came from when asked.
-SOURCES = 'withdrawal-sources'
 KEPT_SECONDS = 7*86400  # As long as the controller keeps a saved exchange.
 NOTED_SECONDS = 90*86400  # As long as it keeps a note, which a controller offering SOURCES drops with its message.
 MOST = 20000  # Bounds memory only: the controller keeps six exchanges per member and conversation.
