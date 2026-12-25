@@ -20,11 +20,10 @@ class Save(Scope):
     body: str = Field(min_length=1, max_length=4000)
     state: Literal['open', 'completed', 'cancelled']
     request_text: str = Field(default='', max_length=4000)
-    # The member summary's generation, sent by a Fri whose turn gave its model that summary: refused once it moved
-    # (fri #171). An older Fri omits it.
+    # The member summary's generation, left out when the turn drew on no summary: refused once it moved (fri #171).
     summary_generation: int | None = Field(default=None, ge=0)
-    # Other members' summaries the turn may repeat through Fri's earlier replies (fri #216), as a turn sends them: refused
-    # once one moved, and kept with the draft. An older Fri omits them.
+    # Other members' summaries the turn may repeat through Fri's earlier replies (fri #216), as a turn sends them, left
+    # out when there are none: refused once one moved, and kept with the draft.
     summary_dependencies: Annotated[list[SummaryDependency], Field(max_length=200)] = []
 
 
