@@ -13,6 +13,10 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 permissions:
   contents: read
+# The tests make thousands of small SQLite databases, and the runner's disk is slow, so temporary files go
+# to memory (a tmpfs of half the runner's memory).
+env:
+  TMPDIR: /dev/shm
 jobs:
   runtime:
     timeout-minutes: 20
