@@ -1,5 +1,7 @@
 # Fri operations
 
+The numbers (limits, defaults, ranges) are in [limits.md](limits.md).
+
 **Topology (1.1.0).** Fri embeds its controller. `src/fri/state/` (FastAPI + SQLite, WAL) runs inside the
 Fri process: Fri calls it in process through an ASGI transport (`TimedASGITransport`, base URL
 `http://local`), and the one outside listener (`FRI_CONTROLLER_LISTEN`) is a default-deny allowlist that
@@ -490,8 +492,7 @@ reminders outside DMs aren't called none.
 
 ## Member profiles
 
-With a controller that advertises `member-profiles`, Fri asks for profiles on its context and memory
-requests, and each member has one profile per server: up to 15 small preferences (three per
+Each member has one profile per server: up to 21 small notes (three per
 category) that follow them into every conversation in that server, DMs included. Fri decides where a
 note belongs when the turn is saved. Only a channel the server's default role can view counts, with a
 thread judged by its parent, and only public or news threads. Age-restricted channels never count,
@@ -526,9 +527,6 @@ replies can't widen it; a channel closed meanwhile narrows it: its excerpts drop
 model call, and the turn is saved as staying in its channel. "Forget me" is unchanged and erases everything. At
 startup Fri logs how many configured channels are readable by everyone. If that's none, profiles
 never fill, and the server's channel permissions are the thing to look at.
-
-Without the capability (an older controller), Fri sends no audience and doesn't ask for profiles,
-and memory stays per conversation as before.
 
 ## Member summaries
 
@@ -588,8 +586,9 @@ adds nothing to the model's input.
 
 ## Reply checks
 
-Off until the owner applies `reply_check_enabled` through the usual settings preview (“enable reply checks”). The
-controller's operations guide describes the settings, retention, export and rollback purge.
+Off until the owner applies `reply_check_enabled` through the usual settings preview (“enable reply
+checks”). [limits.md](limits.md#reply-checks) has the limits and the settings. Gene's operations guide
+describes export and the rollback purge.
 
 On the heartbeat, Fri waits for its background model slot and signs in to the subscription, then
 claims at most one batch of up to 20 pairs and sends it straight away, so nothing erased before the
@@ -793,8 +792,8 @@ Fri can't restart anything. It only notices and says so.
   never cancels one stuck in a Discord rate limit: the stage reports `TimeoutError`, and the next
   heartbeat waits on that same pass.
 - **Tell reporter.** The owner's deployed DM for a repair a member reported (including one the owner
-  finished after its checks handed it over) gets a **Tell reporter** button, when the controller
-  offers `requester-notices` and the report is still on record. A tap first reads Discord: Fri must
+  finished after its checks handed it over) gets a **Tell reporter** button while the report is
+  still on record. A tap first reads Discord: Fri must
   be on with proactive posts on, the member still in the server, and the report still there and
   still theirs, in a configured channel Fri can post in and not an archived thread, or in their DM
   while support DMs are on. A thread Fri had to fetch is read again after the report and once more
@@ -881,9 +880,7 @@ profiles and turn provenance, it and `gene.provenance_downgrade` can run in eith
 
 Before rolling the controller back past member summaries, stop it and run
 `python -m gene.fri_member_summary purge <controller database>` (`batch-release.sh` records and runs it
-as a downgrade). A Fri-only rollback needs nothing: an older Fri doesn't ask for summaries, so it never
-gets one and builds none. Stored summaries stay unseen until a newer Fri returns, they expire after 30
-days, or "forget me", memory off or Forget my chats removes them; run the purge too if they should go now.
+as a downgrade).
 
 Rollback changes the image/configuration against **current** data. It never restores
 an old controller database, reminder/post receipt, erased memory or subscription
