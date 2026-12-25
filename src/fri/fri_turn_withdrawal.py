@@ -432,8 +432,8 @@ class SavedTurns:
             known = self.pending.get(str(i), {})
             queued_before = queued
             if known and deleted and not known.get('deleted') and not known.get('hold'):
-                self.generation += 1
-                self.pending[str(i)] = {**known, 'deleted': True, 'gen': self.generation}
+                known = self.pending[str(i)] = self.entry(
+                    **{**known, 'deleted': True, 'queued_at': None}, since=known.get('queued_at'))
                 queued = True
             active = max(((now, scope, revision) for sources, scope, revision in self.inflight.values()
                           if i in sources), key=lambda row: row[2] if type(row[2]) is int else -1, default=None)
@@ -451,14 +451,8 @@ class SavedTurns:
                                                       since=known.get('queued_at'))
                     queued = True
             elif server is not None and (deleted or just_edited or sent_at(i) > now-NOTED_SECONDS):
-                if known.get('hold'):  # Held from disk: it stays held, and on disk, whatever comes by ID.
+                if known.get('hold') or 'scope' in known:  # Held from disk, or Fri knows where it was saved: it stands.
                     pass
-                elif 'scope' in known:  # Fri knows where it was saved: that one stands, deleted or not.
-                    if deleted and not known.get('deleted'):
-                        self.pending[str(i)] = self.entry(**{key: known[key] for key in ('scope', 'revision')},
-                                                          deleted=True, restored=known.get('restored'),
-                                                          since=known.get('queued_at'))
-                        queued = True
                 elif not known or (deleted and not known.get('deleted')) or (i in authors and 'user_id' not in known):
                     author = authors.get(i, known.get('user_id'))
                     self.pending[str(i)] = self.entry(server=str(server), deleted=deleted or known.get('deleted')
