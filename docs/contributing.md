@@ -82,8 +82,7 @@ GitHub Actions ([`checks.yml`](../.github/workflows/checks.yml)) runs on pull re
 `main` and skips Markdown-only changes. Three jobs:
 
 - `runtime` builds the runtime image and imports every module in it as
-  UID 10001 with no network, checking that neither Gene nor Red is inside, and that a source-only rebuild
-  shares the dependency layers.
+  UID 10001 with no network, checking that neither Gene nor Red is inside.
 - `tests` runs the offline checks on six runners. `alone` runs the timed tests, then red and ruff, one after the other.
   It fetches the Gene commit pinned in `docs/integration-pair.json` for the red leg (Gene is public, so no credentials
   are needed). `0` to `4` each run a fifth of the unit, state and integration legs side by side, split per test by
