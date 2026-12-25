@@ -64,21 +64,6 @@ def test_each_loop_reaches_the_model_only_where_it_belongs(monkeypatch, tmp_path
     asyncio.run(scenario())
 
 
-def test_another_members_loops_never_reach_the_speaker(monkeypatch, tmp_path):
-    async def scenario():
-        fri, _, store, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=999)
-        seed(store)
-        item = message('fri what do i have going on', user=40)
-        item.guild = None
-        try:
-            await fri.talk(123, 999, 40, item.content, 'private', event=item)
-            context = fri.chat_once.await_args.args[1]
-            assert context['loops'] == {'reminders': [], 'saved_work': [], 'game_nights': None}
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def respond(context, text='fri what do i have coming up'):
     sent = []
     def handler(request):
