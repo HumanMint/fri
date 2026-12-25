@@ -1,4 +1,4 @@
-"""Today's prompt bytes, pinned before the persona code moves (category C-5a).
+"""Today's prompt bytes, pinned.
 
 tests/golden/persona holds the plan and Claude requests built from tests/persona_contexts.py, with INSTRUCTIONS stood
 in for by a placeholder. Regenerate with scripts/capture_persona_golden.py only for a deliberate prompt change."""

@@ -1,4 +1,4 @@
-"""I-4's executor and records around `fri_runner.run` (synthetic data only)."""
+"""The tool executor and its records around `fri_runner.run` (synthetic data only)."""
 
 import asyncio
 import datetime as dt

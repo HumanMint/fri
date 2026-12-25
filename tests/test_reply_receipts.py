@@ -1,4 +1,4 @@
-"""chat_once's side of the provider seam: its full checks before a second provider (fri #418, #424 round 1), one
+"""chat_once's side of the provider seam: its full checks before a second provider (fri #418, #424), one
 receipt per attempt with provider fields kept apart for a controller that keeps them, usage delivered off the reply's
 path, and the Claude latch in fri health and the owner's DMs."""
 
@@ -66,7 +66,7 @@ def test_each_attempt_spools_provider_fields(bot):
     base = {'failed': {'model': 'gpt-6.1-sol', 'effort': 'high', 'status': 'failed', 'counters': {'input_tokens': 0}},
             'completed': {'model': 'claude-opus-5-5', 'effort': 'high', 'status': 'completed',
                           'counters': {'input_tokens': 5}}}
-    # The outbox holds what every Fri and controller reads; provider, cost and failover wait beside it (B3).
+    # The outbox holds what every Fri and controller reads; provider, cost and failover wait beside it.
     answered, failed = receipts(bot)
     assert {k: v for k, v in failed.items() if k != 'attempt_id'} == base['failed']
     assert {k: v for k, v in answered.items() if k != 'attempt_id'} == base['completed']

@@ -160,7 +160,7 @@ def test_the_six_request_models_match_the_baseline(tmp_path):
     routes = [('get', '/status'), ('post', '/privacy/erase'), ('post', '/runtime/health'), ('post', '/runtime/controls/poll'),
               ('post', '/runtime/controls/{identifier}/start'), ('post', '/runtime/controls/{identifier}/finish')]
     now = {f'{method.upper()} {path}': body_schema(spec, method, path) for method, path in routes}
-    assert now == json.loads(GOLDEN.read_text()), 'I-9 froze these payloads; a change needs the lead and a paired Gene release'
+    assert now == json.loads(GOLDEN.read_text()), 'these payloads are frozen; a change needs a paired Gene release'
 
 
 def test_a_taken_outside_port_is_an_oserror_and_leaves_no_listener_bound(tmp_path, monkeypatch):

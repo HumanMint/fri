@@ -1,6 +1,5 @@
-"""fri.persona.assemble in parity mode (C-5a.2): the core texts are the baseline's, the parts come in the I-6 order,
-and nothing outside fri/persona builds request text from INSTRUCTIONS. Byte equality with today's requests is
-tests/test_persona_golden.py."""
+"""fri.persona.assemble: the core texts are the baseline's, and the parts come in a fixed order: core, rules, voice notes,
+history, then the turn. Byte equality with today's requests is tests/test_persona_golden.py."""
 
 import copy
 import json

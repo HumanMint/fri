@@ -1,5 +1,4 @@
-"""fri.persona.side (C-6): the meme, presence and patch-notes instructions come from one persona module, byte for byte.
-The pins were computed from the code before the move (each module's own text, joined as its call site did)."""
+"""fri.persona.side: the meme, presence and patch-notes instructions reach the model byte for byte as pinned."""
 
 import asyncio
 import hashlib

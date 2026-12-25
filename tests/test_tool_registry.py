@@ -165,7 +165,7 @@ def test_the_runner_reads_a_new_tools_policy_flags(registry):
     assert set(fri.contexts[0]['actions']) == set(offered)
 
 
-def test_the_task_tools_are_registered_as_area_two_locked_them():
+def test_the_task_tools_keep_their_flags_and_arguments():
     schedule, listing, cancel = TOOLS['schedule_task'], TOOLS['list_tasks'], TOOLS['cancel_task']
     assert (schedule.persistent_write, schedule.revoked_after_private_read, schedule.terminal) == (True, True, False)
     assert (listing.read_only_after_history, listing.terminal, listing.required_fields) == (True, False, ())
