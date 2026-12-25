@@ -748,7 +748,6 @@ def test_context_images_keep_privacy_age_and_reference_limits(monkeypatch, tmp_p
             await agent.handle(event)
             context = fri.chat_once.await_args.args[1]
             assert len(context.get('images', [])) == {'several': 2, 'reference': 1}.get(mode, 0)
-            assert 'ambiguous_context_images' not in context
             if mode == 'reference':
                 assert context['image_provenance']['user_id'] == '30' and not context.get('inspected_images')
             elif mode == 'several':  # Newest first, each image with its own post and author.

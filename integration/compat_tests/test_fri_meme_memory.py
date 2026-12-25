@@ -94,7 +94,7 @@ def test_a_read_shows_fris_own_reaction_and_what_it_saw(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, channel, rows, post = read_harness(monkeypatch, tmp_path)
         meme = post('', age=600, attachments=[picture(1, 'gigachad.png')])
-        other = post('lol', user=40, age=300)
+        post('lol', user=40, age=300)
         agent.ensure_memes = lambda: SimpleNamespace(notes=lambda: {meme.id: {
             'author': '30', 'revision': 0, 'emoji': '🗿', 'note': 'gigachad at a desk', 'edited': None,
             'at': __import__('time').time(), 'media': carried(meme)}})
@@ -103,7 +103,6 @@ def test_a_read_shows_fris_own_reaction_and_what_it_saw(monkeypatch, tmp_path):
         try:
             first, second = (await actions.execute({'kind': 'read_recent', 'channel_id': '1', 'window': 'recent'}))['messages']
             assert first['fri_reacted'] == {'emoji': '🗿', 'saw': 'gigachad at a desk'} and 'fri_reacted' not in second
-            assert other.id != meme.id
         finally:
             await fri.close()
     asyncio.run(scenario())
