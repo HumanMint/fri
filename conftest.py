@@ -1,6 +1,9 @@
+import shutil
+
 import pytest
 
 from fri.state import embed
+from fri.state.store import Store
 
 
 class NoController:
@@ -19,3 +22,30 @@ class NoController:
 @pytest.fixture(autouse=True)
 def no_embedded_controller(monkeypatch):
     monkeypatch.setattr(embed, 'Controller', NoController)
+
+
+def copying(create, new_directory):
+    """A Store.__init__ that runs `create` for the first new store and copies that one for the later ones."""
+    ready = new_directory() / 'ready.sqlite3'
+
+    def start(self, path):
+        if path.exists():
+            return create(self, path)
+        if not ready.exists():
+            making = new_directory() / 'making.sqlite3'  # Only a finished store gets the name that is copied.
+            create(Store.__new__(Store), making)
+            making.rename(ready)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ready, path)  # With its mode, 0600.
+        self.path = path
+    return start
+
+
+@pytest.fixture(scope='session', autouse=True)
+def new_stores_are_copies(tmp_path_factory):
+    """Creating every table takes about 57 ms and always gives the same file (tests/test_store_copies.py), so a new
+    store starts as a copy of one made once. A store whose file exists still runs the real start."""
+    create = Store.__init__
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Store, '__init__', copying(create, lambda: tmp_path_factory.mktemp('store')))
+        yield create
