@@ -862,7 +862,7 @@ def test_configured_local_utilities_keep_addressing_parity_during_cooldown(monke
     async def scenario():
         fri, _, _, controller, _, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1)
         for _ in range(controller.state()['config']['public_turns']+1):
-            controller.admit(str(user), 'public', '123')
+            controller.admit(str(user), 'public')
         event = message(prefix+' '+utility, user=user)
         try:
             with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
@@ -889,7 +889,7 @@ def test_configured_accepted_followups_keep_addressing_parity_during_cooldown(mo
         body['source'].update(id=str(original.id), display_name=original.author.display_name)
         arm(store, body, topic=question)
         for _ in range(controller.state()['config']['public_turns']+1):
-            controller.admit('20', 'public', '123')
+            controller.admit('20', 'public')
         event = message(prefix+(' never mind' if cancel else ' the stable one'))
         receipt = {'kind': 'web_search', 'query': question, 'answer': 'Public facts only.',
             'sources': ['https://www.python.org/downloads/'], 'checked_at': dt.datetime.now(dt.timezone.utc).isoformat()}

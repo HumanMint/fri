@@ -243,7 +243,7 @@ def test_an_answer_refused_by_the_social_allowance_gets_the_fixed_line(monkeypat
 def fill_allowance(w):
     """The member's public allowance at its boundary: the next admission starts the cooldown (AgentStore.admit_in)."""
     for _ in range(w.controller.state()['config']['public_turns']):
-        assert w.controller.admit('20', 'public', '123')['allowed']
+        assert w.controller.admit('20', 'public')['allowed']
     with w.store.connection() as db:
         row = db.execute('SELECT turns, until FROM agent_sessions WHERE user_id=?', ('20',)).fetchone()
     assert tuple(row) == (w.controller.state()['config']['public_turns'], 0)

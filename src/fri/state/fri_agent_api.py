@@ -117,7 +117,7 @@ def register(app, store, settings, auth, actor):
     @app.post('/agent/admit', dependencies=[auth('fri')])
     def admit(body: Admission):
         actor(body)
-        return agent.admit(body.user_id, body.space, body.guild_id)
+        return agent.admit(body.user_id, body.space)
 
     @app.post('/agent/context', dependencies=[auth('fri')])
     def context(body: Context):

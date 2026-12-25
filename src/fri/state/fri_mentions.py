@@ -223,7 +223,7 @@ def register(app, store, settings, auth):
                         previous['turn_hash']):
                     raise HTTPException(403, 'This Discord event cannot renew its mention invitation')
                 return json.loads(previous['admission'])
-            allowance = app.state.agent.admit_in(db, body.user_id, 'public', body.guild_id)
+            allowance = app.state.agent.admit_in(db, body.user_id, 'public')
             if not allowance['allowed']:
                 return allowance
             token = secrets.token_hex(32)

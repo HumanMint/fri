@@ -40,8 +40,8 @@ def test_exact_control_works_during_cooldown_without_model_and_keeps_red_refusal
         fri.chat.respond = AsyncMock(side_effect=AssertionError('exact control must not use a model'))
         client.app.state.agent.update({'enabled': True}, 0, '10')
         for _ in range(21):
-            client.app.state.agent.admit('20', 'public', '123')
-        assert not client.app.state.agent.admit('20', 'public', '123')['allowed']
+            client.app.state.agent.admit('20', 'public')
+        assert not client.app.state.agent.admit('20', 'public')['allowed']
         actual = event(user=20, channel=1, content='fri stop the music')
         actual.id = int(control_body()['source']['id'])
         actual.webhook_id = None
@@ -72,7 +72,7 @@ def test_accepted_music_clarification_finishes_in_cooldown_through_real_red_chec
         client.app.state.agent.update({'enabled': True}, 0, '10')
         if not explicit:
             for _ in range(21):
-                client.app.state.agent.admit('20', 'public', '123')
+                client.app.state.agent.admit('20', 'public')
         fri, agent, channels, _ = harness(monkeypatch, tmp_path)
         bot, runner, cog, _, member, channel, calls, message = await runtime()
         message.id, message.content = int(control_body()['source']['id']), 'fri play Sad Machine' if explicit else 'Sad Machine'
@@ -146,7 +146,7 @@ def test_accepted_web_clarification_uses_only_public_research_during_cooldown(mo
         pending = arm(controls.store, origin(goal='web', text='Python release'), topic='Python release')
         client.app.state.agent.update({'enabled': True}, 0, '10')
         for _ in range(21):
-            client.app.state.agent.admit('20', 'public', '123')
+            client.app.state.agent.admit('20', 'public')
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
         agent.state['web_search_enabled'] = True
         paths = []

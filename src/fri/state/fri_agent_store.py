@@ -200,18 +200,15 @@ class AgentStore:
             self.store._audit(db, actor, 'fri_behavior_changed', str(version+1), json.dumps(changes))
         return self.state()
 
-    def admit(self, user, space, guild=None):
+    def admit(self, user, space):
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            return self.admit_in(db, user, space, guild)
+            return self.admit_in(db, user, space)
 
-    def admit_in(self, db, user, space, guild=None):
+    def admit_in(self, db, user, space):
         """Reserve the same member allowance within an event admission transaction."""
         if space not in ('dm', 'public'):
             raise ValueError('Invalid conversation space')
-        limit_key = space+'_turns'
-        if guild and guild != self.settings.guild_id:
-            space += ':'+guild
         now = time.time()
         config = self.config(db)
         row = db.execute('SELECT * FROM agent_sessions WHERE user_id=? AND space=?', (user, space)).fetchone()
@@ -223,7 +220,7 @@ class AgentStore:
         if now-started > 1800 or (row and row['until']):
             started, turns = now, 0
         until = 0
-        if turns >= config[limit_key]:
+        if turns >= config[space+'_turns']:
             until = now + random.SystemRandom().randint(config['cooldown_min_minutes']*60,
                                                          config['cooldown_max_minutes']*60)
         db.execute('INSERT INTO agent_sessions VALUES (?,?,?,?,?) ON CONFLICT(user_id,space) '
@@ -543,13 +540,13 @@ class AgentStore:
     def _profile(self, db, channel, user, guild, row):
         profile = self.store._personal_context(db, guild, 'public:'+channel, user)
         rev = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
-        summary = row[0] if row and profile['enabled'] and guild == self.settings.guild_id else ''
+        summary = row[0] if row and profile['enabled'] else ''
         revisions = json.loads(row['revisions']) if summary else {}
         return {'summary': summary,
                 # Replies built from the summary inherit its authors at the revisions it was made from.
                 'summary_provenance': [{'user_id': author, 'revision': revision}
                                        for author, revision in sorted(revisions.items()) if author != str(user)],
-                'historical_topics': historical_notes(db, channel, user) if profile['enabled'] and guild == self.settings.guild_id else [],
+                'historical_topics': historical_notes(db, channel, user) if profile['enabled'] else [],
                 'enabled': profile['enabled'], 'revision': rev[0] if rev else 0,
                 'removed_at': last_removal(db, guild, user),
                 # When memory was last turned off, on its own: Fri leaves a queued message from before it
