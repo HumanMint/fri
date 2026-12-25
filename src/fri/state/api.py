@@ -537,8 +537,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         chat_scope(body)
         from .fri_pending import read
         with store.connection() as db:
-            row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (body.user_id,)).fetchone()
-            pending = read(db, body.guild_id, body.conversation_id, body.user_id, row[0] if row else 0)
+            pending = read(db, body.guild_id, body.conversation_id, body.user_id, store._privacy_state(db, body.user_id)[0])
         return {'pending': bool(pending)}
 
     @app.post('/chat/pending/cancel', dependencies=[auth('fri')])
