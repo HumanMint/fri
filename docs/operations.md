@@ -530,7 +530,7 @@ never fill, and the server's channel permissions are the thing to look at.
 
 ## Member summaries
 
-With a controller that advertises `member-summaries` (and profiles), Fri keeps one short summary per
+Fri keeps one short summary per
 member of what they talked about with it lately, so a topic that fell out of the six recent exchanges
 can come back. It is Fri's own text, the only model-written thing the controller keeps about a member,
 and the reply model sees it as `your_summary_of_speaker_untrusted`: Fri's earlier note, never the
@@ -580,9 +580,6 @@ A summary lasts 30 days after its last update. "What do you remember"
 shows it in a DM and, in a public channel everyone can read, only says one exists. My memory shows it
 with Edit summary and Clear summary; either clears the member's saved chats across the server, like a
 server-wide note edit. "Forget me", memory off and Forget my chats wipe it.
-
-Without the capability (an older controller), Fri doesn't ask for summaries, runs no builder and
-adds nothing to the model's input.
 
 ## Reply checks
 

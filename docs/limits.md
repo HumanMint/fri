@@ -15,11 +15,13 @@ The numbers behind Fri's features. [operations.md](operations.md) explains how t
   the 5 seconds is one request, and so is "fri volume" and then the number.
 - **A photo on its own** counts with the member's next message if nothing came between them and it is at
   most 60 seconds old.
-- **Replying to someone's message** shows Fri that message, unless a webhook, another bot or a member with
-  memory off wrote it. In such a turn Fri can't save notes, drafts, saved work, posts, settings or tasks,
-  and may ask back only about a song or a volume.
+- **Replying to a message**, Fri's own included, shows Fri that message if it is at most 7 days old. Left
+  out are messages by webhooks, other bots and members with memory off, and ones from before their author
+  last removed a note or erased their memory. In such a turn Fri can't save notes, drafts, saved work,
+  posts, settings or tasks, and the only questions they keep open are which song and what volume.
 - **Follow-ups** work without "fri" for 120 seconds after a reply, or 300 seconds after Fri asked
-  something. After a plain reply, two messages from other people end it sooner. A reaction or silence from
+  which song, what volume or what to look up. In the first case, two messages from other people end it
+  sooner. A reaction or silence from
   Fri doesn't extend it.
 
 ### Endings
@@ -33,8 +35,8 @@ Fri can answer with text, with one reaction, or not at all.
 
 ## Notes and summaries
 
-- A conversation keeps up to 10 notes per member. A note is at most 180 characters, and repeating it
-  renews its date.
+- A conversation keeps up to 10 notes per member, at most 3 per category, for 90 days. A note is at most
+  180 characters, and repeating it renews its date.
 - Edit and Remove need a press at most 5 minutes old, and notes that haven't changed since. Except in
   "preferences" and "avoid", the new text must be a short first-person statement.
 - A projects note stays in the conversation it was said in until the member presses **Share server-wide**
@@ -68,16 +70,18 @@ Fri can answer with text, with one reaction, or not at all.
 - Only the owner can prepare one, and only in their DM with Fri. A post is at most 1,900 characters as
   Discord counts them (UTF-16 units).
 - The target is an ordinary text or announcement channel, not age-restricted, where the owner and Fri can
-  both read and send.
+  both see and send.
 - The preview lasts 15 minutes. After **Send once**, sending must start within 5 minutes.
 - Editing the draft cancels posts that haven't gone out, and is refused while one is being sent.
-- Each post gets one attempt of at most 25 seconds. It follows no redirect.
+- Each post gets one attempt of at most 25 seconds. It follows no redirect and
+  pings nobody.
 
 ## Owner settings
 
-The owner changes these by asking Fri in a DM. Fri shows a preview, which expires after 10 minutes. Models
-for background work must be in Fri's model catalog and can't be Claude models; effort is low, medium or
-high.
+The owner changes these by asking Fri in a DM or in a channel where Fri chats; the three notes settings
+only in a DM. Fri shows a preview, which expires after 10 minutes. Models here are named as on the ChatGPT
+plan and must be in Fri's model catalog; with Claude selected, the
+[matching Claude model](quickstart.md#what-you-need) does the work. Effort is low, medium or high.
 
 | Setting | Default | Range | What it does |
 |---|---|---|---|
@@ -91,9 +95,9 @@ high.
 | `cooldown_min_minutes`, `cooldown_max_minutes` | 10, 20 | 10–20 | Length of the cooldown |
 | `voice_notes`, `attention_notes`, `learning_notes` | empty | 1,500 characters each | The owner's extra guidance |
 | `learning_enabled` | on | | Learning from channels |
-| `learning_first_minutes` | 30 | 15–360 | Gap between learning passes in the first 24 hours |
+| `learning_first_minutes` | 30 | 15–360 | Gap between learning passes in the first 24 hours after Fri was first switched on |
 | `learning_later_minutes` | 360 | 60–1440 | The same gap afterwards |
-| `history_days` | 7 | 1–14 | How far back learning reads |
+| `history_days` | 7 | 1–14 | How far back learning reads, and Fri when asked to read a channel (there at most 7) |
 | `history_batch` | 30 | 5–40 | Messages per pass |
 | `history_daily_messages` | 360 | 30–720 | Messages per day |
 | `summary_model`, `summary_effort` | `gpt-6-luna`, medium | | Learning and member summaries |
@@ -103,8 +107,8 @@ high.
 | `meme_enabled` | off | | Reacting to memes |
 | `meme_model`, `meme_effort` | `gpt-6-luna`, medium | | Judging them |
 | `meme_interval_minutes` | 30 | 15–360 | Gap between checks |
-| `meme_daily_checks` | 24 | 2–48 | Checks per day |
-| `meme_daily_reactions` | 4 | 0–8 | Reactions per day |
+| `meme_daily_checks` | 24 | 2–48 | Posts judged in 24 hours |
+| `meme_daily_reactions` | 4 | 0–8 | Reactions in 24 hours |
 | `reply_check_enabled` | off | | [Reply checks](#reply-checks) |
 | `reply_check_private` | off | | Reply checks in DMs too |
 | `reply_check_model`, `reply_check_effort` | `gpt-6-luna`, low | | Judging them |
@@ -112,19 +116,23 @@ high.
 | `reply_check_daily_pairs` | 120 | 10–400 | Pairs per day |
 
 - **Status lines.** One attempt per 24 hours, a failed one included, for up to 4 lines unlike the last 12.
-- **Memes.** A check reads 20 messages from the last 24 hours and judges at most 2 new posts. Fri reacts at
-  most once an hour, and only when sure.
-- **Learning.** The owner can ask for a pass once every 5 minutes. A report that couldn't reach the owner
-  pauses learning for at most a week.
+  None while Fri is invisible. Only topics from a fixed word list reach the model, never the messages.
+- **Memes.** A check reads the last 20 messages of each channel, at most 24 hours old, and judges at most 2
+  new posts in all. Fri reacts at most once an hour, and only when sure. The record of a judged post lasts
+  3 days.
+- **Learning.** The owner can ask for a pass once every 5 minutes. Reports last 7 days; one that couldn't
+  reach the owner pauses learning for as long. A maintainer can set another pace, 15 to 360 minutes, for 1
+  to 24 hours.
 
 ### Channels and the learning role
 
-These come from Fri's environment, as comma-separated IDs.
+These come from Fri's environment: channel IDs separated by commas without spaces, and one role ID.
+Learning, memes and status lines skip age-restricted channels even if they are listed.
 
 | Variable | What it opens | Empty |
 |---|---|---|
 | `FRI_CHANNEL_IDS` | Where Fri chats, threads included. The workshop channel always counts. | Workshop only |
-| `FRI_HISTORY_CHANNEL_IDS` | Where Fri learns, if they may also chat there. Fri can also read and search these when asked. | No learning |
+| `FRI_HISTORY_CHANNEL_IDS` | Where Fri learns, if they may also chat there, but never in `FRI_CHAT_CHANNEL_ID`. Fri can also read and search these when asked. | No learning |
 | `FRI_LEARNING_ROLE_ID` | The one role whose members Fri learns from. | Nobody |
 | `FRI_MEME_CHANNEL_IDS` | Where Fri looks for memes: the first 3. Fri can also read these when asked. | No meme checks |
 | `FRI_STATUS_CONTEXT_CHANNEL_IDS` | Where status lines take topics from: the first 2, 20 messages each from the last 7 days. | Lines without topics |
@@ -148,8 +156,15 @@ as `invalidated`, without the message's ID, and is never tried again. Fri delete
 owner why, or says that Discord didn't allow it. Going back to 1.1.0 keeps these marks: it reads the same
 table and refuses them too.
 
+## Web lookups
+
+A search query is at most 240 characters. The last 3 results stay with the member's conversation for 24
+hours, so Fri can name their sources later.
+
 ## Sharing images
 
+- Needs `FRI_WEB_SEARCH_ENABLED`. A model (`meme_model`) looks at each image first, and only one it accepts
+  is posted.
 - Only posts rated general (`g`), and none that is deleted, banned, flagged or pending.
 - Searches go to `danbooru.donmai.us` and files come from `cdn.donmai.us`, both over HTTPS, without
   redirects, cookies, proxy settings or compressed answers. The link members see is Safebooru's.
@@ -167,7 +182,8 @@ table and refuses them too.
 
 - Fri uses Discord's own search: 2 searches per question, 10 hits per page and 5 excerpts from each, from
   the past 365 days. "Before" a date leaves that day out, in UTC.
-- In a channel Fri searches only that channel. In a DM the member names a channel that Fri may read.
+- In a channel Fri searches only that channel. In a DM the member names a channel that both
+  they and Fri may read.
 - A name that fits several members needs a mention.
 - Bots, webhooks and members with memory off are left out. Each excerpt is fetched again, and checked once
   more before the answer.
