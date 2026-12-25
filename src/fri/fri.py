@@ -77,10 +77,8 @@ CLAUDE_NOTICES = {
                      'on the chatgpt plan. check the api key and the console’s spending limit.')}
 FIRST_PROFILE_ALONE = ('-# i kept a small note from this, and it follows you around the server. what you’re working '
                             'on stays where you said it. ask “what do you remember about me?” or say “forget me” any time.')
-FIRST_PROFILE = '\n\n'+FIRST_PROFILE_ALONE
 FIRST_HERE_ALONE = ('-# i kept a small note from this, something you like or are working on, just for this chat. '
                          'ask “what do you remember about me?” or say “forget me” any time.')
-FIRST_HERE = '\n\n'+FIRST_HERE_ALONE
 MAX_PROVENANCE = 200
 MAX_DRAWN = 1000  # As many messages as the controller keeps for a turn (gene #141).
 ERROR_BODY = 5  # Seconds for a refusal's small body, well inside the watch's 10 s read.
