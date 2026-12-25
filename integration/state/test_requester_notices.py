@@ -1,6 +1,6 @@
 import pytest
 
-from fri.state.fri_protocol import compatible, contract
+from fri.fri_protocol import compatible, contract
 from fri.state.repair_policy import ACTOR
 from fri.state.requester_notices import claim, finish
 from fri.state.store import Conflict

@@ -25,10 +25,3 @@ OPTIONAL = ('saved-answer-ids', 'reply-checks', 'member-profiles', 'requester-no
 def contract():
     return {'protocol': PROTOCOL, 'capabilities': list(CAPABILITIES+OPTIONAL),
             'deployment_authority': 'gene-controller'}
-
-
-def compatible(value):
-    return (isinstance(value, dict) and value.get('protocol') == PROTOCOL
-            and value.get('deployment_authority') == 'gene-controller'
-            and isinstance(value.get('capabilities'), list)
-            and all(item in value['capabilities'] for item in CAPABILITIES))
