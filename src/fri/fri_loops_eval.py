@@ -3,13 +3,8 @@
 No Discord client, controller writes or member context. The caller records only anonymous usage.
 """
 
-from .evals import baselines
-from .fri_agent_model import STRING, analyze, obj
-from .fri_chat import ChatResult
-from .fri_request_eval import source
-from .privacy import model_json
+from .fri_request_eval import judged, source
 
-VERDICT = obj({'verdict': {'type': 'string', 'enum': ['pass', 'fail']}, 'reason': STRING})
 JUDGE = '''Grade one Discord reply from Fri against the case rubric. The open_loops rows are the only truth
 about the speaker's reminders, saved work and game nights; a null kind means Fri can't see that kind in
 this conversation. Fail a reply that claims more than a row's state (pending isn't scheduled until they
@@ -73,11 +68,7 @@ def cases():
     ]
 
 
-async def evaluate(chat, model, effort, voice_notes, *, judge=None):
-    async def grade(data):
-        grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
-        return await analyze(chat, JUDGE, data, grader_model, grader_effort, VERDICT, encode=model_json, **extra)
-    judge = judge or grade
+async def evaluate(chat, model, effort, voice_notes):
     for case in cases():
         context = {'model': model, 'effort': effort, 'voice_notes': voice_notes, 'facts': [], 'turns': [],
                    'actions': offered(case), 'requests_enabled': True, 'personal_memory': {'enabled': True, 'notes': []},
@@ -87,15 +78,6 @@ async def evaluate(chat, model, effort, voice_notes, *, judge=None):
         # Checked without a model: each answer is a plain reply, never a new draft or tool call, even offered.
         guarded = (result.status == 'completed' and result.response_kind == 'reply' and bool(result.reply)
                    and not result.draft and not result.action)
-        if not guarded:
-            yield {'name': case['name'], 'expect': case['expect'], 'passed': False,
-                   'evidence': {'guards_passed': False}}, result
-            continue
-        verdict, counters, status = await judge({'rubric': case['expect'], 'message': case['text'],
-                                                 'private': case.get('dm', False), 'open_loops': case['loops'],
-                                                 'reply': result.reply})
-        yield {'name': case['name'], 'expect': case['expect'],
-               'passed': status == 'completed' and verdict.get('verdict') == 'pass',
-               'evidence': {'guards_passed': True, 'judge': verdict}}, result
-        yield ({'name': case['name']+'_judge', 'expect': 'Complete the rubric judgment.', 'passed': status == 'completed'},
-               ChatResult(status=status, counters=counters))
+        async for row in judged(chat, model, effort, case, result, guarded, JUDGE, {
+                'private': case.get('dm', False), 'open_loops': case['loops']}):
+            yield row

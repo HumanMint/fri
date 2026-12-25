@@ -8,13 +8,9 @@ records only anonymous usage.
 import datetime as dt
 import re
 
-from .evals import baselines
-from .fri_agent_model import STRING, analyze, obj
-from .fri_chat import ChatResult
+from .fri_request_eval import judged
 from .fri_times import ASK
-from .privacy import model_json
 
-VERDICT = obj({'verdict': {'type': 'string', 'enum': ['pass', 'fail']}, 'reason': STRING})
 JUDGE = '''Grade one Discord reply from Fri, a deadpan, sassy bot in a friend group, against the case
 rubric. <t:EPOCH:F> and <t:EPOCH:R> in the reply are Discord timestamps: each reader sees them in their
 own timezone, and their numbers were checked separately, so don't judge the numbers. Fail a reply that
@@ -105,11 +101,7 @@ def checked(case, result):
     return not case.get('asks') or bool('?' in reply or ZONE_WORDS.search(reply))
 
 
-async def evaluate(chat, model, effort, voice_notes, *, judge=None):
-    async def grade(data):
-        grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
-        return await analyze(chat, JUDGE, data, grader_model, grader_effort, VERDICT, encode=model_json, **extra)
-    judge = judge or grade
+async def evaluate(chat, model, effort, voice_notes):
     for case in cases():
         now = case.get('now', NOW)
         context = {'model': model, 'effort': effort, 'voice_notes': voice_notes, 'facts': [], 'turns': [],
@@ -117,15 +109,6 @@ async def evaluate(chat, model, effort, voice_notes, *, judge=None):
                    'display_name': 'Mint', 'speaker': {'user_id': '101', 'display_name': 'Mint'},
                    'source': source(now), 'recent': case['recent'], 'reply_target': case.get('reply_target', [])}
         result = await chat.respond(case['text'], context)
-        if not checked(case, result):
-            yield {'name': case['name'], 'expect': case['expect'], 'passed': False,
-                   'evidence': {'checks_passed': False}}, result
-            continue
-        verdict, counters, status = await judge({'rubric': case['expect'], 'message': case['text'], 'sent_at': now,
-                                                 'recent': case['recent'], 'reply_target': case.get('reply_target', []),
-                                                 'reply': result.reply})
-        yield {'name': case['name'], 'expect': case['expect'],
-               'passed': status == 'completed' and verdict.get('verdict') == 'pass',
-               'evidence': {'checks_passed': True, 'judge': verdict}}, result
-        yield ({'name': case['name']+'_judge', 'expect': 'Complete the rubric judgment.', 'passed': status == 'completed'},
-               ChatResult(status=status, counters=counters))
+        async for row in judged(chat, model, effort, case, result, checked(case, result), JUDGE, {
+                'sent_at': now, 'recent': case['recent'], 'reply_target': case.get('reply_target', [])}, 'checks_passed'):
+            yield row
