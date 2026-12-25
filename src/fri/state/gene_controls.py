@@ -45,9 +45,6 @@ def grounded(receipts):
             for r in receipts]
 
 
-CORRECTION_SECONDS = 600  # How long after Gene played a song for someone they can put it right.
-
-
 def control_text(text):
     text = ' '.join(text.casefold().replace('’', "'").split()).strip(' .!?')
     text = re.sub(r'^(?:(?:hey|yo)\s+)?(?:fri|<@!?\d+>)[,:]?\s+', '', text)

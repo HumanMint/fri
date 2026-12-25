@@ -182,6 +182,15 @@ def test_recent_receipts_are_scoped_expiring_erased_and_read_only(controls_api):
         assert client.post('/controls/recent', headers=headers(role), json=scope).status_code == 401
 
 
+def test_only_the_last_three_receipts_are_read_newest_first(controls_api):
+    _, controls = controls_api
+    for action in ('play', 'queue', 'now_playing', 'status'):
+        with controls.store.connection() as db:
+            db.execute('UPDATE gene_controls SET created=created-5')
+        controls.enqueue(control_body(action=action, argument='Sad Machine' if action == 'play' else ''))
+    assert [r['action'] for r in controls.recent('20', '123', 'public:1')] == ['status', 'now_playing', 'queue']
+
+
 def test_dm_target_cannot_fall_back_to_workshop_or_an_arbitrary_channel(controls_api):
     client, _ = controls_api
     body = control_body(channel_id='456', conversation_id='private:999')

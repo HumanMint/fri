@@ -128,7 +128,6 @@ def register(app, store, settings, auth, poll_wait=0.0):
     @app.post('/controls/recent', dependencies=[auth('fri')])
     def recent(body: Scope):
         scope(body)
-        # `correctable`: a play of theirs a correction could put right, which the three receipts may not show.
         return read_recent_controls(controls, body)
 
     @app.post('/controls', dependencies=[auth('fri')])
