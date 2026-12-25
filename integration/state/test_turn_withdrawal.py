@@ -316,10 +316,6 @@ def test_erasure_after_a_fence_still_works_and_refuses_the_late_save(world, eras
     assert inputs(store) == []
 
 
-def summary_generation(store, user='20'):
-    return store.chat_context('123', 'public:51', user, True, True)['member_summary']['generation']
-
-
 def test_a_reply_drawing_on_a_summary_withdrawn_since_is_refused(world, caplog):
     """gene #91: the turn fetched the summary, then the message it was built on was withdrawn."""
     client, store = world
@@ -352,7 +348,7 @@ def test_erasure_still_takes_the_summary_and_its_generation(world, erase):
     readable(store, 'see you at the raid', 7250, user='30', conversation='public:52')
     built(agent, 'they planned a raid')
     built(agent, 'they main a healer')
-    old = summary_generation(store)
+    old = summary_generation_now(store)
     withdraw(client, taken)
     if erase == 'disable':
         store.personal_control('20', 'disable')
@@ -363,8 +359,6 @@ def test_erasure_still_takes_the_summary_and_its_generation(world, erase):
     with store.connection() as db:
         assert [r[0] for r in db.execute('SELECT user_id FROM fri_member_summary_generations')] == []
 
-
-# gene #97 review round 1.
 
 def summary_generation_now(store, user='20'):
     from fri.state.fri_member_summary import generation
