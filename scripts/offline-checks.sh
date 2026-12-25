@@ -288,6 +288,7 @@ suite() {
   shift
   if RUN_LIMIT=$LEG_LIMIT "$@" > "$WORK/logs/$name.log" 2>&1; then
     printf '%-12s ok      %s\n' "$name" "$(tail -n 1 "$WORK/logs/$name.log")"
+    sed -u "s|^|ids[$name ${FRI_SHARD:-all}] |" "$WORK/logs/$name.log"
     grep '^SKIPPED' "$WORK/logs/$name.log" | sed 's/^/    /' || :  # each skip's reason, from -rs
     if [ "$name" = unit-burst ]; then
       grep '^embedded burst max heartbeat gap:' "$WORK/logs/$name.log" | sed 's/^/    /' || :
@@ -342,17 +343,17 @@ check() {
     case $leg in
       unit)
         case ${FRI_SHARD:-} in
-          '' | alone) suite unit-burst run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -s -o faulthandler_timeout=600 -p no:cacheprovider tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst ;;
+          '' | alone) suite unit-burst run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -vv -rsp -s -o faulthandler_timeout=600 -p no:cacheprovider tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst ;;
           *) echo "unit: shard $FRI_SHARD leaves out the burst test and the other timed tests; FRI_SHARD=alone runs them" ;;
         esac
         suite unit run "$WORK/guard:$FRI/integration" 1 env FRI_SHARD="${FRI_SHARD:-}" \
-          "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard --deselect=tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst tests ;;
+          "$FRI_VENV/bin/python" -m pytest -vv -rsp -o faulthandler_timeout=600 -p no:cacheprovider -p shard --deselect=tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst tests ;;
       state) suite state run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_SHARD="${FRI_SHARD:-}" \
-        "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard -rs -m 'not red' integration/state ;;
+        "$FRI_VENV/bin/python" -m pytest -vv -rsp -o faulthandler_timeout=600 -p no:cacheprovider -p shard -m 'not red' integration/state ;;
       integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_SHARD="${FRI_SHARD:-}" \
-        "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard -m 'not red' integration/compat_tests integration/replay ;;
+        "$FRI_VENV/bin/python" -m pytest -vv -rsp -o faulthandler_timeout=600 -p no:cacheprovider -p shard -m 'not red' integration/compat_tests integration/replay ;;
       red) suite red run "$WORK/guard:$FRI/src:$FRI/integration:$GENE_SRC/src:$GENE_SRC" 1 \
-        env FRI_RED_LEG=1 "$GENE_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -m red integration/compat_tests integration/state ;;
+        env FRI_RED_LEG=1 "$GENE_VENV/bin/python" -m pytest -vv -rsp -o faulthandler_timeout=600 -p no:cacheprovider -m red integration/compat_tests integration/state ;;
       ruff) suite ruff run '' 1 "$FRI_VENV/bin/ruff" check --no-cache . ;;
     esac
   done
