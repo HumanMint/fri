@@ -97,7 +97,7 @@ jobs:
       - name: Check the timed tests with nothing beside them, then red and ruff
         if: matrix.share == 'alone'
         run: |
-          FRI_SHARD=alone scripts/offline-checks.sh check unit integration
+          FRI_SHARD=alone scripts/offline-checks.sh check unit state integration
           scripts/offline-checks.sh check red ruff
       # Side by side with xargs, not `&`: bash starts `&` jobs with SIGINT ignored, which breaks the signal tests,
       # and xargs fails when any of its commands fails. Integration is twice as long as the others, so it is halved.

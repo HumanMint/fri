@@ -42,12 +42,6 @@ def test_timed_tests_run_only_in_the_alone_share(monkeypatch):
     assert sorted(share(monkeypatch, '0/2', ids) + share(monkeypatch, '1/2', ids)) == sorted(ids[1:])
 
 
-def test_state_shards_keep_a_test_with_a_timed_name(monkeypatch):
-    ids = ['integration/state/test_a.py::test_a_long_word_is_scanned_in_linear_time_for_topics',
-           *(f'integration/state/test_a.py::test_a{i}' for i in range(5))]
-    assert sorted(share(monkeypatch, '0/2', ids) + share(monkeypatch, '1/2', ids)) == sorted(ids)
-
-
 @pytest.mark.parametrize('bad', ['3/3', '-1/3', '1', 'a/b', '0/0'])
 def test_a_bad_shard_is_an_error_not_a_full_or_empty_run(monkeypatch, bad):
     with pytest.raises(pytest.UsageError, match='FRI_SHARD'):
