@@ -15,7 +15,6 @@ from fri.persona.core import (
     INSTRUCTION,
     INSTRUCTIONS,
     PERSONA,
-    PIECES,
     VOICE,
 )
 from fri.privacy import clean
@@ -78,12 +77,3 @@ def test_the_turn_is_encoded_by_the_encoder_it_carries():
     context = {'turns': [{'input': 'hi', 'reply': 'yo'}]}
     parts = assemble(LegacyTurn(context, {'message': 'x'}, False, lambda value: 'ENC'), provider='chatgpt')
     assert [plain(p) for p in parts[-3:]] == ['ENC', 'yo', 'ENC']
-
-
-TOOLS = sorted({tool for piece in PIECES for tool in piece.tools})
-SECTIONS = [piece for piece in PIECES if piece.tools]
-
-
-def test_the_pieces_concatenate_back_to_instructions_exactly():
-    assert VOICE + ''.join(piece.text for piece in PIECES) == INSTRUCTIONS == CORE
-    assert TOOLS and len({piece.name for piece in PIECES if piece.tools}) == len(SECTIONS)

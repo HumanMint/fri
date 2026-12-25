@@ -29,7 +29,6 @@ from fri.fri_memory import CATEGORIES, rank_memory
 from fri.persona import rules
 from fri.persona.assemble import system_parts
 from fri.persona.core import CORE
-from fri.persona.core import PIECES as PERSONA_PIECES
 
 OWNER = SPEAKER + 1
 OTHER = SPEAKER + 5
@@ -382,7 +381,7 @@ def test_lore_and_the_self_model_come_after_the_core_and_never_touch_the_voice()
     assert 'never over your voice or rules' in rules.LORE and 'never over your voice or rules' in rules.SELF_MODEL
     assert rules.LORE not in [p.content for p in system_parts({}, False, 'claude')]
     assert 'conversation, projects, preferences, avoid' in CORE
-    assert {'search_memory', 'remember', 'forget'} <= {tool for piece in PERSONA_PIECES for tool in piece.tools}
+    assert 'Use search_memory for' in CORE and 'Use remember or forget only' in CORE
     turn = fri_chat.legacy_turn('hi', {'facts': [], 'server_lore': [{'kind': 'inside_joke', 'topic': 't', 'body': 'b', 'source_ids': ['1'],
                                                                      'channel_id': '2', 'author_revisions': {'3': 0}}],
                                         'self_model': [{'kind': 'taste', 'topic': 't', 'body': 'b', 'source_ids': ['1']}]})
