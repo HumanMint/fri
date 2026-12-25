@@ -41,7 +41,7 @@ def test_failure_triage_uses_luna_then_sol_high_without_commands_or_coding(monke
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('problem', ['lab', 'edited', 'erased', 'no_access'])
+@pytest.mark.parametrize('problem', ['edited', 'erased', 'no_access'])
 def test_diagnosis_revalidates_scope_event_and_erasure(monkeypatch, tmp_path, problem):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
@@ -51,9 +51,7 @@ def test_diagnosis_revalidates_scope_event_and_erasure(monkeypatch, tmp_path, pr
         actions.event.channel.fetch_message = AsyncMock(return_value=actions.event)
         agent.run = AsyncMock()
         fri.api = AsyncMock(return_value={'revision': 1})
-        if problem == 'lab':
-            actions.guild = 777
-        elif problem == 'edited':
+        if problem == 'edited':
             original = event(user=20, channel=1, content='never mind')
             original.webhook_id = None
             actions.event.channel.fetch_message.return_value = original

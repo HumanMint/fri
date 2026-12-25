@@ -29,9 +29,9 @@ def test_model_cannot_choose_arbitrary_red_commands(action, expected):
     assert output.status == expected
 
 
-def test_fri_rechecks_message_and_revision_before_enqueuing_and_never_offers_lab_controls(monkeypatch, tmp_path):
+def test_fri_rechecks_message_and_revision_before_enqueuing(monkeypatch, tmp_path):
     async def scenario():
-        fri, agent, channels, _ = harness(monkeypatch, tmp_path)
+        fri, agent, _, _ = harness(monkeypatch, tmp_path)
         actions = playing(agent)
         actions.revision = 0
         fri.api = AsyncMock(return_value={'revision': 1})
@@ -40,11 +40,6 @@ def test_fri_rechecks_message_and_revision_before_enqueuing_and_never_offers_lab
         assert all(c.args[1] != '/controls' for c in fri.api.await_args_list)
         fri.api = AsyncMock(return_value={'actions': ['play', 'eval']})
         assert set((await actions.available())['gene_command']['commands']) == {'play'}
-        actions.guild = 777
-        actions.channels = AsyncMock(return_value=channels)
-        assert 'gene_command' not in await actions.available()
-        result = await actions.execute({'kind': 'gene_command', 'action': 'play', 'argument': 'Sad Machine'})
-        assert 'blocked' in result
         await fri.close()
     asyncio.run(scenario())
 

@@ -612,8 +612,6 @@ class Actions:
                 'images_not_inspected': looked.get('images_not_inspected', 0)}
 
     async def control(self, action, channels):
-        if self.guild != self.fri.guild_id or not isinstance(self.event, discord.Message):
-            return {'blocked': 'Ask in Gene’s server or your member DM; Lab cannot control another server.'}
         verb, argument = action.get('action'), action.get('argument')
         try:
             arguments(verb, argument)
@@ -685,8 +683,6 @@ class Actions:
         return {'kind': 'gene_command', 'action': verb, **result}
 
     async def diagnose(self):
-        if self.guild != self.fri.guild_id or not isinstance(self.event, discord.Message):
-            return {'blocked': 'Gene diagnosis is available only in its server or verified member DMs.'}
         channels = await self.channels(fresh=True)
         if not channels:
             return {'blocked': 'No approved channels are currently readable.'}

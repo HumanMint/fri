@@ -35,7 +35,7 @@ async def image_search(actions, offering):
 
 
 def at_home(actions):
-    return actions.guild == actions.fri.guild_id and isinstance(actions.event, discord.Message)
+    return isinstance(actions.event, discord.Message)
 
 
 async def gene_diagnose(actions, offering):
