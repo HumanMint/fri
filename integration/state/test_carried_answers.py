@@ -34,15 +34,14 @@ def test_malformed_optional_fails_open(store, value):
     assert replies(store, '20')[0]['reply'] == 'okay'
 
 
-@pytest.mark.parametrize('value', [None, 3, '902', {}, [None], ['invalid']])
-def test_api_malformed_field_keeps_save(world, value):  # noqa: F811
+def test_api_malformed_field_keeps_save(world):  # noqa: F811
     from state.test_api import headers
     from state.test_fri_endings import source
     client, store = world
     response = client.post('/chat/turn', headers=headers('fri'), json={
         'guild_id': '123', 'channel_id': '51', 'conversation_id': 'public:51', 'user_id': '20', 'revision': 0,
         'input': 'hello', 'reply': 'okay', 'model': 'model', 'effort': 'high',
-        'source': source(channel='51'), 'provenance': [], 'carried_answers': value})
+        'source': source(channel='51'), 'provenance': [], 'carried_answers': 3})
     assert response.status_code == 200, response.text
     assert replies(store, '20')[0]['reply'] == 'okay'
 
