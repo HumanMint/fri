@@ -79,7 +79,7 @@ overrides (`GENE_SHA`, `GENE_REPO`, `FRI_VENV`, `FRI_OFFLINE_CACHE`, `FRI_OFFLIN
 GitHub Actions ([`checks.yml`](../.github/workflows/checks.yml)) runs on pull requests and on pushes to
 `main` and skips Markdown-only changes. Five jobs:
 
-- `runtime` runs the unit tests and ruff, then builds the runtime image and imports every module in it as
+- `runtime` builds the runtime image and imports every module in it as
   UID 10001 with no network, checking that neither Gene nor Red is inside, and that a source-only rebuild
   shares the dependency layers.
 - `integration-shard` runs the offline checks `unit integration red ruff` on four runners. `alone` runs the timed tests,
