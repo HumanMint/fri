@@ -225,5 +225,3 @@ def test_the_owners_windowed_ask_reaches_the_real_controller(monkeypatch, tmp_pa
         assert payload['since'] == 90_100.0 - 86400 and 'across **1 calls** in the last 24 hours:' in report.reply
         await fri.close()
     asyncio.run(scenario())
-
-

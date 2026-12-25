@@ -287,5 +287,3 @@ def test_a_mention_withdrawn_before_its_save_keeps_nothing(h):
     with h.store.connection() as db:
         assert db.execute('SELECT count(*) FROM web_research').fetchone()[0] == 0
         assert db.execute('SELECT count(*) FROM chat_turns').fetchone()[0] == 0
-
-

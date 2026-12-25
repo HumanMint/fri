@@ -154,5 +154,3 @@ def test_notes_never_reach_the_state_file_so_a_restart_or_rollback_keeps_none(ha
         assert 'gigachad' not in h.agent.memes.path.read_text() and not {'author', 'note', 'emoji'} & entry.keys()
         assert Memes(h.agent).notes() == {}  # A restarted Fri, or an older one, finds nothing to keep or erase.
     asyncio.run(scenario())
-
-

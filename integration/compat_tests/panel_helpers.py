@@ -100,5 +100,3 @@ def batch(learning, monkeypatch):  # noqa: F811 (the fixture's value)
 
     monkeypatch.setattr('fri.fri_agent.analyze', analyze)
     return agent, store, (str(first), str(second)), finishes, asked, signing
-
-

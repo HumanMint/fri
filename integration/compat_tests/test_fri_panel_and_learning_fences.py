@@ -136,5 +136,3 @@ def test_a_learning_passs_summary_request_carries_no_record_whose_author_erased(
             assert [record['id'] for record in finishes[-1]['records']] == [second]
 
     asyncio.run(scenario())
-
-

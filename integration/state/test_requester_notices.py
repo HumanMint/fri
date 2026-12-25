@@ -157,5 +157,3 @@ def test_a_newer_release_before_the_tap_stops_the_reply(store):
         claim(store, job['id'], 'owner')  # "Fixed now" may not hold for what's running.
     with store.connection() as db:
         assert db.execute('SELECT count(*) FROM requester_notices').fetchone()[0] == 0
-
-

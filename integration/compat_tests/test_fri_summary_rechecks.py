@@ -168,5 +168,3 @@ def test_fris_first_pass_after_it_starts_holds_every_summary_back_until_rechecke
         finally:
             await w.fri.close()
     run(scenario)
-
-

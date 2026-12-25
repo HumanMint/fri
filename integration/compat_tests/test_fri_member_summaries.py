@@ -286,5 +286,3 @@ def test_a_reply_built_on_a_summary_from_another_channel_is_saved_as_a_breadcrum
         finally:
             await w.fri.close()
     run(scenario)
-
-

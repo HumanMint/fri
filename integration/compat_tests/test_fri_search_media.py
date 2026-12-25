@@ -9,7 +9,6 @@ import pytest
 from compat_tests.test_fri_history_search import query, setup
 from compat_tests.test_fri_looking import loads, picture
 from fri.fri_history_search import HAS, valid_action
-from fri.persona.core import INSTRUCTIONS
 
 
 def test_has_takes_only_discords_own_kinds():

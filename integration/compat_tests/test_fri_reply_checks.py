@@ -102,5 +102,3 @@ def test_owner_can_read_the_summary_only_in_dms(controller, guild, monkeypatch):
     assert text == 'dm me for that one.' if guild else text.startswith('no unhappy follow-ups in the last 7 days')
     member = SimpleNamespace(author=SimpleNamespace(id=20), guild=None, reply=AsyncMock())
     assert not asyncio.run(agent.owner_control(member, 'show reply checks'))
-
-

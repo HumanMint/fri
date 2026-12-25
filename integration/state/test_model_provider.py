@@ -200,5 +200,3 @@ def test_an_existing_install_keeps_its_stored_provider(setup_agent):  # noqa: F8
         assert reopened.status()['model_provider'] == choice
         from fri.state.fri_agent_store import AgentStore
         assert AgentStore(reopened, settings).state()['version'] == version
-
-

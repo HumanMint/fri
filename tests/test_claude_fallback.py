@@ -21,9 +21,8 @@ from fri.fri_chat import (
     Chat,
 )
 from fri.fri_provider import Failover, call, cost_micros, route
-from fri.persona import rules
 from fri.persona.core import INSTRUCTIONS
-from fri.persona.rules import CARDS_RULE
+from fri.persona.rules import CARDS_RULE, CLAUDE_ONLY
 from fri.state.fri_responses import REACTIONS
 from fri.state.store import CLAUDE_MODELS
 from fri.subscription import SubscriptionError
@@ -144,7 +143,7 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
     first, second = request['system']
     assert first == {'type': 'text', 'text': INSTRUCTIONS, 'cache_control': {'type': 'ephemeral'}}
     assert 'cache_control' not in second
-    assert first['text'] + second['text'] == sent['instructions'] + rules.CLAUDE
+    assert first['text'] + second['text'] == sent['instructions'] + CLAUDE_ONLY
     assert 'cache_control' not in request  # No automatic breakpoint after the changing last message.
     assert request['model'] == OPUS and request['output_config']['effort'] == 'medium'
     assert request['fallbacks'] == 'default' and request['betas'] == ['server-side-fallback-2026-07-01']

@@ -311,5 +311,3 @@ def test_a_preview_whose_size_cant_be_read_is_refused():
         with pytest.raises(ValueError):  # PNG magic, no readable header.
             await load_image(PRIVATE, 8, transport=serve(b'\x89PNG\r\n\x1a\n'+b'image bytes'), previews=True)
     asyncio.run(scenario())
-
-

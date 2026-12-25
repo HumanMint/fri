@@ -194,5 +194,3 @@ def test_the_grader_option_reaches_the_judge_and_the_key(monkeypatch, tmp_path):
 def test_a_claude_grader_needs_a_key(monkeypatch, tmp_path):
     _, exit_text, _ = run_main(monkeypatch, tmp_path, good_reply, key=None, grader={'provider': 'claude'})
     assert exit_text == 'No Claude key file (FRI_ANTHROPIC_KEY_FILE) for the Claude grader'
-
-
