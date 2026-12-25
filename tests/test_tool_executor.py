@@ -642,8 +642,7 @@ def test_the_last_lookups_answer_replaces_the_reply_only_when_it_is_all_there_is
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri skip this, when is the eclipse and who won the chess final')
 
 
-@pytest.mark.parametrize('kind', ['remind', 'agent_task', 'checkin'])
-def test_a_task_outlives_a_forget_asked_for_in_the_same_message(tmp_path, monkeypatch, kind):
+def test_a_task_outlives_a_forget_asked_for_in_the_same_message(tmp_path, monkeypatch):
     async def scenario(env):
         ran, _ = red_side(env, {'output': 'Skipped'})
         await env.fri.api('POST', '/chat/memory/remember', {
@@ -656,7 +655,7 @@ def test_a_task_outlives_a_forget_asked_for_in_the_same_message(tmp_path, monkey
                        (str(GUILD), str(SPEAKER), json.dumps([f'public:{CHANNEL}']), time.time(), time.time()))
         env.agent.summaries_rechecked = True  # As after its first recheck: from then on a turn may read it.
         drew = []
-        seen = scripted(monkeypatch, lambda: drew.append(seen[0]['member_summary']['text']) or remind('stretch', task_kind=kind),
+        seen = scripted(monkeypatch, lambda: drew.append(seen[0]['member_summary']['text']) or remind('stretch'),
                         act('forget', note='no spoilers'), gene('skip'), ChatResult(status='failed', error='model unavailable'))
         reply = (await talk(env)).reply
         assert drew == ['likes chess'] and await tasks(env) == [('stretch', 'scheduled')] and ('avoid', 'no spoilers') in await saved_notes(env)

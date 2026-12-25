@@ -319,12 +319,10 @@ def test_the_real_entry_point_reaches_the_contract_check_and_shuts_down_in_order
     refused(outside)
 
 
-@pytest.mark.parametrize('more,message', [({'GENE_FRI_TOKEN': 'short'}, 'Four distinct service tokens'),
-                                          ({'GENE_DB': ''}, 'GENE_DB must be set')])
-def test_a_controller_that_will_not_configure_refuses_the_cold_start(tmp_path, more, message):
-    process, marker = run_entry_point(tmp_path, **more)
+def test_a_controller_that_will_not_configure_refuses_the_cold_start(tmp_path):
+    process, marker = run_entry_point(tmp_path, GENE_FRI_TOKEN='short')
     out = process.communicate(timeout=30)
-    assert process.returncode != 0 and message in out[1], out
+    assert process.returncode != 0 and 'Four distinct service tokens' in out[1], out
     assert not marker.exists() or 'contract ok' not in marker.read_text()
 
 

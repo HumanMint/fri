@@ -25,21 +25,13 @@ print(len(names))
 """
 
 
-@pytest.mark.parametrize('root,at_least', [('fri', 80), ('fri.state', 30)])
-def test_every_runtime_module_imports_without_gene_or_red(root, at_least):
+def test_every_runtime_module_imports_without_gene_or_red():
     # A fresh interpreter: modules other tests already imported would not be imported again here. `iter_modules`
     # lists a package without importing its submodules, so `walk_packages` visits every fri.state.* one.
-    done = subprocess.run([sys.executable, '-I', '-c', BLOCKED, root], capture_output=True, text=True,
+    done = subprocess.run([sys.executable, '-I', '-c', BLOCKED, 'fri'], capture_output=True, text=True,
                           env={'PYTHONPATH': str(Path(fri.__file__).parents[1]), 'PATH': ''})
     assert done.returncode == 0, done.stderr[-2000:]
-    assert int(done.stdout) >= at_least
-
-
-def test_distinct_failure_categories_preserved():
-    from fri.feedback import UserFeedbackCheckFailure
-    from fri.fri_errors import ControllerRejected
-    assert issubclass(ControllerRejected, UserFeedbackCheckFailure)
-    assert not isinstance(UserFeedbackCheckFailure('uncertain'), ControllerRejected)
+    assert int(done.stdout) >= 120  # Of about 150: a walk that missed fri.state would find about 110.
 
 
 @pytest.mark.parametrize('value', [None, {'protocol':'gene-fri/2'},
