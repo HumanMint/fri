@@ -226,7 +226,7 @@ def test_erasure_after_save_blocks_final_delivery_without_retaining_context(h):
 def test_grants_share_public_member_allowance_across_channels_and_disabled_state(h):
     limit = h.agent.state()['config']['public_turns']
     for _ in range(limit-1):
-        assert h.agent.admit('20', 'public', '123')['allowed']
+        assert h.agent.admit('20', 'public')['allowed']
     invited(h)
     denied = post(h, '/chat/mentions/admit', admission(source=source(channel='790'))).json()
     assert denied['allowed'] is False and 'mention_grant' not in denied
@@ -287,5 +287,3 @@ def test_a_mention_withdrawn_before_its_save_keeps_nothing(h):
     with h.store.connection() as db:
         assert db.execute('SELECT count(*) FROM web_research').fetchone()[0] == 0
         assert db.execute('SELECT count(*) FROM chat_turns').fetchone()[0] == 0
-
-

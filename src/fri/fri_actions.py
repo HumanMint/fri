@@ -25,18 +25,17 @@ from .fri_errors import (
 from .fri_history_search import HistorySearch, valid_action
 from .fri_images import details, image_context, look, lookable, media, started_a_thread
 from .fri_memes import carried, reacted
-from .fri_pending import Clarification, completion, research_query
 from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
 from .fri_workspace import taken_back
 from .gene_controls import arguments, grounded, own_words
 from .privacy import clean
-from .web_policy import public_query
+from .state.fri_pending import Clarification, completion, research_query
+from .state.web_policy import public_query
 
 LOOKUPS = 3  # Web lookups one message can use, refinements included.
 TOO_MANY = {'blocked': 'Three lookups per message is the limit. Use what they found, or ask for the rest in a new message.'}
 CATCH_UP_MESSAGES, CATCH_UP_SECONDS = 100, 12 * 3600
-OWN_TURNS = 'research-own-turns'  # A controller that lets a lookup reuse the speaker's own saved words here.
 CATCH_UP_CHARS = 20000  # Serialized rows, so emoji-heavy chat can't blow up the prompt.
 RETURN_SECONDS = 5 * 60  # The speaker's own recent messages ("yo", "back") are part of coming back.
 MAX_THREADS = 6  # Active public threads a read can pick from, most recently active first.
@@ -79,7 +78,6 @@ class Actions:
         self.search_count = 0
         self.executed = 0  # Steps this turn has run, to keep an own-DM search a fresh turn's only one.
         self.image_context = {}
-        self.music_receipts = []  # This member's Gene receipts here, as the controller has them.
         self.media_allowed = False
         self.invitation, self.ambient = None, False
         self.turn_context = None
@@ -99,14 +97,14 @@ class Actions:
 
     def summarized(self):
         """The generation of Fri's summary of the member that the turn's model request had, or None (see
-        Fri.summary_generation): only with a controller offering summary generations, and only once it reached the model."""
+        Fri.summary_generation): only once it reached the model."""
         fence = (self.turn_context or {}).get('fence') or {}
         generation = fence.get('summary_generation')
         return generation if type(generation) is int and 'turn' in fence else None
 
     def depends(self):
         """The summaries the turn's requests carried through Fri's earlier replies (see Fri.depend), for its steps and
-        writes: only once they reached the model, and only from a controller that takes them (fri #216)."""
+        writes: only once they reached the model (fri #216)."""
         fence = (self.turn_context or {}).get('fence') or {}
         if 'turn' not in fence:
             return []
@@ -129,7 +127,7 @@ class Actions:
     def summary_generation(self):
         """For a write of the model's words: that generation, which the controller refuses inside the write once it has
         moved (fri #171), and the summaries the turn depends on, refused the same way and kept with what's written, so
-        it goes when one does (fri #216). Each only to a controller that takes it on writes; an older one rejects it."""
+        it goes when one does (fri #216)."""
         generation, depends = self.summarized(), self.depends()
         written = {} if generation is None else {
             'summary_generation': generation}
@@ -149,7 +147,7 @@ class Actions:
         rows = self.conversation.get('message_burst', [])
         if not self.event or len(rows) < 2:
             return None
-        from .fri_conversation import burst_continuation
+        from .state.fri_conversation import burst_continuation
         return burst_continuation(rows[-2], discord_source(self.event), clean(self.event.content, 4000),
             action.get('action'), action.get('argument'), self.revision,
             str(getattr(getattr(self.fri, 'user', None), 'id', '')))
@@ -211,11 +209,10 @@ class Actions:
         """What this member can read through Fri: in public, this channel.
 
         around, for read_recent, adds active public threads, and in public the other channels Fri
-        reads that everyone in the server could read anyway (open_to_everyone). This channel's own
+        reads that everyone in the server could read anyway (server_wide). This channel's own
         threads and, in a thread, its parent and siblings have this channel's audience.
         around also adds the meme channels unless memes=False."""
-        from .fri_memory import open_to_everyone
-        from .fri_scope import PUBLIC_THREADS
+        from .fri_scope import PUBLIC_THREADS, server_wide
 
         member = await self.agent.member(self.user, fresh=fresh, guild_id=self.guild)
         if not member or not self.agent.config['enabled']:
@@ -239,7 +236,7 @@ class Actions:
                      & set(self.agent.state['history_channels'] + memes_listed)) or getattr(channel, 'nsfw', False) or
                     (isinstance(channel, discord.Thread) and (channel.is_private() or getattr(channel.parent, 'nsfw', True)))):
                 return False
-            if elsewhere(channel) and not open_to_everyone(channel):
+            if elsewhere(channel) and not server_wide(channel):
                 return False
             permissions = channel.permissions_for(member)
             return permissions.view_channel and permissions.read_message_history
@@ -266,7 +263,7 @@ class Actions:
         overwrites and roles: the cached channel can lag a revoke (see Invitation.access). One read
         outside this channel's audience must also still keep nobody out."""
         from .fri_conversation import age_restricted
-        from .fri_memory import open_to_everyone
+        from .fri_scope import server_wide
 
         read = sorted(self.sources & channels.keys())
         guild = channels[read[0]].guild  # channels() keeps only this server's channels
@@ -283,7 +280,7 @@ class Actions:
                 parent.guild = fresh_guild
                 permissions = parent.permissions_for(member)
                 if (not (permissions.view_channel and permissions.read_message_history) or age_restricted(parent) or
-                        (elsewhere(channels[channel_id]) and not open_to_everyone(parent))):
+                        (elsewhere(channels[channel_id]) and not server_wide(parent))):
                     del channels[channel_id]
         except discord.HTTPException:
             return {key: value for key, value in channels.items() if key not in self.sources}
@@ -691,10 +688,10 @@ class Actions:
             result = {'uncertain': 'Gene has not confirmed completion. Check the player before retrying.'}
         if result.get('uncertain') and not getattr(self, 'operational', False):
             # The command-wait deadline must not cancel diagnosis and cause a second model run.
-            result['diagnostic'] = await self.diagnose(channels)
+            result['diagnostic'] = await self.diagnose()
         return {'kind': 'gene_command', 'action': verb, **result}
 
-    async def diagnose(self, channels):
+    async def diagnose(self):
         if self.guild != self.fri.guild_id or not isinstance(self.event, discord.Message):
             return {'blocked': 'Gene diagnosis is available only in its server or verified member DMs.'}
         channels = await self.channels(fresh=True)
@@ -887,8 +884,7 @@ class Actions:
         """Only public excerpts of this event can leave an outside invitation."""
         kind = action.get('kind')
         if kind == 'web_sources':
-            matches = [r for r in self.web_research if not action.get('query') or r['query'] == action['query']]
-            return {'kind': 'web_sources', **matches[0]} if matches else {'blocked': 'That search is no longer retained here. Ask for a fresh lookup.'}
+            return await self.web_sources(action)
         if not self.agent.state.get('web_search_enabled'):
             return {'blocked': 'Public lookup is currently disabled.'}
         if kind == 'web_search':

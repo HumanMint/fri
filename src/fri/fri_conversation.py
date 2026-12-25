@@ -7,25 +7,11 @@ import time
 from .fri_context import discord_source, same_source
 from .privacy import clean
 from .state.fri_conversation import (
-    BURST_SECONDS as BURST_SECONDS,
-)
-from .state.fri_conversation import (
-    MAX_MESSAGES as MAX_MESSAGES,
-)
-from .state.fri_conversation import (
-    MAX_TEXT as MAX_TEXT,
-)
-from .state.fri_conversation import (
-    REPLY_SECONDS as REPLY_SECONDS,
-)
-from .state.fri_conversation import (
-    SourceText as SourceText,
-)
-from .state.fri_conversation import (
-    burst_continuation as burst_continuation,
-)
-from .state.fri_conversation import (
-    checked_burst as checked_burst,
+    BURST_SECONDS,
+    MAX_MESSAGES,
+    MAX_TEXT,
+    REPLY_SECONDS,
+    checked_burst,
 )
 
 STARTER_SECONDS = 6 * 3600  # How long a thread opened on a post is about that post (see thread_starter).
@@ -33,9 +19,7 @@ MAX_STARTERS = 1000  # Threads whose start is remembered (see opened_on).
 
 
 class Burst(list):
-    """One burst's rows, and its author's erasure baseline (see Agent.erasure) as they came in.
-
-"""
+    """One burst's rows, and its author's erasure baseline (see Agent.erasure) as they came in."""
 
     def __init__(self, since=None, alone=False):
         super().__init__()
@@ -52,9 +36,6 @@ class Bursts:
     def __init__(self, dropped=None):
         self.rows = {}  # (channel, member): bursts, oldest first, each [(arrived, message, text)].
         self.dropped = dropped or (lambda events, reason: None)  # Told of events no reply will answer.
-
-    def has(self, channel, user):
-        return self.gathering(channel, user) is not None
 
     def gathering(self, channel, user):
         """Their burst a message coming in now joins, if any."""
@@ -202,7 +183,7 @@ async def reply_target(agent, message, posts=None, gone=None):
 
     posts, when given, collects each target's Discord message, for the images look() may inspect; gone, the IDs
     Discord said were deleted."""
-    from .fri_memory import open_to_everyone
+    from .fri_scope import server_wide
 
     rows = []
     reference = getattr(message, 'reference', None)
@@ -225,7 +206,7 @@ async def reply_target(agent, message, posts=None, gone=None):
         now = await fetched(linked)
         # Said in a server channel, it must be one everyone in the server can read anyway, or this one.
         if now is None or age_restricted(now) or (message.guild and linked.id != channel.id and
-                                                  not open_to_everyone(now)):
+                                                  not server_wide(now)):
             continue
         if not await readable(agent, message, linked, now):
             continue
@@ -446,8 +427,7 @@ async def unchanged(agent, message, context):
             try:
                 current = await message.channel.fetch_message(int(row['source']['id']))
             except discord.NotFound:
-                if hasattr(agent, 'gone'):  # Deleted, as its delete event, which may never come, would mark it.
-                    agent.gone(int(row['source']['id']))
+                agent.gone(int(row['source']['id']))  # As its delete event, which may never come, would mark it.
                 await withdrawn(row, MAX_TEXT, None)
                 unchanged = False
                 continue

@@ -159,8 +159,8 @@ socket, GitHub or deployment credential, and a message never grants any.
 The wire contract is `gene-fri/1` ([`fri_protocol.py`](../src/fri/fri_protocol.py)):
 
 - Every request carries `X-Fri-Contract: gene-fri/1`; the controller answers another version with 409.
-- Fri starts its embedded controller and uses the capabilities shipped with it (for example
-  [`saved-answer-ids`](saved-answer-ids.md)). `/fri/contract` serves in-process callers.
+- Fri starts its embedded controller, so both always have the same features (for example
+  [saved answer IDs](saved-answer-ids.md)). `/fri/contract` lists only the names every release must have.
 
 Contract changes that Red needs land in Gene first. A Fri change that needs them pins the Gene commit in
 [`integration-pair.json`](integration-pair.json); see [contributing.md](contributing.md).

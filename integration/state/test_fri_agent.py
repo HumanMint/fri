@@ -65,8 +65,9 @@ def test_learning_claims_are_atomic_budgeted_and_reports_block_more_work(setup_a
     assert 'Scanned 0' in report['body'] and 'input 100, output 20, reasoning unknown' in report['body']
     agent.delivered(report['id'])
     second = agent.claim()
-    assert second['channel_id'] == '2' and second['used_today'] == 30  # Empty scans return unused slots.
+    assert second['channel_id'] == '2'
     with store.connection() as db:
+        assert agent.get(db, 'budget')['used'] == 30  # Empty scans return unused slots.
         agent.put(db, 'learning_claim', None)
         agent.put(db, 'next_learning', 0)
         agent.put(db, 'budget', {'day': 0, 'used': 360})

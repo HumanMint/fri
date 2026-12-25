@@ -5,33 +5,10 @@ import re
 
 import discord
 
-from .fri_scope import everyone_can_read
+from .fri_scope import server_wide
 from .state.fri_memory_search import STOP
 
 CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects', 'preferences', 'avoid')  # Gene keeps projects where said.
-MAX_NOTES = 10
-PER_CATEGORY = 3
-TTL = 90 * 86400
-PROFILES = 'member-profiles'  # The controller keeps one profile per member across readable channels.
-MOVES = 'memory-moves'  # The controller moves a note into or out of the profile on the member's press.
-SUMMARIES = 'member-summaries'  # The controller keeps Fri's own short summary of each member's readable chats.
-# It returns the summary's generation, which a withdrawal dropping that summary moves (gene #91).
-GENERATIONS = 'summary-generations'
-# It also takes that generation on writes of the model's words (saved work, reminders) and refuses a moved one (fri #171).
-GENERATION_WRITES = 'summary-generation-writes'
-# It reports the summaries a reply of Fri's drew on, and takes a turn's dependencies on them through Fri's earlier replies
-# it carried, refusing and retiring it once one goes (fri #193).
-DEPENDENCIES = 'summary-dependencies'
-# It drops notes and retires replies a withdrawn message reached, and names where notes came from when asked (gene #141).
-SOURCES = 'withdrawal-sources'
-# It names the summaries each saved exchange drew on when asked, and takes a turn's dependencies on writes of the model's
-# words (saved work, reminders), refusing and retiring them once one goes (fri #216).
-SAVED = 'saved-dependencies'
-
-
-def server_wide(channel, fetched=None):
-    """Everyone in the server can read it and its history, now (see fri_scope.everyone_can_read)."""
-    return everyone_can_read(channel, fetched)
 
 
 def place_notes(get_channel, context, conversation):
@@ -51,7 +28,7 @@ def place_notes(get_channel, context, conversation):
                                                        *(ids if isinstance(ids, list) else [None])]
     origins = context.pop('profile_origins', None)
     if origins is None or not conversation.startswith('public:'):
-        return context  # An older controller says nothing, as before.
+        return context
     notes = (context.get('personal_memory') or {}).get('notes', [])
     aligned = isinstance(origins, list) and len(origins) == len(notes)  # Otherwise every one is unknown.
     context['profile_origins'] = {note_key(note): origin for note, origin in zip(notes, origins)
@@ -83,11 +60,6 @@ def said_to_everyone(get_channel, origin):
         return True
     kind, _, channel_id = str(origin).partition(':')
     return kind == 'public' and channel_id.isdigit() and server_wide(get_channel(int(channel_id)))
-
-
-def open_to_everyone(channel):
-    """Everyone in the server can read it and its history, now (see fri_scope.everyone_can_read)."""
-    return everyone_can_read(channel)
 
 
 def valid_time(value):

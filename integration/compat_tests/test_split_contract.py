@@ -1,17 +1,13 @@
 """Serialize through the real controller; never share in-process schema instances."""
 
 import asyncio
-import json
 from types import SimpleNamespace
 
 import pytest
 
 from fri.fri import Fri
-from fri.fri_agent_settings import DEFAULTS, RANGES
 from fri.fri_errors import ControllerRejected
 from fri.fri_protocol import PROTOCOL, compatible, contract
-from fri.reviews import REVIEW_ID, request_reference
-from fri.state import fri_agent_store, reviews
 
 
 class Session:
@@ -46,14 +42,3 @@ def test_runtime_client_handshake_and_wrong_service_actions(client):
             with pytest.raises(ControllerRejected):
                 await Fri.api(runtime,'POST',path)
     asyncio.run(scenario())
-
-
-
-
-def test_settings_hashes_and_persistent_review_components_remain_identical():
-    assert DEFAULTS==fri_agent_store.DEFAULTS and RANGES==fri_agent_store.RANGES
-    assert REVIEW_ID.pattern==reviews.REVIEW_ID.pattern
-    job={'id':'abcdef123456','guild_id':'123','user_id':'10','source_id':'event','source_url':'https://discord.com/channels/1/2/3',
-         'body':'fix existing music', 'state':'awaiting_owner','created':123,'kind':'feature'}
-    # Wire serialization is the only shared representation.
-    assert request_reference(json.loads(json.dumps(job)))==reviews.request_reference(job)

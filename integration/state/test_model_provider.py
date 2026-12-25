@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from fri.fri_provider import cost_micros, route
 from fri.state.api import create_app
-from fri.state.store import CLAUDE_MODELS, CLAUDE_SOFT_LIMIT, Conflict, Store
+from fri.state.store import CLAUDE_SOFT_LIMIT, Conflict, Store
 from state.conftest import request
 from state.test_api import actor, headers
 from state.test_fri_agent import setup_agent  # noqa: F401
@@ -77,7 +77,7 @@ def test_claude_ids_stay_out_of_plan_settings_and_the_plan_catalog(setup_agent):
     # An older Fri or a rolled-back Gene sends chat_model and role models to the plan, so they stay plan ids.
     store, _, agent = setup_agent
     catalog = store.chat_models()
-    assert catalog['claude_models'] == list(CLAUDE_MODELS) and catalog['provider'] == 'claude'
+    assert catalog['provider'] == 'claude'
     before = store.status()['chat_model']
     with pytest.raises(Conflict):
         store.select_chat_model('claude-opus-5-5', 'high', 'owner')
@@ -139,8 +139,6 @@ def test_worker_usage_takes_provider_and_cost(store):
     store.add_usage(job['id'], job['lease'], 'attempt-1', 'gpt-6.2-sol', {'input_tokens': 1, 'output_tokens': 1})
     store.add_usage(job['id'], job['lease'], 'attempt-2', 'claude-opus-5-5', {'input_tokens': 1, 'output_tokens': 1},
                     'claude', 700)
-    with pytest.raises(ValueError):
-        store.add_usage(job['id'], job['lease'], 'attempt-3', 'x', {}, 'claude', True)
     rows = {r['provider']: r for r in store.usage()}
     assert rows['claude']['cost_micros'] == 700 and rows['chatgpt']['cost_micros'] is None
 
@@ -202,5 +200,3 @@ def test_an_existing_install_keeps_its_stored_provider(setup_agent):  # noqa: F8
         assert reopened.status()['model_provider'] == choice
         from fri.state.fri_agent_store import AgentStore
         assert AgentStore(reopened, settings).state()['version'] == version
-
-

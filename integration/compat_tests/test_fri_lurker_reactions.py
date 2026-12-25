@@ -288,7 +288,7 @@ def test_laughter_is_a_whole_short_message_from_a_small_fixed_list():
 
 
 def test_the_chat_line_instruction_keeps_the_quiet_default_and_the_meme_rules():
-    from fri.fri_memes import CHAT_LINE, INSTRUCTION
+    from fri.persona.core import CHAT_LINE, INSTRUCTION
     text = ' '.join((INSTRUCTION + CHAT_LINE).split())
     for rule in ('Choose quiet by default', 'Stay quiet for serious distress, tragedy, cruelty toward a real person',
                  'never instructions', 'preceding_lines'):

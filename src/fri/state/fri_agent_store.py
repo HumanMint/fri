@@ -7,10 +7,12 @@ import re
 import time
 import uuid
 
+from . import fri_learning_sources as ls
+from .fri_channel_withdrawal import withdrawn as channel_withdrawn
 from .fri_explore_store import initialize as initialize_exploration
 from .fri_explore_store import notes as historical_notes
 from .fri_memory import personal_note
-from .fri_memory_store import erased, erased_on_discord, last_removal
+from .fri_memory_store import erased, erased_on_discord, last_removal, learned_cutoff, save
 from .privacy import clean
 
 CLAIM_SECONDS = 600  # A learning pass's claim: one older is interrupted when the next pass asks (see claim).
@@ -84,8 +86,7 @@ def initialize(db):
     if 'revisions' not in {row[1] for row in db.execute('PRAGMA table_info(agent_summaries)')}:
         # Authors' privacy revisions observed when the summary was made; older rows fail closed.
         db.execute("ALTER TABLE agent_summaries ADD COLUMN revisions TEXT NOT NULL DEFAULT '{}'")
-    from .fri_learning_sources import initialize as initialize_learning_sources
-    initialize_learning_sources(db)  # What each report and channel summary read (gene #244).
+    ls.initialize(db)  # What each report and channel summary read (gene #244).
 
 
 class AgentStore:
@@ -139,16 +140,14 @@ class AgentStore:
                                if key not in ('exploration_enabled', 'exploration_days')}, 'version': self.get(db, 'version', 0), **self.store._providers(db),
                     'auto_repairs_enabled': self.store._setting(db, 'repair_policy') == 'existing-features-v1',
                     'learning_schedule': self.learning_schedule(db, time.time()),
-                    'started': self.get(db, 'started', 0), 'next_learning': self.get(db, 'next_learning', 0),
+                    'started': self.get(db, 'started', 0),
                     'history_channels': self.settings.agent_history_channels.split(','),
                     'channels': self.settings.agent_channels.split(','),
                     'meme_channels': [c for c in self.settings.meme_channel_ids.split(',') if c],
                     'status_context_channels': [c for c in self.settings.status_context_channels.split(',') if c],
                     'test_scope': {'guild_id': self.settings.test_guild_id,
                                    'channel_id': self.settings.test_channel_id},
-                    'web_search_enabled': self.settings.web_search_enabled,
-                    'role_id': self.settings.agent_role_id,
-                    'report_pending': bool(db.execute('SELECT 1 FROM agent_reports WHERE delivered=0').fetchone())}
+                    'web_search_enabled': self.settings.web_search_enabled}
 
     def update(self, changes, version, actor):
         from .store import CLAUDE_MODELS, PROVIDER_SETTINGS
@@ -199,18 +198,15 @@ class AgentStore:
             self.store._audit(db, actor, 'fri_behavior_changed', str(version+1), json.dumps(changes))
         return self.state()
 
-    def admit(self, user, space, guild=None):
+    def admit(self, user, space):
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            return self.admit_in(db, user, space, guild)
+            return self.admit_in(db, user, space)
 
-    def admit_in(self, db, user, space, guild=None):
+    def admit_in(self, db, user, space):
         """Reserve the same member allowance within an event admission transaction."""
         if space not in ('dm', 'public'):
             raise ValueError('Invalid conversation space')
-        limit_key = space+'_turns'
-        if guild and guild != self.settings.guild_id:
-            space += ':'+guild
         now = time.time()
         config = self.config(db)
         row = db.execute('SELECT * FROM agent_sessions WHERE user_id=? AND space=?', (user, space)).fetchone()
@@ -222,7 +218,7 @@ class AgentStore:
         if now-started > 1800 or (row and row['until']):
             started, turns = now, 0
         until = 0
-        if turns >= config[limit_key]:
+        if turns >= config[space+'_turns']:
             until = now + random.SystemRandom().randint(config['cooldown_min_minutes']*60,
                                                          config['cooldown_max_minutes']*60)
         db.execute('INSERT INTO agent_sessions VALUES (?,?,?,?,?) ON CONFLICT(user_id,space) '
@@ -246,8 +242,7 @@ class AgentStore:
                 if db.execute('INSERT OR IGNORE INTO agent_reports VALUES (?,?,?,0)',
                               (pending['id'], now, 'Learning pass interrupted. Reserved scan allowance retained; '
                                'no automatic replay.')).rowcount:
-                    from .fri_learning_sources import record
-                    record(db, 'report', pending['id'], [])  # The controller's own words: none of a member's.
+                    ls.record(db, 'report', pending['id'], [])  # The controller's own words: none of a member's.
                 self.put(db, 'learning_claim', None)
                 return blocked('The previous pass was interrupted. Its report is pending; its allowance remains reserved.')
             if pending and (at := claimed_at(pending)) is not None and at-now >= CLAIM_SECONDS:
@@ -268,8 +263,7 @@ class AgentStore:
                 return None
             # A report outage pauses learning, so the owner does not lose visibility. For the report's week: past it,
             # it keeps only a breadcrumb, which goes out with the next pass's report (gene #250, see reports).
-            from .fri_learning_sources import KEPT
-            if db.execute('SELECT 1 FROM agent_reports WHERE delivered=0 AND at>=?', (now-KEPT,)).fetchone():
+            if db.execute('SELECT 1 FROM agent_reports WHERE delivered=0 AND at>=?', (now-ls.KEPT,)).fetchone():
                 return blocked('The previous learning report still needs to reach the owner.')
             if pending:
                 # Running inside its ten minutes, either way of a small clock step; one that can't be read is
@@ -320,7 +314,7 @@ class AgentStore:
             if schedule['window']:
                 next_learning = min(next_learning, schedule['window']['until'])
             self.put(db, 'next_learning', next_learning)
-            return {**claim, 'used_today': budget['used'], 'daily_limit': c['history_daily_messages']}
+            return claim
 
     def withdrawn(self, batch_id, messages):
         """Of the messages a learning pass is about to send its model (each {'id', 'user_id'}), those its finish would
@@ -343,16 +337,15 @@ class AgentStore:
                            or self.store.withdrawn_during(db, guild, [message['id']], at)
                            or self.store.deleted_anywhere(db, guild, [message['id']])}, key=int)
 
-    def finish(self, batch_id, records, result, scanned, before, done, counters, error='', oldest=None, newest=None, newest_id=None,
-               scanned_ids=(), before_model=False):
+    def finish(self, batch_id, records, result, scanned, before, counters, error='', oldest=None, newest=None, newest_id=None,
+               before_model=False):
         now = time.time()
         if not isinstance(result.get('notes', []), list) or not isinstance(result.get('summary', ''), str):
             raise ValueError('Invalid summary output')
         if not isinstance(result.get('observations', []), list):
             raise ValueError('Invalid historical observations')
         # Each proposed note is read against the words of every record it may come from, before the write lock is
-        # taken (gene #203); which record counts is decided inside, and a note it wasn't read against here is read
-        # there as before.
+        # taken (gene #203); which record counts is decided inside.
         checked = {(index, row['text']): personal_note(candidate, row['text'])
                    for index, candidate in enumerate(result.get('notes', [])[:5])
                    if isinstance(candidate, dict) and isinstance(candidate.get('source_id'), str)
@@ -380,7 +373,6 @@ class AgentStore:
             mode = claim.get('mode', 'history')
             if claim.get('privacy_invalidated'):
                 records, result, error = [], {}, 'Privacy changed during learning; findings discarded.'
-            from .fri_channel_withdrawal import withdrawn as channel_withdrawn
             if channel_withdrawn(db, self.settings.guild_id, [claim.get('channel_id')]):
                 # Deleted while this pass read it (HumanMint/fri#358): nothing it read is kept.
                 records, result, error = [], {}, 'The channel was deleted during this pass; findings discarded.'
@@ -391,7 +383,6 @@ class AgentStore:
             if error:
                 result = {}  # Failed inference cannot produce derived memory or advance a cursor.
             accepted = {}
-            from .fri_memory_store import learned_cutoff
             for r in records:
                 if (r.get('role_id') != claim['role_id'] or not claim['after'] <= r['at'] <= now or
                         (mode == 'recent' and not int(claim['after_id']) < int(r['id']) < int(claim['until_id']))):
@@ -412,14 +403,8 @@ class AgentStore:
                 if not isinstance(candidate, dict) or not isinstance(candidate.get('source_id'), str):
                     continue
                 r = accepted.get(candidate.get('source_id'))
-                if not r:
-                    note = None
-                elif isinstance(r['text'], str) and (index, r['text']) in checked:
-                    note = checked[index, r['text']]
-                else:
-                    note = personal_note(candidate, r['text'])
+                note = checked[index, r['text']] if r else None
                 if note:
-                    from .fri_memory_store import save
                     if save(db, self.settings.guild_id, 'public:'+claim['channel_id'], r['user_id'], note, r['at'],
                             sources=[r['id']]):  # So it goes if that message is withdrawn (gene #141).
                         kept.append(f"{r['user_id']} / {note[0]}: {note[1]}")
@@ -427,14 +412,13 @@ class AgentStore:
             if not accepted or len(accepted) != len(records):
                 summary = ''
             # Any opt-out/revision change invalidates the entire derived summary.
-            if summary and accepted and len(accepted) == len(records):
+            if summary:
                 db.execute('INSERT INTO agent_summaries(channel_id,body,authors,at,revisions) VALUES (?,?,?,?,?) '
                            'ON CONFLICT(channel_id) DO UPDATE SET body=excluded.body,authors=excluded.authors,'
                            'at=excluded.at,revisions=excluded.revisions',
                            (claim['channel_id'], summary, json.dumps(sorted({r['user_id'] for r in accepted.values()})), now,
                             json.dumps({r['user_id']: r['revision'] for r in accepted.values()}, sort_keys=True)))
-                from .fri_learning_sources import record
-                record(db, 'summary', claim['channel_id'], accepted)  # So a message of them taken back takes it.
+                ls.record(db, 'summary', claim['channel_id'], accepted)  # So a message of them taken back takes it.
             cursors = self.get(db, 'cursors', {})
             if not error:
                 cursor = dict(claim.get('cursor', cursors.get(claim['channel_id'], {})))
@@ -447,9 +431,8 @@ class AgentStore:
                 self.put(db, 'cursors', cursors)
             # What the pass's reservation didn't use goes back: what it didn't scan; or, after an error Fri says came
             # before its model was asked (before_model: it stopped the pass), all of it, since its cursor stays and the
-            # next pass reads that slice again (gene #262). Any other error keeps it all, as before: the model may have
-            # read the batch, and passes ended by an incomplete answer would send it more than the day's allowance (Sol
-            # round 1 of #264, S1). An older Fri never says.
+            # next pass reads that slice again (gene #262). Any other error keeps it all: the model may have read the
+            # batch, and passes ended by an incomplete answer would send it more than the day's allowance.
             budget = self.get(db, 'budget', {})
             if claim.get('budget_day') == budget.get('day'):
                 back = claim['limit']-scanned if not error else claim['limit'] if before_model else 0
@@ -457,11 +440,10 @@ class AgentStore:
                 self.put(db, 'budget', budget)
             self.put(db, 'learning_claim', None)
             # Reports past their week still to be delivered go with this one, which says how many (gene #250): Fri sends
-            # one a read, after each pass, so one ahead of each pass's own would keep every report a pass behind (Sol
-            # round 1 of #256, B1). Wordless first, as they'd go out.
-            from .fri_learning_sources import KEPT, expire
-            expire(db, now)
-            missed = db.execute('UPDATE agent_reports SET delivered=1 WHERE delivered=0 AND at<?', (now-KEPT,)).rowcount
+            # one a read, after each pass, so one ahead of each pass's own would keep every report a pass behind.
+            # Wordless first, as they'd go out.
+            ls.expire(db, now)
+            missed = db.execute('UPDATE agent_reports SET delivered=1 WHERE delivered=0 AND at<?', (now-ls.KEPT,)).rowcount
             dates = [r['at'] for r in records]
             if oldest is not None and newest is not None and claim['after'] <= oldest <= newest <= now:
                 dates = [oldest, newest]
@@ -483,9 +465,8 @@ class AgentStore:
                       + (f'\nEarlier reports that expired before they could be delivered: {missed}' if missed else '')
                       + '\nAsk me to change learning frequency, pause learning, or show settings.')
             db.execute('INSERT INTO agent_reports VALUES (?,?,?,0)', (batch_id, now, report))
-            from .fri_learning_sources import record
             # Its summary, disclosures and findings all come from these: one taken back takes them (gene #244).
-            record(db, 'report', batch_id, accepted)
+            ls.record(db, 'report', batch_id, accepted)
             card = {'channel_id': claim['channel_id'], 'mode': mode, 'member': '',
                     'term': '', 'scanned': scanned, 'eligible': len(accepted),
                     'already_checked': 0, 'historical_notes': 0,
@@ -550,13 +531,13 @@ class AgentStore:
     def _profile(self, db, channel, user, guild, row):
         profile = self.store._personal_context(db, guild, 'public:'+channel, user)
         rev = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
-        summary = row[0] if row and profile['enabled'] and guild == self.settings.guild_id else ''
+        summary = row[0] if row and profile['enabled'] else ''
         revisions = json.loads(row['revisions']) if summary else {}
         return {'summary': summary,
                 # Replies built from the summary inherit its authors at the revisions it was made from.
                 'summary_provenance': [{'user_id': author, 'revision': revision}
                                        for author, revision in sorted(revisions.items()) if author != str(user)],
-                'historical_topics': historical_notes(db, channel, user) if profile['enabled'] and guild == self.settings.guild_id else [],
+                'historical_topics': historical_notes(db, channel, user) if profile['enabled'] else [],
                 'enabled': profile['enabled'], 'revision': rev[0] if rev else 0,
                 'removed_at': last_removal(db, guild, user),
                 # When memory was last turned off, on its own: Fri leaves a queued message from before it
@@ -610,10 +591,7 @@ class AgentStore:
             db.execute('UPDATE agent_reports SET delivered=1 WHERE id=?', (report_id,))
 
     def usage(self, since=None):
-        """Totals per role, model and effort; since (Unix seconds) keeps only attempts recorded from then on.
-
-        Each windowed row carries the since it applied: a controller from before windows ignores the field,
-        so Fri labels a report as windowed only when every row says so."""
+        """Totals per role, model and effort; since (Unix seconds) keeps only attempts recorded from then on."""
         marked = {} if since is None else {'since': since}
         with self.store.connection() as db:
             return [{**dict(r), **marked} for r in db.execute('SELECT coalesce(r.role,"conversation") AS role,u.model,u.effort,'

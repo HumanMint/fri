@@ -14,30 +14,16 @@ class EmbeddedServer(uvicorn.Server):
         yield
 
 
-def _lifespan_tasks(server):
-    # uvicorn keeps no reference to its lifespan task, so it is found by the coroutine's `self`.
-    lifespan = getattr(server, 'lifespan', None)
-    return [t for t in asyncio.all_tasks() if lifespan is not None
-            and getattr(t.get_coro(), 'cr_frame', None) is not None
-            and t.get_coro().cr_frame.f_locals.get('self') is lifespan]
-
-
-async def _finished(task, server):
-    """Wait for the server task, then cancel and wait for its lifespan task; a further cancellation can't cut it short."""
+async def _finished(task):
+    """Wait for the server task; a further cancellation can't cut it short."""
     interrupted = None
-    for step in ('server', 'lifespan'):
-        tasks = [task] if step == 'server' else _lifespan_tasks(server)
-        if step == 'lifespan':
-            for t in tasks:
-                t.cancel()
-        while not all(t.done() for t in tasks):
-            try:
-                await asyncio.wait(tasks)
-            except asyncio.CancelledError as cancelled:
-                interrupted = cancelled
-        for t in tasks:
-            if not t.cancelled():
-                t.exception()  # Marked retrieved: the failure is the caller's to see, not a logged warning.
+    while not task.done():
+        try:
+            await asyncio.wait([task])
+        except asyncio.CancelledError as cancelled:
+            interrupted = cancelled
+    if not task.cancelled():
+        task.exception()  # Marked retrieved: the failure is the caller's to see, not a logged warning.
     if interrupted:
         raise interrupted
 
@@ -53,7 +39,8 @@ async def start(app, host='127.0.0.1', port=0):
         sock.close()
         raise
     # A graceful stop waits for open connections; a peer holding one open must not hang Fri's shutdown.
-    server = EmbeddedServer(uvicorn.Config(app, access_log=False, log_config=None, timeout_graceful_shutdown=5))
+    server = EmbeddedServer(uvicorn.Config(app, lifespan='off', access_log=False, log_config=None,
+                                           timeout_graceful_shutdown=5))
     task = asyncio.create_task(server.serve([sock]))
     try:
         while not server.started:
@@ -69,7 +56,7 @@ async def start(app, host='127.0.0.1', port=0):
         sock.close()
         if not server.started:  # A started server stops gracefully on should_exit; one still starting may be stuck.
             task.cancel()
-        await _finished(task, server)
+        await _finished(task)
         raise
     return server, task, sock.getsockname()[1]
 

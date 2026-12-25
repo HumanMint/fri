@@ -7,8 +7,8 @@ import datetime as dt
 import time
 
 from .fri_chat import ChatResult
-from .fri_pending import completion, research_query
 from .fri_web import cite_reply, lookup
+from .state.fri_pending import completion, research_query
 
 
 async def evaluate(chat, model, effort, voice_notes):

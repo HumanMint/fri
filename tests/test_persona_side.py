@@ -8,7 +8,7 @@ import pytest
 
 from fri import fri_memes, fri_patch_notes, fri_presence
 from fri.persona import assemble, side
-from fri.persona.core import CHAT_LINE, INSTRUCTION, PATCH_NOTES, PRESENCE_INSTRUCTION
+from fri.persona.core import CHAT_LINE, INSTRUCTION, PRESENCE_INSTRUCTION
 
 NOTE = 'synthetic owner note: keep it dry'
 PINS = {
@@ -20,11 +20,6 @@ PINS = {
 
 def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def test_the_old_names_still_import_the_moved_texts():
-    assert (fri_memes.CHAT_LINE, fri_memes.INSTRUCTION) == (CHAT_LINE, INSTRUCTION)
-    assert fri_presence.INSTRUCTION is PRESENCE_INSTRUCTION and fri_patch_notes.PATCH_NOTES is PATCH_NOTES
 
 
 def test_an_unknown_surface_raises():

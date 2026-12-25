@@ -21,7 +21,8 @@ from fri.fri_agent import Agent
 from fri.fri_chat import Chat
 from fri.fri_errors import ControllerRejected
 from fri.fri_meme_media import MAX_BYTES, allowed_url, load_image, sources
-from fri.fri_memes import INSTRUCTION, Memes
+from fri.fri_memes import Memes
+from fri.persona.core import INSTRUCTION
 from fri.state.api import create_app
 from fri.state.fri_agent_store import AgentStore
 
@@ -64,7 +65,8 @@ def build(learning, tmp_path, monkeypatch, **changes):
     channel.fetch_message = AsyncMock(side_effect=lambda mid: next(m for m in rows if m.id == mid))
     fri = SimpleNamespace(guild_id=123, owner_id=10, workshop_id=456, data=tmp_path/'fri',
                           api=api, get_channel=lambda cid: channel if cid == 3 else None,
-                          get_partial_messageable=lambda cid: channel if cid == 3 else None)
+                          get_partial_messageable=lambda cid: channel if cid == 3 else None,
+                          invalidate_controls_catalog=Mock())
     agent = Agent(fri)
     fri.agent = agent
     agent.member = AsyncMock(return_value=object())

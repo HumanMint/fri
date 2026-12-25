@@ -154,7 +154,7 @@ def test_a_learning_pass_that_cant_tell_stops_and_keeps_its_progress(learning, m
 
             signing.append(unreadable)
         else:
-            monkeypatch.setattr(fri_agent, 'PASS_WATCH', 2, raising=False)
+            monkeypatch.setattr(fri_agent, 'PASS_WATCH', 2)
             signing.append(lambda: agent.unsend(7, [101, 102, 103]))  # Anyone's, anywhere.
         await agent.learn()
         assert asked == [] and finishes[-1]['error'] and not agent.passes

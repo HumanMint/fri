@@ -9,11 +9,12 @@ import discord
 import pytest
 from fastapi.testclient import TestClient
 
-from fri.fri_workspace import execute, post_component
+from fri.fri_workspace import POST_ID, execute
 from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.fri_context import ChatSource
 from fri.state.fri_workspace_store import Workspace
+from fri.state.reviews import owner_dm_component
 from fri.state.store import Conflict, Store
 
 SCOPE = {'guild_id': '123', 'user_id': '10', 'channel_id': '456', 'conversation_id': 'private:999'}
@@ -160,13 +161,13 @@ def test_read_member_history_cannot_be_saved():
 
 
 def test_post_button_never_accepts_member_or_public_interaction():
-    interaction = SimpleNamespace(guild_id=None, user=SimpleNamespace(id=10),
+    interaction = SimpleNamespace(guild_id=None, type=3, user=SimpleNamespace(id=10),
         message=SimpleNamespace(author=SimpleNamespace(id=50)), data={'custom_id': 'fri:post:'+'a'*32+':send'})
-    assert post_component(interaction, 50, 10)
+    assert owner_dm_component(interaction, 50, 10, POST_ID)
     interaction.user.id = 11
-    assert not post_component(interaction, 50, 10)
+    assert not owner_dm_component(interaction, 50, 10, POST_ID)
     interaction.user.id, interaction.guild_id = 10, 123
-    assert not post_component(interaction, 50, 10)
+    assert not owner_dm_component(interaction, 50, 10, POST_ID)
 
 
 def test_public_saved_work_does_not_launder_ambient_context_or_title(store):

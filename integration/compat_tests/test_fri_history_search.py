@@ -15,8 +15,9 @@ from compat_tests.test_fri_agent import setup_agent as setup_agent
 from compat_tests.test_fri_chat import call_event
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
-from fri.fri_history_search import MAX_DAYS, bounds, snowflake, valid_action
+from fri.fri_history_search import MAX_DAYS, bounds, valid_action
 from fri.fri_runner import run
+from fri.state.fri_agent_store import snowflake_floor
 
 
 def query(**changes):
@@ -28,7 +29,7 @@ def setup(monkeypatch, tmp_path, *, public=True, text="fri find kev's meme from 
     fri, agent, channels, _ = harness(monkeypatch, tmp_path)
     actions = Actions(agent, 20, 1 if public else 999, public)
     actions.event = event(user=20, channel=actions.channel, guild=123 if public else None, content=text)
-    actions.event.id = int(snowflake(time.time()-2))
+    actions.event.id = int(snowflake_floor(time.time()-2))
     actions.event.created_at = dt.datetime.now(dt.timezone.utc)-dt.timedelta(seconds=2)
     actions.event.webhook_id, actions.event.mentions = None, []
     actions.message = text
@@ -36,7 +37,7 @@ def setup(monkeypatch, tmp_path, *, public=True, text="fri find kev's meme from 
     rows, messages = [], {}
     for index in range(12):
         at = time.time()-(index+1)*86400
-        mid = snowflake(at)
+        mid = snowflake_floor(at)
         row = {'id': mid, 'channel_id': '1', 'content': f'played game {index}',
                'author': {'id': '30', 'bot': False}, 'hit': True}
         rows.append(row)
@@ -137,7 +138,7 @@ def test_untrusted_search_responses_cannot_expand_scope(monkeypatch, tmp_path, i
             actions.message = actions.event.content = 'find old messages from <@30>'
             data[0]['author']['id'] = '40'
         elif invalid == 'date':
-            data[0]['id'] = snowflake(time.time()-400*86400)
+            data[0]['id'] = snowflake_floor(time.time()-400*86400)
         elif invalid == 'oversize':
             data = rows
         elif invalid == 'duplicate':
@@ -220,7 +221,7 @@ def test_search_after_disable_and_reenable_excludes_pre_removal_posts(monkeypatc
         cutoff = time.time()-20
         old_id = rows[0]['id']
         at = time.time()-5
-        rows[0]['id'] = snowflake(at)
+        rows[0]['id'] = snowflake_floor(at)
         recent = messages.pop(int(old_id))
         recent.id = int(rows[0]['id'])
         recent.created_at = dt.datetime.fromtimestamp(at, dt.timezone.utc)
@@ -260,7 +261,7 @@ def dm_setup(monkeypatch, tmp_path, *, keep_channels=False):
     rows, calls = [], []
     for n in range(110):
         at = dt.datetime.now(dt.timezone.utc)-dt.timedelta(minutes=n+1)
-        row = Mock(spec=discord.Message, id=int(snowflake(at.timestamp())), channel=channel, guild=None,
+        row = Mock(spec=discord.Message, id=int(snowflake_floor(at.timestamp())), channel=channel, guild=None,
                    author=peer, webhook_id=None, content=f'played {n}', created_at=at, edited_at=None, attachments=[])
         rows.append(row)
     fetched = {row.id: row for row in [actions.event, *rows]}

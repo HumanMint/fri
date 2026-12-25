@@ -18,10 +18,11 @@ from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_looking import loads, picture, read_harness
 from fri.fri import Fri
 from fri.fri_actions import Actions
-from fri.fri_chat import CARDS_RULE, Chat
+from fri.fri_chat import Chat
 from fri.fri_images import link_cards
 from fri.fri_meme_media import link_previews, load_image
 from fri.fri_mentions import Invitation
+from fri.persona.rules import CARDS_RULE
 
 THUMB = 'https://images-ext-1.discordapp.net/external/yt/https/i.ytimg.com/vi/xyz/maxresdefault.jpg'
 TITLE = 'I Built A Toaster That Only Makes Burnt Toast ' + 'and it took six months of my life ' * 8
@@ -310,5 +311,3 @@ def test_a_preview_whose_size_cant_be_read_is_refused():
         with pytest.raises(ValueError):  # PNG magic, no readable header.
             await load_image(PRIVATE, 8, transport=serve(b'\x89PNG\r\n\x1a\n'+b'image bytes'), previews=True)
     asyncio.run(scenario())
-
-

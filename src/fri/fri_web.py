@@ -24,8 +24,8 @@ from .fri_provider import (
     call,
 )
 from .privacy import model_json
+from .state.web_policy import public_url
 from .subscription import RESOURCE, SubscriptionError
-from .web_policy import public_url
 
 UNVERIFIED = 'The web lookup did not return a completed answer with verified source links. Do not guess or claim a successful search.'
 
@@ -82,7 +82,7 @@ async def lookup(chat, query, model, effort, *, previous=None, ready=None, provi
         routing = {'claude_chat_model': chat.claude_chat_model}
     order = analysis_order(chat, model, effort, routing, None)
     try:
-        result, _ = await call(order, attempt, record=record)
+        result = await call(order, attempt, record=record)
     except AnalysisErased:
         return {'error': UNVERIFIED}, {}, 'erased'
     return (result.value, result.counters, result.status) if result is not None else ({'error': UNVERIFIED}, {}, 'failed')

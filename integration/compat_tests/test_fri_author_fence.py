@@ -29,16 +29,14 @@ class World:
     """Attention in channel 456 (or a thread in it) against the real controller. Once attention has signed in,
     the last recheck's request that reads Bob fails as `outage` or `refusal` say, or is held during_recheck."""
 
-    def __init__(self, tmp_path, capable=True, thread=False):
+    def __init__(self, tmp_path, thread=False):
         settings = Settings(Path(tmp_path/'fence.db'), '123', '10', 'runtime-'+'x'*32, 'worker-'+'x'*32,
                             'deploy-'+'x'*32, fri_token='fri-'+'x'*32, workshop_channel_id='456',
                             agent_channels='456')
         self.client = TestClient(create_app(settings))
-        offered = set(self.client.get('/fri/contract', headers=headers('fri')).json()['capabilities'])
         runtime = SimpleNamespace(url='http://controller', token='fri-'+'x'*32, session=Session(self.client))
         self.where = SimpleNamespace(id=70, parent_id=456) if thread else SimpleNamespace(id=456)
-        self.fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, get_channel=lambda _: self.where,
-                                   capabilities=frozenset(offered if capable else offered-{'author-fence'}))
+        self.fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, get_channel=lambda _: self.where)
         self.requests, self.calls, self.rechecks = [], [], []
         model(self.fri, self.requests, attention=True)
         signin = self.fri.chat.headers
@@ -158,10 +156,9 @@ def test_any_refusal_of_the_recheck_sends_nothing(tmp_path, status):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('capable', [True, False])
-def test_an_outage_during_the_recheck_sends_nothing_either_way(tmp_path, capable):
+def test_an_outage_during_the_recheck_sends_nothing(tmp_path):
     async def scenario():
-        w = World(tmp_path, capable=capable)
+        w = World(tmp_path)
         w.outage = True
         with pytest.raises(ControllerUnavailable):
             await w.agent.attend()

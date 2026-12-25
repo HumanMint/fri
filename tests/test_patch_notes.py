@@ -65,8 +65,6 @@ def test_parts_packs_paragraphs_and_refuses_empty_or_oversized():
         notes.parts('🙂'*1001)
     with pytest.raises(notes.NotesRefused):
         notes.parts('\n\n'.join(['a'*1500]*5))
-    with pytest.raises(notes.NotesRefused):
-        notes.summary_only('summary\n<!-- changelog -->\nmore')
 
 
 def test_dm_send_is_idempotent_and_refuses_changed_notes(tmp_path, monkeypatch):

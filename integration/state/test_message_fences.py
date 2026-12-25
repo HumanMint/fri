@@ -57,7 +57,7 @@ def batch(client, store):
         agent.finish(claim['id'], records, {'summary': 'chat', 'notes': [
             {'source_id': taken['id'], 'category': 'hobbies', 'evidence': LIKE},
             {'source_id': kept['id'], 'category': 'games', 'evidence': 'i play chess on weekends'}]},
-            len(records), '100', False, {'input_tokens': 1, 'output_tokens': 1})
+            len(records), '100', {'input_tokens': 1, 'output_tokens': 1})
     return taken['id'], kept['id'], finish
 
 

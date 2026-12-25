@@ -21,8 +21,9 @@ from fri.fri_chat import (
     Chat,
 )
 from fri.fri_provider import Failover, call, cost_micros, route
-from fri.fri_responses import REACTIONS
-from fri.persona import rules
+from fri.persona.core import INSTRUCTIONS
+from fri.persona.rules import CARDS_RULE, CLAUDE_ONLY
+from fri.state.fri_responses import REACTIONS
 from fri.state.store import CLAUDE_MODELS
 from fri.subscription import SubscriptionError
 
@@ -140,9 +141,9 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
     request, sent = FakeClaude.requests[0], calls[0]
     # Breakpoint 1: INSTRUCTIONS alone, byte for byte; the turn's variable rules after it, uncached.
     first, second = request['system']
-    assert first == {'type': 'text', 'text': fri_chat.INSTRUCTIONS, 'cache_control': {'type': 'ephemeral'}}
+    assert first == {'type': 'text', 'text': INSTRUCTIONS, 'cache_control': {'type': 'ephemeral'}}
     assert 'cache_control' not in second
-    assert first['text'] + second['text'] == sent['instructions'] + rules.CLAUDE
+    assert first['text'] + second['text'] == sent['instructions'] + CLAUDE_ONLY
     assert 'cache_control' not in request  # No automatic breakpoint after the changing last message.
     assert request['model'] == OPUS and request['output_config']['effort'] == 'medium'
     assert request['fallbacks'] == 'default' and request['betas'] == ['server-side-fallback-2026-07-01']
@@ -171,7 +172,7 @@ def test_link_card_rule_reaches_claude_in_its_reordered_place(claude):
     calls = []
     asyncio.run(chat(calls=calls).respond('this?', context(message_link_cards=[{'title': 'x'}])))
     assert ''.join(block['text'] for block in FakeClaude.requests[0]['system']).startswith(calls[0]['instructions'])
-    assert calls[0]['instructions'].startswith(fri_chat.INSTRUCTIONS + fri_chat.CARDS_RULE)
+    assert calls[0]['instructions'].startswith(INSTRUCTIONS + CARDS_RULE)
 
 
 @pytest.mark.parametrize('content', [None, '  \n'])
@@ -419,20 +420,21 @@ def test_a_stored_claude_model_is_the_one_asked(claude):
 
 
 def test_call_tries_the_second_provider_once_and_only_after_a_failover():
-    tried = []
+    tried, sent = [], []
 
     async def attempt(provider, model, effort):
         tried.append(provider)
         if provider == 'a':
             raise Failover('overloaded', 'first')
         raise Failover('rate_limited', 'second')
-    result, attempts = asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e'), ('c', 'm', 'e')], attempt))
+    result = asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e'), ('c', 'm', 'e')], attempt,
+                              record=lambda *made: sent.append((made[0], made[4]))))
     assert tried == ['a', 'b'] and result == 'second'
-    assert [(a[0], a[4]) for a in attempts] == [('a', 'overloaded'), ('b', 'rate_limited')]
+    assert sent == [('a', 'overloaded'), ('b', 'rate_limited')]
 
     async def answers(provider, model, effort):
         return provider
-    assert asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e')], answers))[0] == 'a'
+    assert asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e')], answers)) == 'a'
 
 
 def test_cost_counts_cache_reads_and_writes_at_their_own_price():

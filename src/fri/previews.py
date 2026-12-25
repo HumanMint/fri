@@ -10,9 +10,9 @@ from .fri_errors import ControllerUnavailable
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
-def erasures(agent):
+def erasures(agent, name='forgotten'):
     """Every member's privacy controls taken in here so far, by ID as text (see Agent.forget)."""
-    counts = getattr(agent, 'forgotten', None)
+    counts = getattr(agent, name, None)
     return {str(member): count for member, count in counts.items()} if isinstance(counts, dict) else {}
 
 

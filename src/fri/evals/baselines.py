@@ -21,7 +21,7 @@ def canonical_digest(value):
 
 # --- fixtures -------------------------------------------------------------------------------------------
 
-# Suites whose cases come from a Python function, by (module, function). The rest are built inside their
+# Every suite, by (module, function that returns its cases). Cases with no function are built inside their
 # evaluate(), so fixtures() falls back to a digest of that module's source: `{"source": <sha256>}`.
 SUITES = {name: ('fri_eval', function) for name, function in (
     ('voice', 'cases'), ('controls', 'control_cases'), ('diagnosis', 'diagnosis_cases'),

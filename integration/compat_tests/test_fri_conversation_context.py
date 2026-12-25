@@ -21,9 +21,10 @@ from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_endings import context as closing_context
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_context import discord_source
-from fri.fri_conversation import Bursts, burst_continuation, checked_burst, evidence, unchanged
-from fri.fri_responses import quick_closure
+from fri.fri_conversation import Bursts, checked_burst, evidence, unchanged
 from fri.state.control_store import Controls
+from fri.state.fri_conversation import burst_continuation
+from fri.state.fri_responses import quick_closure
 
 
 def pair(**changes):
@@ -50,7 +51,7 @@ def test_split_command_reaches_real_red_checks_once_and_fences_replay(monkeypatc
         original.author = message.author = member
         if private:
             original.guild = message.guild = None
-            original.channel = message.channel = SimpleNamespace(id=999)
+            original.channel = message.channel = SimpleNamespace(id=999, history=Mock(return_value=AsyncMock()))
         source_channel = message.channel
         source_channel.fetch_message = AsyncMock(side_effect=lambda mid: original if mid == original.id else message)
         member.voice = SimpleNamespace(channel=SimpleNamespace(id=8))
@@ -166,17 +167,17 @@ def test_burst_retention_is_scoped_ephemeral_and_bounded():
         return SimpleNamespace(id=mid, content='hello', author=SimpleNamespace(id=user),
                                channel=SimpleNamespace(id=channel))
     bursts.add(msg(1))
-    assert bursts.has(1, 20) and not bursts.has(1, 30) and not bursts.has(2, 20)
+    assert bursts.gathering(1, 20) and not bursts.gathering(1, 30) and not bursts.gathering(2, 20)
     bursts.forget(20)
-    assert not bursts.has(1, 20)
+    assert not bursts.gathering(1, 20)
     for index in range(5):
         bursts.add(msg(index))
     with pytest.raises(ValueError):
         bursts.add(msg(6))
-    assert not bursts.has(1, 20)
+    assert not bursts.gathering(1, 20)
     bursts.add(msg(7))
     with patch('fri.fri_conversation.time.monotonic', return_value=time.monotonic()+6):
-        assert not bursts.has(1, 20)
+        assert not bursts.gathering(1, 20)
 
 
 @red

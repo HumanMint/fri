@@ -15,7 +15,6 @@ from compat_tests.reply_helpers import save as save
 from compat_tests.shared_helpers import headers
 from fri.fri_agent import Agent
 from fri.fri_errors import ControllerRejected
-from fri.fri_protocol import contract
 from fri.fri_reply_checks import SCHEMA, check
 from fri.state.fri_agent_store import AgentStore
 
@@ -35,8 +34,7 @@ def runtime(client, calls, monkeypatch, model=None):
         calls.append('sign-in')
         return {'Authorization': 'Bearer test'}
     agent = Agent(SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=api,
-                                  chat=SimpleNamespace(headers=sign_in),
-                                  capabilities=frozenset(contract()['capabilities'])))
+                                  chat=SimpleNamespace(headers=sign_in)))
     agent.record = AsyncMock()
     if model:
         monkeypatch.setattr(module, 'analyze', model)
@@ -104,5 +102,3 @@ def test_owner_can_read_the_summary_only_in_dms(controller, guild, monkeypatch):
     assert text == 'dm me for that one.' if guild else text.startswith('no unhappy follow-ups in the last 7 days')
     member = SimpleNamespace(author=SimpleNamespace(id=20), guild=None, reply=AsyncMock())
     assert not asyncio.run(agent.owner_control(member, 'show reply checks'))
-
-

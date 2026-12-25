@@ -11,13 +11,14 @@ import httpx
 from . import feedback as commands
 from .fri_context import discord_source
 from .fri_errors import HELD, ControllerRejected
+from .fri_memory import units
 from .fri_outcomes import fallback
 from .guild_channels import guild_channels
 from .privacy import clean
+from .state.reviews import owner_dm_component
 from .subscription import private_json
 from .surface.tools.text import CHANNEL_CAPABILITIES, PREPARE_POST, WORK_LIST, WORK_READ, WORK_SAVE
 
-KINDS = {'work_list', 'work_read', 'work_save', 'channel_capabilities', 'prepare_post'}
 POST_ID = re.compile(r'^fri:post:(?P<post_id>[a-f0-9]{32}):(?P<decision>send|cancel)$')
 NO_MENTIONS = discord.AllowedMentions.none()
 CHANGED = 'Your original request changed. Send a fresh message.'
@@ -117,13 +118,6 @@ async def execute(actions, action):
     return {'kind': kind, 'post_preview': post}
 
 
-def post_component(interaction, bot_id, owner_id):
-    return (getattr(interaction, 'guild_id', None) is None and
-        getattr(getattr(interaction, 'user', None), 'id', None) == owner_id and
-        getattr(getattr(getattr(interaction, 'message', None), 'author', None), 'id', None) == bot_id and
-        POST_ID.fullmatch(str((getattr(interaction, 'data', None) or {}).get('custom_id', ''))) is not None)
-
-
 class PostButton(discord.ui.DynamicItem[discord.ui.Button], template=POST_ID):
     def __init__(self, post_id, decision):
         self.post_id, self.decision = post_id, decision
@@ -137,7 +131,7 @@ class PostButton(discord.ui.DynamicItem[discord.ui.Button], template=POST_ID):
 
     async def callback(self, interaction):
         fri = interaction.client
-        if not post_component(interaction, getattr(fri.user, 'id', None), fri.owner_id):
+        if not owner_dm_component(interaction, getattr(fri.user, 'id', None), fri.owner_id, POST_ID):
             return
         await interaction.response.defer()
         try:
@@ -251,7 +245,7 @@ async def send_once(fri, post, *, transport=None, embed=None, reply_to=None, use
     reply_to quotes a message in the same channel, and Discord refuses the send if it's gone.
     """
     target = str(int(post['target_id']))
-    if len(post['body'].encode('utf-16-le'))//2 > 2000:
+    if units(post['body']) > 2000:
         raise ValueError('Message content exceeds Discord’s UTF-16 limit')
     payload = {'content': post['body'], 'allowed_mentions': {'parse': [], **({'users': [str(int(u)) for u in users]} if users else {})},
                'nonce': str(int(post['id'][:20], 16)), 'enforce_nonce': True, 'flags': 4}
@@ -259,7 +253,7 @@ async def send_once(fri, post, *, transport=None, embed=None, reply_to=None, use
         payload['message_reference'] = {'message_id': str(int(reply_to)), 'channel_id': target,
                                         'fail_if_not_exists': True}
     if embed is not None:
-        if len(embed.get('description', '').encode('utf-16-le'))//2 > 4096:
+        if units(embed.get('description', '')) > 4096:
             raise ValueError('Reminder embed exceeds Discord’s UTF-16 limit')
         payload.update(embeds=[embed], flags=0)
     async with asyncio.timeout(25), httpx.AsyncClient(timeout=20, trust_env=False, follow_redirects=False, transport=transport) as client:

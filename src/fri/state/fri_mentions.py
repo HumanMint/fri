@@ -41,15 +41,19 @@ class Profiles(MentionEvent):
     evidence: list[ChatSource] = Field(max_length=25)
 
 
-def explicit_mention(content, bot_id):
-    """A literal mention in code, a quotation, or a URL is not an invitation."""
+def visible_content(content):
+    # Unfinished quotes and code count too.
     visible = re.sub(r'(?ms)^[ \t]*>>>.*\Z', '', content)
     visible = re.sub(r'(?m)^[ \t]*>[^\n]*', '', visible)
     visible = re.sub(r'(?s)(`{3,}|~{3,}).*?(?:\1|\Z)', '', visible)
     visible = re.sub(r'(?s)(`+).*?(?:\1|\Z)', '', visible)
     visible = re.sub(r'(?i)https?://\S+', '', visible)
-    visible = re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\'[^\'\n]*\'', '', visible)
-    return bool(re.search(r'(?<!\\)<@!?' + re.escape(str(bot_id)) + r'>', visible))
+    return re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\'[^\'\n]*\'', '', visible)
+
+
+def explicit_mention(content, bot_id):
+    """A literal mention in code, a quotation, or a URL is not an invitation."""
+    return bool(re.search(r'(?<!\\)<@!?' + re.escape(str(bot_id)) + r'>', visible_content(content)))
 
 
 def initialize(db):
@@ -182,11 +186,11 @@ def save_turn(store, body):
                        (body.guild_id, body.user_id, body.conversation_id,
                         body.guild_id, body.user_id, body.conversation_id))
         db.execute('INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,'
-                   'input_tokens,output_tokens,source,response_kind,reaction,allow_closing,burst) '
-                   'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                   'source,response_kind,reaction,allow_closing,burst) '
+                   'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
                    (body.guild_id, body.conversation_id, body.user_id, BREADCRUMB_INPUT, BREADCRUMB_REPLY,
-                    body.model, body.effort, time.time(), body.input_tokens, body.output_tokens,
-                    row['source'], body.response_kind, body.reaction, False, '[]'))
+                    body.model, body.effort, time.time(), row['source'],
+                    body.response_kind, body.reaction, False, '[]'))
         db.execute('DELETE FROM chat_turns WHERE guild_id=? AND channel_id=? AND user_id=? '
                    'AND id NOT IN (SELECT id FROM chat_turns WHERE guild_id=? AND channel_id=? '
                    'AND user_id=? ORDER BY id DESC LIMIT 6)',
@@ -219,7 +223,7 @@ def register(app, store, settings, auth):
                         previous['turn_hash']):
                     raise HTTPException(403, 'This Discord event cannot renew its mention invitation')
                 return json.loads(previous['admission'])
-            allowance = app.state.agent.admit_in(db, body.user_id, 'public', body.guild_id)
+            allowance = app.state.agent.admit_in(db, body.user_id, 'public')
             if not allowance['allowed']:
                 return allowance
             token = secrets.token_hex(32)

@@ -5,16 +5,7 @@ import re
 import discord
 
 from .fri_context import addressed_content
-
-
-def visible_content(content):
-    # Mirror the controller's deterministic invitation gate, including unfinished quotes/code.
-    visible = re.sub(r'(?ms)^[ \t]*>>>.*\Z', '', content)
-    visible = re.sub(r'(?m)^[ \t]*>[^\n]*', '', visible)
-    visible = re.sub(r'(?s)(`{3,}|~{3,}).*?(?:\1|\Z)', '', visible)
-    visible = re.sub(r'(?s)(`+).*?(?:\1|\Z)', '', visible)
-    visible = re.sub(r'(?i)https?://\S+', '', visible)
-    return re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\'[^\'\n]*\'', '', visible)
+from .state.fri_mentions import visible_content
 
 
 def named(content):

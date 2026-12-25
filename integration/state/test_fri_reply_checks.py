@@ -257,7 +257,6 @@ def test_api_is_service_authenticated_and_overview_is_owner_only(tmp_path):
     settings = Settings(tmp_path/'api.db', 'guild', 'owner', 'runtime-'+'x'*32, 'worker-'+'x'*32,
                         'deploy-'+'x'*32, workshop_channel_id='workshop', fri_token='fri-'+'x'*32)
     client = TestClient(create_app(settings))
-    assert 'reply-checks' in client.get('/fri/contract', headers=headers('fri')).json()['capabilities']
     assert client.post('/agent/reply-checks/claim', headers=headers('runtime')).status_code == 401
     assert client.post('/agent/reply-checks/'+'a'*32+'/ready', headers=headers('runtime')).status_code == 401
     assert client.post('/agent/reply-checks/'+'a'*32+'/ready', headers=headers('fri')).json() == {'ready': False}

@@ -20,14 +20,12 @@ from .fri_links import EMPTY as LINK_EMPTY
 from .fri_links import link_posts
 from .fri_memory import CATEGORIES
 from .fri_provider import Failover, call, cost_micros, route
-from .fri_responses import KINDS, REACTIONS, acknowledgment_allowed, validate_response
 from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
 from .fri_times import render as render_times
-from .persona.assemble import LegacyTurn, Role, Step, assemble, plain
-from .persona.core import INSTRUCTIONS, VOICE  # noqa: F401 (the old names stay importable)
-from .persona.rules import BESIDE_RULE, CARDS_RULE, SUMMARY_RULE, UNSEEN_RULE  # noqa: F401 (likewise)
+from .persona.assemble import LegacyTurn, Role, assemble
 from .privacy import clean, model_json
+from .state.fri_responses import KINDS, REACTIONS, acknowledgment_allowed, validate_response
 from .subscription import RESOURCE, SubscriptionError
 
 # Allow the 30s connect and 300s read timeouts, but bound streams that keep sending forever.
@@ -46,6 +44,7 @@ IMAGE_LINK = 'couldn’t load that image on my end, so nothing got sent. attach 
 REFUSED = 'gonna pass on that one.'
 
 
+# A tool call is the model's way to act, so the reply has no action of its own.
 REPLY_SCHEMA = {'type': 'object', 'properties': {
           'response_kind': {'type': 'string', 'enum': list(KINDS)},
           'allow_closing': {'type': 'boolean'},
@@ -56,7 +55,6 @@ REPLY_SCHEMA = {'type': 'object', 'properties': {
               'category': {'type': 'string', 'enum': list(CATEGORIES)}, 'evidence': {'type': 'string'}},
               'required': ['category', 'evidence'], 'additionalProperties': False}}},
           'required': ['response_kind', 'allow_closing', 'reaction', 'reply', 'request_draft', 'notes'], 'additionalProperties': False}
-SCHEMA = REPLY_SCHEMA  # The old name; a tool call is the model's way to act, so the reply has no action of its own.
 
 
 def request_view(row):
@@ -251,7 +249,7 @@ def parse_reply(result, output, context):
         notes = parsed.get('notes', [])
         if not isinstance(notes, list) or len(notes) > 3:
             raise Refused('Invalid notes')
-        validate_response(response_kind, reply, reaction, draft=draft, notes=notes, action=None)
+        validate_response(response_kind, reply, reaction, draft=draft, notes=notes)
         allow_closing = parsed.get('allow_closing', False)
         if type(allow_closing) is not bool:
             raise Refused('Only a completed text exchange can allow a shortcut')
@@ -308,7 +306,7 @@ def parse_tool_call(result, name, args, call_id, context):
             if len(question.strip()) < 3:  # Only a dropped link: no question left to hold.
                 result.reply, action = LINK_EMPTY, None
             else:
-                from .fri_pending import Clarification
+                from .state.fri_pending import Clarification
                 action = {**action, 'question': question}
                 # A kept link gains <…>: the question must still fit, or the reply is unreadable.
                 Clarification.model_validate({k: v for k, v in action.items() if k != 'kind'})
@@ -376,8 +374,8 @@ def claude_content(content):
 def wire_content(part):
     """A part's Responses API content: its text, and images after it as input_image blocks."""
     if not part.images:
-        return plain(part)
-    return [{'type': 'input_text', 'text': plain(part)}] + [
+        return part.content
+    return [{'type': 'input_text', 'text': part.content}] + [
         {'type': 'input_image', 'image_url': value, 'detail': 'auto'} for value in part.images]
 
 
@@ -386,7 +384,7 @@ def claude_request(payload, context, model, effort):
     system block 1 (breakpoint 1), the turn's variable rules in block 2, then history with breakpoint 2 on the last
     saved turn's assistant message, and the final user message (context and images) uncached. The turn's tool calls
     follow it, each a tool_use and its tool_result."""
-    parts = assemble(Step.single, payload.turn, provider='claude')
+    parts = assemble(payload.turn, provider='claude')
     messages = []
     for part in parts:
         if part.role is not Role.system:
@@ -404,8 +402,8 @@ def claude_request(payload, context, model, effort):
         messages.append({'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': identifier, 'content': result}]})
     system = [part for part in parts if part.role is Role.system]
     request = {'model': model, 'max_tokens': 16000, 'messages': messages,
-               'system': [{'type': 'text', 'text': plain(system[0]), 'cache_control': {'type': 'ephemeral'}},
-                          {'type': 'text', 'text': ''.join(map(plain, system[1:]))}],
+               'system': [{'type': 'text', 'text': system[0].content, 'cache_control': {'type': 'ephemeral'}},
+                          {'type': 'text', 'text': ''.join(part.content for part in system[1:])}],
                'output_config': {'effort': effort, 'format': {'type': 'json_schema', 'schema': claude_reply_schema(
                    payload['text']['format']['schema'])}}}
     names, choice = tool_names(context)
@@ -437,7 +435,7 @@ def claude_failover(anthropic, exc):
 
 def legacy_turn(text, context):
     """shortcut: today's plain dicts handed to persona.assemble as one LegacyTurn, the only caller-facing shape until
-    B's TurnContext (B-6) builds the user message as one Readable. `text` is the cleaned current message."""
+    a typed turn context builds the user message. `text` is the cleaned current message."""
     memory, tool_trace = context.get('personal_memory', {'enabled': False, 'notes': []}), context.get('tool_trace')
     data = {
         # Facts are data in a user message, never inserted into developer instructions.
@@ -564,7 +562,7 @@ class Chat:
         if provider:
             order = [choice for choice in order if choice[0] == provider]
         fence = context.get('fence') or {}
-        result, _ = await call(order, attempt, fence.get('record'))
+        result = await call(order, attempt, fence.get('record'))
         if result is None:  # Nothing was sent: Claude alone was asked, and it's unavailable.
             result = ChatResult(status='failed', error=RATE_LIMITED)
         result.elapsed_ms = round((time.monotonic()-began)*1000)
@@ -573,7 +571,7 @@ class Chat:
     def payload(self, text, context):
         """The plan's request for this turn; Claude's is laid out from it (claude_request)."""
         turn = legacy_turn(clean(text, 4000), context)
-        parts = assemble(Step.single, turn, provider='chatgpt')
+        parts = assemble(turn, provider='chatgpt')
         schema = REPLY_SCHEMA
         if context.get('force_text_reply'):
             schema = {**REPLY_SCHEMA, 'properties': {**REPLY_SCHEMA['properties'],
@@ -581,7 +579,7 @@ class Chat:
                 'reaction': {'type': 'null'}}}
         payload = Payload({'model': context['model'], 'reasoning': {'effort': context['effort']},
                            'store': False, 'stream': True,
-                           'instructions': ''.join(plain(p) for p in parts if p.role is Role.system),
+                           'instructions': ''.join(p.content for p in parts if p.role is Role.system),
                            'input': [{'role': p.role.value, 'content': wire_content(p)}
                                      for p in parts if p.role is not Role.system] + [
                                item for index, step in enumerate(context.get('tool_trace') or ())

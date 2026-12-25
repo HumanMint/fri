@@ -32,7 +32,7 @@ def test_legacy_cursor_resumes_from_enablement_and_failed_summary_retries_same_s
                 'text': 'I love trance', 'at': started+600}]
     result = {'summary': 'Music chat', 'notes': [
         {'source_id': source_id, 'category': 'music', 'evidence': 'I love trance'}]}
-    scheduler.finish(claim['id'], records, result, 1, source_id, True, {},
+    scheduler.finish(claim['id'], records, result, 1, source_id, {},
         error='Summary failed', newest_id=source_id)
     assert value(store, 'cursors') == original
     assert not store.chat_context('123', 'public:1', '11')['personal_memory']['notes']
@@ -44,9 +44,9 @@ def test_legacy_cursor_resumes_from_enablement_and_failed_summary_retries_same_s
     retry = restarted.claim()
     assert retry['after_id'] == claim['after_id']
     with pytest.raises(ValueError, match='cursor'):
-        restarted.finish(retry['id'], [], {}, 1, source_id, True, {}, newest_id=retry['until_id'])
+        restarted.finish(retry['id'], [], {}, 1, source_id, {}, newest_id=retry['until_id'])
     assert value(store, 'cursors') == original
-    saved = restarted.finish(retry['id'], records, result, 1, source_id, False, {}, newest_id=source_id)
+    saved = restarted.finish(retry['id'], records, result, 1, source_id, {}, newest_id=source_id)
     assert saved['saved'] == 1
     assert value(store, 'budget')['used'] == 31
     assert value(store, 'cursors')['1']['after_id'] == str(int(retry['until_id'])-1)

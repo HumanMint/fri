@@ -1,15 +1,17 @@
 """The tools Fri can call, registered once in the order the prompt's bytes depend on.
 
 Each ToolSpec carries what the model reads (name, description, parameters), what offers it this turn, what runs it,
-and the policy flags the turn runner reads. A tool plugs in with register(); nothing else lists tool names.
+and the policy flags the turn runner reads. A tool plugs in with register().
 """
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from ...fri_history_search import FIELDS as HISTORY_FIELDS
 from ...fri_image_request import MAX_REQUEST
 from ...fri_memory import CATEGORIES
 from ...surface.tools import specs as surface
+from ...surface.tools import text as surface_text
 from . import specs as agent
 from . import text
 from .schema import within
@@ -81,63 +83,63 @@ async def control(actions, action):
 
 
 async def diagnose(actions, action):
-    return await actions.diagnose(actions.live)
+    return await actions.diagnose()
 
 
-STRING, INTEGER = surface.STRING, surface.INTEGER
+STRING, INTEGER = {'type': 'string'}, {'type': 'integer'}
 CHANNEL, QUERY = {'channel_id': STRING}, {'query': STRING}
 HEX, DIGITS = r'(?:[a-f0-9]{32})?', r'[0-9]{0,25}'
 for _spec in (
-    ToolSpec('read_recent', surface.READ_RECENT, {**CHANNEL, 'window': {'type': 'string', 'enum': list(surface.WINDOWS)}},
+    ToolSpec('read_recent', surface_text.READ_RECENT, {**CHANNEL, 'window': {'type': 'string', 'enum': list(surface_text.WINDOWS)}},
              surface.read_recent, method('read_recent'), validate=within(channel_id=25), read_only_after_history=True),
-    ToolSpec('history_search', agent.HISTORY_SEARCH, dict.fromkeys(agent.HISTORY_FIELDS, STRING), agent.history_search,
+    ToolSpec('history_search', text.HISTORY_SEARCH, dict.fromkeys(HISTORY_FIELDS, STRING), agent.history_search,
              history, validate=agent.valid_history, read_only_after_history=True),
-    ToolSpec('preview_voice', agent.PREVIEW_VOICE, {'voice_notes': STRING}, agent.preview_voice, method('preview_voice'),
+    ToolSpec('preview_voice', text.PREVIEW_VOICE, {'voice_notes': STRING}, agent.preview_voice, method('preview_voice'),
              validate=within(voice_notes=1500), terminal=True, persistent_write=True, revoked_after_private_read=True),
-    ToolSpec('learning_overview', agent.LEARNING_OVERVIEW, CHANNEL, agent.learning_overview, method('learning'),
+    ToolSpec('learning_overview', text.LEARNING_OVERVIEW, CHANNEL, agent.learning_overview, method('learning'),
              validate=within(channel_id=25), read_only_after_history=True),
-    ToolSpec('run_learning', agent.RUN_LEARNING, CHANNEL, agent.run_learning, method('learning'),
+    ToolSpec('run_learning', text.RUN_LEARNING, CHANNEL, agent.run_learning, method('learning'),
              validate=within(channel_id=25), terminal=True),
-    ToolSpec('web_search', agent.WEB_SEARCH, QUERY, agent.web_search, method('web_search'),
+    ToolSpec('web_search', text.WEB_SEARCH, QUERY, agent.web_search, method('web_search'),
              validate=within(query=240), outside_allowed=True),
-    ToolSpec('image_search', surface.IMAGE_SEARCH, QUERY, surface.image_search, image,
+    ToolSpec('image_search', surface_text.IMAGE_SEARCH, QUERY, surface.image_search, image,
              validate=within(query=MAX_REQUEST), terminal=True, revoked_after_private_read=True),
-    ToolSpec('web_sources', agent.WEB_SOURCES, QUERY, agent.web_sources, method('web_sources'),
+    ToolSpec('web_sources', text.WEB_SOURCES, QUERY, agent.web_sources, method('web_sources'),
              validate=within(query=240), read_only_after_history=True, outside_allowed=True),
-    ToolSpec('gene_diagnose', surface.GENE_DIAGNOSE, CHANNEL, surface.gene_diagnose, diagnose,
+    ToolSpec('gene_diagnose', surface_text.GENE_DIAGNOSE, CHANNEL, surface.gene_diagnose, diagnose,
              validate=within(channel_id=25), terminal=True),
-    ToolSpec('gene_command', surface.GENE_COMMAND, {'action': STRING, 'argument': STRING}, surface.gene_command, control,
+    ToolSpec('gene_command', surface_text.GENE_COMMAND, {'action': STRING, 'argument': STRING}, surface.gene_command, control,
              validate=surface.valid_command),
-    ToolSpec('work_list', surface.WORK_LIST, {'work_id': STRING}, surface.of('work', 'work_list'), module('work'),
+    ToolSpec('work_list', surface_text.WORK_LIST, {'work_id': STRING}, surface.of('work', 'work_list'), module('work'),
              validate=within(work_id=HEX), read_only_after_history=True),
-    ToolSpec('work_read', surface.WORK_READ, {'work_id': STRING}, surface.of('work', 'work_read'), module('work'),
+    ToolSpec('work_read', surface_text.WORK_READ, {'work_id': STRING}, surface.of('work', 'work_read'), module('work'),
              validate=within(work_id=HEX), read_only_after_history=True),
-    ToolSpec('work_save', surface.WORK_SAVE, {'work_id': STRING, 'version': INTEGER, 'title': STRING, 'body': STRING,
+    ToolSpec('work_save', surface_text.WORK_SAVE, {'work_id': STRING, 'version': INTEGER, 'title': STRING, 'body': STRING,
                                               'state': {'type': 'string', 'enum': ['open', 'completed', 'cancelled']}},
              surface.of('work', 'work_save'), module('work'), validate=within(work_id=HEX, version=(0, 1000000)),
              persistent_write=True, revoked_after_private_read=True),
-    ToolSpec('channel_capabilities', surface.CHANNEL_CAPABILITIES, CHANNEL, surface.of('work', 'channel_capabilities'),
+    ToolSpec('channel_capabilities', surface_text.CHANNEL_CAPABILITIES, CHANNEL, surface.of('work', 'channel_capabilities'),
              module('work'), validate=within(channel_id=DIGITS), read_only_after_history=True),
-    ToolSpec('prepare_post', surface.PREPARE_POST, {'work_id': STRING, 'version': INTEGER, 'channel_id': STRING},
+    ToolSpec('prepare_post', surface_text.PREPARE_POST, {'work_id': STRING, 'version': INTEGER, 'channel_id': STRING},
              surface.of('work', 'prepare_post'), module('work'),
              validate=within(work_id=HEX, version=(0, 1000000), channel_id=DIGITS),
              terminal=True, persistent_write=True, revoked_after_private_read=True),
-    ToolSpec('schedule_task', surface.SCHEDULE_TASK,
+    ToolSpec('schedule_task', surface_text.SCHEDULE_TASK,
              {'task_kind': {'type': 'string', 'enum': ['remind', 'agent_task', 'checkin']}, 'body': STRING,
               'local_time': STRING, 'timezone': STRING},
              surface.of('social', 'schedule_task'), module('social'), validate=within(body=600),
              persistent_write=True, revoked_after_private_read=True),
-    ToolSpec('list_tasks', surface.LIST_TASKS, {'include_recent': {'type': 'boolean'}}, surface.of('social', 'list_tasks'),
+    ToolSpec('list_tasks', surface_text.LIST_TASKS, {'include_recent': {'type': 'boolean'}}, surface.of('social', 'list_tasks'),
              module('social'), required=(), read_only_after_history=True),
-    ToolSpec('cancel_task', surface.CANCEL_TASK, {'task_id': STRING}, surface.of('social', 'cancel_task'), module('social'),
+    ToolSpec('cancel_task', surface_text.CANCEL_TASK, {'task_id': STRING}, surface.of('social', 'cancel_task'), module('social'),
              validate=within(task_id='[a-f0-9]{32}'), revoked_after_private_read=True),
-    ToolSpec('plan_prepare', surface.PLAN_PREPARE, {'title': STRING, 'local_times': STRING, 'timezone': STRING},
+    ToolSpec('plan_prepare', surface_text.PLAN_PREPARE, {'title': STRING, 'local_times': STRING, 'timezone': STRING},
              surface.of('social', 'plan_prepare'), module('social'),
              terminal=True, persistent_write=True, revoked_after_private_read=True),
-    ToolSpec('clarify', agent.CLARIFY, {'goal': {'type': 'string', 'enum': ['play', 'volume', 'web']}, 'question': STRING,
+    ToolSpec('clarify', text.CLARIFY, {'goal': {'type': 'string', 'enum': ['play', 'volume', 'web']}, 'question': STRING,
                                         'topic': STRING}, agent.clarify, method('clarify'), validate=agent.valid_clarify,
              terminal=True, revoked_after_private_read=True, prose_fields=('question',)),
-    ToolSpec('web_refine', agent.WEB_REFINE, QUERY, agent.web_refine, method('web_refine'), validate=within(query=240)),
+    ToolSpec('web_refine', text.WEB_REFINE, QUERY, agent.web_refine, method('web_refine'), validate=within(query=240)),
     ToolSpec('search_memory', text.SEARCH_MEMORY, {**QUERY, 'scope': {'type': 'string', 'enum': ['all', 'turns', 'notes', 'summary']}},
              surface.of('memory', 'search_memory'), module('memory'), required=('query',), validate=within(query=120), read_only_after_history=True),
     ToolSpec('remember', text.REMEMBER, {'category': {'type': 'string', 'enum': list(CATEGORIES)}, 'note': STRING}, surface.of('memory', 'remember'),

@@ -24,36 +24,40 @@ from .fri_addressing import addressed_text, explicit_mention, pinged, visible_co
 from .fri_agent_model import (
     ATTENTION,
     DIAGNOSIS,
+    PROGRESS,
     SETTINGS,
     SETTINGS_GATE,
     SUMMARY,
     analyze,
+    progress,
     routing_enabled,
 )
-from .fri_agent_settings import DEFAULTS, RANGES
-from .fri_context import addressed_content
+from .fri_context import addressed_content, discord_source
 from .fri_conversation import Bursts
 from .fri_errors import (
-    UNREACHABLE_FIXED,
+    UNREACHABLE,
     AuthorErased,
     ControllerRejected,
     ControllerUnavailable,
     GateClosed,
+    log_failure,
     message_gone,
 )
 from .fri_images import forwarded, media, started_a_thread
 from .fri_memory import before_erasure, before_removal, erased_cutoff, memory_intent, valid_time
+from .fri_mentions import Invitation, Receipts, force_text, notice_for
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_outcomes import fallback
-from .fri_panel import DraftView
 from .fri_provider import Failover, save_receipt
 from .fri_reports import report_message
-from .fri_responses import REACTIONS
+from .fri_requests import DraftView
 from .fri_turn_withdrawal import SavedTurns
 from .fri_turns import Arrivals, Turns
 from .fri_usage import usage_requested
 from .previews import PagedPreview, turn_fence
 from .privacy import clean
+from .state.fri_agent_store import DEFAULTS, RANGES
+from .state.fri_responses import REACTIONS
 from .subscription import SubscriptionError
 
 LOG = logging.getLogger('fri.agent')
@@ -87,9 +91,6 @@ GREETING = r'(?:hey+|hi+|hello|yo+|oi+|ayo?|sup|psst|ok(?:ay)?|bro|um+|uh+)'
 SUMMONS = re.compile(rf'(?i)(?:{GREETING}\b[\s,.!?~-]*)*(?:fri\b[\s,.!?~-]*)?(?:{GREETING}\b[\s,.!?~-]*)*')
 RECHARGING = ('🪫')
 ERASED = 'erased'  # owner_control: the author erased their chats while it waited.
-# Gene says which messages a learning pass holds it knows were withdrawn, as its finish would refuse them (fri #335).
-# A controller whose history channels' narrower answer says the removal cutoff on Discord's clock on request (#368).
-HISTORY_CUTOFFS = 'history-cutoffs'
 NO_USAGE = {'input_tokens': 0, 'output_tokens': 0, 'reasoning_output_tokens': 0}  # A learning batch that asked nothing.
 CHECK_SECONDS = 10  # A slower owner settings check gives way to the Sol settings call.
 MEMORY_CONTROLS = ('disable', 'enable')  # "forget me", "remember me again": they change what Fri keeps.
@@ -102,7 +103,7 @@ PASS_WATCH = 10000  # Messages taken back one learning pass keeps track of; past
 
 
 class Watch:
-    """The messages deleted or edited while one learning or exploration pass runs, any and anywhere, as the gateway
+    """The messages deleted or edited while one learning pass runs, any and anywhere, as the gateway
     reports them, so the pass leaves out what it holds of them before each model request (fri #325). Its own, and
     gone with it: nothing else reads it, so unlike unsend's marks it needn't be what Fri has in hand. Past PASS_WATCH,
     it's full and can't tell any more (see Agent.retracted). `channels`: the channel withdrawals' generation as the pass
@@ -260,7 +261,7 @@ class Agent:
         self.withdrawn = {}  # Message IDs edited or deleted while handled, newest last (see withdraw).
         self.revised = {}  # Message ID -> when a member edited it after a model request carried it (see edit).
         self.arrived = {}  # Discord message ID -> time.time() as handle() took it (see taken_back).
-        self.edits = {}  # Discord message ID -> its edited_at as handle() took it, if edited by then (see rerun).
+        self.edits = {}  # Discord message ID -> its edited_at as handle() took it, if edited by then.
         self.last_attention = {}
         self.last_spoke = {}
         self.acknowledged = {}
@@ -290,9 +291,8 @@ class Agent:
         self.unreachable_notices = {}  # channel: when Discord took Fri's notice (monotonic), or None in flight.
         self.responded = {}  # Messages Fri visibly answered, oldest first: no outage notice after those.
         self.unsent = {}  # In-flight Discord message ID -> when it was deleted (monotonic), oldest first.
-        self.passes = weakref.WeakSet()  # Each running learning or exploration pass's Watch, while it runs (fri #325).
+        self.passes = weakref.WeakSet()  # Each running learning pass's Watch, while it runs (fri #325).
         self.learning_paused = False  # The last scheduled pass asked for no batch: the withdrawal queue is closed.
-        # Or the controller doesn't say which messages a pass holds it knows were withdrawn (fri #346).
         self.saving = set()  # Fri's delivered replies whose turn is still being saved.
         # Messages a turn's model request carried -> (when (monotonic), whether Fri or Gene wrote it), oldest first:
         # see unsend and edit.
@@ -305,7 +305,6 @@ class Agent:
         self.saved_turns = SavedTurns(self)  # Members' messages Fri saved exchanges with, dropped if taken back.
         from .fri_channel_withdrawal import ChannelWithdrawals
         self.channel_withdrawals = ChannelWithdrawals(self)  # Channels and threads deleted, until Gene took them.
-        from .fri_mentions import Receipts
         self.receipts = Receipts()  # Fri's answers to outside pings a direct reply may read (see Invitation.answer).
 
     @property
@@ -336,7 +335,7 @@ class Agent:
 
     async def start(self, *, background=True):
         self.state = await self.fri.api('GET', '/agent/state')
-        self.drop_catalog()
+        self.fri.invalidate_controls_catalog()
         if background:
             self.saved_turns.retry()  # Withdrawals the controller hadn't taken before a restart (fri #215).
             self.heartbeat.start()
@@ -442,11 +441,6 @@ class Agent:
         # controller offers it (#368); older Fris check that answer field for field, so it's only on request.
         return await self.fri.api('POST', '/agent/context', {
             **self.identity(user, self.fri.guild_id), 'channel_id': str(channel), 'discord_cutoffs': True})
-
-    def drop_catalog(self):
-        """Gene's command catalog is read again after each state read (fakes without a cache have none to drop)."""
-        if hasattr(self.fri, 'invalidate_controls_catalog'):
-            self.fri.invalidate_controls_catalog()
 
     async def profiles(self, channel, users):
         """Many members' profiles in one controller call; one by one where profile is replaced or the controller lacks it."""
@@ -1055,7 +1049,6 @@ class Agent:
         `invitation`: a ping, or a burst's pings newest first (see pings), the first still standing
         told why. `fenced`: a ping's notice also needs its author not to have erased since (see notice).
         `control`: a privacy control's, told why with Fri paused too."""
-        from .fri_mentions import notice_for
         pings = invitation if isinstance(invitation, list) else [invitation] if invitation else []
         text = None if pings else notice_for(reason)
         for ping in pings:
@@ -1114,7 +1107,6 @@ class Agent:
         Only a known erasure since it came in silences it (a privacy control's isn't fenced)."""
         if since and self.forgotten.get(message.author.id, 0) != since[0]:
             return self.missed(events, 'author privacy changed')
-        from .fri_mentions import Invitation
         token = re.compile(r'(?<!\\)<@!?'+str(self.fri.user.id)+'>')
         gates = [invitation] if invitation else []
         # Every message, this one too, is fetched: any edited or deleted leaves the live view, so later
@@ -1179,7 +1171,7 @@ class Agent:
         comes in mid-reply waits through that reply's delivery and save, then is answered, unless its
         author erased since it came in: since `forgotten` local erasures and privacy `revision`. One
         that `waited` already, for a reply to be saved, is held to the same deadline."""
-        from .fri_pending import cancelled
+        from .state.fri_pending import cancelled
         user = message.author.id
         events = [message, *(event for _, event, _ in burst if event is not message)]
         control = not (invitation and invitation.outside)  # Outside, all of it is chat (see Fri.talk).
@@ -1220,7 +1212,7 @@ class Agent:
                     # Sent before one that already went through, e.g. delivered late: it mustn't undo that.
                     return await self.superseded(message, events)
                 if await self.reply_once(message, text, dm, burst=burst, invitation=invitation, since=since,
-                                         addressed=addressed, baseline=(forgotten, revision)) is not BUSY:
+                                         addressed=addressed) is not BUSY:
                     return
             recheck = True
         while True:
@@ -1342,8 +1334,7 @@ class Agent:
         self.receipts.withdraw([message.id])
 
     def taken_back(self, i, since):
-        """Whether message `i` was edited or deleted at or after `since`, the time.time() its words were read.
-        Its words read again after that are what it says now: a turn answering it again as edited (see rerun)."""
+        """Whether message `i` was edited or deleted at or after `since`, the time.time() its words were read."""
         at = self.withdrawn.get(str(i))
         return at is not None and at >= since
 
@@ -1380,7 +1371,7 @@ class Agent:
     async def can_read(self, message, member):
         """Whether `member` can read the message's channel now, from fetched overwrites and roles: the
         cached channel can lag (see Invitation.access). If so, that channel (a thread's parent) as fetched,
-        so whether everyone can is judged from the same read (see fri_memory.server_wide); else None."""
+        so whether everyone can is judged from the same read (see fri_scope.server_wide); else None."""
         guild = message.guild
         try:
             channel = await guild.fetch_channel(message.channel.id)
@@ -1411,7 +1402,7 @@ class Agent:
         for event in events:
             self.miss(event, reason)
 
-    async def handle(self, message, read=None):
+    async def handle(self, message):
         # Discord can deliver an event again, e.g. after a resume. Its first delivery answers, or
         # explains, for every copy: while it or the burst holding it is still being handled, and
         # for an hour after, in a bounded record the in-flight checks don't rely on.
@@ -1428,8 +1419,8 @@ class Agent:
             self.edits.pop(oldest, None)
             del self.delivered[oldest]
         self.delivered[message.id] = now
-        self.arrived[message.id] = time.time() if read is None else read  # `read`: when a refetch began.
-        if edited := getattr(message, 'edited_at', None):  # Fetched again after an edit (see rerun).
+        self.arrived[message.id] = time.time()
+        if edited := getattr(message, 'edited_at', None):
             self.edits[message.id] = edited
         else:
             self.edits.pop(message.id, None)
@@ -1471,7 +1462,7 @@ class Agent:
         self.unreachable_notices[message.channel.id] = None  # The five minutes start once members can see it.
         posted = False
         try:
-            await message.reply(UNREACHABLE_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
+            await message.reply(UNREACHABLE, allowed_mentions=NO_MENTIONS, mention_author=False)
             posted = True
         except discord.HTTPException:
             LOG.info('Controller outage notice was not delivered')
@@ -1503,7 +1494,6 @@ class Agent:
             control = self.memory_control(message, None)  # A privacy control goes on with Fri paused (fri #64).
             if explicit_mention(message, self.fri.user.id):
                 # The checks its invitation passed: channel, access, Fri enabled, still a mention.
-                from .fri_mentions import Invitation
                 if (message.guild.id != self.fri.guild_id or
                         not await Invitation(self, message).current(check_evidence=False, control=control)):
                     return False
@@ -1540,7 +1530,7 @@ class Agent:
         is_ping = (bool(me) and message.guild is not None and not message.author.bot
                    and not getattr(message, 'webhook_id', None) and message.author.id != me
                    and pinged(message, me)
-                   and message.id not in self.misses and message.id not in self.replying)
+                   and message.id not in self.misses)
         if not is_ping:
             await self.listen(message)
             return
@@ -1586,7 +1576,6 @@ class Agent:
                     self.forward_dropped(message, 'not a visible user mention')
                 return self.miss(message, 'outside the main server' if message.guild.id != self.fri.guild_id
                                  else 'not a visible user mention')
-            from .fri_mentions import Invitation
             invitation = await Invitation.create(self, message)
             if invitation and (profile := await self.incoming(message, invitation, self.fri.workshop_id,
                                                               forgotten)) is not None:
@@ -1655,7 +1644,6 @@ class Agent:
             return self.miss(message, 'fri disabled')
         invitation = None
         if self.config['enabled'] and not dm and message.guild.id == self.fri.guild_id and explicit_mention(message, self.fri.user.id):
-            from .fri_mentions import Invitation
             invitation = await Invitation.create(self, message)
             if invitation is None:
                 return
@@ -1689,8 +1677,7 @@ class Agent:
                 'name': 'Gene', 'text': text[:1800], 'at': time.time(), 'gene_error': True})
             return
         elif not privacy:
-            # A DM's too, as it comes in, so an erasure during any wait below counts. A rerun's always, a privacy
-            # control's too: it's compared with its first handling's (see rerun).
+            # A DM's too, as it comes in, so an erasure during any wait below counts.
             try:
                 observed = await self.revision(message.author.id)
             except ControllerUnavailable:
@@ -1701,7 +1688,7 @@ class Agent:
                 return await self.unreadable(message, [message], exc, invitation, forgotten)
             if self.forgotten.get(message.author.id, 0) != forgotten:
                 return self.miss(message, 'author privacy changed')
-            if not privacy and before_erasure(message.id, getattr(observed, 'erased_at', 0)):
+            if before_erasure(message.id, getattr(observed, 'erased_at', 0)):
                 return self.miss(message, PREDATES)
         if (not dm and gene_command(message.content) and
                 not explicit_mention(message, self.fri.user.id)):
@@ -1709,8 +1696,6 @@ class Agent:
             # Fri's own channel, and not attention's pick either. Its row above still shows what was asked.
             self.answer_directly(message)
             return self.miss(message, 'gene command')
-        if message.id in self.replying:
-            return  # A redelivered event: its reply is already being delivered or recorded.
         recording = self.recording.get((channel, message.author.id))
         waited = bool(recording and not privacy)
         if waited:
@@ -1839,8 +1824,7 @@ class Agent:
     async def incoming(self, message, invitation, channel, forgotten, *, control=False):
         """The author's profile as a message to Fri comes in. A ping keeps it, and the local erasures
         so far, as the baseline its notices compare with. None once a ping was told why it can't be
-        answered (see unreadable for a privacy `control`), or the author erased during the read (one
-        answered again as edited: since its first handling, whatever it says now, see rerun); other
+        answered (see unreadable for a privacy `control`), or the author erased during the read; other
         messages raise as before."""
         if invitation:
             invitation.forgotten = forgotten
@@ -1863,7 +1847,6 @@ class Agent:
     def pings(self, events, since, invitation=None):
         """Who a burst's notice goes to: its reply's own ping, then the burst's other pings newest first,
         each checked since `since` (see withheld). None without any."""
-        from .fri_mentions import Invitation
         pings = [invitation] if invitation else []
         for event in sorted(events, key=lambda event: event.id, reverse=True) if since else ():
             if (not (invitation and event.id == invitation.event.id) and event.guild and
@@ -1898,8 +1881,7 @@ class Agent:
     def ambient_ready(self, channel, user):
         """Nothing of theirs is being answered: no reply to them running, no burst gathering here, and nothing they
         said to Fri still being handled, even before its turn starts
-        (fri #210). Nor one edited to be answered again, from then until that rerun ends, its fetch included, when
-        it's in no queue (fri #228). And Fri hasn't spoken here for a while."""
+        (fri #210). And Fri hasn't spoken here for a while."""
         return (user not in self.fri.busy and (channel, user) not in self.pending and
                 not any(str(i) in self.direct for i in self.turns.arrived.get(user, ())) and
                 time.time()-self.last_spoke.get(channel, 0) >= 600)
@@ -1921,12 +1903,11 @@ class Agent:
             self.replying.discard(message.id)
 
     async def reply_once(self, message, text, dm=False, *, burst=(), ambient=False, invitation=None, since=None,
-                         addressed=False, baseline=None):
+                         addressed=False):
         # `addressed`: someone spoke to Fri (a ping, its name, a reply to Fri, a DM), so it types once the
         # turn is admitted. Otherwise, e.g. a follow-up or ambient attention, it types only for an action.
         # `since`: the author's (local erasures, privacy revision) as the message came in. A ping's
-        # error or a low battery doesn't go out once they erased after it. `baseline`: the same for a privacy
-        # control, which `since` leaves out: only its rerun after an edit is held to it (see answer_again).
+        # error or a low battery doesn't go out once they erased after it.
         events = [message, *(event for _, event, _ in burst if event is not message)]  # This turn answers for all.
         # Every member's erasures here before the turn reads anything, for a preview it makes (fri #322).
         counts = {str(member): count for member, count in self.forgotten.items()}
@@ -1950,10 +1931,6 @@ class Agent:
             """Its own messages: one edited since it came in, none deleted."""
             return (not any(event.id in self.unsent for event in events) and
                     any(self.taken_back(event.id, arrival) for event in events))
-
-        def missed(reason):
-            for event in events:
-                self.miss(event, reason)
 
         def outage():
             return self.outage(message, events, burst, invitation, since, ambient=ambient)
@@ -1983,27 +1960,27 @@ class Agent:
                 return
             async with Typing(message.channel, addressed and not ambient) as typing:
                 result = await self.fri.talk(self.fri.guild_id if dm else message.guild.id, message.channel.id, message.author.id,
-                    text, 'private' if dm else 'public', message.author.display_name, event=message,
+                    text, 'private' if dm else 'public', event=message,
                     burst=burst, inspect_images=not ambient, typing=typing, **({'invitation': invitation} if invitation else {}),
                     **({'revision': since[1], 'forgotten': since[0]} if since else {}),
                     **({'last_look': room} if ambient else {}),
                     **({'unaddressed_followup': True} if not (addressed or dm or ambient or (
                         message.channel.id == self.dedicated and not self.calling(message.channel.id))) else {}))
         except AuthorErased:
-            return missed('author privacy changed')
+            return self.missed(events, 'author privacy changed')
         except GateClosed as exc:
-            return missed(str(exc))
+            return self.missed(events, str(exc))
         except ReplyInProgress:
             if invitation and await refused():
                 return
             if ambient:
-                return missed('earlier reply still running')
+                return self.missed(events, 'earlier reply still running')
             return BUSY
         except ControllerUnavailable:
             return await outage()
         except commands.UserFeedbackCheckFailure as exc:
             if ambient:  # Nobody asked: an unprompted reply that can't go out just stays quiet.
-                return missed('reply withheld: '+type(exc).__name__)
+                return self.missed(events, 'reply withheld: '+type(exc).__name__)
             if invitation and await refused():
                 return
             if isinstance(exc, ControllerRejected) and (pings := self.pings(events, since, invitation)):
@@ -2021,25 +1998,22 @@ class Agent:
         if invitation:
             if await refused():
                 return
-            from .fri_mentions import force_text
             result = force_text(result)
         if dm and memory_intent(text) not in MEMORY_CONTROLS and (closed := await self.dm_closed(message.author.id)):
-            return missed(closed)  # Left, or DMs went off, while Fri wrote it: nothing goes out or is saved.
+            return self.missed(events, closed)  # Left, or DMs went off, while Fri wrote it: nothing goes out or is saved.
         # Last before sending. Talk ended on Gene's fence, but a ping's reads above came after it, and so did a DM's
-        # membership lookup (fri #266): Gene is asked again for those. A rerun edited into a memory listing is held
-        # to its first handling's baseline (see rerun), Gene's too, after talk's read of it (fri #264).
+        # membership lookup (fri #266): Gene is asked again for those.
         if since and (fb := getattr(result, 'forgotten_baseline', None)) and fb[0] == since[0]+1 and (since[1] is None or fb[1] == since[1]+1):
             since, counts[str(message.author.id)] = (fb[0], None if since[1] is None else fb[1]), fb[0]  # Its own forget, nothing else's.
-        fence = since
-        if fence and (reason := await self.erasure(message.author.id, fence[0],
-                                                   fence[1] if invitation or dm or not since else None)):
-            return await self.dropped(message, events, reason, invitation, fence, burst)
+        if since and (reason := await self.erasure(message.author.id, since[0],
+                                                   since[1] if invitation or dm else None)):
+            return await self.dropped(message, events, reason, invitation, since, burst)
         def dms_off():
             """DMs turned off since: a DM's reply doesn't go out, as dm_closed checks after its lookup. A memory
             control is carried out either way. Read after each awaited fence from here to the send (fri #379 item 1)."""
             return dm and memory_intent(text) not in MEMORY_CONTROLS and not self.config['support_dms']
         if dms_off():
-            return missed('dms off')  # Gone off during that read.
+            return self.missed(events, 'dms off')  # Gone off during that read.
         def taken_back():
             """Why what the model made can't go out, or be saved, now: a message it answers or one it was shown,
             deleted since. Checked again after each wait below, up to the save (the delivered part stays)."""
@@ -2070,22 +2044,20 @@ class Agent:
             if any(taken(event) for event in events):  # Taken back while Fri composed.
                 if edited() and not ambient:
                     # Edited, so maybe taken back, and not answered again: say so rather than go quiet.
-                    from .fri import (
-                        WITHDRAWN_FIXED,  # Already lowercase: notice_text leaves it as it is.
-                    )
-                    await message.reply(WITHDRAWN_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
+                    from .fri import WITHDRAWN  # Already lowercase: notice_text leaves it as it is.
+                    await message.reply(WITHDRAWN, allowed_mentions=NO_MENTIONS, mention_author=False)
                     self.answered(events, told='message withdrawn')
                 else:
-                    missed('message deleted')
+                    self.missed(events, 'message deleted')
                 await self.fri.waiting_notices.clear(message.author.id)
                 return True
             if stale() or (invitation and not invitation.standing()):
                 # Someone took back a message the model was shown: the reply may repeat it, and a reaction or a quiet
                 # decision answers it. None goes out or is saved; only a reply's words are worth saying why.
                 if ambient:
-                    missed('nearby message deleted')
+                    self.missed(events, 'nearby message deleted')
                 elif result.response_kind in ('react', 'quiet'):
-                    missed('nearby message deleted')
+                    self.missed(events, 'nearby message deleted')
                     await self.fri.waiting_notices.clear(message.author.id)
                 else:
                     await self.withheld(message, events, 'nearby message changed', invitation, fenced=since is not None,
@@ -2102,14 +2074,14 @@ class Agent:
                     message, result.reaction, stop)):
                 self.answered(events)
             elif reason := taken_back():  # While the reaction waited its turn.
-                missed(reason)
+                self.missed(events, reason)
                 await self.fri.waiting_notices.clear(message.author.id)
                 return
             else:
-                missed('reaction withheld' if result.response_kind == 'react' else 'chose quiet')
+                self.missed(events, 'reaction withheld' if result.response_kind == 'react' else 'chose quiet')
             if (dm and result.response_kind == 'react' and memory_intent(text) not in MEMORY_CONTROLS and
                     (closed := await self.dm_closed(message.author.id))):
-                missed(closed)  # Left, or DMs went off, while the reaction went out: it stays, but isn't saved.
+                self.missed(events, closed)  # Left, or DMs went off, while the reaction went out: it stays, but isn't saved.
                 await self.fri.waiting_notices.clear(message.author.id)
                 return
             if not taken_back():  # Deleted while the reaction went out: it stays, but isn't saved.
@@ -2117,7 +2089,7 @@ class Agent:
             # Neither outcome renews active attention or the ambient reply timer.
             await self.fri.waiting_notices.clear(message.author.id)
             return
-        from .fri import PANEL_SKIPPED_FIXED, draws_on_summary
+        from .fri import PANEL_SKIPPED, draws_on_summary
         author, turn = str(message.author.id), result.turn or {}
         drew = {str(row.get('user_id')) for row in turn.get('provenance') or []}
         saved = draws_on_summary(turn) or bool(turn.get('drew_on'))
@@ -2126,18 +2098,18 @@ class Agent:
         whole = fenced if held else None
         async def failed_fence():
             if dms_off():
-                return missed('dms off')
+                return self.missed(events, 'dms off')
             if fenced.unavailable:
                 return await outage()
             if (self.forgotten.get(message.author.id, 0) != counts.get(author, 0) or
-                    (fence and fence[1] is not None and await self.erasure(message.author.id, *fence))):
-                return missed('author privacy changed')
+                    (since and since[1] is not None and await self.erasure(message.author.id, *since))):
+                return self.missed(events, 'author privacy changed')
             if invitation:
                 return await self.withheld(message, events, 'nearby privacy changed', invitation,
                                            fenced=since is not None, control=since is None)
             if dms_off():
-                return missed('dms off')
-            await message.reply(PANEL_SKIPPED_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
+                return self.missed(events, 'dms off')
+            await message.reply(PANEL_SKIPPED, allowed_mentions=NO_MENTIONS, mention_author=False)
             self.explained(events, 'source privacy changed')
             await self.fri.waiting_notices.clear(message.author.id)
 
@@ -2175,7 +2147,7 @@ class Agent:
             if result.status == 'cooldown' and not ambient and await self.recharging(message, dm, since):
                 self.explained(events, 'social cooldown')
             else:
-                missed('social cooldown' if result.status == 'cooldown' else 'empty reply')
+                self.missed(events, 'social cooldown' if result.status == 'cooldown' else 'empty reply')
             await self.fri.waiting_notices.clear(message.author.id)
             return
         view = None
@@ -2186,7 +2158,7 @@ class Agent:
             view.still = standing
         elif result.memory_scope:
             from .fri_memory_panel import MemoryLauncher
-            view = MemoryLauncher(self.fri, result.memory_scope)
+            view = MemoryLauncher(result.memory_scope)
         elif result.draft:
             if dm or message.guild.id == self.fri.guild_id:
                 view = DraftView(self.fri, message.author.id, result.draft, public=True, fence=result.turn)
@@ -2198,16 +2170,16 @@ class Agent:
             actions = getattr(result, 'read_actions', None)
             revisions = {int(i): self.forgotten.get(int(i), 0) for i in drew | {author} if i.isdigit()}
             if actions and actions.sources and not actions.sources <= set(await actions.channels(fresh=True, around=True)):
-                missed('source access changed')
+                self.missed(events, 'source access changed')
                 return False
             if actions and not await actions.history.dm_valid():
-                missed('read changed')
+                self.missed(events, 'read changed')
                 return False
             if any(self.forgotten.get(i, 0) != revision for i, revision in revisions.items()):
-                missed('author privacy changed')
+                self.missed(events, 'author privacy changed')
                 return False
             if taken_back() or dms_off():
-                missed(taken_back() or 'dms off')
+                self.missed(events, taken_back() or 'dms off')
                 return False
             return True
         fence_failed = media_fence_failed = False
@@ -2235,7 +2207,7 @@ class Agent:
                     if await gone():
                         return
                     return await failed_fence()
-                missed(taken_back() or ('dms off' if dms_off() else 'image share withdrawn'))
+                self.missed(events, taken_back() or ('dms off' if dms_off() else 'image share withdrawn'))
                 await self.fri.waiting_notices.clear(message.author.id)
                 return
             if view is not None:
@@ -2319,27 +2291,24 @@ class Agent:
                 LOG.info('Conversation reaction was not confirmed; leaving the turn quiet')
 
     async def send_reports(self):
-        async with self.report_lock:
-            await self._send_reports()
-
-    async def _send_reports(self):
         """The pending learning report, to the owner. Nothing pending, nobody is looked up. The owner is found before
         the report is fetched again, so no wait comes between its fetch and its send but the fetch itself: one
         withdrawn while Fri looked them up goes as the controller holds it now (fri #373). A channel's withdrawal
         accepted, or a message's queued here, during that fetch leaves it for the next round, when the controller has
         it (fri #378). Their DM channel is opened before it as well: a User's send() opens one it hasn't got first, a
         wait after the last check (fri #385). Nor does one go while reports are held (see reports_held, fri #390)."""
-        if not await self.fri.api('GET', '/agent/reports'):
-            return
-        owner = self.fri.get_user(self.fri.owner_id) or await self.fri.fetch_user(self.fri.owner_id)
-        channel = await owner.create_dm()  # The cached one when it's open, with no wait.
-        before = self.taken_back_mark()
-        for report in await self.fri.api('GET', '/agent/reports'):
-            if self.taken_back_mark() != before or self.reports_held():
+        async with self.report_lock:
+            if not await self.fri.api('GET', '/agent/reports'):
                 return
-            content, view = report_message(report)
-            await channel.send(content, view=view, allowed_mentions=NO_MENTIONS, suppress_embeds=True)
-            await self.fri.api('POST', '/agent/reports/'+report['id']+'/delivered')
+            owner = self.fri.get_user(self.fri.owner_id) or await self.fri.fetch_user(self.fri.owner_id)
+            channel = await owner.create_dm()  # The cached one when it's open, with no wait.
+            before = self.taken_back_mark()
+            for report in await self.fri.api('GET', '/agent/reports'):
+                if self.taken_back_mark() != before or self.reports_held():
+                    return
+                content, view = report_message(report)
+                await channel.send(content, view=view, allowed_mentions=NO_MENTIONS, suppress_embeds=True)
+                await self.fri.api('POST', '/agent/reports/'+report['id']+'/delivered')
 
     def taken_back_mark(self):
         """Where withdrawals and privacy controls stand here. A message's withdrawal queued moves it, and so does a
@@ -2416,7 +2385,7 @@ class Agent:
         return set(withdrawn)
 
     def unmoved(self, channel, records, held, window=None, verify=None):
-        """A learning pass's summary request's fence (Agent.run's `erased`, see learn and explore), so no erased
+        """A learning pass's summary request's fence (Agent.run's `erased`, see learn), so no erased
         member's words reach the model (fri #289). `held` is each record's (author, their erasures here before the
         history was read). Signed in, every author kept is checked by Gene at once, at the revision their record was
         read under (see moved), then their erasures here, and with `window`, what was taken back since the pass began
@@ -2485,9 +2454,7 @@ class Agent:
             claim = await self.fri.api('POST', '/agent/learning/claim')
         if not claim:
             return
-        if claim.get('mode') == 'explore':
-            raise ValueError('Archive exploration is no longer supported')
-        records, scanned, before, done, output, counters, error = [], 0, claim['before'], False, {}, {}, ''
+        records, scanned, before, output, counters, error = [], 0, claim['before'], {}, {}, ''
         # Whether the summary request's last check passed, so its model may have been asked: an error before then
         # says so in the finish, and the controller gives the batch's reservation back (gene #262, Sol round 1 of
         # #264). After it, or unsure, it doesn't, and the reservation stays.
@@ -2516,7 +2483,6 @@ class Agent:
                 newest = max(m.created_at.timestamp() for m in messages)
                 newest_id = str(max(m.id for m in messages))
             before = str(min(m.id for m in messages)) if messages else before
-            done = scanned < claim['limit']
             for message in sorted(messages, key=lambda m: m.id):
                 self.progressed()  # One message's reads at a time: a long batch keeps the tick moving.
                 if message.author.bot or message.webhook_id or not message.content.strip():
@@ -2574,7 +2540,7 @@ class Agent:
             self.passes.discard(window)
         receipt = await self.fri.api('POST', '/agent/learning/'+claim['id']+'/finish', {
             'records': records, 'result': output, 'scanned': scanned, 'before': before,
-            'done': done, 'counters': counters, 'error': error, 'oldest': oldest, 'newest': newest,
+            'counters': counters, 'error': error, 'oldest': oldest, 'newest': newest,
             'newest_id': newest_id, **({'before_model': True} if error and not asked else {})})
         try:
             await self.send_reports()
@@ -2642,8 +2608,6 @@ class Agent:
         runs in the heartbeat, which a read held up in Discord's global rate-limit wait must not stall, and
         discord.py can't recover from a cancel inside that wait (see fri_fixes.check). The task once it's done,
         or None once attention moved on without it. `channel`: an ambient reply there, still going until done."""
-        from .fri_agent_model import PROGRESS
-
         async def detached():  # Work attention may stop waiting for never marks the tick's progress (Watch.stalled).
             PROGRESS.set(None)
             return await work
@@ -2652,12 +2616,11 @@ class Agent:
         if channel is not None:
             self.ambient_replies[channel] = task
 
-        def ended(task):  # A failure after attention moved on is still logged, not left unretrieved.
+        def ended(task):
             self.attending.discard(task)
             if channel is not None and self.ambient_replies.get(channel) is task:
                 del self.ambient_replies[channel]
-            if not task.cancelled() and task.exception() is not None:
-                LOG.info('Attention work ended: %s', type(task.exception()).__name__)
+            log_failure(task, LOG, 'Attention work')
         task.add_done_callback(ended)
         done, _ = await asyncio.wait({task}, timeout=ATTENTION_WAIT)
         return task if done else None
@@ -2759,7 +2722,6 @@ class Agent:
         # reviews it instead: the read isn't cancelled (see bounded), and its late answer is left unused.
         if self.state.get('auto_repairs_enabled') and (
                 fetched := await self.bounded(source_channel.fetch_message(int(record['id'])))):
-            from .fri_context import discord_source
             message = fetched.result()
             if message.author.id != self.gene_id or message.webhook_id or not self.allowed(source_channel):
                 return
@@ -2797,12 +2759,11 @@ class Agent:
             self.memes = Memes(self)
         return self.memes
 
-    async def stage(self, name, step, *switches, when=None):
+    async def stage(self, name, step, *switches):
         """One heartbeat stage. A failure is logged by class and recorded, and never skips later stages."""
         now = time.time()
         try:
-            # Older controllers send no reply_check_* settings; a missing switch is off.
-            if not all(self.config.get(key) for key in switches) or (when and not when()):
+            if not all(self.config.get(key) for key in switches):
                 self.stages.pop(name, None)
                 return True
             self.running(name)
@@ -2823,7 +2784,6 @@ class Agent:
     def progressed(self):
         """A long stage moved on: attention reached another channel, a learning message or meme post is done, or a
         model call started or ended (see fri_agent_model.progress). Only the tick's own work marks it (see mark)."""
-        from .fri_agent_model import progress
         progress()
 
     def mark(self, tick):
@@ -2836,13 +2796,12 @@ class Agent:
         self.heartbeat_started, self.heartbeat_ticking = time.time(), time.monotonic()
         self.ensure_memes().expire()  # In memory, so before anything that waits on the controller.
         self.running('state')
-        from .fri_agent_model import PROGRESS
         # Set in the tick's own context, so a member's message, say, handled meanwhile has no mark to make.
         marking = PROGRESS.set(lambda tick=self.heartbeat_ticking: self.mark(tick))
         try:
             previous, self.state = self.state, await self.fri.api('GET', '/agent/state')
             if previous != self.state:
-                self.drop_catalog()
+                self.fri.invalidate_controls_catalog()
         except Exception as exc:  # A bad tick never ends the loop; the next one retries.
             self.heartbeat_status = 'deferred'
             LOG.warning('Fri heartbeat deferred: %s; no authority or approval inferred', type(exc).__name__)
@@ -2884,17 +2843,17 @@ class Agent:
 
             await checkpoint()
             results.append(await self.stage('reports', self.send_reports))
-            for name, step, switches, when in (
-                ('learning', self.learn, ('enabled',), None),
-                ('attention', self.attend, ('enabled',), None),
-                ('fixes', lambda: check_fixes(self), ('enabled',), None),
-                ('memes', self.check_memes, ('enabled', 'meme_enabled'), None),
-                ('reply_checks', lambda: check_replies(self), ('enabled', 'reply_check_enabled'), None),
-                ('member_summaries', lambda: build_summary(self), ('enabled', 'learning_enabled'), None),
+            for name, step, switches in (
+                ('learning', self.learn, ('enabled',)),
+                ('attention', self.attend, ('enabled',)),
+                ('fixes', lambda: check_fixes(self), ('enabled',)),
+                ('memes', self.check_memes, ('enabled', 'meme_enabled')),
+                ('reply_checks', lambda: check_replies(self), ('enabled', 'reply_check_enabled')),
+                ('member_summaries', lambda: build_summary(self), ('enabled', 'learning_enabled')),
                 # Kept summaries are rechecked even with learning off (fri #349); no model call.
-                ('summary_rechecks', lambda: recheck_summaries(self), (), None)):
+                ('summary_rechecks', lambda: recheck_summaries(self), ())):
                 await checkpoint()
-                results.append(await self.stage(name, step, *switches, when=when))
+                results.append(await self.stage(name, step, *switches))
             # Also drain after the last stage, rather than waiting for the next tick.
             await checkpoint()
             self.heartbeat_status = 'ok' if all(results) else 'deferred'

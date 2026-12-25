@@ -590,10 +590,7 @@ adds nothing to the model's input.
 
 ## Reply checks
 
-Needs a controller that advertises the optional `reply-checks` capability at startup; against an
-older one Fri still starts and simply never claims a batch. If the controller refuses a claim while
-Fri runs (it was rolled back underneath), Fri stops asking until it restarts. Off until the owner
-applies `reply_check_enabled` through the usual settings preview (“enable reply checks”). The
+Off until the owner applies `reply_check_enabled` through the usual settings preview (“enable reply checks”). The
 controller's operations guide describes the settings, retention, export and rollback purge.
 
 On the heartbeat, Fri waits for its background model slot and signs in to the subscription, then
@@ -936,8 +933,7 @@ page, where the full notes live (owner request, 2026-10-28): `for more detailed 
 pointing at `https://github.com/HumanMint/fri/releases/tag/v<version>` (`FRI_RELEASE_NOTES_URL`, with
 `{version}`, points a fork elsewhere; it must be a plain https URL). The send adds the line, so the notes file
 holds the summary alone, and the post goes out with link embeds off, so the link shows no preview. Publish
-the release page first. A summary that doesn't fit one message with the link, or notes that still carry a
-`<!-- changelog -->` section (the attached changelog file of 2026-10-27 is gone), are refused before login.
+the release page first. A summary that doesn't fit one message with the link is refused before login.
 `preview <version> --channel <name>` prints the post exactly as it goes out. Versions posted earlier keep
 their records: 1.0.0 (no changelog) and 1.0.1 (changelog attached) both pin from their record with `pin`,
 and a new post never matches an older code's unfinished attached post, so it is refused rather than resent. There is no way to
@@ -1002,10 +998,7 @@ keep every receipt queued.
 The owner's usage report ("fri token usage", "show usage by model") is cumulative unless
 the ask names a rolling window: "last 24h", "past 3 days", "last week", "this month" and the
 like, up to 999 of a unit. "today" means the last 24 hours and "this week" the last 7 days,
-not calendar periods, and the reply names the exact window. Fri sends the window as `since`
-only to a controller that offers `usage-window`, and names it only when every row the
-controller returns carries that `since`. An older controller, including one rolled back
-while Fri kept running, gets or returns a plain report, and the reply says it's all-time. Attempts count by when the controller recorded
+not calendar periods, and the reply names the exact window. Attempts count by when the controller recorded
 them, so a receipt held through an outage lands in the window it arrives in.
 
 A failed subscription renewal logs its cause: exception class, HTTP status and OAuth

@@ -51,7 +51,7 @@ def test_key_shape_and_id():
 def controller_for(status, posted, stored):
     def controller(request):
         if request.url.path == '/status':
-            return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', **status})
+            return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', 'provider': 'chatgpt', **status})
         if request.url.path == '/agent/state':
             return httpx.Response(200, json={'config': {'voice_notes': ''}})
         assert request.url.path == '/chat/usage/report'
@@ -75,7 +75,7 @@ def run_main(monkeypatch, tmp_path, respond=None, suite='sass', status=None, ana
         monkeypatch.setattr(fri_eval, 'analyze', analyzer)
     exit_text = None
     with patch.object(fri_eval, 'Chat', return_value=chat), patch.object(
-            fri_eval.httpx, 'AsyncClient',
+            httpx, 'AsyncClient',
             side_effect=lambda **kw: client_type(**{'transport': transport, **kw})):
         try:
             asyncio.run(fri_eval.main(suite, **options))
@@ -194,5 +194,3 @@ def test_the_grader_option_reaches_the_judge_and_the_key(monkeypatch, tmp_path):
 def test_a_claude_grader_needs_a_key(monkeypatch, tmp_path):
     _, exit_text, _ = run_main(monkeypatch, tmp_path, good_reply, key=None, grader={'provider': 'claude'})
     assert exit_text == 'No Claude key file (FRI_ANTHROPIC_KEY_FILE) for the Claude grader'
-
-

@@ -13,7 +13,6 @@ import discord
 from . import feedback as commands
 from .fri_agent_model import STRING, obj
 from .persona import joined, side
-from .persona.core import PRESENCE_INSTRUCTION as INSTRUCTION  # noqa: F401 (the old name stays importable from here)
 from .private_files import private_json
 
 LOG = logging.getLogger('fri.presence')

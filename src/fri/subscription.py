@@ -133,10 +133,6 @@ class Subscription:
         self.guard = threading.Lock()
         self.observed = self.settled = 0
 
-    @property
-    def rejected(self):
-        return self.refused is not None
-
     def observation(self):
         with self.guard:
             self.observed += 1

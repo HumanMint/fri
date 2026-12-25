@@ -48,22 +48,22 @@ from .fri_memory import (
 from .fri_memory_tools import schedule_reflect
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_outcomes import fallback
-from .fri_panel import DraftView, HomeView, authorized, card, reply, sessions
-from .fri_protocol import PROTOCOL, contract
+from .fri_panel import HomeView, authorized, card, reply, sessions
+from .fri_protocol import PROTOCOL
 from .fri_provider import SPOOL, metadata_stored, save_receipt
 from .fri_reports import ReportButton
-from .fri_responses import quick_closure
+from .fri_requests import DraftView
 from .fri_reviews import ReviewButton, notify_owner
 from .fri_turn_withdrawal import exchange, held, unreadable
 from .fri_usage import (
     claude_month_to_date,
     describe_usage,
-    usage_query,
     usage_requested,
-    window_applied,
+    usage_window,
 )
 from .panels import defer_panel
 from .privacy import clean
+from .state.fri_responses import quick_closure
 from .subscription import Subscription, private_json
 
 LOG = logging.getLogger('fri')
@@ -105,11 +105,9 @@ CHANNELS_MOVED = 'something i was reading changed while i was on it. ask again.'
 REREADS = 2  # How often a request's saved context is read again past a channel's withdrawal (see chat_once).
 # What a request reads again then: what ChannelWithdrawals.drop takes that the controller's chat context holds.
 REREAD = ('turns', 'pending', 'elsewhere', 'personal_memory', 'note_sources', 'profile_origins', 'member_summary', 'server_lore', 'self_model', 'lore_pool')
-WITHDRAWN_FIXED = ('the message i was answering got edited or deleted while i was on it. ask again if you still want it.')
-WITHDRAWN = WITHDRAWN_FIXED
+WITHDRAWN = ('the message i was answering got edited or deleted while i was on it. ask again if you still want it.')
 # A /fri panel turn that stopped, as a DM's goes quiet: the panel says so rather than keep thinking (fri #288).
-PANEL_SKIPPED_FIXED = ('skipped that one, something changed while i was on it. ask again if you still want it.')
-PANEL_SKIPPED = PANEL_SKIPPED_FIXED
+PANEL_SKIPPED = ('skipped that one, something changed while i was on it. ask again if you still want it.')
 CLOSED ='a channel i was pulling from just went private while i was replying, so that stays unsaid. ask again.'
 # Reads of other channels, archives, learning reports or diagnostics stay neutral breadcrumbs.
 PRIVATE_READS = frozenset({'read_recent', 'history_search', 'learning_overview', 'run_learning', 'gene_diagnose', 'search_memory'})
@@ -285,7 +283,6 @@ class Fri(discord.Client):
         visibility = discord.Status.online if env.get('FRI_PRESENCE') == 'online' else discord.Status.invisible
         super().__init__(intents=intents, status=visibility,
                          allowed_mentions=NO_MENTIONS, max_messages=None)
-        self.bot = self
         self.guild_id = int(env['GENE_GUILD_ID'])
         self.owner_id = int(env['GENE_OWNER_ID'])
         self.workshop_id = int(env['GENE_WORKSHOP_CHANNEL_ID'])
@@ -304,7 +301,6 @@ class Fri(discord.Client):
         self.session = None
         self.agent = None
         self._controls_catalog = None  # (when, Gene's command catalog): kept 60 s, dropped when Fri's state is read.
-        self.capabilities = frozenset(contract()['capabilities'])
         from .fri_watch import Watch
         self.watcher = Watch(self)
         self.watching = None
@@ -342,11 +338,11 @@ class Fri(discord.Client):
     def first_memory(self, saved):
         return '\n\n'+self.first_alone(saved)
 
-    async def _start_controller(self, env=None):
+    async def _start_controller(self):
         from .state.embed import Controller
         # Any failure here ends the cold start: Controller.start stops what it began, then close() runs.
         self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))  # For an external controller URL.
-        self.controller = await Controller.start() if env is None else await Controller.start(env)
+        self.controller = await Controller.start()
         self.url = self.controller.url
 
     async def setup_hook(self):
@@ -516,7 +512,7 @@ class Fri(discord.Client):
                 """A context read before a channel's withdrawal was accepted: what it held of the channel can't be told
                 from the rest, so it's dropped whole, read again, and every check here repeated on that, at most REREADS
                 times. Withdrawals still moving past each read, the member is told to ask again rather than answered
-                with nothing saved (Sol rounds 3 and 4 of #372)."""
+                with nothing saved (fri #372)."""
                 self.agent.channel_withdrawals.drop(context)
                 if fence.get('reread') is None or depth >= REREADS:
                     raise commands.UserFeedbackCheckFailure(CHANNELS_MOVED)
@@ -563,14 +559,11 @@ class Fri(discord.Client):
             # retires one once that summary goes (fri #187). First, so nothing waits between the checks below and
             # the request. Reading the context didn't ask (see Agent.extra_context): this does, with the turn's
             # budget (fri #193).
-            retired, covered = set(), None  # covered: the lore authors the turn's check saw, if it ran.
+            covered = None  # The lore authors the turn's check saw, if it ran.
             if self.agent and context.get('recent'):
                 retired = await self.agent.retired(context['recent'], ((fence or {}).get('turn') or {}).get('guild_id'),
                                                    turn=self.agent.rechecks(fence))
                 context['recent'] = [row for row in context['recent'] if row.get('id') not in retired]
-            if fence is not None:  # The tool loop's interim read set (see fri_runner), until B-6's.
-                # shortcut: drops only rows retired above; the later access and edit checks can still withhold more, B-6's set replaces this
-                fence.setdefault('read_ids', set()).update(str(mid) for mid in carried if str(mid) not in retired)
             # The delivery check, run before the request too: the words of anyone in view who erased or
             # changed their privacy since they were read never reach the model. An outside @mention has
             # its invitation's own check instead, as before it replies.
@@ -611,8 +604,8 @@ class Fri(discord.Client):
                 # if one went. They count for the save only once the request still carries them (see depend). Only
                 # what the request could still carry: a row taken back by now goes before it (fri #217).
                 # A context a channel's withdrawal moved past is read again before the turn's check, which it would
-                # otherwise decide: a reply it holds may have drawn on a summary that went with the channel (Sol round
-                # 4 of #372, S1). Its earlier requests' dependencies stay in the fence.
+                # otherwise decide: a reply it holds may have drawn on a summary that went with the channel (fri
+                # #372). Its earlier requests' dependencies stay in the fence.
                 if self.agent and (self.agent.channel_withdrawals.moved(fence.get('channels')) or
                                    fence.get('settlements', self.agent.saved_turns.settlements) != self.agent.saved_turns.settlements):
                     return await refreshed()
@@ -639,7 +632,7 @@ class Fri(discord.Client):
                 if not actions.sources <= set(await actions.channels(fresh=True, around=True)):
                     raise GateClosed('source access changed')
             # A message its author edited or deleted since the live view was copied: its old words stay out.
-            # A row read again after that, as an edited message answered again is, holds what it says now.
+            # A row read again after that holds what it says now.
             # So does one the live view no longer holds as copied: pushed out by newer lines while the turn
             # waited, an edit or delete of it marks nothing, and the copy keeps what it said before (fri #141).
             if (now := screened()) and covered is not None and now-covered:  # Lore chosen since the turn's check: read again.
@@ -648,7 +641,7 @@ class Fri(discord.Client):
             # controller hasn't taken yet (a timeout, a restart): its words stay out. What's left counts as carried, so
             # a take-back from here on withholds the answer, and keeps nothing at the save (fri #215).
             # And a context read before a channel's withdrawal was accepted, whole: what it held of the channel can't be
-            # told from the rest, a note naming no message, say (fri #372 round 2, B3).
+            # told from the rest, a note naming no message, say (fri #372).
             if self.agent and fence and (self.agent.channel_withdrawals.moved(fence.get('channels')) or
                                          fence.get('settlements', self.agent.saved_turns.settlements) != self.agent.saved_turns.settlements):
                 return await refreshed()  # Accepted during the checks above (see refreshed).
@@ -657,7 +650,7 @@ class Fri(discord.Client):
                     context, member=((fence or {}).get('turn') or {}).get('user_id')))
             # One this turn quotes or replies to refuses it instead: the answer would be about words taken back,
             # which saved turns may still hold. So does one the turn itself answers, its own message or one of
-            # its burst, if taken back since it came in (see Agent.rerun).
+            # its burst, if taken back since it came in.
             if self.agent:
                 own = [row.get('source', {}).get('id') for row in context.get('message_burst', []) +
                        ([fence['turn']] if fence and 'turn' in fence else [])]
@@ -787,7 +780,7 @@ class Fri(discord.Client):
         result.channels = (context.get('fence') or {}).get('channels')  # As its last read was (see ready).
         return result
 
-    async def talk(self, guild_id, channel_id, user_id, text, visibility, display_name='', *, event=None, burst=(), inspect_images=True, invitation=None, revision=None, forgotten=None, typing=None, last_look=None, addressed=False, unaddressed_followup=False):
+    async def talk(self, guild_id, channel_id, user_id, text, visibility, *, event=None, burst=(), inspect_images=True, invitation=None, revision=None, forgotten=None, typing=None, last_look=None, unaddressed_followup=False):
         # `revision`: the author's privacy revision as their message came in, if known. Gene fences the
         # reply against the one read below, so an erasure before that read must stop it here. `forgotten`: their
         # local erasures then (see Agent.erasure), which the turn's fence carries beside it (fri #265).
@@ -825,7 +818,7 @@ class Fri(discord.Client):
                                str(getattr(event, 'id', '')) in self.agent.withdrawn):
                 raise GateClosed('message deleted')
             # With the message or interaction that asked: its snowflake dates the erasure on Discord's clock, which
-            # every message is compared with (fri #337 items 4 and 5). A controller that doesn't read it ignores it.
+            # every message is compared with (fri #337 items 4 and 5).
             from .fri_reports import privacy_change
             with privacy_change(self.agent):  # Owner reports wait for it (fri #390).
                 await self.api('POST', '/chat/memory/control', {**scope, 'action': intent, 'source': source.model_dump()})
@@ -836,7 +829,7 @@ class Fri(discord.Client):
                     'say “remember me again” if you change your mind. discord messages and backups are separate.'
                     if intent == 'disable' else 'memory’s back on. i’ll pick up small preferences as we talk.')
             return ChatResult(reply=text, status='completed')
-        from .fri_pending import cancelled
+        from .state.fri_pending import cancelled
         answered = False
         if source.kind == 'discord_message' and cancelled(text):
             result = await self.api('POST', '/chat/pending/cancel',
@@ -852,7 +845,7 @@ class Fri(discord.Client):
         self.busy.add(user_id)
         try:
             async with self.chat_slots:
-                # Channel withdrawals accepted from here on drop this context whole (see ready, fri #372 round 2, B3).
+                # Channel withdrawals accepted from here on drop this context whole (see ready, fri #372).
                 settlements = self.agent.saved_turns.settlements if self.agent else None
                 channels = self.agent.channel_withdrawals.generation if self.agent else None
                 context = place_notes(self.get_channel, attributed(await self.api(
@@ -875,7 +868,7 @@ class Fri(discord.Client):
 
                 async def reread(into):
                     """What drop takes, read again into the request's context, as above, after a channel's withdrawal
-                    was accepted past the read it came from (Sol round 3 of #372). Its fences run again (see ready)."""
+                    was accepted past the read it came from (fri #372). Its fences run again (see ready)."""
                     settled = self.agent.saved_turns.settlements
                     generation = self.agent.channel_withdrawals.generation  # Before the read, as above.
                     fresh = self.shaped(fresh := place_notes(self.get_channel, attributed(await self.api(
@@ -885,7 +878,7 @@ class Fri(discord.Client):
                         context['claude_spend_guard'] = into['claude_spend_guard'] = True
                     fresh = {key: fresh.get(key) for key in REREAD}
                     # The turn's own context too, which a tool's follow-up request copies: a later one then reads what
-                    # this did, under the generation it records (Sol round 4 of #372, S2).
+                    # this did, under the generation it records (fri #372).
                     context.update(fresh)
                     into.update(fresh)
                     into['fence']['channels'] = generation
@@ -915,7 +908,7 @@ class Fri(discord.Client):
                 if image_source is not None and image_source is not event and self.agent and (
                         not invitation or image_source is not invitation.image):
                     # Their photo just before, paired with this message: from at or before their last erasure or
-                    # removal, with memory on, it's left out, as a reply target of it is (fri #337's round 1).
+                    # removal, with memory on, it's left out, as a reply target of it is (fri #337).
                     profile = await self.agent.profile(source_channel, user_id)
                     if profile.get('enabled') and before_removal(image_source.id, profile):
                         image_source = None
@@ -928,20 +921,17 @@ class Fri(discord.Client):
                     await self.api('POST', '/chat/turn/check', result.turn)  # Fence even a reaction.
                     return result
                 if user_id == self.owner_id and guild_id == self.guild_id and usage_requested(text):
-                    window, label, windowless = usage_query(text, self.capabilities, time.time())
-                    usage = await self.api('POST', '/agent/usage',
-                                           {'guild_id': str(guild_id), 'user_id': str(user_id), **window})
-                    if label and not window_applied(usage, window):
-                        label, windowless = None, True  # The controller didn't apply it, so these are all-time.
+                    seconds, label = usage_window(text) or (None, None)
+                    usage = await self.api('POST', '/agent/usage', {
+                        'guild_id': str(guild_id), 'user_id': str(user_id),
+                        **({'since': max(0.0, time.time()-seconds)} if seconds else {})})
                     report = describe_usage(usage, by_model='by model' in ' '.join(text.casefold().split()),
-                                            window=label, windowless=windowless)
+                                            window=label)
                     month = dt.datetime.now(dt.timezone.utc).replace(
                         day=1, hour=0, minute=0, second=0, microsecond=0)
-                    monthly = {'since': month.timestamp()}
-                    rows = await self.api('POST', '/agent/usage',
-                                          {'guild_id': str(guild_id), 'user_id': str(user_id), **monthly})
-                    if window_applied(rows, monthly):
-                        report += '\n' + claude_month_to_date(rows)
+                    rows = await self.api('POST', '/agent/usage', {
+                        'guild_id': str(guild_id), 'user_id': str(user_id), 'since': month.timestamp()})
+                    report += '\n' + claude_month_to_date(rows)
                     result = self.stage_turn(scope, source, text, context, ChatResult(reply=report, status='completed'),
                                              model='local-usage-report', derived=False)
                     await self.api('POST', '/chat/turn/check', result.turn)  # An erasure mid-turn stops it.
@@ -973,15 +963,12 @@ class Fri(discord.Client):
                     if not admission['allowed']:
                         if answered:  # The question is already dropped: say so, as before the model could answer it.
                             return ChatResult(reply='alright, dropped that pending request.', status='completed')
-                        minutes = max(1, int((admission['until']-time.time()+59)//60))
-                        notice = (f'bro im cooked rn, gotta recharge my social battery and save daniel’s ai wallet lol. '
-                                  f'back in about {minutes} mins') if admission.get('notice') else ''
-                        return ChatResult(reply=notice, status='cooldown')
+                        return self.mention_cooldown(admission)
                 async def sources_unchanged():  # The reply target and burst, as Discord has them now.
                     if conversation and (conversation.get('message_burst') or conversation.get('reply_target')):
                         from .fri_conversation import unchanged
                         if not await unchanged(self.agent, event, conversation):
-                            raise commands.UserFeedbackCheckFailure('the conversation changed while i was typing. ask again and i’ll catch up.')
+                            raise commands.UserFeedbackCheckFailure(CONVERSATION_CHANGED)
 
                 async def looked(result):  # The caller's last look, then the sources again: it awaited.
                     if last_look:
@@ -1007,8 +994,8 @@ class Fri(discord.Client):
                             except discord.HTTPException:
                                 raise GateClosed('message deleted') from None  # Quiet, as for any taken-back message.
                             if current.edited_at != self.agent.edits.get(event.id) or current.content != event.content:
-                                self.agent.withdraw(event)  # Marked, so its edit is what gets answered (see Agent.reply_once).
-                                raise commands.UserFeedbackCheckFailure('the conversation changed while i was typing. ask again and i’ll catch up.')
+                                self.agent.withdraw(event)  # Marked, as its edit event would (see Agent.withdraw).
+                                raise commands.UserFeedbackCheckFailure(CONVERSATION_CHANGED)
                     await sources_unchanged()
                     from .fri_images import CHANGED as IMAGES_CHANGED
                     from .fri_images import still_there
@@ -1075,7 +1062,6 @@ class Fri(discord.Client):
                     context['gene_receipts'] = grounded([r for r in receipts if r['channel_id'] in readable])
                     actions.sources.update(r['channel_id'] for r in context['gene_receipts'])
                     actions.music_context = current_music_context(context['gene_receipts'])
-                    actions.music_receipts = context['gene_receipts']
                 text = clean(text, 4000)
                 context['fence'] = {'turn': {**scope, 'revision': context['revision'], 'source': source.model_dump(),
                                              'input': text, 'reply': '', 'model': context['model'],
@@ -1115,10 +1101,7 @@ class Fri(discord.Client):
                 result = await self.chat_once(text, context)
                 # A ping's last check before sending (Agent.reply_once) covers it and its image, and a tool
                 # checks it again before acting, so nothing here repeats that.
-                if conversation and (conversation.get('message_burst') or conversation.get('reply_target')):
-                    from .fri_conversation import unchanged
-                    if not await unchanged(self.agent, event, conversation):
-                        raise commands.UserFeedbackCheckFailure(CONVERSATION_CHANGED)
+                await sources_unchanged()
                 from .fri_images import require_current as require_current_images
                 if not invitation:
                     await require_current_images(context, event)
@@ -1277,8 +1260,7 @@ class Fri(discord.Client):
             'reply': reply, 'response_kind': result.response_kind, 'reaction': result.reaction,
             'allow_closing': result.allow_closing, 'burst': context.get('message_burst', []),
             'model': model or result.model or context['model'], 'effort': '' if model else result.effort or context['effort'],
-            'notes': result.notes, 'input_tokens': 0 if model else result.counters.get('input_tokens'),
-            'output_tokens': 0 if model else result.counters.get('output_tokens'), 'provenance': provenance,
+            'notes': result.notes, 'provenance': provenance,
             'verbatim': result.response_kind == 'reply' and reply == result.reply,
             **(self.summary_generation(context) if derived else {}),
             **self.drawn_on(context, derived),
@@ -1345,10 +1327,9 @@ class Fri(discord.Client):
 
     def member_summary(self, summary, guild_id, shown):
         """Fri's own summary of the member where it may show, while every channel it came from is still readable.
-        From a controller offering summary generations, only with one a turn can carry (see summary_generation). Only
-        from one that rechecks kept summaries against what they drew on (fri #349): otherwise one may hold a message
-        deleted where Fri never heard of it. Nor before this process's first recheck claim, which holds every summary
-        back until it's read again (see fri_member_summary.recheck): one deleted while Fri was down may be among them."""
+        Only with a generation a turn can carry (see summary_generation). Not before this process's first recheck
+        claim, which holds every summary back until it's read again (see fri_member_summary.recheck): one may hold a
+        message deleted while Fri was down (fri #349)."""
         if not summaries_usable(self):
             return None
         if not summary or not shown or not all(self.readable(origin, guild_id) for origin in summary.get('origins', [])):
@@ -1362,7 +1343,7 @@ class Fri(discord.Client):
         summary's generation, from the same /chat/context response. A withdrawal dropping the summary since moves it,
         so the controller refuses the turn and its reply is withheld. The first one a request carried (see chat_once),
         else the summary the next request is about to carry, for the check right before it. Nothing when no summary
-        reached the model, or from a controller without summary generations."""
+        reached the model."""
         fence = context.get('fence') or {}
         generation = fence.get('summary_generation', (context.get('member_summary') or {}).get('generation'))
         carried = {'summary_generation': generation} if type(generation) is int else {}
@@ -1374,8 +1355,7 @@ class Fri(discord.Client):
     def dependencies(self, context):
         """The summaries Fri's earlier replies in this context drew on: an echo in the channel's view (as Gene answered
         its recheck), a reply of Fri's the member answered (see resolve_references), or one of the member's own saved
-        exchanges, as a controller offering saved-dependencies names them (fri #216), as (user, generation) pairs.
-        Nothing from a controller without summary dependencies, or for an ordinary turn."""
+        exchanges (fri #216), as (user, generation) pairs. Nothing for an ordinary turn."""
         fence = context.get('fence')
         if fence is None:
             return set()
@@ -1417,11 +1397,10 @@ class Fri(discord.Client):
             context['fence'].setdefault('summary_dependencies', set()).update(found)
 
     def drawn_on(self, context, derived=True):
-        """For a controller offering withdrawal-sources: the messages the turn's model requests carried besides its own
-        (see chat_once), so a withdrawal of one retires its saved reply, or refuses it before then (gene #141). An empty
-        list where they carried nothing else, or for a reply Fri made itself (not derived), as the controller's default
-        is: said, so this Fri knows the reply drew on nothing (see SavedTurns.kept; fri #382's round 1, S1). Never
-        dropped to fit: too many refuse it, as too many people do. Nothing for an older controller."""
+        """The messages the turn's model requests carried besides its own (see chat_once), so a withdrawal of one retires
+        its saved reply, or refuses it before then (gene #141). An empty list where they carried nothing else, or for a
+        reply Fri made itself (not derived), so Fri knows the reply drew on nothing (see SavedTurns.kept; fri #382).
+        Never dropped to fit: too many refuse it, as too many people do. Nothing without a fence."""
         answers = ({'carried_answers': sorted((context.get('fence') or {}).get('carried_answers', ()))
                     if derived else []})
         if not derived:
@@ -1451,7 +1430,7 @@ class Fri(discord.Client):
                     state = await self.api('POST', '/chat/memory/notes', profiled(self, scope, True))
                 state = turns.screen(context, state, scope['user_id'])
             enabled, rows = state['enabled'], state['entries']
-            # As a request would use it, with nothing awaited from here to the answer (Sol round 1 of #354).
+            # As a request would use it, with nothing awaited from here to the answer (fri #354).
             summary = escape(state['summary']['text']) if state.get('summary') and summaries_usable(self) else None
         else:
             if screening:
@@ -1523,8 +1502,8 @@ class Fri(discord.Client):
 
     async def record_turn(self, result, sent=None, still=None):
         """Save a staged turn once delivered. Delivery is the evidence Fri actually said it. `still()`, awaited: whether
-        the turn still stands, for the first-memory notice's edit, which sends the reply's words again (fri #375's
-        round 1, B2). Without one, Gene's check of the turn."""
+        the turn still stands, for the first-memory notice's edit, which sends the reply's words again (fri
+        #375). Without one, Gene's check of the turn."""
         payload, result.turn = result.turn, None
         if not payload:
             return None
@@ -1669,7 +1648,6 @@ class Fri(discord.Client):
                     'model': result.model or context['model'], 'effort': result.effort or context['effort'], 'notes': [],
                     'burst': [], 'clarification': None,
                     'response_kind': 'reply', 'reaction': None, 'allow_closing': False,
-                    'input_tokens': result.counters.get('input_tokens'), 'output_tokens': result.counters.get('output_tokens'),
                     'web_receipt': research}
                 return result
         finally:
@@ -1701,12 +1679,11 @@ class Fri(discord.Client):
             if held and before_erasure(interaction.id, getattr(revision, 'erased_at', 0)):
                 raise AuthorErased()
             result = await self.talk(interaction.guild_id, interaction.channel_id, user, text, 'private',
-                                     interaction.user.display_name, event=interaction, revision=revision,
-                                     forgotten=forgotten)
+                                     event=interaction, revision=revision, forgotten=forgotten)
             # Last before it's shown, with nothing to wait on: their erasures here since it came in, and those of
             # everyone it drew on (fri #301). talk() ends on Gene's check of the whole turn, everyone it drew on and
             # their own revision (held to the one above), so a read here would reopen that fence for them alone (fri
-            # #290's round 1).
+            # #290).
             fence = result.turn  # The whole turn, kept apart: saving it clears result.turn (see record_turn).
             authors = {str(user), *(str(row['user_id']) for row in (fence or {}).get('provenance') or [])}
             carried = {int(i) for i in getattr(result, 'shown', ()) or () if str(i).isdigit()}  # See chat_once.
@@ -1719,7 +1696,7 @@ class Fri(discord.Client):
                 since = {int(i) for i, at in agent.withdrawn.items() if at >= began and i.isdigit()}
                 since |= {i for i, at in agent.revised.items() if at >= began}
                 since |= {int(i) for i, at in agent.saved_turns.marked.items() if at >= began and i.isdigit()}
-                # Or a channel's withdrawal accepted past the read the reply came from (Sol round 3 of #372).
+                # Or a channel's withdrawal accepted past the read the reply came from (fri #372).
                 if (agent.unsent.keys() | since) & carried or agent.channel_withdrawals.moved(result.channels):
                     return True
                 # Or one what its saved context drew on may be (fri #332): see SavedTurns.taken_since.

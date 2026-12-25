@@ -19,7 +19,7 @@ from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_conversation import evidence, unchanged
 from fri.fri_images import image_context, look, looked_unchanged
-from fri.fri_memory import open_to_everyone
+from fri.fri_scope import server_wide
 
 
 def signing_in(w, change):
@@ -85,10 +85,10 @@ def test_a_revoke_the_cache_has_not_seen_closes_a_link_from_public(monkeypatch, 
         try:
             if when == 'while_signing_in':
                 with pytest.raises(commands.UserFeedbackCheckFailure):
-                    await w.fri.talk(123, GENERAL, 20, text, 'public', 'member 20', event=event)
+                    await w.fri.talk(123, GENERAL, 20, text, 'public', event=event)
                 assert sent == []
                 return
-            await w.fri.talk(123, GENERAL, 20, text, 'public', 'member 20', event=event)
+            await w.fri.talk(123, GENERAL, 20, text, 'public', event=event)
             opened = when == 'never'
             assert [row['text'] for row in sent[0]['reply_target']] == (['kev cooked with this one'] if opened else [])
             assert bool(sent[0]['images']) == (opened and image)
@@ -148,7 +148,7 @@ def test_a_channel_that_keeps_out_one_role_or_member_is_not_opened_from_public(m
         try:
             # Member 40 reads #general either way; @everyone can view #gaming either way.
             assert channels[GENERAL].permissions_for(members[40]).read_message_history
-            assert open_to_everyone(channels[GAMING]) == (kept_out == 'nobody')
+            assert server_wide(channels[GAMING]) == (kept_out == 'nobody')
             rows = (await evidence(w.fri.agent, public, []))['reply_target']
             assert [row['text'] for row in rows] == (['not for everyone'] if kept_out == 'nobody' else [])
             # In a DM only the speaker reads the answer, and they can read #gaming.
@@ -170,7 +170,7 @@ def test_a_link_to_a_forum_or_a_category_opens_nothing_and_crashes_nothing(monke
         event = w.message(GENERAL, text)
         try:
             assert (await evidence(w.fri.agent, event, []))['reply_target'] == []
-            await w.fri.talk(123, GENERAL, 20, text, 'public', 'member 20', event=event)
+            await w.fri.talk(123, GENERAL, 20, text, 'public', event=event)
             w.fri.chat_once.assert_awaited_once()
         finally:
             await w.fri.close()

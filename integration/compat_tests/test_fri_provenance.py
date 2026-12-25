@@ -23,7 +23,7 @@ def test_live_chat_rejects_synthetic_calls_before_reading_or_saving_anything(mon
         fri.api = AsyncMock()
         fri.chat.respond = AsyncMock()
         with pytest.raises(ValueError, match='Discord event'):
-            await fri.talk(123, 456, 10, 'just finished work, absolutely cooked', 'public', 'humanmint')
+            await fri.talk(123, 456, 10, 'just finished work, absolutely cooked', 'public')
         fri.api.assert_not_awaited()
         fri.chat.respond.assert_not_awaited()
         await fri.close()
@@ -100,13 +100,13 @@ def test_payload_has_current_id_nickname_and_attributed_past_turns():
     assert asyncio.run(chat.respond('who said that?', context)).status == 'completed'
 
 
-def test_runtime_uses_event_author_not_supplied_display_name_and_saves_source(monkeypatch, tmp_path):
+def test_runtime_uses_event_author_and_saves_source(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
         calls = canned(fri)
         fri.chat.respond = AsyncMock(return_value=ChatResult(reply='yo', status='completed'))
         source = event(user=20, channel=1, name='current nickname')
-        await fri.record_turn(await fri.talk(123, 1, 20, 'yo', 'public', 'forged name', event=source))
+        await fri.record_turn(await fri.talk(123, 1, 20, 'yo', 'public', event=source))
         context = fri.chat.respond.await_args.args[1]
         assert context['speaker'] == {'user_id': '20', 'display_name': 'current nickname'}
         saved = next(body for path, body in calls if path == '/chat/turn')
@@ -133,7 +133,7 @@ def test_evaluation_has_no_actions_or_memory_and_only_records_usage(monkeypatch,
     def handle(request):
         paths.append((request.method, request.url.path))
         if request.url.path == '/status':
-            return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', 'effort': 'low'})
+            return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', 'effort': 'low', 'provider': 'chatgpt'})
         if request.url.path == '/agent/state':
             return httpx.Response(200, json={'config': {'voice_notes': 'brief'}})
         assert request.url.path == '/chat/usage/report' and request.method == 'POST'
@@ -144,7 +144,7 @@ def test_evaluation_has_no_actions_or_memory_and_only_records_usage(monkeypatch,
     monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://controller.test')
     monkeypatch.setenv('GENE_FRI_TOKEN', 'test-service-token')
     monkeypatch.setenv('FRI_DATA', str(tmp_path))
-    with patch.object(fri_eval, 'Chat', return_value=fake_chat), patch.object(fri_eval.httpx, 'AsyncClient',
+    with patch.object(fri_eval, 'Chat', return_value=fake_chat), patch.object(httpx, 'AsyncClient',
             side_effect=lambda **kw: client_type(transport=httpx.MockTransport(handle), **kw)):
         asyncio.run(fri_eval.main())
     assert len(paths) == 8 and not list((tmp_path/'usage').glob('*'))

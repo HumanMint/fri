@@ -15,14 +15,14 @@ from fastapi.testclient import TestClient
 from compat_tests.shared_helpers import headers
 from fri import fri_fixes
 from fri.fri_agent import Agent
-from fri.fri_agent_settings import DEFAULTS
 from fri.fri_errors import ControllerRejected
-from fri.fri_fixes import check, follow, offers_tell, tell, tell_component
+from fri.fri_fixes import TELL_ID, check, follow, offers_tell, tell
 from fri.fri_reviews import review_message
-from fri.reviews import request_reference
 from fri.state import runtime_state
 from fri.state.api import create_app
 from fri.state.config import Settings
+from fri.state.fri_agent_store import DEFAULTS
+from fri.state.reviews import owner_dm_component, request_reference
 from fri.state.store import Store
 
 GENE, FRI, OWNER, MEMBER = 88, 99, 10, 20
@@ -81,7 +81,7 @@ def world(tmp_path, monkeypatch):
     found = {}
     room = channel(found)
     fri = SimpleNamespace(owner_id=OWNER, guild_id=123, workshop_id=456, user=SimpleNamespace(id=FRI),
-                          data=tmp_path/'data', capabilities=frozenset({'requester-notices'}),
+                          data=tmp_path/'data',
                           api=AsyncMock(side_effect=api), get_channel=lambda id: room if id == 456 else None,
                           fetch_channel=AsyncMock(side_effect=lambda id: room))
     agent = Agent(fri)
@@ -322,4 +322,5 @@ def test_tell_takes_back_reply_if_erased_mid_send_and_gates_component(world, mon
     other_dm = SimpleNamespace(guild_id=None, user=SimpleNamespace(id=MEMBER), type=3,
                                message=SimpleNamespace(author=SimpleNamespace(id=FRI)),
                                data={'custom_id': f'fri:tell:{job_id}'})
-    assert tell_component(owner_dm, FRI, OWNER) and not tell_component(other_dm, FRI, OWNER)
+    assert owner_dm_component(owner_dm, FRI, OWNER, TELL_ID)
+    assert not owner_dm_component(other_dm, FRI, OWNER, TELL_ID)

@@ -14,7 +14,7 @@ from compat_tests.test_fri_learning import dm_owner
 from compat_tests.test_split_contract import Session
 from fri.fri import SIGN_IN_NOTICE, Fri
 from fri.fri_agent import Agent
-from fri.fri_agent_settings import DEFAULTS
+from fri.state.fri_agent_store import DEFAULTS
 from fri.subscription import PLAN_SCOPE, Subscription, SubscriptionError, private_json
 
 STATE = {'config': {**DEFAULTS, 'enabled': True, 'meme_enabled': True}, 'version': 1,
@@ -36,7 +36,8 @@ def heartbeat(monkeypatch, tmp_path):
         return {'/agent/state': STATE, '/agent/reports': reports}[path]
 
     fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=AsyncMock(side_effect=api),
-                          get_user=lambda _: owner, wait_until_ready=AsyncMock(), data=tmp_path)
+                          get_user=lambda _: owner, wait_until_ready=AsyncMock(), data=tmp_path,
+                          invalidate_controls_catalog=Mock())
     agent = Agent(fri)
     agent.channel_withdrawals.settle = AsyncMock()
     agent.learn, agent.attend, agent.check_memes = AsyncMock(), AsyncMock(), AsyncMock()
@@ -84,7 +85,6 @@ def test_disabled_stages_do_not_run_or_report(heartbeat, monkeypatch):
 def test_reply_checks_run_as_their_own_stage(heartbeat, monkeypatch):
     agent, check = heartbeat.agent, AsyncMock(side_effect=RuntimeError('unexpected'))
     monkeypatch.setattr('fri.fri_reply_checks.check', check)
-    heartbeat.fri.capabilities = frozenset({'reply-checks'})
     monkeypatch.setitem(STATE, 'config', {**STATE['config'], 'reply_check_enabled': True})
     agent.check_memes.side_effect = KeyError('meme')
     asyncio.run(agent.heartbeat.coro(agent))
@@ -93,9 +93,6 @@ def test_reply_checks_run_as_their_own_stage(heartbeat, monkeypatch):
     agent.check_memes.side_effect = check.side_effect = None
     asyncio.run(agent.heartbeat.coro(agent))
     assert agent.heartbeat_status == 'ok' and agent.stages['reply_checks']['error'] is None
-    heartbeat.fri.capabilities = frozenset()  # The controller refused reply checks or predates them.
-    asyncio.run(agent.heartbeat.coro(agent))
-    assert check.await_count == 3 and 'reply_checks' in agent.stages
 
 
 def test_unexpected_errors_never_end_the_heartbeat_loop(heartbeat):

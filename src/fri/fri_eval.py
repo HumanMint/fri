@@ -6,9 +6,8 @@ import os
 import re
 import sys
 import uuid
+from importlib import import_module
 from pathlib import Path
-
-import httpx  # noqa: F401 (tests patch fri_eval.httpx.AsyncClient)
 
 from .evals import baselines
 from .fri_agent_model import STRING, analyze, obj
@@ -31,7 +30,7 @@ def source(user='101', name='Mint'):
 def sender(case):
     """The speaker's name and the message's source, as Fri is shown them."""
     name = case.get('display_name', 'Mint')
-    return name, case.get('source') or source(name=name)
+    return name, source(name=name)
 
 
 def cases():
@@ -224,48 +223,14 @@ def ending_cases():
 
 
 async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, background=None):
-    if suite in ('image-sharing', 'image-sharing-detailed'):
-        from .fri_image_share_eval import evaluate as image_sharing
-        async for case, result in image_sharing(chat, model, effort, voice_notes, background or {},
-                                                detailed=suite == 'image-sharing-detailed'):
+    module, function = baselines.SUITES[suite]
+    if module != 'fri_eval':
+        sharing = suite.startswith('image-sharing')
+        options = {'background': background or {}, 'detailed': suite == 'image-sharing-detailed'} if sharing else {}
+        async for case, result in import_module('fri.' + module).evaluate(chat, model, effort, voice_notes, **options):
             yield case, result
         return
-    if suite == 'continuity':
-        from .fri_continuity_eval import evaluate as continuity
-        async for case, result in continuity(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'requests':
-        from .fri_request_eval import evaluate as requests
-        async for case, result in requests(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'loops':
-        from .fri_loops_eval import evaluate as loops
-        async for case, result in loops(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'times':
-        from .fri_times_eval import evaluate as times
-        async for case, result in times(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'memory':
-        from .fri_memory_eval import evaluate as memory
-        async for case, result in memory(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'recall':
-        from .fri_recall_eval import evaluate as recall
-        async for case, result in recall(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'stills':
-        from .fri_stills_eval import evaluate as stills
-        async for case, result in stills(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    fixtures = {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]()
+    fixtures = [*image_cases(), *link_cases()] if suite == 'images' else globals()[function]()
     for case in fixtures:
         name, message_source = sender(case)
         context = {'model': model, 'effort': effort, 'facts': [],
@@ -352,7 +317,7 @@ async def grade(chat, model, effort, case, result):
     name, message_source = sender(case)
     grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
     verdict, counters, status = await analyze(chat, GRADER, {
-        'situation': {**situation, 'display_name': name, 'sent_at': message_source.get('at'),
+        'situation': {**situation, 'display_name': name, 'sent_at': message_source['at'],
                       'requester_is_owner': case.get('requester_is_owner', False),
                       'available_actions': case.get('actions', {}), 'message': case['text']},
         'expectation': case['expect'], 'fri_reply': result.reply, 'fri_action': result.action,
@@ -706,10 +671,6 @@ def ascii_baseline():
 
 async def main(suite='voice', baseline=False, provider=None, claude_model=None, record=None, grader=None):
     """Only controller status/settings reads and anonymous usage writes are permitted here."""
-    return await run_eval(suite, baseline, provider, claude_model, record, grader)
-
-
-async def run_eval(suite, baseline, provider, claude_model, record, grader):
     if baseline:
         ascii_baseline()
     headers = {'Authorization': 'Bearer '+os.environ['GENE_FRI_TOKEN']}
@@ -718,22 +679,19 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader):
         status = await client.get('/status')
         status.raise_for_status()
         status = status.json()
-        # Replies only, on the provider asked for or the controller's (an older one names none: the plan, as before).
-        # Graders still use the ChatGPT plan.
-        chat.force_provider = provider or status.get('provider')
+        # Replies only, on the provider asked for or the controller's. Graders still use the ChatGPT plan.
+        chat.force_provider = provider or status['provider']
         chat.claude_chat_model = claude_model or status.get('claude_chat_model') or ''
         chat.claude_spend_guard = status.get('claude_spend_guard') is True
         # Unflagged runs follow the controller, which a fresh one sets to Claude: say which, so no score is misread.
         source = '--provider' if provider else "the controller's model_provider"
         if provider:
             label = source
-        elif not status.get('provider'):
-            label = 'older controller with no provider setting: the legacy plan-first route'
         elif status.get('model_provider') == 'claude' and chat.claude_spend_guard and status['provider'] != 'claude':
             label = "Claude spend guard fallback; the controller's model_provider is claude"
         else:
             label = "the controller's effective /status provider"
-        print(f'eval provider: {chat.force_provider or "plan, then Claude"} ({label})', file=sys.stderr, flush=True)
+        print(f'eval provider: {chat.force_provider} ({label})', file=sys.stderr, flush=True)
         if chat.force_provider == 'claude':
             if chat.claude_spend_guard:
                 raise SystemExit('Gene’s Claude spend guard is active')
@@ -775,7 +733,7 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader):
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
-        responder = {'provider': chat.force_provider or 'chatgpt', 'effort': status['chat_effort'],
+        responder = {'provider': chat.force_provider, 'effort': status['chat_effort'],
                      'model': (chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-6'))
                      if chat.force_provider == 'claude' else status['chat_model']}
         cases = baselines.outcomes(entries, responder, grader)
@@ -795,7 +753,7 @@ async def run_eval(suite, baseline, provider, claude_model, record, grader):
 def arguments(argv=None):
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('--suite', choices=('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'continuity', 'endings', 'images', 'image-sharing', 'image-sharing-detailed', 'requests', 'loops', 'times', 'memory', 'recall', 'stills', 'sass', 'friend', 'model-text'), default='voice')
+    parser.add_argument('--suite', choices=tuple(baselines.SUITES), default='voice')
     parser.add_argument('--baseline', '--b', action='store_true', help='ASCII-escape model input, for comparison')
     parser.add_argument('--provider', choices=('claude', 'chatgpt'),
                         help="Answer replies on this provider alone (default: the controller's model_provider)")

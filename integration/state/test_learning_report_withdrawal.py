@@ -32,7 +32,7 @@ def passed(learning):  # noqa: F811
     records = [{'id': said, 'user_id': '11', 'role_id': '90', 'revision': 0, 'text': LIKE, 'at': started+600},
                {'id': other, 'user_id': '11', 'role_id': '90', 'revision': 0, 'text': OTHER, 'at': started+700}]
     result = {'summary': SUMMARY, 'notes': [{'source_id': said, 'category': 'music', 'evidence': LIKE}]}
-    scheduler.finish(claim['id'], records, result, 2, said, True, {}, newest_id=other)
+    scheduler.finish(claim['id'], records, result, 2, said, {}, newest_id=other)
     [report] = scheduler.reports()
     assert SUMMARY in report['body'] and f'11 / music: {LIKE}' in report['body']
     assert report['card']['summary'] == SUMMARY

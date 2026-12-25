@@ -1054,34 +1054,3 @@ class Source:
             return bool(ASKING.search(lead)) and not IDIOM.match(claim)
         words = re.findall(r"[\w']+", lead.lower())
         return not words or words[-1] not in ASKED
-
-
-def memory_intent(text):
-    """Handle direct privacy requests locally, without asking a model to authorize them."""
-    text = text.lower().strip().replace('’', "'")
-    text = re.sub(r'^(?:(?:hey|hi|yo|ok|okay|please)[,\s]+)*fri\b[,\s:]*', '', text)
-    # Each suffix starts where its separator run does, so a long run isn't retried from every spot inside it.
-    text = re.sub(r'(?<![,\s])[,\s]+fri[.!?]*$', '', text).strip(' .!?')
-    text = re.sub(r'(?<![,\s])[,\s]+please$', '', text)
-    text = re.sub(r'^(?:please |can you |could you )', '', text).strip(' .!?')
-    if text in ('what do you remember about me', 'what do you know about me', 'show my memory',
-                'show me my memory', 'show my memories', 'what have you remembered about me'):
-        return 'show'
-    if text in ('forget me', 'forget everything about me', 'forget what you know about me',
-                'forget what you remember about me', 'clear my memory', 'clear my memories',
-                'stop remembering me', "don't remember me", 'turn memory off', 'disable memory'):
-        return 'disable'
-    if text in ('remember me again', 'start remembering me', 'turn memory on', 'enable memory'):
-        return 'enable'
-    return None
-
-
-def describe_memory(profile):
-    state = 'on' if profile['enabled'] else 'off'
-    notes = profile['notes']
-    body = '\n'.join('- ' + note['evidence'] for note in notes) or 'No personal notes saved for this conversation yet.'
-    return (f'Memory is {state}. {"Here’s what I’ve kept from what you told me:" if notes else ""}\n{body}\n\n'
-            'I keep up to ten small notes here, at most three per category, for 90 days, and six recent exchanges for seven days. '
-            'Use My memory to edit or remove one preference. '
-            'Private chats and other channels stay separate. Say “forget me” to erase our saved chats '
-            'and personal notes everywhere and turn memory off, or “remember me again” to turn it on.')

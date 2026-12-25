@@ -16,14 +16,13 @@ from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_images import message
 from compat_tests.test_fri_link_cards import THUMB, outside, read, reader, youtube
 from compat_tests.test_fri_looking import loads, picture, read_harness
-from fri import fri_chat
-from fri.fri_chat import UNSEEN_RULE, Chat
+from fri.fri_chat import Chat
 from fri.fri_images import attach, look, looked_unchanged, own_links, unchanged
 from fri.fri_meme_media import sources
 from fri.fri_mentions import Invitation
+from fri.persona.rules import BESIDE_RULE, UNSEEN_RULE
 
 QUESTION = 'whats 12 times 12'
-BESIDE_RULE = getattr(fri_chat, 'BESIDE_RULE', 'the rule for a still beside unseen media')
 UNWATCHED = {'attachments': ['linked video'], 'reason': 'video'}
 
 

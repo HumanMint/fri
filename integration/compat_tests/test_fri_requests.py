@@ -6,9 +6,9 @@ import discord
 import pytest
 
 from fri import feedback as commands
-from fri.fri_requests import DraftView, request_dm_component
+from fri.fri_requests import DraftView
 from fri.previews import pages
-from fri.reviews import request_reference
+from fri.state.reviews import request_reference
 
 
 def setup(user=10, guild=None):
@@ -76,16 +76,6 @@ def test_dm_and_public_drafts_cannot_be_approved_by_other_people_or_scope(denial
     asyncio.run(scenario())
 
 
-def test_request_dm_admission_only_admits_our_request_components():
-    _, event = setup()
-    assert request_dm_component(event, 99)
-    event.data = {'custom_id': 'gene:home:settings'}
-    assert not request_dm_component(event, 99)
-    event.data = {'custom_id': 'fri:request:submit:'+'b'*32}
-    event.message.author = SimpleNamespace(id=20)
-    assert not request_dm_component(event, 99)
-
-
 def test_preview_mismatch_never_approves_returned_job():
     async def scenario():
         cog, event = setup()
@@ -131,9 +121,6 @@ def test_long_request_cannot_submit_before_all_pages_or_after_cancel():
         cog.api.assert_not_awaited()
         assert event.response.edit_message.await_args.kwargs['view'] is None
         assert ''.join(view.pages) == discord.utils.escape_markdown(discord.utils.escape_mentions(body))
-        for action in ('back', 'next', 'submit', 'cancel'):
-            event.data['custom_id'] = f'fri:request:{view.source_id}:{action}'
-            assert request_dm_component(event, 99)
     asyncio.run(scenario())
 
 

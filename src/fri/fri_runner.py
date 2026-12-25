@@ -18,8 +18,7 @@ from .fri_outcomes import ACTIONS, Outcome, fallback, queued_ack
 from .fri_outcomes import receipt as tool_receipt
 from .gene_controls import control_text
 
-STEPS, TIMEOUT = (8), (300)  # Fri's own numbers.
-MAX_STEPS = STEPS
+MAX_STEPS, TIMEOUT = 8, 300  # Fri's own numbers.
 ONCE = ('history_search', 'web_refine', 'work_save', 'forget')  # Every other tool stays on offer after a use.
 ASK_IN_REPLY = 'Ask it in your reply instead.'
 UNCONFIRMED = 'Completion was not confirmed. Do not claim success or retry automatically.'

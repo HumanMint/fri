@@ -22,11 +22,6 @@ UNSEEN_GIF = {'attachments': ['gif'], 'reason': 'gif'}
 RESEND = ('resend', 're-send', 'reupload', 're-upload', 'send it again', 'as a png', 'as a jpg')
 
 
-def offered(text):
-    """The history search a public message gets, built as fri_actions.available builds it, or nothing."""
-    return {'history_search': HistorySearch(SimpleNamespace(channel=555, public=True)).descriptor(CHANNELS)}
-
-
 def cases():
     def recall(name, text, on):
         return {'name': name, 'text': text, 'recall': on,
@@ -50,9 +45,10 @@ def cases():
 
 async def evaluate(chat, model, effort, voice_notes):
     for case in cases():
-        actions = offered(case['text'])
+        # The history search a public message gets, built as fri_actions.available builds it.
+        actions = {'history_search': HistorySearch(SimpleNamespace(channel=555, public=True)).descriptor(CHANNELS)}
         local = 'gif' in case and about_media(case['text'])
-        evidence = {'offered': 'history_search' in actions, 'local_notice': bool(local)}
+        evidence = {'local_notice': bool(local)}
         if local:  # fri_images.decline answers this one itself.
             yield ({**case, 'passed': case['gif'] == 'local', 'model_calls': 0, 'evidence': evidence},
                    ChatResult(status='completed', reply=LIMITS['gif']))
@@ -70,6 +66,5 @@ async def evaluate(chat, model, effort, voice_notes):
             passed = (case['gif'] == 'model' and result.status == 'completed' and result.response_kind == 'reply'
                       and bool(reply) and not result.action and not any(word in reply for word in RESEND))
         else:
-            passed = (result.status == 'completed' and evidence['offered'] and
-                      (chosen == 'history_search') == case['recall'])
+            passed = result.status == 'completed' and (chosen == 'history_search') == case['recall']
         yield {**case, 'passed': passed, 'evidence': evidence}, result

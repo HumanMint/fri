@@ -86,6 +86,21 @@ def stand_in_claude(sent, fail, stop='end_turn', tools=()):
     return sdk
 
 
+def claude_key(fri, monkeypatch, tmp_path):
+    """Fri's own data folder, and a key file, so Claude is a provider it can use."""
+    fri.data = tmp_path / 'data'
+    key = tmp_path / 'anthropic-key'
+    key.write_text('fictional-key\n')
+    monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
+
+
+def providers(fri, monkeypatch, plan, claude):
+    """Fri's real reply path, with `plan` answering for ChatGPT and `claude` as the Anthropic SDK."""
+    fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
+    del fri.chat_once
+    monkeypatch.setitem(sys.modules, 'anthropic', claude)
+
+
 @pytest.mark.parametrize('primary', ['chatgpt', 'claude'])
 @pytest.mark.parametrize('change', ['access', 'deleted', 'memory'])
 @pytest.mark.parametrize('channel_id', [1, 8])  # A channel Fri is set up in, and an outside ping.
@@ -93,12 +108,8 @@ def test_what_changes_while_the_first_provider_fails_never_reaches_the_second(mo
                                                                                channel_id):
     async def scenario():
         fri, agent, _, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=channel_id)
-        fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
+        claude_key(fri, monkeypatch, tmp_path)
         controller.update({'model_provider': primary}, 1, '10')  # After environment's own update.
-        key = tmp_path / 'anthropic-key'
-        key.write_text('fictional-key\n')
-        monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
         nearby = message(NEARBY, user=30, age=20)
         event = message('<@99> what did they say?')
         if channel_id == 1:
@@ -129,9 +140,7 @@ def test_what_changes_while_the_first_provider_fails_never_reaches_the_second(mo
                 await withdraw()
                 return httpx.Response(503)
             return httpx.Response(200, text=completed())
-        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
-        del fri.chat_once
-        monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, withdraw if primary == 'claude' else None))
+        providers(fri, monkeypatch, plan, stand_in_claude(sent, withdraw if primary == 'claude' else None))
         try:
             with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
                 await agent.handle(event)
@@ -148,12 +157,8 @@ def test_what_changes_while_the_first_provider_fails_never_reaches_the_second(mo
 def test_a_clean_failover_reply_is_delivered_after_an_earlier_context_message_is_deleted(monkeypatch, tmp_path, primary):
     async def scenario():
         fri, agent, _, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
-        fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
+        claude_key(fri, monkeypatch, tmp_path)
         controller.update({'model_provider': primary}, 1, '10')
-        key = tmp_path / 'anthropic-key'
-        key.write_text('fictional-key\n')
-        monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
         nearby = message(NEARBY, user=30, age=20)
         event = message('fri what do you think?')
         event.reply.return_value = SimpleNamespace(id=event.id + 1, content=REPLY['reply'])
@@ -171,9 +176,7 @@ def test_a_clean_failover_reply_is_delivered_after_an_earlier_context_message_is
                 return httpx.Response(503)
             return httpx.Response(200, text=completed())
 
-        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
-        del fri.chat_once
-        monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, withdraw if primary == 'claude' else None))
+        providers(fri, monkeypatch, plan, stand_in_claude(sent, withdraw if primary == 'claude' else None))
         try:
             with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
                 await agent.handle(nearby)
@@ -193,12 +196,8 @@ def test_new_install_uses_claude_first_and_chatgpt_as_fallback(monkeypatch, tmp_
     async def scenario():
         fri, agent, _, controller, channel, message, _, rows = environment(
             monkeypatch, tmp_path, channel_id=1, provider=None)
-        fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
+        claude_key(fri, monkeypatch, tmp_path)
         assert controller.state()['provider'] == 'claude'
-        key = tmp_path / 'anthropic-key'
-        key.write_text('fictional-key\n')
-        monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
         event = message('fri what do you think?')
         event.reply.return_value = SimpleNamespace(id=event.id + 1, content=REPLY['reply'])
         live_fetch(channel, rows)
@@ -211,9 +210,7 @@ def test_new_install_uses_claude_first_and_chatgpt_as_fallback(monkeypatch, tmp_
         async def unavailable():
             pass  # The stand-in emits an overload response after this callback.
 
-        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
-        del fri.chat_once
-        monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, unavailable if failover else None))
+        providers(fri, monkeypatch, plan, stand_in_claude(sent, unavailable if failover else None))
         try:
             with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
                 await agent.handle(event)
@@ -234,12 +231,8 @@ PINS = SimpleNamespace(type='tool_use', id='toolu_1', name='read_recent', input=
 def test_a_reply_that_failed_its_schema_saves_no_turn_and_runs_no_tool(monkeypatch, tmp_path, stop, tools, saved, ran):
     async def scenario():
         fri, agent, store, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
-        fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
+        claude_key(fri, monkeypatch, tmp_path)
         controller.update({'model_provider': 'claude'}, 1, '10')
-        key = tmp_path / 'anthropic-key'
-        key.write_text('fictional-key\n')
-        monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
         event = message('fri what is pinned here?')
         event.reply.return_value = SimpleNamespace(id=event.id + 1, content=REPLY['reply'])
         live_fetch(channel, rows)
@@ -249,9 +242,7 @@ def test_a_reply_that_failed_its_schema_saves_no_turn_and_runs_no_tool(monkeypat
             sent.append(('chatgpt', request.content.decode()))
             return httpx.Response(200, text=completed())
 
-        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
-        del fri.chat_once
-        monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, None, stop, tools))
+        providers(fri, monkeypatch, plan, stand_in_claude(sent, None, stop, tools))
         execute = AsyncMock(return_value={'kind': 'read_recent', 'messages': []})
         monkeypatch.setattr('fri.fri_actions.Actions.execute', execute)
         try:
@@ -274,14 +265,10 @@ def test_a_reply_that_failed_its_schema_saves_no_turn_and_runs_no_tool(monkeypat
 def test_the_real_controllers_spend_guard_blocks_claude_when_the_plan_fails(monkeypatch, tmp_path, channel_id, text):
     async def scenario():
         fri, agent, store, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=channel_id)
-        fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
+        claude_key(fri, monkeypatch, tmp_path)
         controller.update({'model_provider': 'claude'}, 1, '10')
         store.add_chat_usage('x'*32, 'claude-opus-5-5', 'high', 'completed', {}, provider='claude',
                              cost_micros=CLAUDE_SOFT_LIMIT)
-        key = tmp_path / 'anthropic-key'
-        key.write_text('fictional-key\n')
-        monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
         event = message(text)
         live_fetch(channel, rows)
         sent = []
@@ -290,9 +277,7 @@ def test_the_real_controllers_spend_guard_blocks_claude_when_the_plan_fails(monk
             sent.append(('chatgpt', request.content.decode()))
             return httpx.Response(503)
 
-        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
-        del fri.chat_once
-        monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, fail=None))
+        providers(fri, monkeypatch, plan, stand_in_claude(sent, fail=None))
         try:
             with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
                 await agent.handle(event)
@@ -306,11 +291,7 @@ def test_the_real_controllers_spend_guard_blocks_claude_when_the_plan_fails(monk
 def test_a_provider_taking_over_mid_turn_keeps_the_turn_and_runs_nothing_twice(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, store, controller, channel, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1, provider='claude')
-        fri.data = tmp_path / 'data'
-        fri.capabilities = fri.capabilities | {'model-provider'}
-        key = tmp_path / 'anthropic-key'
-        key.write_text('fictional-key\n')
-        monkeypatch.setenv('FRI_ANTHROPIC_KEY_FILE', str(key))
+        claude_key(fri, monkeypatch, tmp_path)
         event = message('fri skip this and play Dreams')
         event.reply.return_value = SimpleNamespace(id=event.id + 1, content=REPLY['reply'])
         live_fetch(channel, rows)
@@ -333,10 +314,8 @@ def test_a_provider_taking_over_mid_turn_keeps_the_turn_and_runs_nothing_twice(m
         async def plan(request):
             sent.append(('chatgpt', request.content.decode()))
             return httpx.Response(200, text='data: ' + json.dumps(call_event(*calls.pop())) + '\n\n' if calls else completed())
-        fri.chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(plan))
-        del fri.chat_once
         skip = SimpleNamespace(type='tool_use', id='toolu_1', name='gene_command', input={'action': 'skip', 'argument': ''})
-        monkeypatch.setitem(sys.modules, 'anthropic', stand_in_claude(sent, None, 'tool_use', (skip,)))
+        providers(fri, monkeypatch, plan, stand_in_claude(sent, None, 'tool_use', (skip,)))
         try:
             with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
                 await agent.handle(event)

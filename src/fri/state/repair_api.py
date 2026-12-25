@@ -1,7 +1,6 @@
-from fastapi import HTTPException
 from pydantic import Field
 
-from .control_api import Scope
+from .control_api import Scope, check_controls_scope
 from .fri_context import ChatSource
 from .repair_store import request
 
@@ -13,20 +12,14 @@ class RepairRequest(Scope):
 
 
 def register(app, store, settings, auth):
-    def check_scope(body):
-        if (body.guild_id != settings.guild_id or
-                body.guild_id != (settings.runtime_guild_id or settings.guild_id) or
-                not settings.chat_channel_allowed(body.guild_id, body.channel_id)):
-            raise HTTPException(403, 'Repair reports stay within the configured Gene server and member DMs')
-
     @app.post('/repairs', dependencies=[auth('fri')])
     def repair(body: RepairRequest):
-        check_scope(body)
+        check_controls_scope(settings, body)
         return request(store, body.model_dump())
 
     @app.post('/repairs/recent', dependencies=[auth('fri')])
     def recent(body: Scope):
-        check_scope(body)
+        check_controls_scope(settings, body)
         channel = body.conversation_id.split(':')[1]
         if not channel.isdigit():
             raise ValueError('Invalid source channel')

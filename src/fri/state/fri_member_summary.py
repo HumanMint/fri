@@ -8,8 +8,7 @@ off, cleared chats, an edit), or when a message of theirs it may have read is wi
 30 days after its last refresh. Fri builds it in its background loop, since the controller has no
 model access: at most one call per member a day, kept only if nothing changed since the claim. A
 withdrawal that drops it moves the member's summary generation, so a reply that already drew on it is
-refused (gene #91), and a saved reply that drew on it keeps only a breadcrumb (fri #172). Before a rollback to a
-controller without it: python -m gene.fri_member_summary purge <database>
+refused (gene #91), and a saved reply that drew on it keeps only a breadcrumb (fri #172).
 """
 
 import json
@@ -19,7 +18,6 @@ import uuid
 
 from pydantic import BaseModel, Field
 
-from .fri_context import ChatSource
 from .privacy import clean
 
 TTL = 30*86400
@@ -81,7 +79,7 @@ def initialize(db):
             PRIMARY KEY(guild_id, user_id));
         -- It goes with its summary however the summary goes: forget me, clearing chats, erasure, expiry, or a
         -- controller rolled back to one that doesn't know this table deleting or rewriting the summary as it always
-        -- did. Triggers live in the database, so they fire for that one too (Sol round 1 of #210).
+        -- did. Triggers live in the database, so they fire for that one too.
         CREATE TRIGGER IF NOT EXISTS fri_member_summary_sources_deleted AFTER DELETE ON fri_member_summaries BEGIN
             DELETE FROM fri_member_summary_sources WHERE guild_id=OLD.guild_id AND user_id=OLD.user_id;
         END;
@@ -98,7 +96,7 @@ def initialize(db):
         -- rebuild's the earlier summary's too (HumanMint/fri#333). Any privacy change of theirs (forget me, memory
         -- off or on, cleared chats, an edit) moves their revision, which spends the claim, as finish then keeps
         -- nothing: it goes in that change's own transaction, by this controller or a rolled-back one, which runs these
-        -- too and doesn't know these names, so never replaces them (Sol round 2 of #210).
+        -- too and doesn't know these names, so never replaces them.
         CREATE TRIGGER IF NOT EXISTS fri_member_summary_claim_revised AFTER INSERT ON chat_revisions BEGIN
             DELETE FROM agent_state WHERE key='member_summary_claim' AND json_valid(value)
                 AND json_extract(value,'$.user_id')=NEW.user_id;
@@ -126,7 +124,7 @@ def initialize(db):
         DELETE FROM fri_member_summary_rechecks WHERE NOT EXISTS (SELECT 1 FROM fri_member_summaries s
             WHERE s.guild_id=fri_member_summary_rechecks.guild_id AND s.user_id=fri_member_summary_rechecks.user_id
             AND s.through=fri_member_summary_rechecks.through);
-        -- Saved work and reminders that drew on their writer's own summary (HumanMint/fri#355, Sol round 1's B3):
+        -- Saved work and reminders that drew on their writer's own summary (HumanMint/fri#355):
         -- kept out of use while that summary is held back (see held_writes), but never retired when it goes, as the
         -- writer asked for them (gene #112), so they're kept apart from the dependencies, which retire. kind: the
         -- dependency table's name (see WRITES).
@@ -134,12 +132,11 @@ def initialize(db):
             kind TEXT NOT NULL, item TEXT NOT NULL, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
             PRIMARY KEY(kind, item));
     ''')
-    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    # Gone with what they name, whichever controller deletes it.
     for name, table, kind in (('fri_own_summary_writes_work_gone', 'fri_work', 'fri_work_dependencies'),
                               ('fri_own_summary_writes_reminder_gone', 'fri_reminders', 'fri_reminder_dependencies')):
-        if table in tables:  # Gone with what they name, whichever controller deletes it.
-            db.execute(f"CREATE TRIGGER IF NOT EXISTS {name} AFTER DELETE ON {table} BEGIN DELETE FROM "
-                       f"fri_own_summary_writes WHERE kind='{kind}' AND item=OLD.id; END")
+        db.execute(f"CREATE TRIGGER IF NOT EXISTS {name} AFTER DELETE ON {table} BEGIN DELETE FROM "
+                   f"fri_own_summary_writes WHERE kind='{kind}' AND item=OLD.id; END")
     # One whose member's privacy changed without those (a controller from before them, a database restored without
     # them), or one past its time, which no build finishes now: swept at start, whatever it names.
     db.execute("DELETE FROM agent_state WHERE key=? AND json_valid(value) AND json_type(value)='object' AND ("
@@ -166,7 +163,7 @@ def advance(db, guild, user, covered=False):
                    "json_extract(d.value,'$.user_id')=? THEN json_object('user_id',?,'generation',?) ELSE json(d.value) "
                    f"END) FROM json_each(chat_turns.summary_dependencies) d) WHERE guild_id=? AND {DEPENDS}",
                    (user, user, generation(db, guild, user), guild, user))
-        for table, _ in writes(db):  # And saved work and reminders that did (fri #216).
+        for table, _ in WRITES:  # And saved work and reminders that did (fri #216).
             db.execute(f'UPDATE {table} SET generation=? WHERE guild_id=? AND user_id=?',
                        (generation(db, guild, user), guild, user))
             if table == 'fri_task_dependencies':  # Tasks drawn on their own summary move with it.
@@ -176,9 +173,9 @@ def advance(db, guild, user, covered=False):
         retire(db, 'guild_id=? AND user_id=?', (guild, user))
         retire_dependents(db, "chat_turns.guild_id=? AND json_extract(d.value,'$.user_id')=?", (guild, user))
         retire_writes(db, 'd.guild_id=? AND d.user_id=?', (guild, user))
-        if 'fri_task_dependencies' in dict(writes(db)):  # And tasks that drew on their own summary.
-            db.execute("UPDATE fri_tasks SET state=CASE WHEN state IN ('scheduled','claimed') THEN 'cancelled' ELSE state END,"
-                       "body='',result_note='' WHERE guild_id=? AND user_id=? AND own_summary_gen IS NOT NULL", (guild, user))
+        # And tasks that drew on their own summary.
+        db.execute("UPDATE fri_tasks SET state=CASE WHEN state IN ('scheduled','claimed') THEN 'cancelled' ELSE state END,"
+                   "body='',result_note='' WHERE guild_id=? AND user_id=? AND own_summary_gen IS NOT NULL", (guild, user))
 
 
 def retire(db, where, args=()):
@@ -198,17 +195,10 @@ def retire_dependents(db, where, args=()):
 
 
 def _retire(db, turns, args=()):
-    dependencies = 'summary_dependencies' in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}
     db.execute("DELETE FROM chat_pending WHERE (guild_id,user_id,source_id) IN (SELECT guild_id,user_id,"
                f"json_extract(NULLIF(source,''),'$.id') FROM chat_turns WHERE {turns})", args)
-    db.execute(f'UPDATE chat_turns SET reply=?,verbatim=0,summary_generation=NULL'
-               f'{",summary_dependencies=NULL" if dependencies else ""} WHERE {turns}', (RETIRED, *args))
-
-
-def writes(db):
-    """Those of WRITES this database has: a purge before a rollback can run on one an older controller made."""
-    present = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    return [(table, key) for table, key in WRITES if table in present]
+    db.execute('UPDATE chat_turns SET reply=?,verbatim=0,summary_generation=NULL,summary_dependencies=NULL '
+               f'WHERE {turns}', (RETIRED, *args))
 
 
 def depend_write(db, table, item, scope, dependencies, own=False):
@@ -220,7 +210,7 @@ def depend_write(db, table, item, scope, dependencies, own=False):
 
     own: the turn drew on the writer's own summary (its summary_generation). That, or one of their own among the
     summaries it may repeat, is recorded apart (fri_own_summary_writes), so the write is held while that summary is
-    held back (see held_writes), and still never retired for it (HumanMint/fri#355, Sol round 1's B3)."""
+    held back (see held_writes), and still never retired for it (HumanMint/fri#355)."""
     from .store import Store
     key = dict(WRITES)[table]
     if own or any(row['user_id'] == scope['user_id'] for row in dependencies):
@@ -241,7 +231,7 @@ def retire_writes(db, where, args=()):
     cancelled. A reminder not yet sending is cancelled. None keeps its words, one going out now included, which keeps
     its state and lease so its receipt still lands: delivery already holds what it sends (gene #169). where: about `d`,
     each of their dependencies."""
-    for table, key in writes(db):
+    for table, key in WRITES:
         items = f'(SELECT {key} FROM {table} d WHERE {where})'
         if table == 'fri_work_dependencies':
             db.execute(f'UPDATE fri_work SET title=?,body=?,version=version+1 WHERE id IN {items}',
@@ -362,8 +352,7 @@ def expiry_triggers(db):
     - a post or reminder about to be claimed or sent while a summary it depends on has lapsed is refused;
     - the next of the frequent writes every controller makes retires what depends on a lapsed summary, as its going
       would (see summary_triggers), so its reads show none of it.
-    The refusal and the retirement name only tables nothing drops: a purge before a rollback to a release without
-    summaries drops theirs (see purge), and leaves these working. The mirror's own triggers on the dependency tables
+    The refusal and the retirement name only tables nothing drops. The mirror's own triggers on the dependency tables
     name the summaries, but only a controller that knows summaries writes those."""
     now = "(julianday('now')-2440587.5)*86400.0"
 
@@ -451,8 +440,8 @@ def summary_triggers(db):
     covers the old one's origins and provenance by structure (gene #170), so a covering update retires only what still
     depends on the member at another generation than theirs now: what the controller didn't carry on to it, as a start
     here would (see settle). This controller carries it on for a rebuild sent the old summary and retires it otherwise,
-    before the update; the live release carries on only the member's own replies, so the rest goes then. A purge drops
-    them with the table, before the generations they read; their bodies name only tables nothing else drops."""
+    before the update; the live release carries on only the member's own replies, so the rest goes then. Their
+    bodies name only tables nothing drops."""
     quoted = {name: text.replace("'", "''") for name, text in
               (('retired', RETIRED), ('title', WORK_TITLE), ('work', WORK_RETIRED))}
     now = ('(SELECT generation FROM fri_member_summary_generations g WHERE g.guild_id=OLD.guild_id AND '
@@ -561,7 +550,7 @@ def drew_on(db, guild, user, through):
 def drawn(db, guild, user, summary):
     """What a summary row drew on (see drew_on), or None if that isn't known. One that names no conversation it came
     from is the member's own words, from Edit summary in My memory (see edit), an older controller's included, as a
-    build always names at least one: it drew on no message (Sol round 1 of #214). One that does came from messages, so
+    build always names at least one: it drew on no message. One that does came from messages, so
     if it names none, they aren't known (HumanMint/fri#357)."""
     if not json.loads(summary['origins']):
         return []
@@ -575,13 +564,6 @@ def identified(turn):
             *((row or {}).get('source') or {} for row in json.loads(turn.get('burst') or '[]'))]
     return all(isinstance(row, dict) and row.get('kind') == 'discord_message' and str(row.get('id', '')).isdigit()
                for row in rows)
-
-
-def messages_of(turn):
-    """The Discord messages an exchange answered: its own and its burst's, by ID."""
-    source = json.loads(turn['source']) if turn.get('source') else {}
-    ids = [source.get('id'), *((row.get('source') or {}).get('id') for row in json.loads(turn.get('burst') or '[]'))]
-    return [str(i) for i in ids if i and str(i).isdigit()]
 
 
 def prune(db, now=None):
@@ -755,16 +737,12 @@ def held_writes(db, table, items, args=()):
     """Of saved work or reminders (items: SQL selecting their IDs), those depending on a summary held back (see held):
     left out of lists and deliveries, and refused when asked for by themselves (see current_writes), until it checks
     out. Their writer's own summary counts too (see depend_write's own). table: of WRITES."""
-    if table not in {name for name, _ in writes(db)}:
-        return set()
     key = dict(WRITES)[table]
     held = {row[0] for row in db.execute(f'SELECT DISTINCT d.{key} FROM {table} d WHERE d.{key} IN ({items}) AND '
                                          + HOLDING.format(guild='d.guild_id', user='d.user_id'), args)}
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fri_own_summary_writes'").fetchone():
-        held |= {row[0] for row in db.execute(
-            f'SELECT o.item FROM fri_own_summary_writes o WHERE o.kind=? AND o.item IN ({items}) AND '
-            + HOLDING.format(guild='o.guild_id', user='o.user_id'), (table, *args))}
-    return held
+    return held | {row[0] for row in db.execute(
+        f'SELECT o.item FROM fri_own_summary_writes o WHERE o.kind=? AND o.item IN ({items}) AND '
+        + HOLDING.format(guild='o.guild_id', user='o.user_id'), (table, *args))}
 
 
 def lapsed(db, guild, user):
@@ -799,7 +777,7 @@ def summary_version(db, row):
 def claim(agent):
     """The next member due a summary, with their own recent words and what Fri kept before, or None."""
     from .fri_reply_checks import neutral
-    from .store import Store
+    from .store import Store, messages_of
     now = time.time()
     with agent.store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -809,7 +787,7 @@ def claim(agent):
         pending = agent.get(db, CLAIM)
         if pending and now-pending['at'] < CLAIM_TIMEOUT:
             return None
-        if pending:  # Past its time, so spent: what it names goes now, whoever is due (Sol round 2 of #210).
+        if pending:  # Past its time, so spent: what it names goes now, whoever is due.
             agent.put(db, CLAIM, None)
         if now < agent.get(db, NEXT, 0):
             return None
@@ -1038,7 +1016,7 @@ def rechecked(agent, recheck_id, status):
     edited since its exchange was saved, and Fri has withdrawn it as it does: the summary goes now, as a withdrawal of
     it would take it. A recheck of a summary replaced since is refused as expired: the new one stands. An ok rests on
     reads made since the claim, so one of its messages the controller has since recorded as taken back takes the
-    summary all the same (Sol round 1 of #214)."""
+    summary all the same."""
     now = time.time()
     with agent.store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -1068,9 +1046,8 @@ def edit(store, guild, conversation, user, revision, source, action, text=''):
     and the revision moves, so nothing built on the old words (a build in flight included) outlives it.
     An edit is in their own words, so it draws on no one and shows wherever a summary may.
     """
-    source = ChatSource.model_validate(source).check(guild, conversation, user)
-    if not -5 <= time.time()-source.timestamp().timestamp() <= 300:
-        raise ValueError('Use a fresh memory control')
+    from .fri_memory_store import SERVER, cleared, entries, fences, fresh
+    fresh(source, guild, conversation, user)
     if not conversation.startswith('private:'):
         raise ValueError('Change your summary from My memory in your DMs')
     if action == 'replace':
@@ -1079,7 +1056,6 @@ def edit(store, guild, conversation, user, revision, source, action, text=''):
             raise ValueError('Keep it to a short line, without links, mentions or code.')
     elif action != 'remove' or text:
         raise ValueError('Choose Edit or Clear for your summary')
-    from .fri_memory_store import SERVER, cleared, entries, fences
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         current = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
@@ -1097,7 +1073,7 @@ def edit(store, guild, conversation, user, revision, source, action, text=''):
             now = time.time()
             db.execute("INSERT INTO fri_member_summaries VALUES (?,?,?,?,'[]','[]',?,?)",
                        (guild, user, text, store._privacy_state(db, user)[0], now, now))
-            # Their own words draw on no message: known, and empty, so a recheck keeps them (Sol round 1 of #214).
+            # Their own words draw on no message: known, and empty, so a recheck keeps them.
             db.execute("INSERT INTO fri_member_summary_sources VALUES (?,?,?,'[]') ON CONFLICT(guild_id, user_id) "
                        'DO UPDATE SET through=excluded.through,messages=excluded.messages', (guild, user, now))
     return entries(store, guild, conversation, user, summaries=True)

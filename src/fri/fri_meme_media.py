@@ -70,8 +70,8 @@ def sources(message, most=2, *, gifs=False, cards=False):
 
     most: how many images one post may carry; a look around takes a whole gallery post.
     gifs: a GIF link's still preview counts too. An uploaded GIF never does: nothing here decodes animations.
-    cards: a video link's card is the link's, not media the post carries, so the stills beside it still count
-    (N2a); its thumbnail is video_previews' to show. The meme reactions keep the default: nothing beside a video."""
+    cards: a video link's card is the link's, not media the post carries, so the stills beside it still count;
+    its thumbnail is video_previews' to show. The meme reactions keep the default: nothing beside a video."""
     attachments = message.attachments
     if len(attachments) > most or any(a.is_spoiler() for a in attachments) or '||' in message.content:
         return None
@@ -114,7 +114,7 @@ def unsigned(urls):
 
 def allowed_url(url, channel, *, previews=False):
     """previews: also Discord's images-ext embed proxy, which serves a GIF link's still preview. Only
-    the look path asks for it, so the meme reactions keep their old reach."""
+    the look path asks for it, so the meme reactions never load one."""
     try:
         parsed = urlsplit(url)
         return (parsed.scheme == 'https' and not parsed.username and not parsed.password and

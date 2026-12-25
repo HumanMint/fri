@@ -24,10 +24,12 @@ from compat_tests.test_fri_member_profiles import (
     world,
 )
 from fri.fri import SUMMARIZED, Fri
-from fri.fri_chat import INSTRUCTIONS, SUMMARY_RULE, Chat, ChatResult
+from fri.fri_chat import Chat, ChatResult
 from fri.fri_member_summary import SCHEMA, build
 from fri.fri_memory import profiled
 from fri.fri_memory_panel import EditSummary, show
+from fri.persona.core import INSTRUCTIONS
+from fri.persona.rules import SUMMARY_RULE
 
 ASH = {'user_id': '30', 'revision': 0}
 SUMMARY = 'they keep planning a raid and asking about builds'
@@ -40,12 +42,7 @@ def settled(w, seconds=7200):
 
 
 def summarizer(monkeypatch, w, reply=SUMMARY, during=None):
-    """The summary model, replaced. A build checks the messages a claim names before it sends any (fri #333), so this
-    needs a controller that names them: against one that doesn't, nothing is claimed, and a test that builds skips.
-    So does one against a controller that doesn't recheck kept summaries, or hold back what was made from one, where
-    none is built or used (fri #349, #355)."""
-    if not {'summary-sources', 'summary-rechecks', 'summary-holds'} <= set(w.fri.capabilities):
-        pytest.skip('needs a controller offering summary-sources, summary-rechecks and summary-holds')
+    """The summary model, replaced."""
     w.fri.agent.summaries_rechecked = True  # As after the first recheck claim since Fri started.
     seen = []
 
@@ -289,5 +286,3 @@ def test_a_reply_built_on_a_summary_from_another_channel_is_saved_as_a_breadcrum
         finally:
             await w.fri.close()
     run(scenario)
-
-

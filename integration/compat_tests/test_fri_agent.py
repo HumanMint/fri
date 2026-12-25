@@ -31,7 +31,7 @@ def record(claim, **changes):
 
 def finish(agent, claim, records, notes=None, summary='Music conversation.'):
     return agent.finish(claim['id'], records, {'summary': summary, 'notes': notes or []},
-        len(records), '100', False, {'input_tokens': 100, 'output_tokens': 20})
+        len(records), '100', {'input_tokens': 100, 'output_tokens': 20})
 
 
 def test_behavior_preview_rejects_nonowner_and_spoofed_message():
@@ -55,8 +55,7 @@ def test_behavior_preview_rejects_nonowner_and_spoofed_message():
 def test_fri_chat_archive_never_enters_startup_learning(monkeypatch):
     async def scenario():
         fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=AsyncMock(),
-            get_channel=lambda _: SimpleNamespace(id=789), wait_until_ready=AsyncMock(),
-            capabilities=frozenset({'learning-withdrawals'}))  # Else no batch is asked for (fri #346).
+            get_channel=lambda _: SimpleNamespace(id=789), wait_until_ready=AsyncMock())
         agent = Agent(fri)
         agent.dedicated = 789
         agent.state['channels'] = ['789']
@@ -361,7 +360,7 @@ def test_proactive_error_keeps_owner_fallback_for_definite_repair_rejection(outc
         agent.run=AsyncMock(return_value=({'summary':'Evidence uncertain',
             'proposed_request':'Investigate the existing failed playback'}, {}, 'completed'))
         source=ChatSource(kind='discord_message',id='100',user_id='88',display_name='Gene',channel_id='456',guild_id='123')
-        with patch('fri.fri_context.discord_source',return_value=source):
+        with patch('fri.fri_agent.discord_source',return_value=source):
             if outcome=='unknown':
                 with pytest.raises(commands.UserFeedbackCheckFailure):
                     await agent.investigate(456,{'id':'100','text':'Track Stuck'})

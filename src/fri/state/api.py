@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi import Request as HTTPRequest
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .config import Settings
@@ -29,11 +30,8 @@ class Erasure(Actor):
 
 
 def discord_time(snowflake):
-    """When a Discord ID's message or interaction was made, on Discord's clock; None if it can't be read."""
-    try:
-        return ((int(snowflake) >> 22) + 1420070400000) / 1000
-    except (TypeError, ValueError):
-        return None
+    """When a Discord ID's message or interaction was made, on Discord's clock."""
+    return ((int(snowflake) >> 22) + 1420070400000) / 1000
 
 
 class TurnSource(BaseModel):
@@ -126,6 +124,7 @@ class UsageReport(Lease):
     model: str = Field(max_length=100)
     counters: dict
     provider: Literal['chatgpt', 'claude'] | None = None
+    # At most $1,000 per attempt: far above any real call, and keeps every SUM inside int64.
     cost_micros: int | None = Field(default=None, ge=0, le=1_000_000_000)
 
 
@@ -169,6 +168,7 @@ class ChatTurn(ChatScope):
     reaction: str | None = Field(default=None, max_length=16)
     model: str = Field(max_length=100)
     effort: str = Field(max_length=20)
+    # Kept nowhere. An older Fri sends them, and a mention turn's fingerprint covers them (fri_mentions.save_turn).
     input_tokens: int | None = Field(default=None, ge=0)
     output_tokens: int | None = Field(default=None, ge=0)
     notes: list[dict] = Field(default_factory=list, max_length=3)
@@ -325,21 +325,6 @@ def check_scope(settings, body):
         raise HTTPException(403, 'Use Fri in a configured channel')
 
 
-def read_chat_context(settings: Settings, store: Store, body: ContextRequest):
-    if body.mention_grant:
-        check_actor(settings, body)
-        from .fri_mentions import context
-        return context(store, body)
-    check_scope(settings, body)
-    return store.chat_context(body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
-                              body.sources, body.dependencies)
-
-
-def service_ready(settings, role, authorization=None):
-    token = getattr(settings, f'{role}_token')
-    return bool(token) and (authorization is None or hmac.compare_digest(authorization, 'Bearer ' + token))
-
-
 def create_app(settings: Settings, *, poll_wait: float = 0.0):
     store = Store(settings.db)
     app = FastAPI(title='Gene controller', docs_url=None, redoc_url=None, openapi_url=None)
@@ -350,7 +335,8 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         def verify(request: HTTPRequest):
             authorization = request.headers.get('authorization', '')
             x_fri_contract = request.headers.get('x-fri-contract', '')
-            if not any(service_ready(settings, role, authorization) for role in roles):
+            tokens = [getattr(settings, f'{role}_token') for role in roles]
+            if not any(token and hmac.compare_digest(authorization, 'Bearer '+token) for token in tokens):
                 raise HTTPException(401, 'Invalid service credentials')
             if x_fri_contract and x_fri_contract != PROTOCOL:
                 raise HTTPException(409, 'Unsupported Fri controller contract')
@@ -376,25 +362,14 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
     from .fri_memory_search import register as register_memory
     register_memory(app, store, settings, auth, actor, chat_scope)
 
-    @app.exception_handler(Conflict)
-    async def conflict_handler(_, exc):
-        from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=409, content={'detail': str(exc)})
+    def refusal(status):
+        async def answer(_, exc):
+            return JSONResponse(status_code=status, content={'detail': 'Request not found' if status == 404 else str(exc)})
+        return answer
 
-    @app.exception_handler(Held)
-    async def held_handler(_, exc):  # For now, not for good (HumanMint/fri#355): see Held.
-        from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=423, content={'detail': str(exc)})
-
-    @app.exception_handler(KeyError)
-    async def missing_handler(_, exc):
-        from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=404, content={'detail': 'Request not found'})
-
-    @app.exception_handler(ValueError)
-    async def value_handler(_, exc):
-        from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=400, content={'detail': str(exc)})
+    # 423: for now, not for good (HumanMint/fri#355): see Held.
+    for error, status in ((Conflict, 409), (Held, 423), (KeyError, 404), (ValueError, 400)):
+        app.add_exception_handler(error, refusal(status))
 
     @app.get('/health')
     def health():
@@ -549,7 +524,13 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
 
     @app.post('/chat/context', dependencies=[auth('fri')])
     def chat_context(body: ContextRequest):
-        return read_chat_context(settings, store, body)
+        if body.mention_grant:
+            actor(body)
+            from .fri_mentions import context
+            return context(store, body)
+        chat_scope(body)
+        return store.chat_context(body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
+                                  body.sources, body.dependencies)
 
     @app.post('/chat/pending', dependencies=[auth('fri')])
     def chat_pending(body: ChatScope):
@@ -579,7 +560,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         chat_scope(body)
         remember_parent(store, body.guild_id, body.conversation_id, body.channel_id)
         return store.save_chat(body.guild_id, body.conversation_id, body.user_id, body.revision, body.input,
-                              body.reply, body.model, body.effort, body.input_tokens, body.output_tokens, body.notes,
+                              body.reply, body.model, body.effort, body.notes,
                               body.source.model_dump(), body.web_receipt.model_dump() if body.web_receipt else None,
                               body.clarification.model_dump() if body.clarification else None,
                               response_kind=body.response_kind, reaction=body.reaction, allow_closing=body.allow_closing,
@@ -601,7 +582,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
                                 summary_generation=body.summary_generation,
                                 summary_dependencies=[row.model_dump() for row in body.summary_dependencies],
                                 drew_on=body.drew_on, conversation_id=body.conversation_id,
-                                source=body.source.model_dump() if body.source else None,
+                                source=body.source.model_dump(),
                                 burst=[row.model_dump() for row in body.burst], parent=body.channel_id)
 
     @app.post('/chat/turn/withdraw', dependencies=[auth('fri')])
@@ -614,18 +595,17 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         return store.withdraw_turn(body.guild_id, body.conversation_id, body.user_id, body.message_id,
                                    deleted=body.deleted, revision=body.revision)
 
+    def fri_server(guild_id):
+        if guild_id != settings.guild_id and not (settings.test_guild_id and guild_id == settings.test_guild_id):
+            raise HTTPException(403, 'Use Fri in a configured server')
+
     @app.post('/chat/turn/withdraw/saved', dependencies=[auth('fri')])
     def chat_turn_withdraw_saved(body: SavedWithdrawal):
-        if body.guild_id != settings.guild_id and not (settings.test_guild_id and body.guild_id == settings.test_guild_id):
-            raise HTTPException(403, 'Use Fri in a configured server')
+        fri_server(body.guild_id)
         return store.withdraw_saved(body.guild_id, body.message_ids, deleted=body.deleted)
 
     app.state.withdraw_turn = chat_turn_withdraw
     app.state.withdraw_saved = chat_turn_withdraw_saved
-
-    def fri_server(guild_id):
-        if guild_id != settings.guild_id and not (settings.test_guild_id and guild_id == settings.test_guild_id):
-            raise HTTPException(403, 'Use Fri in a configured server')
 
     @app.post('/chat/channels/withdraw', dependencies=[auth('fri')])
     def chat_channels_withdraw(body: ChannelWithdrawal):

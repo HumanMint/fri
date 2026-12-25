@@ -17,18 +17,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import discord
-import pytest
 
 from compat_tests.test_fri_saved_withdrawal import SAVED, edit, edited, long_after, restarted
 from compat_tests.test_fri_turn_withdrawal import MARKER, WITHDRAW, saved, settled, world
 
-SOURCES = 'withdrawal-sources'
 LIKE = 'i like lavender bicycles'
-
-
-def needs_sources(w):
-    if SOURCES not in w.fri.capabilities:
-        pytest.skip('needs a controller offering '+SOURCES)
 
 
 async def delete(w, message, guild=None):
@@ -129,12 +122,8 @@ def test_a_pending_withdrawal_survives_a_restart(monkeypatch, tmp_path):
             assert w.requests and MARKER not in str(w.requests)
             w.agent.saved_turns.retry()  # As a start does.
             await settled(w)
-            # Sent again only to a controller checking the revision it was saved under: an older one may have seen
-            # their "forget me" through a rolled-back Fri, so there it's kept, held back, until one that does is known.
-            guarded = SOURCES in w.fri.capabilities
-            assert (MARKER in saved(w)) is not guarded
-            assert bool(json.loads((tmp_path/'withdrawals.json').read_text())['pending']) is not guarded
-            assert guarded or w.agent.saved_turns.withheld([earlier.id])  # Unsent there, so still held back.
+            assert MARKER not in saved(w)
+            assert not json.loads((tmp_path/'withdrawals.json').read_text())['pending']
         finally:
             await w.fri.close()
     asyncio.run(scenario())
@@ -145,7 +134,6 @@ def test_a_pending_withdrawal_survives_a_restart(monkeypatch, tmp_path):
 def test_a_note_from_a_withdrawn_message_stays_out_while_its_withdrawal_is_pending(monkeypatch, tmp_path):
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        needs_sources(w)
         try:
             said = w.said(LIKE)
             source = {'kind': 'discord_message', 'id': str(said.id), 'user_id': '20', 'channel_id': '1',
@@ -173,7 +161,6 @@ def test_a_reply_in_view_that_carried_a_withdrawn_message_leaves_the_view(monkey
     message nor that reply reaches the next request (and the saved reply keeps a breadcrumb, see gene #141)."""
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        needs_sources(w)
         original = w.fri.chat.transport.handler
         try:
             nearby = w.said('my secret plan is '+MARKER)
@@ -240,7 +227,6 @@ def test_a_withdrawal_reaching_the_controller_after_forget_me_writes_nothing(mon
     """On its way when they said "forget me", then "remember me again": it arrives under a revision that moved."""
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        needs_sources(w)
         try:
             earlier = await earlier_exchange(w)
             api, gate, sent = w.fri.api, asyncio.Event(), asyncio.Event()
@@ -268,7 +254,6 @@ def test_an_edit_leaves_fris_reply_in_view_and_other_members_saved_replies(monke
     as before, and what it taught."""
     async def scenario():
         w = await world(monkeypatch, tmp_path)
-        needs_sources(w)
         try:
             nearby = w.said('my plan is '+MARKER)
             w.agent.recent[1].append({'id': str(nearby.id), 'user_id': '20', 'name': 'member', 'text': nearby.content,

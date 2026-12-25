@@ -15,9 +15,10 @@ from compat_tests.test_fri_learning import learning as learning
 from compat_tests.test_fri_runtime import configured
 from fri import feedback as commands
 from fri.fri_agent import Agent
-from fri.fri_reports import REPORT_ID, ReportButton, report_component, report_message, summary
+from fri.fri_reports import REPORT_ID, ReportButton, report_message, summary
 from fri.state.api import create_app
 from fri.state.fri_agent_store import AgentStore
+from fri.state.reviews import owner_dm_component
 from fri.state.store import Store
 
 
@@ -96,7 +97,7 @@ def test_forged_components_and_departed_owner_cannot_read_reports(learning):
             ('data', {'custom_id': f"fri:learning:{report['id']}:approve"})]:
             fri, interaction = event(report)
             setattr(interaction, field, value)
-            assert not report_component(interaction, 99, 10)
+            assert not owner_dm_component(interaction, 99, 10, REPORT_ID)
             await ReportButton(report['id'], '0').callback(interaction)
             fri.api.assert_not_awaited()
             interaction.edit_original_response.assert_not_awaited()

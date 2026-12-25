@@ -13,6 +13,7 @@ import time
 import discord
 
 from .fri_errors import ControllerRejected, ControllerUnavailable
+from .fri_usage import normalized
 from .private_files import private_json
 
 LOG = logging.getLogger('fri.watch')
@@ -45,10 +46,7 @@ def held_for(why):
 
 
 def health_requested(text):
-    text = ' '.join(text.casefold().replace('’', "'").split()).strip(' .!?')
-    text = re.sub(r'^(?:(?:hey|yo)\s+)?fri\b[,:]?\s*', '', text)
-    text = re.sub(r'^(?:please|pls)\s+', '', text)
-    return bool(HEALTH.fullmatch(text))
+    return bool(HEALTH.fullmatch(normalized(text)))
 
 
 def span(seconds):
@@ -120,10 +118,10 @@ class Watch:
             self.state.setdefault(key, value)
         return self.state
 
-    def alerted(self, kinds=GENE):
+    def alerted(self):
         """Whether the owner's DM shows this outage now: one whose edit hasn't landed may still say recovered."""
         alert = self.load()['alert']
-        return bool(alert and alert.get('open') and alert.get('kind') in kinds and alert.get('message_id')
+        return bool(alert and alert.get('open') and alert.get('kind') in GENE and alert.get('message_id')
                     and alert.get('shown') == alert['text'])
 
     def since(self):
@@ -342,7 +340,7 @@ class Watch:
         private_json(self.path, self.state)
 
     async def report(self):
-        """Inference-free, recorded nowhere, and DM-only: it names releases, loops and Lab-free ops detail."""
+        """Inference-free, recorded nowhere, and DM-only: it names releases, loops and ops detail."""
         fri, agent, now = self.fri, self.fri.agent, time.time()
         guild = fri.get_guild(fri.guild_id)
         connected = bool(fri.is_ready() and guild and not guild.unavailable)
@@ -395,7 +393,7 @@ class Watch:
                          + ('; to end it early, remove withdrawals.closed.json once nothing it holds back matters (see '
                             'docs/operations.md)' if past else ''))
         channels = getattr(agent, 'channel_withdrawals', None) if agent else None
-        if channels is not None and (state := channels.status())['holding']:  # Every saved context (fri #372 r2, S1).
+        if channels is not None and (state := channels.status())['holding']:  # Every saved context (fri #372).
             parts = []
             if state['pending']:
                 parts.append(f"{state['pending']} waits for the controller to take it" if state['pending'] == 1
@@ -405,8 +403,6 @@ class Watch:
                              + (f"{state['answered']} of {state['held']} held channels answered by Discord so far"
                                 if state['held'] is not None else 'no sweep has read the held channels yet')
                              + '; it ends once every one is answered and the controller took what was gone')
-            if not state['offered']:
-                parts.append("the controller doesn't take channels yet, so it stays until one that does is back")
             lines.append('- saved context: held back for deleted channels: ' + '; '.join(parts))
         scope = {'guild_id': str(fri.guild_id), 'user_id': str(fri.owner_id),
                  'channel_id': str(fri.workshop_id), 'conversation_id': f'public:{fri.workshop_id}'}

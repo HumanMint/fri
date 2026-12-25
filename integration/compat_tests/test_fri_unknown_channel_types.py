@@ -21,7 +21,6 @@ from compat_tests.test_fri_channel_withdrawals import (
     asked,
     gone,
     landed,
-    needs_channels,
     withdrawals,
 )
 from compat_tests.test_fri_member_profiles import GAMING, GENERAL, note, run, world
@@ -47,7 +46,6 @@ def test_a_deletion_fri_missed_is_found_beside_a_channel_of_an_unknown_type(monk
     sweep still lists the server's channels, finds #gaming gone, and withdraws it."""
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        needs_channels(w)
         try:
             await w.say(GAMING, 'fri I like chess', 'cool', note('I like chess'))
             await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
@@ -68,7 +66,6 @@ def test_a_held_channel_listed_with_an_unknown_type_is_never_withdrawn(monkeypat
     type discord.py has no class for: it's there, so nothing is withdrawn."""
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        needs_channels(w)
         try:
             await w.say(GAMING, 'fri I like chess', 'cool', note('I like chess'))
             w.channels.pop(GAMING)

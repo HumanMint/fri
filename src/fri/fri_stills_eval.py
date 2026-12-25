@@ -167,13 +167,13 @@ def scored(case, result):
             (not case.get('unseen') or mentions(reply, UNSEEN)))
 
 
-async def evaluate(chat, model, effort, voice_notes, *, offline=False):
+async def evaluate(chat, model, effort, voice_notes):
     for case in cases():
         context, local, evidence, ok = await route(case)
         row = {key: value for key, value in case.items() if key not in ('post', 'own')}
-        if local is not None or offline:  # A local line makes no model call; offline scores the route only.
+        if local is not None:  # A local line makes no model call.
             yield ({**row, 'passed': ok, 'model_calls': 0, 'evidence': evidence},
-                   ChatResult(status='completed', reply=local or ''))
+                   ChatResult(status='completed', reply=local))
             continue
         context.update({'model': model, 'effort': effort, 'voice_notes': voice_notes, 'facts': [], 'turns': [],
                         'actions': {}, 'requests_enabled': True, 'personal_memory': {'enabled': True, 'notes': []},

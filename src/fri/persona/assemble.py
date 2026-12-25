@@ -1,8 +1,8 @@
-"""The only code that puts Fri's persona into a model request (I-6), in parity mode: today's bytes, on both providers.
+"""The only code that puts Fri's persona into a model request, on both providers.
 
 `assemble` returns ordered parts. Request scaffolding (the wire role names, the cache mark, the model, effort, schema)
 is not text here: a part carries a `Role` and a `cache` mark, and each provider's adapter in fri_chat writes the wire
-fields. Parity mode is items 1-3 and 6-7 of I-6; the growth slot (4) and the tools' text (5) are absent."""
+fields."""
 
 from __future__ import annotations
 
@@ -11,20 +11,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from . import rules
-from .core import (
-    CORE,
-    MEME,
-    MEME_CHAT_LINE,
-    PATCH_NOTES_TASK,
-    PATCH_NOTES_VOICE,
-    PRESENCE,
-)
-
-
-class Step(enum.Enum):
-    single = 'single'  # today's one call: words and action together
-    tool = 'tool'  # a tool step: the core, the history and the turn, no rules, voice notes or images
-    speak = 'speak'  # the speak step: parity mode builds it as `single`
+from .core import CHAT_LINE, INSTRUCTION, INSTRUCTIONS, PATCH_NOTES, PRESENCE_INSTRUCTION, VOICE
 
 
 class Role(enum.Enum):
@@ -44,14 +31,10 @@ class Part:
 Parts = tuple[Part, ...]
 
 
-def plain(part: Part) -> str:
-    return part.content
-
-
 @dataclass(frozen=True)
 class LegacyTurn:
     """shortcut: today's plain dicts behind one adapter (fri_chat.legacy_turn), the only caller-facing shape until
-    B's TurnContext (B-6) lands and `assemble` takes it. `context` is the runtime's context dict, `data` the fields
+    a typed turn context replaces it. `context` is the runtime's context dict, `data` the fields
     of the turn's user message under today's names, `cards` whether a request shows link cards."""
 
     context: dict
@@ -60,68 +43,61 @@ class LegacyTurn:
     encode: Callable[[object], str]  # the context JSON encoder (privacy.model_json; fri_eval's baseline swaps it)
 
 
-def render(value, encode) -> str:
-    """The one place the context JSON becomes text, for history and the turn alike: the bytes `encode` (model_json)
-    gives, as before. Seam: B's turn context becomes one Readable that this renders with `.map`."""
-    return encode(value)
-
-
-def system_parts(context: dict, cards: bool, provider: str, core: str = CORE) -> Parts:
-    """Items 1-3: the core, the per-turn rules in today's order, the owner's voice notes, then on Claude the paragraph
+def system_parts(context: dict, cards: bool, provider: str, core: str = INSTRUCTIONS) -> Parts:
+    """The core, the per-turn rules in today's order, the owner's voice notes, then on Claude the paragraph
     that only its requests carry (it follows the voice notes, as it always did)."""
-    chosen = [rules.CARDS] if cards else []
+    chosen = [rules.CARDS_RULE] if cards else []
     if context.get('member_summary'):
-        chosen.append(rules.SUMMARY)
+        chosen.append(rules.SUMMARY_RULE)
     if context.get('own_media_not_inspected'):
-        chosen.append(rules.BESIDE if context.get('image_sources') else rules.UNSEEN)
-    chosen.append(rules.IMAGES)
+        chosen.append(rules.BESIDE_RULE if context.get('image_sources') else rules.UNSEEN_RULE)
+    chosen.append(rules.IMAGES_RULE)
     if context.get('unaddressed_followup'):
-        chosen.append(rules.FOLLOWUP)
-    chosen += [rule for key, rule in (('server_lore', rules.LORE), ('self_model', rules.SELF_MODEL)) if context.get(key)]
+        chosen.append(rules.FOLLOWUP_RULE)
+    chosen += [rule for key, rule in (('server_lore', rules.LORE_RULE), ('self_model', rules.SELF_MODEL_RULE)) if context.get(key)]
     if context.get('voice_notes'):
-        chosen.append(rules.voice_notes(context['voice_notes']))
+        chosen.append(rules.VOICE_NOTES_HEADER + context['voice_notes'])
     if provider == 'claude':
-        chosen.append(rules.CLAUDE)
+        chosen.append(rules.CLAUDE_ONLY)
     return (Part(Role.system, core, cache=True), *(Part(Role.system, rule) for rule in chosen))
 
 
 def history_parts(context: dict, encode) -> Parts:
-    """Item 6: the saved turns as user and assistant messages, the last assistant answer ending a cache breakpoint."""
+    """The saved turns as user and assistant messages, the last assistant answer ending a cache breakpoint."""
     parts = []
     for turn in context['turns']:
-        response = turn['reply'] if turn.get('response_kind', 'reply') == 'reply' else render({
+        response = turn['reply'] if turn.get('response_kind', 'reply') == 'reply' else encode({
             'response_decision': turn['response_kind'], 'reaction': turn.get('reaction'),
-            'text_sent': False, 'reaction_delivery': 'unverified'}, encode)
-        parts += [Part(Role.user, render({'message': turn['input'],
+            'text_sent': False, 'reaction_delivery': 'unverified'})
+        parts += [Part(Role.user, encode({'message': turn['input'],
                                           'source': turn.get('source', {'kind': 'legacy_unverified'}),
-                                          'message_burst': turn.get('burst', [])}, encode)),
+                                          'message_burst': turn.get('burst', [])})),
                   Part(Role.assistant, response)]
     if parts and isinstance(parts[-1].content, str) and parts[-1].content:
         parts[-1] = Part(Role.assistant, parts[-1].content, cache=True)
     return tuple(parts)
 
 
-def assemble(step: Step, ctx: LegacyTurn, offered=(), *, provider: str) -> Parts:
+def assemble(ctx: LegacyTurn, *, provider: str) -> Parts:
     context = ctx.context
-    system = (Part(Role.system, CORE, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider)
-    images = () if step is Step.tool else tuple(context.get('images') or ())
-    return (*system, *history_parts(context, ctx.encode), Part(Role.user, render(ctx.data, ctx.encode), images=images))
+    return (*system_parts(context, ctx.cards, provider), *history_parts(context, ctx.encode),
+            Part(Role.user, ctx.encode(ctx.data), images=tuple(context.get('images') or ())))
 
 
 def side(surface: str, data: dict) -> Parts:
     """The instruction of a surface that isn't a reply, in today's order; `data` holds only what changes the text:
     `chat_line` (meme: judging a line of chat) or `voice_notes` (patch notes). Presence carries no voice notes."""
     if surface == 'meme':
-        return (Part(Role.system, MEME), *((Part(Role.system, MEME_CHAT_LINE),) if data.get('chat_line') else ()))
+        return (Part(Role.system, INSTRUCTION), *((Part(Role.system, CHAT_LINE),) if data.get('chat_line') else ()))
     if surface == 'presence':
-        return (Part(Role.system, PRESENCE),)
+        return (Part(Role.system, PRESENCE_INSTRUCTION),)
     if surface == 'patch_notes':
         notes = data.get('voice_notes')
-        return (Part(Role.system, PATCH_NOTES_VOICE), *((Part(Role.system, rules.patch_notes_voice(notes)),) if notes else ()),
-                Part(Role.system, PATCH_NOTES_TASK))
+        return (Part(Role.system, VOICE), *((Part(Role.system, rules.PATCH_NOTES_VOICE_HEADER + notes),) if notes else ()),
+                Part(Role.system, PATCH_NOTES))
     raise ValueError(f'unknown persona surface {surface!r}')
 
 
 def joined(parts: Parts) -> str:
     """The parts as the one instruction string the side surfaces pass."""
-    return ''.join(map(plain, parts))
+    return ''.join(part.content for part in parts)

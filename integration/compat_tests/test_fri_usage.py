@@ -183,14 +183,11 @@ def test_a_windowed_report_names_its_window(tmp_path):
     assert 'fri activity in that window, not your remaining plan allowance' in reply and 'cumulative' not in reply
     assert describe_usage(agent.usage(95_000.0), window='the last hour').startswith(
         'nothing recorded for fri in the last hour.')
-    everything = describe_usage(agent.usage(), windowless=True)
-    assert everything.startswith("the controller can't cut usage by time yet, so this is everything so far.\n")
+    everything = describe_usage(agent.usage())
     assert '**1,120 tokens** across **2 calls** so far:' in everything and 'cumulative' in everything
-    assert "can't cut usage by time yet, and nothing's recorded" in describe_usage([], windowless=True)
 
 
-@pytest.mark.parametrize('capable', [True, 'downgraded'])
-def test_the_owners_windowed_ask_reaches_the_real_controller(monkeypatch, tmp_path, capable):
+def test_the_owners_windowed_ask_reaches_the_real_controller(monkeypatch, tmp_path):
     from pathlib import Path
 
     from fastapi.testclient import TestClient
@@ -209,15 +206,12 @@ def test_the_owners_windowed_ask_reaches_the_real_controller(monkeypatch, tmp_pa
 
     async def scenario():
         fri, _, _, calls = conversation(monkeypatch, tmp_path)
-        fri.capabilities = frozenset({'usage-window'} if capable else ())  # Read at startup, before any downgrade.
         fake = fri.api
 
         async def api(method, path, payload=None):
             if path == '/agent/usage':
                 calls.append((path, payload))
-                # A controller rolled back under a running Fri ignores since, as main's does.
-                sent = {k: v for k, v in payload.items() if k != 'since'} if capable == 'downgraded' else payload
-                response = client.post(path, headers=headers('fri'), json=sent)
+                response = client.post(path, headers=headers('fri'), json=payload)
                 assert response.status_code == 200, response.text
                 return response.json()
             return await fake(method, path, payload)
@@ -228,12 +222,6 @@ def test_the_owners_windowed_ask_reaches_the_real_controller(monkeypatch, tmp_pa
                                     event=event(channel=999, guild=None, content='fri token usage last 24h'))
         [(_, payload), (_, monthly)] = [call for call in calls if call[0] == '/agent/usage']
         assert 'since' in monthly
-        if capable is True:
-            assert payload['since'] == 90_100.0 - 86400 and 'across **1 calls** in the last 24 hours:' in report.reply
-        elif capable == 'downgraded':  # It asked for the window, but these rows are all-time: never label them so.
-            assert payload['since'] == 90_100.0 - 86400 and 'in the last 24 hours' not in report.reply
-            assert "can't cut usage by time yet" in report.reply and 'across **2 calls** so far:' in report.reply
+        assert payload['since'] == 90_100.0 - 86400 and 'across **1 calls** in the last 24 hours:' in report.reply
         await fri.close()
     asyncio.run(scenario())
-
-

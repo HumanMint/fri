@@ -211,9 +211,9 @@ def found(db, messages=(), channels=(), said_in=None):
     return taken, held, dropped, kept_back, observed
 
 
-def naming(db, messages=(), channels=(), said_in=None):
+def naming(db, messages):
     """Whether withdrawing these takes anything (see withdraw): a withdrawal only takes the write lock then."""
-    return any(found(db, messages, channels, said_in))
+    return any(found(db, messages))
 
 
 def withdraw(db, messages=(), channels=(), said_in=None):

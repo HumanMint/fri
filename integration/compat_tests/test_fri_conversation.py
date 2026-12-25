@@ -82,4 +82,3 @@ def test_a_long_separator_run_is_crossed_once(separator):
     for _ in range(10):
         assert memory_intent(text) is None
     assert time.perf_counter() - started < 0.1
-

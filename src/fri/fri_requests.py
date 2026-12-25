@@ -1,7 +1,6 @@
 """Request previews in the current chat, with explicit owner intake approval."""
 
 import asyncio
-import re
 import uuid
 
 import discord
@@ -9,18 +8,9 @@ import discord
 from . import feedback as commands
 from .fri_notices import notice_text
 from .previews import PagedPreview, erasures, strip, turn_fence
-from .reviews import request_reference
+from .state.reviews import request_reference
 
 NO_MENTIONS = discord.AllowedMentions.none()
-REQUEST_COMPONENT = re.compile(r'^fri:request:(?:(?:preview|submit):[a-f0-9]{32}|[a-f0-9]{32}:(?:back|next|submit|cancel))$')
-
-
-def request_dm_component(interaction, bot_id):
-    """Only admit our request buttons; the view rechecks the bound member and scope."""
-    return bool(bot_id and interaction.guild_id is None and
-        getattr(getattr(interaction, 'type', None), 'value', None) == 3 and
-        getattr(getattr(getattr(interaction, 'message', None), 'author', None), 'id', None) == bot_id and
-        REQUEST_COMPONENT.fullmatch(str((interaction.data or {}).get('custom_id', ''))))
 
 
 class DraftView(PagedPreview):

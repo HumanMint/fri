@@ -14,22 +14,14 @@ from .fri_agent_model import (
     routing_enabled,
 )
 from .fri_errors import ControllerRejected
+from .state.fri_reply_checks import CATEGORIES, FIXES, TOPICS
 from .subscription import SubscriptionError
 
 LOG = logging.getLogger('fri.reply_checks')
-CAPABILITY = 'reply-checks'
-CATEGORIES = ['wrong_info', 'misunderstood', 'ignored_request', 'failed_action', 'too_long', 'vague',
-              'repetitive', 'tone', 'refused', 'other']
-TOPICS = ['games', 'music_playback', 'media_and_shows', 'current_events_research', 'reminders_and_plans',
-          'images', 'gene_commands', 'memory_and_privacy', 'settings', 'banter', 'advice', 'tech_help',
-          'server_info', 'other']
-FIXES = ['verify_facts', 'ask_clarifying_question', 'answer_the_actual_question', 'follow_through_on_action',
-         'report_failures_honestly', 'be_shorter', 'be_more_specific', 'avoid_repeating', 'adjust_tone',
-         'dont_refuse', 'use_context', 'other']
 SCHEMA = obj({'findings': {'type': 'array', 'items': obj({
-    'pair_id': STRING, 'category': {'type': 'string', 'enum': CATEGORIES},
+    'pair_id': STRING, 'category': {'type': 'string', 'enum': list(CATEGORIES)},
     'severity': {'type': 'string', 'enum': ['low', 'medium', 'high']},
-    'topic': {'type': 'string', 'enum': TOPICS}, 'fix': {'type': 'string', 'enum': FIXES}})}})
+    'topic': {'type': 'string', 'enum': list(TOPICS)}, 'fix': {'type': 'string', 'enum': list(FIXES)}})}})
 INSTRUCTION = '''Each pair is a member's message to Fri, Fri's reply, then the same member's next message
 (and Fri's answer to it, when kept). Decide whether that next message shows the member was genuinely
 unsatisfied with Fri's earlier reply: correcting it, saying it's wrong, re-asking the same thing,

@@ -39,14 +39,11 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
     client = TestClient(create_app(settings))
     store = client.app.state.store
     controller = AgentStore(store, settings)
-    changes = {'enabled': True}
-    if 'model_provider' in controller.state():
-        changes['model_provider'] = 'chatgpt'  # These fixtures exercise the plan-based model stubs.
-    controller.update(changes, 0, '10')
+    # These fixtures exercise the plan-based model stubs.
+    controller.update({'enabled': True, 'model_provider': 'chatgpt'}, 0, '10')
     fri = configured(monkeypatch)
     fri.data = tmp_path
     fri._connection.user = SimpleNamespace(id=99)
-    fri.capabilities = frozenset(client.get('/fri/contract', headers=headers('fri')).json()['capabilities'])
     agent = fri.agent = Agent(fri)
     agent.state = controller.state()
     agent.record = AsyncMock()
@@ -123,7 +120,7 @@ def world(monkeypatch, tmp_path, *, agent_channels='1,2,5,6', history_channels='
     async def say(cid, text, reply='bold of you', notes=(), user=20, age=0, event=None):
         fri.chat_once.return_value = ChatResult(status='completed', reply=reply, notes=list(notes))
         event = event or message(cid, text, user, age)
-        result = await fri.talk(123, cid, user, text, 'private' if cid == DM else 'public', f'member {user}', event=event)
+        result = await fri.talk(123, cid, user, text, 'private' if cid == DM else 'public', event=event)
         sent = SimpleNamespace(id=event.id+1, content=result.reply, edit=AsyncMock(), reply=AsyncMock(), channel=event.channel)
         saved = await fri.record_turn(result, sent) if result.turn else None
         return result, saved, sent

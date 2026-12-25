@@ -1,3 +1,3 @@
-"""Fri's persona: core text, prompt assembly and write policy (I-6, C-2)."""
+"""Fri's persona: core text and prompt assembly."""
 
 from .assemble import joined, side  # noqa: F401

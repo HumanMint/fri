@@ -1,6 +1,5 @@
 import pytest
 
-from fri.state.fri_protocol import compatible, contract
 from fri.state.repair_policy import ACTOR
 from fri.state.requester_notices import claim, finish
 from fri.state.store import Conflict
@@ -145,9 +144,6 @@ def test_routes_are_owner_only_and_the_capability_is_optional(tmp_path):
                        json={**owner, 'lease': lease, 'state': 'sent', 'message_id': '42'}).json() == {'ok': True, 'state': 'sent', 'reason': None}
     again = client.post(route, headers=headers('fri'), json={'guild_id': '123', 'user_id': 'owner'})
     assert again.status_code == 409 and 'already told' in again.json()['detail']
-    advertised = contract()
-    assert 'requester-notices' in advertised['capabilities']
-    assert compatible({**advertised, 'capabilities': [c for c in advertised['capabilities'] if c != 'requester-notices']})
 
 
 def test_a_newer_release_before_the_tap_stops_the_reply(store):
@@ -161,5 +157,3 @@ def test_a_newer_release_before_the_tap_stops_the_reply(store):
         claim(store, job['id'], 'owner')  # "Fixed now" may not hold for what's running.
     with store.connection() as db:
         assert db.execute('SELECT count(*) FROM requester_notices').fetchone()[0] == 0
-
-

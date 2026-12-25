@@ -1,6 +1,5 @@
 """Private, member-bound controls for a member's exact personal preferences."""
 
-import re
 import uuid
 
 import discord
@@ -10,19 +9,11 @@ from .fri_context import discord_source
 from .fri_member_summary import usable as summaries_usable
 from .fri_memory import clip, note_place, profiled, units
 from .fri_reports import privacy_change
+from .previews import erasures
 
 NO_MENTIONS = discord.AllowedMentions.none()
 SHOWN = 25  # Discord's limit for one select menu.
-COMPONENT = re.compile(r'^fri:memory:(?:(?:open|choose|remove|replace|edit|share|confirm|keep|summary|clear|rewrite|previous|next|cancel_task):'
-                       r'[a-f0-9]{32}|open:[0-9]{1,20})$')
 OPEN = r'fri:memory:open:(?P<member>[0-9]{1,20})'
-
-
-def memory_component(interaction, bot_id):
-    kind = getattr(getattr(interaction, 'type', None), 'value', None)
-    return bool(interaction.guild_id is None and kind in (3, 5) and
-        COMPONENT.fullmatch(str((interaction.data or {}).get('custom_id', ''))) and
-        (kind == 5 or getattr(getattr(getattr(interaction, 'message', None), 'author', None), 'id', None) == bot_id))
 
 
 def scope_for(cog, interaction):
@@ -75,8 +66,7 @@ async def allowed(cog, interaction, scope, *, message=True, tell=False):
 def forgets(agent):
     """Every member's "forget me"s taken in here so far, by ID as text (see Agent.forget): what makes a listing read
     before them stale. A member's own memory control isn't one."""
-    counts = getattr(agent, 'erased', None)
-    return {str(member): count for member, count in counts.items()} if isinstance(counts, dict) else {}
+    return erasures(agent, 'erased')
 
 
 def channel_generation(cog):
@@ -100,7 +90,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
                channels=None, page=0):
     """My memory, as Gene lists it. `state`: the listing as an earlier answer read it, with `erased`, every member's
     "forget me"s here (see forgets), and `channels`, where channel withdrawals stood (see channel_generation), from
-    before that read, so one taken in since still counts (fri #315; Sol round 3 of #372)."""
+    before that read, so one taken in since still counts (fri #315, #372)."""
     scope = profiled(cog, scope or scope_for(cog, interaction))
     # Taken before anything here waits, the membership lookup included (fri #315), unless the listing came with its own.
     baselines = dict(erased) if state is not None and erased is not None else forgets(getattr(cog, 'agent', None))
@@ -109,7 +99,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         return
     state = state or await cog.api('POST', '/chat/memory/notes', scope)
     state = await screened(cog, scope, state)
-    if state.get('summary') and not summaries_usable(cog):  # As a request would use it (Sol round 1 of #354).
+    if state.get('summary') and not summaries_usable(cog):  # As a request would use it (fri #354).
         state = {**state, 'summary': None}
     screening = withdrawals(cog)  # As the screen just left them, with nothing awaited between (fri #322).
     profiles = getattr(cog, 'profiles', False)
@@ -178,7 +168,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         # And no withdrawal taken in here since the screen (fri #322): one still on its way to Gene, which accepts
         # the summary's generation until it arrives, or just taken, may be of a message under the summary or a note,
         # and only reading the listing again can tell. Held back until then; nothing listed rests on none. A summary
-        # listed only while one may be shown at all (Sol round 1 of #354).
+        # listed only while one may be shown at all (fri #354).
         if (summary or any(task.get('summary_derived') for task in tasks)) and not summaries_usable(cog):
             return False
         return (withdrawals(cog) == screening and channel_generation(cog) == before) or not (summary or state['entries'] or tasks)
@@ -224,7 +214,7 @@ async def screened(cog, scope, state):
     couldn't read them (fri #215). Asked again with where each note came from, and with the member's chat context, only
     while something is held back."""
     turns = getattr(getattr(cog, 'agent', None), 'saved_turns', None)
-    if turns is not None and turns.closed():  # A withdrawals record couldn't be read: nothing saved shows (round 4).
+    if turns is not None and turns.closed():  # A withdrawals record couldn't be read: nothing saved shows.
         return turns.screen(None, state)
     if turns is None or not turns.withholding():
         return state
@@ -236,7 +226,7 @@ async def screened(cog, scope, state):
     return turns.screen(place_notes(cog.get_channel, context, scope['conversation_id']), state, scope.get('user_id'))
 
 
-def movable(cog, scope):
+def movable(scope):
     """A note moves only from a private chat, where the member sees all of it, and only if the controller can."""
     return scope.get('profiles') and scope['conversation_id'].startswith('private:')
 
@@ -274,7 +264,7 @@ class MemoryLauncher(discord.ui.View):
     """A reply's Edit my memory button (see MemoryOpen). No timeout: discord.py drops a dynamic item's
     registration when a view holding one stops."""
 
-    def __init__(self, cog, scope):
+    def __init__(self, scope):
         super().__init__(timeout=None)
         self.add_item(MemoryOpen(scope['user_id']))
 
@@ -334,7 +324,7 @@ class MemoryView(discord.ui.View):
             replace = discord.ui.Button(label='Edit selected', custom_id='fri:memory:replace:'+uuid.uuid4().hex)
             replace.callback = self.replace
             self.add_item(replace)
-            if movable(cog, scope):
+            if movable(scope):
                 # Only the member's press moves a note between their profile and this private chat.
                 # Sharing widens who sees a note, so it takes a second press; keeping it here narrows, so it doesn't.
                 server = self.selected.get('scope') == 'server'

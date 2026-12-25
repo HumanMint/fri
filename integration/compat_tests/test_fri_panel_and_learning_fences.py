@@ -6,9 +6,6 @@ import asyncio
 import pytest
 
 from compat_tests.mention_helpers import environment
-from compat_tests.panel_helpers import (
-    LEARNING_WITHDRAWALS as LEARNING_WITHDRAWALS,
-)
 from compat_tests.panel_helpers import batch as batch
 from compat_tests.panel_helpers import model
 from compat_tests.panel_helpers import panel as panel
@@ -139,5 +136,3 @@ def test_a_learning_passs_summary_request_carries_no_record_whose_author_erased(
             assert [record['id'] for record in finishes[-1]['records']] == [second]
 
     asyncio.run(scenario())
-
-

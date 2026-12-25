@@ -1,7 +1,7 @@
 import datetime as dt
 import itertools
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import discord
 
@@ -25,7 +25,8 @@ def event(user=10, channel=456, guild=123, name='member', kind='message', conten
         return Mock(spec=discord.Interaction, id=100000000000000001, user=author,
                     channel_id=channel, guild_id=guild)
     return Mock(spec=discord.Message, id=100000000000000001, author=author, content=content,
-                channel=SimpleNamespace(id=channel), guild=SimpleNamespace(id=guild) if guild else None)
+                channel=SimpleNamespace(id=channel, history=Mock(return_value=AsyncMock())),
+                guild=SimpleNamespace(id=guild) if guild else None)
 
 
 # Distinct synthetic events made in the same millisecond get distinct IDs, as Discord's own sequence bits do: two

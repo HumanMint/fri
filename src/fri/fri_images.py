@@ -206,9 +206,7 @@ async def select_source(event, recent=None):
     author's own uncaptioned attachment post within a minute (an empty view, as on a cold start, always asks)."""
     if has_attachments(event):
         return event
-    if (not isinstance(event, discord.Message) or
-            not isinstance(getattr(event, 'attachments', None), (list, tuple)) or
-            not callable(getattr(event.channel, 'history', None))):
+    if not isinstance(event, discord.Message):
         return None
     if prev := max((r for r in recent or () if str(r['id']).isdigit() and int(r['id']) < event.id),
                    key=lambda r: int(r['id']), default=None):
@@ -245,8 +243,6 @@ async def attach(context, event, text, *, source=None, invitation=None):
     attachments = source.attachments
     # In normal chat accept only the requester's own attachments, not arbitrary
     # external embeds, referenced posts, or images from recent channel context.
-    if not isinstance(getattr(source, 'embeds', None), (list, tuple)):
-        return
     urls = sources(source, cards=True)  # A video link's card beside a still voids nothing (see own_links).
     attachment_urls = [str(a.url) for a in attachments]
     if urls is None or urls != attachment_urls:
@@ -431,11 +427,11 @@ async def require_current(context, event):
 def stills(post, room=MAX_IMAGES):
     """What look() can see of a post, and as what, picture by picture: its attachments with any GIF link's still
     preview ('gif preview' when it has one), then on a member's post the thumbnail of each video link's card beside
-    its uploads, in what's left of `room` ('link preview', N2a); or, on a member's post with neither, the
+    its uploads, in what's left of `room` ('link preview'); or, on a member's post with neither, the
     pictures Discord's proxy made of its link cards. (None, None) when there's nothing it can see whole; a post
-    with another card's picture beside its uploads keeps today's rule and isn't looked at. `room`: the images a
-    turn has left for it, so its uploads come first and its thumbnails only fill the rest (fri #308); a check of
-    what was shown asks for as many as it showed."""
+    with another card's picture beside its uploads isn't looked at. `room`: the images a turn has left for it, so its
+    uploads come first and its thumbnails only fill the rest (fri #308); a check of what was shown asks for as many
+    as it showed."""
     from .fri_meme_media import link_previews, video_previews
     author = getattr(post, 'author', None)
     member = getattr(author, 'bot', True) is False and not getattr(post, 'webhook_id', None)
@@ -465,16 +461,14 @@ async def own_links(context, event, *, invitation=None):
     card's picture or a GIF link's preview is looked at like a nearby post's, checked again as Discord has it
     before each request and before delivery: by a ping's `invitation`, else on its own refetch. Never their
     attachments: attach() has those. Beside a still attach() looked at, a video link's card is only said to be
-    unwatched, with its text (own_media_not_inspected; N2a), never shown. Only a turn that may look."""
+    unwatched, with its text (own_media_not_inspected), never shown. Only a turn that may look."""
     from .fri_conversation import LINK
     content = LINK.sub('', str(getattr(event, 'content', '') or ''))  # Discord unfurls no message link.
-    if (not isinstance(event, discord.Message) or
-            not ('https://' in content or 'http://' in content) or
-            not callable(getattr(getattr(event, 'channel', None), 'fetch_message', None))):
+    if not isinstance(event, discord.Message) or not ('https://' in content or 'http://' in content):
         return
     beside = has_attachments(event)
     if beside and not (context.get('image_event') is event and context.get('image_sources')):
-        return  # Uploads it didn't look at: as before.
+        return  # Uploads it didn't look at.
     try:
         current = await event.channel.fetch_message(event.id)
     except discord.HTTPException:

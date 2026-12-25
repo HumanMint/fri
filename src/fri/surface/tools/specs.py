@@ -1,52 +1,9 @@
-"""The Discord and Gene tools E owns, registered once (table A of E-tools.md). Bodies still run through
-Actions.execute. No spec carries a 'ref' mark yet: E-5 adds them with the receipts."""
+"""The Discord and Gene tools, registered once. Bodies still run through Actions.execute."""
 
 import discord
 
-from ...fri_image_request import MAX_REQUEST as MAX_REQUEST
 from ...privacy import clean
-from .text import (
-    CANCEL_TASK as CANCEL_TASK,
-)
-from .text import (
-    CHANNEL_CAPABILITIES as CHANNEL_CAPABILITIES,
-)
-from .text import (
-    GENE_COMMAND,
-    GENE_DIAGNOSE,
-    READ_RECENT,
-    READ_RECENT_INVITED,
-)
-from .text import (
-    IMAGE_SEARCH as IMAGE_SEARCH,
-)
-from .text import (
-    LIST_TASKS as LIST_TASKS,
-)
-from .text import (
-    PLAN_PREPARE as PLAN_PREPARE,
-)
-from .text import (
-    PREPARE_POST as PREPARE_POST,
-)
-from .text import (
-    SCHEDULE_TASK as SCHEDULE_TASK,
-)
-from .text import (
-    WINDOWS as WINDOWS,
-)
-from .text import (
-    WORK_LIST as WORK_LIST,
-)
-from .text import (
-    WORK_READ as WORK_READ,
-)
-from .text import (
-    WORK_SAVE as WORK_SAVE,
-)
-
-STRING = {'type': 'string'}
-INTEGER = {'type': 'integer'}
+from .text import GENE_COMMAND, GENE_DIAGNOSE, IMAGE_SEARCH, READ_RECENT, READ_RECENT_INVITED
 
 
 async def read_recent(actions, offering):
@@ -72,10 +29,9 @@ async def read_recent(actions, offering):
 
 
 async def image_search(actions, offering):
-    from ...fri_image_share import descriptor
     if (actions.agent.state.get('web_search_enabled') and actions.media_allowed and not actions.private_evidence
             and isinstance(actions.event, discord.Message)):
-        return descriptor()
+        return {'description': IMAGE_SEARCH}
 
 
 def at_home(actions):

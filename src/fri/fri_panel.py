@@ -1,4 +1,4 @@
-"""Trusted Fri conversation, request and owner controls, outside feature-editable cogs."""
+"""Trusted Fri conversation, request and owner controls."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import discord
 from . import feedback as commands
 from .fri_chat import CLAUDE_MODEL, claude_key
 from .fri_notices import notice_text
-from .fri_requests import DraftView as DraftView
 from .panels import PrivatePanels, defer_panel
 from .subscription import SubscriptionError
 
@@ -53,8 +52,7 @@ async def notice(interaction, text):
 
 
 async def authorized(cog, interaction, user_id=None, owner=False):
-    # Component and modal callbacks have their own checks; they do not pass through
-    # Red's command checks or the slash-command tree's interaction_check.
+    # Component and modal callbacks don't pass the command tree's interaction_check.
     channel = getattr(interaction.channel, 'parent_id', None) or interaction.channel_id
     in_scope = channel == cog.workshop_id or (getattr(cog, 'agent', None) and cog.agent.allowed(interaction.channel))
     if interaction.guild_id != cog.guild_id:
@@ -65,7 +63,7 @@ async def authorized(cog, interaction, user_id=None, owner=False):
     if user_id is not None and interaction.user.id != user_id:
         await notice(interaction, 'This menu belongs to another person. Open your own Fri panel.')
         return False
-    if owner and not await cog.bot.is_owner(interaction.user):
+    if owner and not await cog.is_owner(interaction.user):
         await notice(interaction, 'Only Fri’s owner can use these settings.')
         return False
     return True
@@ -110,14 +108,14 @@ class ScopedView(discord.ui.View):
 
 
 class InputModal(discord.ui.Modal):
-    def __init__(self, cog, interaction, kind, default=None):
+    def __init__(self, cog, interaction, kind):
         titles = {'chat': 'Chat with Fri', 'request': 'Request a feature or fix', 'memory': 'Save a server fact'}
         super().__init__(title=titles[kind], timeout=600)
         self.cog, self.kind, self.user_id = cog, kind, interaction.user.id
         self.original = interaction.message
         labels = {'chat': 'What’s on your mind?', 'request': 'What feature or fix would you like?',
                   'memory': 'A small fact Fri should remember'}
-        self.value = discord.ui.TextInput(label=labels[kind], max_length=1000 if kind == 'memory' else 4000, default=default,
+        self.value = discord.ui.TextInput(label=labels[kind], max_length=1000 if kind == 'memory' else 4000,
                                          style=discord.TextStyle.paragraph)
         self.add_item(self.value)
 
@@ -184,8 +182,8 @@ async def show_requests(cog, interaction):
                     await selected(page_event, target)
                 navigate.callback = change_page
                 controls.add_item(navigate)
-        if job['state'] == 'awaiting_owner' and page == len(pages) - 1 and await cog.bot.is_owner(event.user):
-            from .reviews import request_reference
+        if job['state'] == 'awaiting_owner' and page == len(pages) - 1 and await cog.is_owner(event.user):
+            from .state.reviews import request_reference
             allow = discord.ui.Button(label='Allow coding', style=discord.ButtonStyle.primary)
 
             async def allow_coding(approval_event):
@@ -207,7 +205,7 @@ async def show_requests(cog, interaction):
                 controls.add_item(discord.ui.Button(label='View code changes', url=url))
             if job['state'] == 'review' and not job.get('proposal_current', True):
                 description += '\n\nA newer release is live. This saved proposal needs rebuilding before approval.'
-            if job['state'] == 'review' and job.get('proposal_current', True) and await cog.bot.is_owner(event.user):
+            if job['state'] == 'review' and job.get('proposal_current', True) and await cog.is_owner(event.user):
                 approve = discord.ui.Button(label='Review release approval', style=discord.ButtonStyle.primary)
 
                 async def review(approval_event):
@@ -221,7 +219,7 @@ async def show_requests(cog, interaction):
                 controls.add_item(approve)
         if job.get('result'):
             description += '\n\n' + job['result'][:700]
-        if job['state'] in ('awaiting_owner', 'queued', 'review') and await cog.bot.is_owner(event.user):
+        if job['state'] in ('awaiting_owner', 'queued', 'review') and await cog.is_owner(event.user):
             reject = discord.ui.Button(label='Reject request', style=discord.ButtonStyle.danger)
 
             async def reject_request(rejection):
@@ -461,20 +459,15 @@ async def show_chat_models(cog, interaction, refresh=False, page=0):
         await cog.api('POST', '/chat/models/update', {**actor(interaction), 'models': models})
     state = await cog.api('POST', '/chat/models', actor(interaction))
     text = f"ChatGPT plan model: **{state['selected']}** · **{state['effort']}**"
-    if state.get('provider') in ('claude', 'chatgpt'):
-        settings = await cog.api('GET', '/agent/state')
-        state['settings_version'] = settings['version']
-        state.update({key: settings[key] for key in ('provider', 'model_provider', 'claude_chat_model',
-                                                     'claude_spend_guard') if key in settings})
-        names = {'claude': 'Claude API', 'chatgpt': 'ChatGPT plan'}
-        text += f"\nPrimary provider: **{names[state['provider']]}**."
-        text += f"\nClaude reply model: **{state['claude_chat_model'] or 'Automatic'}**."
-        if state.get('claude_spend_guard') is True:
-            text += '\nClaude is paused by the monthly spend guard.'
-    else:
-        text += '\nRefresh to discover available models. ' + (
-            f'Replies fall back to Claude ({CLAUDE_MODEL}) when the plan is rate limited.' if claude_key()
-            else 'There is no automatic model fallback.')
+    settings = await cog.api('GET', '/agent/state')
+    state['settings_version'] = settings['version']
+    state.update({key: settings[key] for key in ('provider', 'model_provider', 'claude_chat_model',
+                                                 'claude_spend_guard')})
+    names = {'claude': 'Claude API', 'chatgpt': 'ChatGPT plan'}
+    text += f"\nPrimary provider: **{names[state['provider']]}**."
+    text += f"\nClaude reply model: **{state['claude_chat_model'] or 'Automatic'}**."
+    if state['claude_spend_guard'] is True:
+        text += '\nClaude is paused by the monthly spend guard.'
     await reply(cog, interaction, embed=card('Fri’s chat model', text),
                 view=ChatModelsView(cog, interaction.user.id, state, page))
 
@@ -505,25 +498,24 @@ class ChatModelsView(ScopedView):
             await show_chat_models(cog, event, page=page)
         effort.callback = choose_effort
         self.add_item(effort)
-        if 'settings_version' in state:
-            selected = 'chatgpt' if state['model_provider'] == 'chatgpt' else state['claude_chat_model'] or 'automatic'
-            choices = [('ChatGPT plan', 'chatgpt'), ('Claude API, automatic', 'automatic'),
-                       ('Claude Opus 5.6', 'claude-opus-5-6'), ('Claude Sonnet 5.6', 'claude-sonnet-5-6'),
-                       ('Claude Opus 5.5', 'claude-opus-5-5'), ('Claude Sonnet 5.5', 'claude-sonnet-5-5')]
-            provider = discord.ui.Select(placeholder='Reply provider and Claude model', row=3, options=[
-                discord.SelectOption(label=label, value=value, default=value == selected) for label, value in choices])
+        selected = 'chatgpt' if state['model_provider'] == 'chatgpt' else state['claude_chat_model'] or 'automatic'
+        choices = [('ChatGPT plan', 'chatgpt'), ('Claude API, automatic', 'automatic'),
+                   ('Claude Opus 5.6', 'claude-opus-5-6'), ('Claude Sonnet 5.6', 'claude-sonnet-5-6'),
+                   ('Claude Opus 5.5', 'claude-opus-5-5'), ('Claude Sonnet 5.5', 'claude-sonnet-5-5')]
+        provider = discord.ui.Select(placeholder='Reply provider and Claude model', row=3, options=[
+            discord.SelectOption(label=label, value=value, default=value == selected) for label, value in choices])
 
-            async def choose_provider(event):
-                await defer_panel(event)
-                chosen = provider.values[0]
-                changes = {'model_provider': 'chatgpt'} if chosen == 'chatgpt' else {
-                    'model_provider': 'claude', 'claude_chat_model': '' if chosen == 'automatic' else chosen}
-                await cog.api('POST', '/agent/settings', {**actor(event), 'version': state['settings_version'],
-                                                          'changes': changes})
-                await show_chat_models(cog, event, page=page)
+        async def choose_provider(event):
+            await defer_panel(event)
+            chosen = provider.values[0]
+            changes = {'model_provider': 'chatgpt'} if chosen == 'chatgpt' else {
+                'model_provider': 'claude', 'claude_chat_model': '' if chosen == 'automatic' else chosen}
+            await cog.api('POST', '/agent/settings', {**actor(event), 'version': state['settings_version'],
+                                                      'changes': changes})
+            await show_chat_models(cog, event, page=page)
 
-            provider.callback = choose_provider
-            self.add_item(provider)
+        provider.callback = choose_provider
+        self.add_item(provider)
         for label, target in [('Previous', page - 1), ('Next', page + 1)]:
             if 0 <= target * 25 < len(state['models']):
                 button = discord.ui.Button(label=label, row=2)

@@ -13,46 +13,35 @@ import datetime as dt
 import json
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
 
 from compat_tests.test_fri_member_profiles import (
-    DM,
     GAMING,
     GENERAL,
-    dm_control,
     model_context,
     run,
     world,
 )
 from compat_tests.test_fri_member_summaries import summarizer
 from compat_tests.test_fri_summary_withdrawals import exchanges
+from fri import fri_member_summary
 from fri.fri_member_summary import build
 
 SAID = 'they planned the lavender bicycle thing'  # The kept summary, naming what one message said.
-RECHECKS = 'summary-rechecks'
 DUE = 13*3600  # Past the controller's recheck interval (12 hours) since the build checked it.
-
-
-def rechecks(w):
-    if RECHECKS not in w.fri.capabilities:
-        pytest.skip('needs a controller offering '+RECHECKS)
 
 
 async def recheck(agent):
     """A recheck pass, as the heartbeat runs one."""
-    import fri.fri_member_summary as summaries
-    passing = getattr(summaries, 'recheck', None)
-    result = await passing(agent) if passing else None
+    result = await fri_member_summary.recheck(agent)
     await asyncio.gather(*agent.saved_turns.tasks)
     return result
 
 
 async def kept(monkeypatch, w):
     """Member 20's three exchanges in #general, summarized; their messages."""
-    rechecks(w)
     events = await exchanges(w)
     summarizer(monkeypatch, w, reply=SAID)
     assert await build(w.fri.agent) == {'kept': True}
@@ -179,34 +168,3 @@ def test_fris_first_pass_after_it_starts_holds_every_summary_back_until_rechecke
         finally:
             await w.fri.close()
     run(scenario)
-
-
-# Sol round 1 of #354.
-
-GATES = ['before the first recheck claim']
-
-
-def gated(w, gate):
-    if gate.startswith('before'):
-        w.fri.agent.summaries_rechecked = False  # Started again.
-    else:
-        w.fri.capabilities = w.fri.capabilities - {RECHECKS}
-
-
-def panel(monkeypatch, w):
-    """My memory, opened in a DM; what it shows lands in the returned mock."""
-    from fri.fri_memory import profiled
-    shown = AsyncMock()
-    monkeypatch.setattr('fri.fri_panel.reply', shown)
-    monkeypatch.setattr('fri.fri_memory_panel.allowed', AsyncMock(return_value=True))
-    scope = profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '456',
-                             'conversation_id': 'private:900'})
-    interaction = Mock(spec=discord.Interaction, id=int(dm_control()['id']), guild_id=None, channel_id=DM,
-                       user=SimpleNamespace(id=20, display_name='friend'))
-    return shown, scope, interaction
-
-
-# HumanMint/fri#357 item 2.
-
-# HumanMint/fri#360.
-

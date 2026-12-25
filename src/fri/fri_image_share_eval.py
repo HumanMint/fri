@@ -5,7 +5,8 @@ from types import SimpleNamespace
 from .fri_agent_model import analyze
 from .fri_chat import ChatResult
 from .fri_image_request import image_request
-from .fri_image_share import ImageShare, descriptor
+from .fri_image_share import ImageShare
+from .surface.tools.text import IMAGE_SEARCH
 
 REQUEST = 'share a random sfw image featuring hatsune miku from danbooru'
 DETAILED_REQUEST = ("let's try another one\n\n"
@@ -18,7 +19,7 @@ DETAILED_REQUEST = ("let's try another one\n\n"
 async def evaluate(chat, model, effort, voice_notes, background, *, detailed=False):
     request = DETAILED_REQUEST if detailed else REQUEST
     context = {'model': model, 'effort': effort, 'facts': [], 'turns': [],
-        'actions': {'image_search': descriptor(), 'web_search': {'description': 'Public web lookup.'}},
+        'actions': {'image_search': {'description': IMAGE_SEARCH}, 'web_search': {'description': 'Public web lookup.'}},
         'voice_notes': voice_notes, 'requests_enabled': False}
     result = await chat.respond(request, context)
     action = result.action or {}

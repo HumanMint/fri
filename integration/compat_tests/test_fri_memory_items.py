@@ -8,7 +8,7 @@ import discord
 
 from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import control_body
-from fri.fri_memory_panel import EditMemory, MemoryView, allowed, memory_component
+from fri.fri_memory_panel import EditMemory, MemoryView, allowed
 
 
 def source():
@@ -52,17 +52,3 @@ def test_memory_controls_bind_member_audience_and_modal_and_send_exact_evidence(
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-
-def test_dm_memory_dispatch_only_admits_our_components_and_bound_modal():
-    interaction = SimpleNamespace(guild_id=None, type=SimpleNamespace(value=3),
-        message=SimpleNamespace(author=SimpleNamespace(id=99)),
-        data={'custom_id': 'fri:memory:open:'+'a'*32})
-    assert memory_component(interaction, 99)
-    interaction.message.author.id = 30
-    assert not memory_component(interaction, 99)
-    interaction.type.value = 5
-    interaction.data['custom_id'] = 'fri:memory:edit:'+'a'*32
-    assert memory_component(interaction, 99)  # The registered modal independently binds its member and scope.
-    interaction.data['custom_id'] = 'other:memory:edit:'+'a'*32
-    assert not memory_component(interaction, 99)

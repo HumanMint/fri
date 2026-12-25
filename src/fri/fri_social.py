@@ -17,7 +17,7 @@ from .fri_agent_model import STRING, obj
 from .fri_context import ChatSource, addressed_content, discord_source
 from .fri_errors import HELD, ControllerRejected
 from .fri_links import link_posts
-from .fri_memory import before_removal
+from .fri_memory import before_removal, units
 from .fri_memory_panel import channel_generation, forgets, withdrawals
 from .fri_outcomes import fallback
 from .fri_workspace import CHANGED, send_once, taken_back
@@ -54,15 +54,15 @@ def available(actions):
     return tools
 
 
-async def preparation_text(actions, context, pattern):
+async def preparation_text(actions, context):
     """One verified five-minute clarification can prepare a preview, never grant it."""
-    if pattern.search(actions.message):
+    if PLAN_REQUEST.search(actions.message):
         return actions.event.content
     turns = context.get('turns', [])
     if not turns or len(actions.message) > 240 or re.search(r"(?i)\b(cancel|forget|stop|never mind|unrelated|different|don't|dont)\b", actions.message):
         return ''
     previous = turns[-1]
-    if not previous.get('reply', '').rstrip().endswith('?') or not pattern.search(previous.get('input', '')):
+    if not previous.get('reply', '').rstrip().endswith('?') or not PLAN_REQUEST.search(previous.get('input', '')):
         return ''
     try:
         proof = ChatSource.model_validate({key: value for key, value in previous.get('source', {}).items() if key in ChatSource.model_fields})
@@ -112,7 +112,7 @@ async def execute(actions, action):
         return {'kind': kind, 'id': row['id'], 'task_kind': row['kind'], 'body': row['body'], 'local_time': row['local_time'],
                 'timezone': row['timezone'], 'due': row['due'], 'due_discord': f"<t:{int(row['due'])}:F>", 'state': row['state'],
                 'scope': 'this DM' if row['conversation_id'].startswith('private:') else 'this channel'}
-    request_text = await preparation_text(actions, current, PLAN_REQUEST)
+    request_text = await preparation_text(actions, current)
     if not request_text:
         return {'blocked': 'Ask explicitly for a game-night preview with its details. Earlier requests need a fresh matching clarification.'}
     if taken_back(actions):
@@ -191,14 +191,14 @@ def render(kind, row):
 def reminder_embed(row):
     """Keep the full exact text separate from metadata; never clip a confirmation."""
     body = discord.utils.escape_markdown(discord.utils.escape_mentions(row['body']))
-    if len(body.encode('utf-16-le'))//2 > 4096:
+    if units(body) > 4096:
         raise commands.UserFeedbackCheckFailure('The reminder text exceeds Discord’s embed limit. Prepare a shorter reminder.')
     return discord.Embed(description=body) if body else None
 
 
 def presentation(kind, row, steps=()):
     content, view = render(kind, row)
-    if len(content.encode('utf-16-le'))//2 > 2000:
+    if units(content) > 2000:
         raise commands.UserFeedbackCheckFailure('The preview exceeds Discord’s message limit. Prepare a shorter preview.')
     return {'content': fallback(steps, content), 'view': view, 'embed': reminder_embed(row) if kind == 'reminder' else None,
             'allowed_mentions': NO_MENTIONS}
@@ -232,7 +232,7 @@ class SocialButton(discord.ui.DynamicItem[discord.ui.Button], template=COMPONENT
         try:
             scope, revision = await identity(fri, interaction, self.kind)
             route = '/social/'+('reminders' if self.kind == 'reminder' else 'plans')+'/'+self.item_id
-            row = await fri.api('POST', route+'/decide', {**scope, 'source': discord_source(interaction).model_dump(),
+            await fri.api('POST', route+'/decide', {**scope, 'source': discord_source(interaction).model_dump(),
                 'revision': revision, 'decision': self.decision, 'preview_id': str(interaction.message.id)})
             # Always render current controller state, including votes delivered while
             # the preceding request was in flight. Edits never post another card.

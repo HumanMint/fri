@@ -12,10 +12,9 @@ from test_tool_executor import Fri, act, loop, said
 
 from fri import fri_chat
 from fri.agent.tools import TOOLS, ToolSpec, register
-from fri.agent.tools.schema import claude_tools, openai_tools, strict_fits, validate_args, within
+from fri.agent.tools.schema import claude_tools, openai_tools, validate_args
 from fri.fri_actions import Actions
 from fri.gene_controls import own_words
-from fri.persona.core import HASHES, VOICE
 
 STRING = {'type': 'string'}
 
@@ -54,9 +53,8 @@ def test_claude_tools_are_never_strict_and_follow_registration_order():
 
 def test_openai_tools_are_strict_only_where_the_tool_allows(registry):
     register(spec('maybe', {'task_id': STRING, 'when': STRING}, required=('task_id',)))
-    register(spec('bounded', {'task_id': {'type': 'string', 'maxLength': 5}}))
-    strict = {tool['name']: tool['strict'] for tool in openai_tools(['read_recent', 'maybe', 'bounded'])}
-    assert strict == {'read_recent': True, 'maybe': False, 'bounded': False}
+    strict = {tool['name']: tool['strict'] for tool in openai_tools(['read_recent', 'maybe'])}
+    assert strict == {'read_recent': True, 'maybe': False}
 
 
 @pytest.mark.parametrize('args', [
@@ -75,9 +73,6 @@ def test_the_checks_a_schema_names_hold_for_every_type():
                 {**ok, 'work_id': 'XYZ'}):
         with pytest.raises(ValueError):
             validate_args(save, bad, {})
-    with pytest.raises(ValueError):
-        validate_args(spec('typed', {'n': {'type': 'integer', 'minimum': 1, 'maximum': 3}, 's': {'type': 'string',
-                      'minLength': 2, 'pattern': '^a'}}), {'n': 4, 's': 'ab'}, {})
 
 
 # What a later area does: three tools, only register() and their own bodies, nothing in fri_chat or fri_runner.
@@ -124,12 +119,6 @@ def test_the_task_tools_keep_their_flags_and_arguments():
     assert validate_args(listing, {}, {}) == {} and validate_args(listing, {'include_recent': True}, {})
 
 
-def test_voice_stays_byte_for_byte():
-    import hashlib
-    assert hashlib.sha256(VOICE.encode()).hexdigest() == HASHES['VOICE'] == (
-        'c1706bb5daceee7448597a3d42ceae96c34e935d9058c8f8d7c8664d89013e18')
-
-
 def test_dm_history_read_back_stays_off_by_default(monkeypatch):
     from fri.fri_history_search import HistorySearch
     dm = Mock(spec=discord.Message)
@@ -173,22 +162,6 @@ def test_a_reply_keeps_only_links_the_lookup_verified():
     assert '[the post](<https://example.com/a>)' in kept and 'evil.example' not in kept and 'source 1' not in kept
     assert 'example.com' not in cite_reply(reply, receipt, allow_inline_links=False)  # An image search shows no links.
     assert 'example.com/a' in cite_reply('ok', receipt, include_sources=True)
-
-
-def test_within_skips_arguments_the_call_left_out_or_nulled():
-    check = within(timezone=40, context_note=10, count=(1, 5))
-    check({}, {})
-    check({'timezone': None, 'context_note': None, 'count': None}, {})
-    check({'timezone': 'UTC', 'context_note': 'short', 'count': 4}, {})
-    with pytest.raises(ValueError):
-        check({'context_note': 'x'*11}, {})
-
-
-def test_strict_mode_only_for_tools_it_can_express_at_every_depth():
-    nested = {'a': {'type': 'object', 'properties': {'b': {'type': 'string', 'maxLength': 3}}}}
-    closed = {'a': {'type': 'object', 'properties': {'b': STRING}, 'additionalProperties': False}}
-    assert strict_fits(closed) and not strict_fits(nested)
-    assert not strict_fits({'a': {'type': 'object', 'properties': {'b': STRING}}})
 
 
 def test_a_name_the_registry_lacks_never_makes_an_empty_tool_list():

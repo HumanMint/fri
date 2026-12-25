@@ -14,10 +14,8 @@ notes and questions out (see TRIGGERS), so an older controller, in a rollback wi
 """
 
 import json
-import sqlite3
 import time
 
-CAPABILITY = 'channel-withdrawals'
 KEPT_SECONDS = 90*86400  # As long as a note: the longest anything withdrawn here could otherwise have stayed.
 MOST = 100  # Channels and threads named at once.
 TABLES = '''
@@ -50,8 +48,6 @@ CREATE TRIGGER IF NOT EXISTS chat_pending_in_withdrawn_channel BEFORE INSERT ON 
 WHEN NEW.{WITHDRAWN_HERE.format(column='conversation_id')}
 BEGIN SELECT RAISE(IGNORE); END;
 '''
-TRIGGER_NAMES = ('chat_turn_in_withdrawn_channel', 'personal_note_from_withdrawn_channel',
-                 'personal_note_moved_to_withdrawn_channel', 'chat_pending_in_withdrawn_channel')
 # Tables holding what a public conversation saved, by conversation ("public:<id>"), and those keyed by the bare ID,
 # with no server named (what exploring read, which reads only Fri's own server). Learning reports, their cards,
 # channel summaries and archive observations go through gene #247's withdraw (see take).
@@ -63,8 +59,6 @@ BY_CHANNEL = ('fri_explore_members', 'fri_explore_queries', 'fri_explore_seen')
 # channel summary or an archive observation is found too (Sol round 3 of #243). Learning reports name theirs in their
 # card or body (see held).
 INVENTORY = ('agent_summaries', 'fri_explore_notes', *BY_CHANNEL)
-# The only tables a store may not have yet: each is made by its own module on first use, not when the store opens.
-OPTIONAL = frozenset(INVENTORY)
 
 
 def initialize(db):
@@ -125,17 +119,6 @@ def parents(store, guild, named):
     return {'ok': True}
 
 
-def rows(db, query, *args, table=None):
-    """A query, over `table` where that's one a store may not have set up yet (see OPTIONAL): none then. Any other
-    failure (a full disk, say) fails the call, and its transaction (Sol round 1 of #243, G4)."""
-    try:
-        return db.execute(query, args).fetchall()
-    except sqlite3.OperationalError as exc:
-        if table in OPTIONAL and str(exc) == f'no such table: {table}':
-            return []
-        raise
-
-
 def held(store, guild):
     """Every channel or thread the controller holds anything saved from (see withdraw), with the channel a thread is
     under where it's known. For Fri's check of those it may have missed the deletion of: one withdrawn before is listed
@@ -151,10 +134,9 @@ def held(store, guild):
                       "SELECT DISTINCT conversation_id FROM fri_tasks WHERE guild_id=? AND body<>''",  # Past its turns' week, still held.
                       *(f"SELECT DISTINCT 'public:'||channel_id FROM {table} WHERE guild_id=?" for table in ('fri_server_lore', 'fri_self_model')),
                       *(f'SELECT DISTINCT {column} FROM {table} WHERE guild_id=?' for table, column in BY_CONVERSATION)):
-            found |= {channel for row in rows(db, query, guild) if (channel := channel_of(row[0]))}
+            found |= {channel for row in db.execute(query, (guild,)) if (channel := channel_of(row[0]))}
         for table in INVENTORY:
-            found |= {str(row[0]) for row in rows(db, f'SELECT DISTINCT channel_id FROM {table}', table=table)
-                      if str(row[0]).isdigit()}
+            found |= {str(row[0]) for row in db.execute(f'SELECT DISTINCT channel_id FROM {table}') if str(row[0]).isdigit()}
         # A learning report, by the channel its card or body names. One withdrawn or expired to a breadcrumb holds
         # nothing; one held back holds what's set aside for it.
         for body, card in db.execute('SELECT r.body,c.body FROM agent_reports r LEFT JOIN agent_report_cards c ON '
@@ -168,8 +150,7 @@ def held(store, guild):
 
 def withdraw(store, guild, channels):
     """Channels and threads deleted in Discord: everything held from them, and from the threads under each channel,
-    goes, in one transaction (see take). Names the messages it took, for Fri's own fences (HumanMint/fri#372, Sol round
-    1, F1)."""
+    goes, in one transaction (see take). Names the messages it took, for Fri's own fences (HumanMint/fri#372)."""
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         return take(db, guild, channels, time.time())
@@ -231,12 +212,11 @@ def take(db, guild, channels, now):
     messages |= lored  # Replies may have drawn on them, past their turns' week.
     for table in ('fri_server_lore', 'fri_self_model'):  # Lore from it.
         db.execute(f'DELETE FROM {table} WHERE guild_id=? AND channel_id IN ({marks(ids)})', (guild, *ids))
-    # Learning reports and their cards keep a breadcrumb, channel summaries and archive observations go (gene #247,
-    # round 1's G5).
+    # Learning reports and their cards keep a breadcrumb, channel summaries and archive observations go (gene #247).
     from .fri_learning_sources import withdraw as withdraw_learning
     withdraw_learning(db, channels=ids)
     for table in BY_CHANNEL:
-        rows(db, f'DELETE FROM {table} WHERE channel_id IN ({marks(ids)})', *ids, table=table)
+        db.execute(f'DELETE FROM {table} WHERE channel_id IN ({marks(ids)})', ids)
     # Every message of it the controller knew of is deleted, as by its own deletion: a reply elsewhere that carried
     # one keeps a breadcrumb (gene #141), and a save still on its way that carried one keeps nothing (gene #149).
     Store._retire_drawn(db, guild, messages)

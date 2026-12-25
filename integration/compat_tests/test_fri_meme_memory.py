@@ -10,8 +10,8 @@ from compat_tests.test_fri_looking import picture, read_harness
 from compat_tests.test_fri_memes import attachment
 from compat_tests.test_fri_memes import harness as harness  # noqa: F401
 from fri.fri_actions import Actions
-from fri.fri_chat import INSTRUCTIONS
-from fri.fri_memes import INSTRUCTION, NOTE, Memes, carried, reacted
+from fri.fri_memes import NOTE, Memes, carried, reacted
+from fri.persona.core import INSTRUCTION, INSTRUCTIONS
 
 
 def test_a_reaction_keeps_what_fri_saw_with_whose_post_it_was(harness):  # noqa: F811
@@ -154,5 +154,3 @@ def test_notes_never_reach_the_state_file_so_a_restart_or_rollback_keeps_none(ha
         assert 'gigachad' not in h.agent.memes.path.read_text() and not {'author', 'note', 'emoji'} & entry.keys()
         assert Memes(h.agent).notes() == {}  # A restarted Fri, or an older one, finds nothing to keep or erase.
     asyncio.run(scenario())
-
-

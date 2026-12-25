@@ -16,10 +16,9 @@ import httpx
 
 from . import feedback as commands
 from .fri_agent_model import STRING, obj
-from .fri_errors import ControllerRejected, ControllerUnavailable
+from .fri_errors import ControllerRejected, ControllerUnavailable, log_failure
 from .fri_meme_media import load_image, sources, unsigned
 from .persona import joined, side
-from .persona.core import CHAT_LINE, INSTRUCTION, PERSONA  # noqa: F401 (the old names stay importable from here)
 from .privacy import clean
 from .private_files import private_json
 
@@ -146,23 +145,18 @@ class Memes:
             state['entries'] = {k: v for k, v in state['entries'].items() if v['at'] > now-KEEP}
             state['reactions'] = [at for at in state['reactions'] if at > now-86400]
         remaining = 2
-        # One maintainer-scoped channel initially; bounded even if configured with more.
+        # Bounded however many are configured.
         for channel_id in self.agent.state.get('meme_channels', [])[:3]:
             self.agent.progressed()  # Each channel and post a step of the heartbeat: two long looks aren't a stall.
             channel = self.fri.get_channel(int(channel_id))
             chat = self.chat(channel_id)
             if not self.readable(channel):
-                with self.state() as state:
-                    state['channels'][channel_id] = {**state['channels'].get(channel_id, {}),
-                        'name': clean(getattr(channel, 'name', ''), 60), 'last_check': now,
-                        'status': 'missing_channel_or_permissions'}
+                self.mark(channel_id, getattr(channel, 'name', ''), now, 'missing_channel_or_permissions')
                 continue
             try:
                 messages = [m async for m in channel.history(limit=20, oldest_first=False,
                     after=dt.datetime.fromtimestamp(now-86400, dt.timezone.utc))]
-                with self.state() as state:
-                    state['channels'][channel_id] = {**state['channels'].get(channel_id, {}),
-                        'name': clean(channel.name, 60), 'last_check': now, 'status': 'checked'}
+                self.mark(channel_id, channel.name, now, 'checked')
                 for message in messages:
                     self.agent.progressed()
                     if remaining <= 0:
@@ -192,9 +186,12 @@ class Memes:
                     await self.inspect(message, urls, profile, withdrawn=self.last_look(message, urls, profile, forgotten))
             except (discord.HTTPException, httpx.HTTPError, commands.UserFeedbackCheckFailure,
                     TimeoutError, ValueError):
-                with self.state() as state:
-                    state['channels'][channel_id] = {**state['channels'].get(channel_id, {}),
-                        'name': clean(channel.name, 60), 'last_check': now, 'status': 'check_failed'}
+                self.mark(channel_id, channel.name, now, 'check_failed')
+
+    def mark(self, channel_id, name, now, status):
+        with self.state() as state:
+            state['channels'][channel_id] = {**state['channels'].get(channel_id, {}),
+                'name': clean(name, 60), 'last_check': now, 'status': status}
 
     def heard(self, message):
         """A member's message just joined Fri's live view. In a chat meme channel, a laugh from a new member
@@ -230,8 +227,7 @@ class Memes:
 
     def lurked(self, task):
         self.tasks.discard(task)
-        if not task.cancelled() and task.exception() is not None:
-            LOG.info('Laugh check ended: %s', type(task.exception()).__name__)
+        log_failure(task, LOG, 'Laugh check')
 
     async def lurk(self, channel_id, post_id):
         """One check of a line other members laughed at, through inspect() like a meme post's, with the lines
@@ -335,9 +331,8 @@ class Memes:
         self.expire()
         return dict(self.noted)
 
-    def expire(self, now=None):
-        now = now or time.time()
-        self.noted = {key: note for key, note in self.noted.items() if note['at'] > now-KEEP}
+    def expire(self):
+        self.noted = {key: note for key, note in self.noted.items() if note['at'] > time.time()-KEEP}
 
     def drop(self, message_ids):
         """Forget the notes on these posts: the post or its author's privacy changed since."""
@@ -374,15 +369,10 @@ class Memes:
         if not self.noted or (self.refetching is not None and not self.refetching.done()):
             return
         task = self.refetching = asyncio.create_task(self.refetch())
-        task.add_done_callback(self.refetched)
+        task.add_done_callback(lambda task: log_failure(task, LOG, 'Meme note refetch'))
         done, _ = await asyncio.wait({task}, timeout=REFETCH_WAIT)
         if not done:
             LOG.info('Meme note refetch still waiting on Discord; the heartbeat moves on')
-
-    def refetched(self, task):
-        """A pass that fails after its heartbeat moved on is still logged, not left unretrieved."""
-        if not task.cancelled() and task.exception() is not None:
-            LOG.info('Meme note refetch ended: %s', type(task.exception()).__name__)
 
     async def refetch(self):
         """Drop the notes whose post was deleted or edited: a read can't return a deleted post, so nothing
@@ -442,10 +432,9 @@ class Memes:
             return
         now = time.time()
         with self.state() as state:
-            recent = [at for at in state['reactions'] if at > now-86400]
-            if len(recent) >= config['meme_daily_reactions'] or (recent and now-max(recent) < 3600):
+            if full(state, config, now):
                 return
-            state['reactions'] = [*recent, now]  # Budget ambiguous/failed sends conservatively too.
+            state['reactions'].append(now)  # Budget ambiguous/failed sends conservatively too.
         self.receipt(message, 'reaction_reserved', len(images))
         try:
             await current.add_reaction(result['reaction'])

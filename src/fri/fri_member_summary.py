@@ -21,22 +21,10 @@ from .fri_agent_model import (
     routing_enabled,
 )
 from .fri_errors import ControllerRejected, message_gone
-from .fri_memory import SUMMARIES, server_wide
+from .fri_memory import server_wide
 from .subscription import SubscriptionError
 
 LOG = logging.getLogger('fri.member_summary')
-CAPABILITY = SUMMARIES
-# The controller names a claim's messages, and those its earlier summary drew on, so each is checked against Discord
-# before any of it is sent or carried on (fri #333). Without it a claim can't be checked, so none is made.
-SOURCES = 'summary-sources'
-# The controller offers kept summaries to be rechecked against those messages, rebuilt or not (fri #349, see recheck).
-# Without it a kept one may hold a message deleted where Fri never heard of it, so none is used (see Fri.member_summary)
-# and none is built.
-RECHECKS = 'summary-rechecks'
-# And while one is held back until it's read again, it keeps what was made from it out of use too: a turn that copied
-# it, saved replies, drafts and reminders (fri #355). Without it those reach members while the summary can't be vouched
-# for, so none is used.
-HOLDS = 'summary-holds'
 SKEW = 5  # Seconds Discord's clock and the controller's may differ by, when an edit is placed against a save.
 SCHEMA = obj({'summary': STRING})
 INSTRUCTION = '''You keep a short running summary of what one member talked about with Fri lately, so Fri
@@ -125,7 +113,7 @@ async def build(agent):
             previous = None
         if previous and not isinstance(previous.get('messages'), list):
             previous = None  # What it drew on isn't known, so it can't be checked: not carried on (fri #333).
-        result, counters, status, ids = {}, {}, 'skipped', []
+        result, counters, status = {}, {}, 'skipped'
         # Every message the request would draw on, read again from Discord (fri #333): an exchange one of whose
         # messages is gone or edited since isn't sent, nor an earlier summary that drew on one, and it's withdrawn.
         try:
@@ -206,8 +194,8 @@ async def recheck(agent):
     where Fri never heard of it kept reaching other channels until it expired. Each heartbeat claims a few from the
     controller, with their messages and no member named, and answers each (see sources). No model call. The first
     claim since Fri started asks the controller to hold every summary back until it's rechecked: deletions Fri never
-    heard of happen while it's down. A controller rolled back past rechecks refuses; Fri then uses no summary (see
-    RECHECKS). Returns how each went."""
+    heard of happen while it's down. If the controller refuses, Fri uses no summary (see usable). Returns how each
+    went."""
     fresh = not getattr(agent, 'summaries_rechecked', False)
     agent.summaries_rechecked = False
     try:
@@ -220,7 +208,7 @@ async def recheck(agent):
         return None
     agent.summaries_rechecked = True
     done = []
-    for item in (claim or {}).get('summaries') or ():
+    for item in claim['summaries']:
         status = await sources(agent, item.get('messages'))
         try:
             await agent.fri.api('POST', f"/agent/member-summary/recheck/{item['id']}", {'status': status})
@@ -284,9 +272,7 @@ async def sources(agent, messages):
 
 
 def usable(fri):
-    """Whether any kept summary may be used or shown now (fri #349): only from a controller that rechecks them and
-    keeps what was made from one out of use while it's held back (HOLDS, fri #355), and only once this process's first
-    recheck claim has gone through, which holds every one back until it's read again (see recheck). A request
-    (Fri.member_summary), the DM's "what do you remember" and My memory all ask, My memory again in its last check
-    (Sol round 1 of #354)."""
+    """Whether any kept summary may be used or shown now (fri #349): only once this process's first recheck claim has
+    gone through, which holds every one back until it's read again (see recheck). A request (Fri.member_summary), the
+    DM's "what do you remember" and My memory all ask, My memory again in its last check (fri #354)."""
     return bool(getattr(getattr(fri, 'agent', None), 'summaries_rechecked', False))

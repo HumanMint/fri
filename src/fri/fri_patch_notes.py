@@ -25,13 +25,12 @@ from urllib.parse import urlsplit
 import discord
 
 from .fri_agent_model import STRING, obj
+from .fri_memory import units
 from .persona import joined, side
-from .persona.core import PATCH_NOTES  # noqa: F401
 from .private_files import private_json
 
 LIMIT = 2000  # Discord's message length, in UTF-16 units.
 MAX_PARTS = 4
-CHANGELOG_MARK = '<!-- changelog -->'
 RELEASE_PAGE = 'https://github.com/HumanMint/fri/releases/tag/v{version}'
 VERSION = re.compile(r'(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,5})')
 ID = re.compile(r'[1-9]\d{0,19}')
@@ -51,11 +50,6 @@ class PinFailed(Exception):
     """The notes are posted, but Discord didn't pin them; a rerun only tries the pin again."""
 
 
-def length(text):
-    """Discord's count: UTF-16 units, so most emoji count 2."""
-    return len(text.encode('utf-16-le')) // 2
-
-
 def parts(text):
     """Packs whole paragraphs (split at blank lines) into as few messages as fit."""
     text = text.replace('\r\n', '\n').strip()
@@ -64,22 +58,16 @@ def parts(text):
     chunks = ['']
     for paragraph in re.split(r'\n\s*\n', text):
         paragraph = paragraph.strip('\n')
-        if length(paragraph) > LIMIT:
+        if units(paragraph) > LIMIT:
             raise NotesRefused(f'a paragraph is over {LIMIT} characters')
         joined_text = f'{chunks[-1]}\n\n{paragraph}' if chunks[-1] else paragraph
-        if length(joined_text) <= LIMIT:
+        if units(joined_text) <= LIMIT:
             chunks[-1] = joined_text
         else:
             chunks.append(paragraph)
     if len(chunks) > MAX_PARTS:
         raise NotesRefused(f'the notes need {len(chunks)} messages; at most {MAX_PARTS} are sent')
     return chunks
-
-
-def summary_only(text):
-    if any(line.strip() == CHANGELOG_MARK for line in text.splitlines()):
-        raise NotesRefused(f'patch notes no longer attach a changelog: remove the {CHANGELOG_MARK} line and after')
-    return text
 
 
 def release_link(version):
@@ -95,7 +83,7 @@ def release_link(version):
 
 
 def channel_post(version, text):
-    summary = summary_only(text).strip()
+    summary = text.strip()
     if not summary:
         raise NotesRefused('the notes are empty')
     return f'{summary}\n\n{release_link(version)}'
@@ -209,7 +197,8 @@ async def pin_posted(version, *, token, data, guild_id, channel, out=print):
 
 
 async def send(version, text, *, token, owner_id, data, out=print, guild_id=None, channel=None):
-    text = summary_only(text) if channel is None else channel_post(version, text)
+    if channel is not None:
+        text = channel_post(version, text)
     chunks = parts(text)
     if channel is not None and len(chunks) != 1:
         raise NotesRefused(f'a channel post is one message, and this summary needs {len(chunks)}; shorten it')
@@ -248,7 +237,7 @@ async def send(version, text, *, token, owner_id, data, out=print, guild_id=None
                     raise SendFailed(f'Discord answered part {index} with message id {message.id!r} in {dm.id!r}')
                 part.update(message_id=str(message.id), channel_id=str(dm.id))
                 private_json(path, state)
-                out(f'part {index}/{len(chunks)}: sent as message {message.id} ({length(chunk)} chars)')
+                out(f'part {index}/{len(chunks)}: sent as message {message.id} ({units(chunk)} chars)')
             if channel is not None:
                 await pin(dm, entry, version, out)
                 private_json(path, state)
@@ -342,12 +331,12 @@ def main(argv=None):
         except UnicodeDecodeError:
             raise NotesRefused('the notes are not UTF-8') from None
         if args.command == 'preview':
-            post = summary_only(text) if args.channel is None else channel_post(args.version, text)
+            post = text if args.channel is None else channel_post(args.version, text)
             chunks = parts(post)
             if args.channel is not None and len(chunks) != 1:
                 raise NotesRefused(f'a channel post is one message, and this summary needs {len(chunks)}; shorten it')
             for index, chunk in enumerate(chunks, 1):
-                print(f'--- part {index} ({length(chunk)} chars)\n{chunk}')
+                print(f'--- part {index} ({units(chunk)} chars)\n{chunk}')
             return 0
         if args.command == 'draft':
             if not text.strip():

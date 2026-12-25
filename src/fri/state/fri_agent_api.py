@@ -76,15 +76,12 @@ class Finish(BaseModel):
     result: dict
     scanned: int = Field(ge=0, le=40)
     before: str | None = Field(default=None, pattern=r'^\d{1,25}$')
-    done: bool
     counters: dict
     error: str = Field(default='', max_length=200)
     oldest: float | None = Field(default=None, ge=0)
     newest: float | None = Field(default=None, ge=0)
     newest_id: str | None = Field(default=None, pattern=r'^\d{1,25}$')
-    scanned_ids: list[str] = Field(default_factory=list, max_length=25)
-    # With an error: Fri stopped the pass before its model was asked, so its reservation goes back (gene #262, Sol round
-    # 1 of #264). An older Fri never sends it, and an older controller ignores it.
+    # With an error: Fri stopped the pass before its model was asked, so its reservation goes back (gene #262).
     before_model: bool = False
 
 
@@ -92,7 +89,7 @@ def context_scope(settings, body):
     if settings.chat_channel_allowed(body.guild_id, body.channel_id):
         return True
     history = body.guild_id == settings.guild_id and body.channel_id in settings.agent_history_channels.split(',')
-    if not history and not settings.meme_channel_allowed(body.guild_id, body.channel_id):
+    if not body.channel_id or not history and not settings.meme_channel_allowed(body.guild_id, body.channel_id):
         raise HTTPException(403, 'Channel is outside Fri scope')
     return False
 
@@ -117,7 +114,7 @@ def register(app, store, settings, auth, actor):
     @app.post('/agent/admit', dependencies=[auth('fri')])
     def admit(body: Admission):
         actor(body)
-        return agent.admit(body.user_id, body.space, body.guild_id)
+        return agent.admit(body.user_id, body.space)
 
     @app.post('/agent/context', dependencies=[auth('fri')])
     def context(body: Context):
@@ -137,10 +134,7 @@ def register(app, store, settings, auth, actor):
     @app.post('/agent/authors/check', dependencies=[auth('fri')])
     def authors_check(body: AuthorCheck):
         """One call for the per-author profile reads attention used to recheck with (fri #84), in their channels."""
-        history = body.guild_id == settings.guild_id and body.channel_id in settings.agent_history_channels.split(',')
-        if not body.channel_id or not (settings.chat_channel_allowed(body.guild_id, body.channel_id) or history or
-                                       settings.meme_channel_allowed(body.guild_id, body.channel_id)):
-            raise HTTPException(403, 'Channel is outside Fri scope')
+        context_scope(settings, body)
         return store.check_authors([author.model_dump() for author in body.authors])
 
     @app.post('/agent/learning/claim', dependencies=[auth('fri')])

@@ -21,13 +21,6 @@ from compat_tests.test_fri_summary_generations import CHECK, REFUSED, sent, summ
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
 
-HOLDS = 'summary-holds'
-
-
-def holds(w):
-    if HOLDS not in w.fri.capabilities:
-        pytest.skip('needs a controller offering '+HOLDS)
-
 
 async def hold(w):
     """A start's first recheck claim, as Fri makes it: every summary is held back until it's read again."""
@@ -55,7 +48,6 @@ def test_a_summary_held_while_fri_thinks_keeps_the_reply_unsaid_and_the_summary_
     async def scenario():
         w = world(monkeypatch, tmp_path)
         try:
-            holds(w)
             await summarized_from(monkeypatch, w)
             saved, checks, before = len(turns(w)), len(sent(w, CHECK)), stored(w)
 
@@ -79,7 +71,6 @@ def test_a_saved_reply_on_a_held_summary_reads_as_withheld_in_the_next_request(m
     async def scenario():
         w = world(monkeypatch, tmp_path)
         try:
-            holds(w)
             await summarized_from(monkeypatch, w)
             model(w, recalls)
             await w.say(GAMING, 'fri what were we on about')
