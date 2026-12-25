@@ -16,11 +16,11 @@ import time
 import pytest
 
 from fri.state import store as controller
-from fri.state.fri_agent_store import AgentStore
 from fri.state.fri_memory_store import entries
 from fri.state.store import Conflict, Store
 from state.test_api import headers
 from state.test_fri_endings import source
+from state.test_message_fences import batch
 from state.test_saved_withdrawal import withdraw_saved
 from state.test_turn_withdrawal import MARKER, inputs, withdraw
 
@@ -122,21 +122,11 @@ def test_a_replaced_note_holds_the_members_new_words_and_stays(world):
 
 def test_a_learning_batch_reading_it_learns_nothing_from_it(world):
     client, store = world
-    agent = AgentStore(store, client.settings)
-    agent.update({'enabled': True}, 0, '9')
-    claim = agent.claim()
-    taken, kept = source(age=200, channel='51'), source(age=190, channel='51')
-    records = [{'id': taken['id'], 'user_id': '20', 'role_id': 'admin', 'revision': 0, 'text': LIKE,
-                'at': time.time()-200},
-               {'id': kept['id'], 'user_id': '20', 'role_id': 'admin', 'revision': 0,
-                'text': 'i play chess on weekends', 'at': time.time()-190}]
-    withdraw(client, taken['id'])  # While the batch was reading it.
-    agent.finish(claim['id'], records, {'summary': 'chat', 'notes': [
-        {'source_id': taken['id'], 'category': 'hobbies', 'evidence': LIKE},
-        {'source_id': kept['id'], 'category': 'games', 'evidence': 'i play chess on weekends'}]},
-        len(records), '100', False, {'input_tokens': 1, 'output_tokens': 1})
+    taken, kept, finish = batch(client, store)
+    withdraw(client, taken)  # While the batch was reading it.
+    finish()
     assert notes(store) == ['i play chess on weekends']
-    withdraw(client, kept['id'])  # And what it learned names its message.
+    withdraw(client, kept)  # And what it learned names its message.
     assert notes(store) == []
 
 

@@ -2,11 +2,11 @@
 
 import pytest
 from compat_tests.fri_reports_helpers import complete as complete
+from compat_tests.test_fri_learning import learning as learning
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from state.test_api import headers
-from state.test_fri_learning import learning as learning
 
 
 @pytest.mark.parametrize('removal', ['optout', 'expiry'])

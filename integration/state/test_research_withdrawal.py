@@ -2,9 +2,10 @@
 import json
 
 import pytest
+from compat_tests.shared_helpers import RECEIPT
 
 from state.test_fri_endings import source
-from state.test_fri_research import ASKED, RECEIPT, TOPIC, look_again, said
+from state.test_fri_research import ASKED, TOPIC, look_again, said
 
 
 def research(store):

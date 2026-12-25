@@ -58,7 +58,7 @@ def batch(client, store):
             {'source_id': taken['id'], 'category': 'hobbies', 'evidence': LIKE},
             {'source_id': kept['id'], 'category': 'games', 'evidence': 'i play chess on weekends'}]},
             len(records), '100', False, {'input_tokens': 1, 'output_tokens': 1})
-    return taken['id'], finish
+    return taken['id'], kept['id'], finish
 
 
 # The issue's orderings.
@@ -89,7 +89,7 @@ def test_a_members_own_message_deleted_before_its_save_landed_keeps_nothing(worl
 @pytest.mark.parametrize('deleted', [True, False], ids=['deleted', 'edited'])
 def test_a_learning_batch_reading_a_message_withdrawn_by_id_learns_nothing_from_it(world, deleted):
     client, store = world
-    taken, finish = batch(client, store)
+    taken, _, finish = batch(client, store)
     assert withdraw_saved(client, taken, deleted=deleted).json() == {'ok': True, 'removed': 0}  # While it reads.
     finish()
     assert notes(store) == ['i play chess on weekends']
@@ -102,7 +102,7 @@ def test_an_edit_leaves_the_rerun_that_answers_it_as_it_reads_now(world):
     edited, under the same ID. Not while a learning batch reads, either."""
     client, store = world
     said = source(age=5, channel='51')
-    _, finish = batch(client, store)  # In flight, so the edit leaves a fence.
+    _, _, finish = batch(client, store)  # In flight, so the edit leaves a fence.
     withdraw_saved(client, said['id'])
     assert [row[:2] for row in fences(store)] == [(said['id'], 0)]
     assert store.check_chat('20', 0, [], guild_id='123', messages=[said['id']]) == {'ok': True}
@@ -116,7 +116,7 @@ def test_an_edit_leaves_other_members_replies_that_carry_it(world):
     """Only a deletion retires a reply that carried the message (gene #150)."""
     client, store = world
     nearby = source(age=30, channel='51')['id']
-    _, finish = batch(client, store)
+    _, _, finish = batch(client, store)
     withdraw_saved(client, nearby)
     assert reply(store, drew_on=[nearby]).get('kept', True) is True and replies(store) == ['about that: '+MARKER]
     finish()

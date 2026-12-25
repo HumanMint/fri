@@ -9,11 +9,11 @@ wordless breadcrumb, delivered or not, and the channel summary goes. One that re
 from dataclasses import replace
 
 import pytest
+from compat_tests.test_fri_learning import learning  # noqa: F401 (the fixture)
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.fri_agent_store import AgentStore, snowflake_floor
-from state.test_fri_learning import learning  # noqa: F401 (the fixture)
 from state.test_saved_withdrawal import withdraw_saved
 
 LIKE, OTHER, SUMMARY = 'I love trance', 'see you at the rave at nine', 'They planned a trance night'

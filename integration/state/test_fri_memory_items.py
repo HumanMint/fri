@@ -1,20 +1,17 @@
 import time
 
 import pytest
+from compat_tests.shared_helpers import control_body
+from compat_tests.test_fri_memory_items import source
 
 from fri.state.fri_memory_store import edit, entries, save
 from fri.state.store import Conflict, Store
 from state.test_api import headers
-from state.test_gene_controls import control_body
 
 
 def remember(store, text='I like Minecraft', category='games', scope='public:1', revision=0):
     return store.save_chat('123', scope, '20', revision, text, 'noted', 'model', 'high',
                           notes=[{'category': category, 'evidence': text}])
-
-
-def source():
-    return {**control_body()['source'], 'kind': 'discord_interaction'}
 
 
 def test_preferences_keep_several_per_category_dedupe_bound_and_survive_restart(store):

@@ -4,13 +4,13 @@ the member said before it is learned or stamped with a later revision (HumanMint
 import time
 from dataclasses import replace
 
+from compat_tests.test_fri_learning import learning as learning
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.fri_agent_store import AgentStore, snowflake_floor
 from fri.state.fri_memory_store import HORIZON, removed
 from state.test_api import headers
-from state.test_fri_learning import learning as learning
 
 
 def profile(client, user='11'):

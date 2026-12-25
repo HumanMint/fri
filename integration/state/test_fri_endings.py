@@ -8,13 +8,13 @@ from types import SimpleNamespace
 import discord
 import httpx
 import pytest
+from compat_tests.test_fri_continuity import arm, origin
 
 from fri.fri_chat import Chat
 from fri.state.fri_responses import quick_closure
 from fri.state.store import Conflict, Store
 from state.test_api import headers
 from state.test_fri_chat import response_event
-from state.test_fri_continuity import arm, origin
 
 # Distinct synthetic events made in the same millisecond get distinct IDs, as Discord's own sequence bits do: two
 # sources sharing an ID are one message to Gene (its owner check refuses another member's press with it, #232).

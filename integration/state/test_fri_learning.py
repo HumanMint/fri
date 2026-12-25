@@ -3,24 +3,10 @@
 from dataclasses import replace
 
 import pytest
+from compat_tests.test_fri_learning import learning as learning
 
-from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore, snowflake_floor
 from fri.state.store import Store
-
-
-@pytest.fixture
-def learning(tmp_path, monkeypatch):
-    clock = [1792450800.0]
-    monkeypatch.setattr('fri.state.fri_agent_store.time.time', lambda: clock[0])
-    settings = Settings(tmp_path/'learning.db', '123', '10', 'runtime-'+'x'*32,
-        'worker-'+'x'*32, 'deploy-'+'x'*32, workshop_channel_id='456',
-        fri_token='fri-'+'x'*32, agent_channels='1,2', agent_history_channels='1,2', agent_role_id='90')
-    store = Store(settings.db)
-    store.update_chat_models(['gpt-6-luna', 'gpt-6.2-sol'])
-    agent = AgentStore(store, settings)
-    agent.update({'enabled': True}, 0, 'owner')
-    return clock, store, settings, agent
 
 
 def value(store, key):

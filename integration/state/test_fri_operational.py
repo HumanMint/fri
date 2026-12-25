@@ -5,12 +5,12 @@ from unittest.mock import patch
 
 import discord
 import pytest
+from compat_tests.shared_helpers import control_body
+from compat_tests.test_fri_continuity import arm
 
 from fri.state.fri_operation_store import LIMIT, admit, command
 from fri.state.store import Store
 from state.test_api import headers
-from state.test_fri_continuity import arm
-from state.test_gene_controls import control_body
 
 
 def body(text='fri queue', **changes):

@@ -6,11 +6,11 @@ import time
 from dataclasses import replace
 
 import discord
+from compat_tests.test_fri_learning import learning as learning
 from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from state.test_api import headers
-from state.test_fri_learning import learning as learning
 
 
 def test_the_profile_says_when_memory_was_last_turned_off_apart_from_removals(learning):
