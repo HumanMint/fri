@@ -6,8 +6,8 @@ import os
 
 import pytest
 
-# These measure real time or must start a process within seconds, so nothing may run beside them. No test in
-# integration/state matches: its shards have a runner each. Running those side by side needs its timed tests here.
+# These measure real time or must start a process within seconds, so nothing may run beside them. State shards have a
+# runner each, so their timed tests already run alone and stay in the shards.
 ALONE = (
     'test_the_loop_keeps_turning_', 'test_stopping_the_controller_frees_a_parked_poll_at_once',
     'test_a_ten_person_turn_stays_light', 'test_a_long_message_costs_linear_time',
@@ -35,13 +35,17 @@ def pytest_configure(config):
     _SHARD = index, count
 
 
+def _timed(item):
+    return item.name.startswith(ALONE) and not item.nodeid.startswith('integration/state/')
+
+
 def pytest_collection_modifyitems(config, items):
     if _SHARD is None:
         return
     if _SHARD == 'alone':
-        kept = [item for item in items if item.name.startswith(ALONE)]
+        kept = [item for item in items if _timed(item)]
     else:
         index, count = _SHARD
-        kept = [item for item in items if not item.name.startswith(ALONE)][index::count]
+        kept = [item for item in items if not _timed(item)][index::count]
     config.hook.pytest_deselected(items=[item for item in items if item not in kept])
     items[:] = kept
