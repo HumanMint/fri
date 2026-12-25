@@ -12,7 +12,7 @@ def fixture(count=51):
     state = {'enabled': True, 'revision': 0, 'entries': [
         {'id': i, 'category': 'games', 'evidence': f'I like synthetic game {i}',
          'expires_at': 2000000000, 'scope': 'server'} for i in range(1, count+1)]}
-    cog = NS(user=NS(id=99), profiles=False, capabilities=(),
+    cog = NS(user=NS(id=99), capabilities=(), get_channel=lambda _: None,
              agent=NS(member=AsyncMock(return_value=True), revision=AsyncMock(return_value=0),
                       forget=Mock(), erased={}), api=AsyncMock(return_value=state))
     scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900'}
@@ -97,8 +97,6 @@ def test_other_member_cannot_turn_pages():
 def test_pager_components_fit_discord_rows():
     async def scenario():
         cog, scope, state, click = fixture()
-        cog.profiles = True
-        scope['profiles'] = True
         state['summary'] = {'text': 'synthetic summary'}
         state['entries'][25]['scope'] = 'public:1'
         cog.get_channel = lambda cid: NS(name='synthetic')

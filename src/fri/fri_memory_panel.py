@@ -102,13 +102,11 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     if state.get('summary') and not summaries_usable(cog):  # As a request would use it (fri #354).
         state = {**state, 'summary': None}
     screening = withdrawals(cog)  # As the screen just left them, with nothing awaited between (fri #322).
-    profiles = getattr(cog, 'profiles', False)
     lines = [notice] if notice else []
     lines += ['Memory is '+('on.' if state['enabled'] else 'off.'),
               'Server-wide preferences follow you around the server; the rest stay where you said them, and what '
               'you’re working on always starts there. '
-              'At most three per category. Each expires after 90 days.' if profiles else
-              'Up to ten preferences here, at most three per category. Each expires after 90 days.']
+              'At most three per category. Each expires after 90 days.']
     summary = state.get('summary')
     if summary:  # Fri's own words, kept apart from the member's: it's the one thing here a model wrote.
         lines.append(f"**My summary of what we’ve talked about lately** (from channels everyone in the server can "
@@ -127,8 +125,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     lines.append(f"page {view.page+1} of {max(1, (len(state['entries'])+SHOWN-1)//SHOWN)}")
     listed = []
     for entry in page_entries:
-        where = f" · {place(cog, scope, entry)}" if profiles and 'scope' in entry else ''
-        line = (f"• {entry['category']}{where}: {discord.utils.escape_markdown(entry['evidence'])} "
+        line = (f"• {entry['category']} · {place(cog, scope, entry)}: {discord.utils.escape_markdown(entry['evidence'])} "
                 f"(expires <t:{int(entry['expires_at'])}:d>)")
         if units('\n\n'.join(lines+listed+[line])) > 3000:  # Room for the selected note and footer inside an embed's 4096.
             break
@@ -139,7 +136,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     if view.selected and view.selected not in page_entries[:len(listed)]:
         lines.append('selected: '+discord.utils.escape_markdown(view.selected['evidence']))
     if not state['entries']:
-        lines.append('No saved preferences.' if profiles else 'No saved preferences in this conversation.')
+        lines.append('No saved preferences.')
     if tasks:  # Scheduled tasks and check-ins: Fri's, for this member, with a way to cancel each.
         lines.append('**Scheduled tasks & check-ins**')
         for task in tasks:
@@ -151,9 +148,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
                 break
             lines.append(line)
     lines.append('Editing or removing one clears recent saved chats where it showed, everywhere in the server for a '
-                 'server-wide one'+(' or the summary' if summary else '')+'. Discord posts and backups are separate.'
-                 if profiles else
-                 'Editing or removing a preference clears recent saved context here. Discord posts and backups are separate.')
+                 'server-wide one'+(' or the summary' if summary else '')+'. Discord posts and backups are separate.')
     from .fri_panel import HomeView, card, reply
     # Whose words the summary drew on, and which summary it is, as the chat context a request reads them (fri #315).
     drawn = (await cog.api('POST', '/chat/context', scope)).get('member_summary') or {} if summary else None
@@ -226,11 +221,6 @@ async def screened(cog, scope, state):
     return turns.screen(place_notes(cog.get_channel, context, scope['conversation_id']), state, scope.get('user_id'))
 
 
-def movable(scope):
-    """A note moves only from a private chat, where the member sees all of it, and only if the controller can."""
-    return scope.get('profiles') and scope['conversation_id'].startswith('private:')
-
-
 def place(cog, scope, entry):
     return note_place(cog.get_channel, entry['scope'], scope['conversation_id'],
                       public=scope['conversation_id'].startswith('public:'))
@@ -280,8 +270,7 @@ class MemoryView(discord.ui.View):
             choose = discord.ui.Select(placeholder='Choose a saved preference',
                 custom_id='fri:memory:choose:'+uuid.uuid4().hex, options=[discord.SelectOption(
                     label=clip(row['evidence'], 100), value=str(row['id']),
-                    description=clip(row['category']+(' · '+place(cog, scope, row) if getattr(cog, 'profiles', False)
-                                                      and 'scope' in row else ''), 100),
+                    description=clip(row['category']+' · '+place(cog, scope, row), 100),
                     default=row['id'] == selected) for row in state['entries'][self.page*SHOWN:(self.page+1)*SHOWN]])
             async def choose_entry(interaction):
                 if await self.interaction_check(interaction):
@@ -324,7 +313,7 @@ class MemoryView(discord.ui.View):
             replace = discord.ui.Button(label='Edit selected', custom_id='fri:memory:replace:'+uuid.uuid4().hex)
             replace.callback = self.replace
             self.add_item(replace)
-            if movable(scope):
+            if scope['conversation_id'].startswith('private:'):
                 # Only the member's press moves a note between their profile and this private chat.
                 # Sharing widens who sees a note, so it takes a second press; keeping it here narrows, so it doesn't.
                 server = self.selected.get('scope') == 'server'
