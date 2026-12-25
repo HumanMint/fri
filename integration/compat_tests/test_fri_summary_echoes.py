@@ -2,7 +2,7 @@
 
 Gene retires a saved reply that drew on the member's summary once that summary goes (gene #112): /chat/messages/sources
 reports it as no longer verbatim. The echo of it in the live view is rechecked there before a later turn reuses it,
-before every request, and before delivery. Against the real controller; an older one runs Fri as before."""
+before every request, and before delivery. Against the real controller."""
 
 import asyncio
 from types import SimpleNamespace

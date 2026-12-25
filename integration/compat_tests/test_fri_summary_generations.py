@@ -1,6 +1,6 @@
 """gene #91: a turn whose model request had Fri's summary of the member carries that summary's generation on its checks
 and its save. A withdrawal that drops the summary moves the generation, so the controller refuses the turn and its reply
-is withheld, as for other withdrawn evidence. Against the real controller; an older one runs Fri as before."""
+is withheld, as for other withdrawn evidence. Against the real controller."""
 
 import asyncio
 import json

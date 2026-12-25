@@ -1,7 +1,6 @@
 """A post with an uploaded still beside a video link's card (YouTube, Twitch, an X video): Fri looks at the still,
 and at the card's thumbnail only through Discord's preview proxy within the image limits, and says it couldn't
-watch the video. Brainstorm round 2, N2a's last gap: such a post used to be skipped whole, and the speaker's own
-got the canned "can't watch videos" line despite the still."""
+watch the video."""
 
 import asyncio
 import copy

@@ -6,7 +6,7 @@ other channels until the summary expired, 30 days on. Fri now claims a few kept 
 offering summary-rechecks, reads their messages again (no model call), and says how it went: one gone, or edited
 after its exchange was saved, is withdrawn as its event would have withdrawn it, and the summary goes; one Discord
 can't vouch for now is held back until it can. The first claim after Fri starts holds every summary back until it's
-rechecked. Without that controller, Fri uses no summary at all.
+rechecked.
 """
 import asyncio
 import datetime as dt
@@ -42,7 +42,7 @@ def rechecks(w):
 
 
 async def recheck(agent):
-    """A recheck pass, as the heartbeat runs one (nothing, before fri #349)."""
+    """A recheck pass, as the heartbeat runs one."""
     import fri.fri_member_summary as summaries
     passing = getattr(summaries, 'recheck', None)
     result = await passing(agent) if passing else None
@@ -123,7 +123,7 @@ def test_the_repro_a_message_deleted_unheard_after_its_exchanges_aged_out_takes_
 
 @pytest.mark.parametrize('edit', ['after its exchange was saved', 'before it was saved'])
 def test_an_edit_takes_the_summary_only_once_it_came_after_the_save(monkeypatch, tmp_path, edit):
-    """As a build reads one (Sol round 1 of #348, B3): an edit before the save may be what was summarized, so it stays."""
+    """As a build reads one (#348): an edit before the save may be what was summarized, so it stays."""
     async def scenario():
         w = world(monkeypatch, tmp_path)
         try:
