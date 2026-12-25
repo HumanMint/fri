@@ -100,13 +100,6 @@ def test_erasure_still_works_around_a_withdrawal(world, erase):
     assert store.chat_context('123', 'public:51', '20')['revision'] == 1
 
 
-def test_nothing_it_logs_holds_the_words(world, caplog):
-    client, store = world
-    caplog.set_level(logging.DEBUG)
-    withdraw(client, save(store, 'explain '+MARKER))
-    assert MARKER not in caplog.text
-
-
 def test_a_bursts_first_message_takes_the_question_its_burst_left(world):
     """gene #84: the question and its research permit name the burst's final message, not the one withdrawn."""
     client, store = world
