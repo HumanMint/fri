@@ -1,6 +1,4 @@
-"""Builds the requests the golden files pin: today's Chat.payload and claude_request, INSTRUCTIONS swapped for a placeholder.
-
-Each golden file is the tokenized request."""
+"""Builds the requests the golden files pin: today's Chat.payload and claude_request, INSTRUCTIONS swapped for a placeholder."""
 
 import copy
 import hashlib
