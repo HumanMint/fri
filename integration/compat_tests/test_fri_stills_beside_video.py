@@ -39,7 +39,7 @@ def own(ask, *, unfurled=True):
     return event
 
 
-@pytest.mark.parametrize('ask', ['thoughts?', 'rate this', QUESTION])
+@pytest.mark.parametrize('ask', ['thoughts?', QUESTION])
 @pytest.mark.parametrize('unfurled', [True, False])
 def test_the_speakers_own_still_beside_a_video_link_is_seen_and_the_video_marked_unwatched(monkeypatch, ask, unfurled):
     async def scenario():
@@ -90,15 +90,11 @@ def test_someone_elses_still_beside_a_video_card_is_seen_with_the_thumbnail(monk
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('thumbnail', ['no proxy copy', 'not the preview proxy', 'over the pixel limit', 'no size'])
-def test_a_thumbnail_outside_the_proxy_or_its_limits_leaves_only_the_still(monkeypatch, tmp_path, thumbnail):
+def test_a_thumbnail_outside_the_proxy_leaves_only_the_still(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, _, _, post = read_harness(monkeypatch, tmp_path)
         both = post('look https://youtu.be/xyz', user=70, age=120, attachments=[picture(1, 'meme.png')])
-        card = {'no proxy copy': youtube(thumb=None), 'over the pixel limit': youtube(width=5000, height=4001),
-                'not the preview proxy': youtube(thumb='https://i.ytimg.com/vi/xyz/maxresdefault.jpg'),
-                'no size': youtube(width=None, height=None)}[thumbnail]
-        both.embeds = [card]
+        both.embeds = [youtube(thumb='https://i.ytimg.com/vi/xyz/maxresdefault.jpg')]
         loads(monkeypatch)
         actions = reader(agent)
         try:

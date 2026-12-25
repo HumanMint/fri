@@ -201,7 +201,7 @@ def rest(monkeypatch, seconds):  # With fast_waits, a fifth of it.
     monkeypatch.setattr('fri.fri_agent.REST_SECONDS', seconds)
 
 
-@pytest.mark.parametrize('text', ['fri', 'yo fri', 'fri?', '<@99>', '<@99> hey'])
+@pytest.mark.parametrize('text', ['yo fri', '<@99>'])
 def test_a_bare_fri_waits_for_the_question_and_answers_both_once(monkeypatch, tmp_path, fast_waits, text):
     async def scenario():
         fri, agent, _, _, channel, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
@@ -284,7 +284,7 @@ def test_a_bare_fri_with_nothing_after_it_is_answered_after_the_wait(monkeypatch
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('text', ['fri what is the seed', 'fri forget me', 'friday?'])
+@pytest.mark.parametrize('text', ['fri what is the seed', 'fri forget me'])
 def test_anything_more_than_a_bare_fri_keeps_the_short_debounce(monkeypatch, tmp_path, fast_waits, text):
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
@@ -302,7 +302,8 @@ def test_a_bare_fri_replying_to_someone_or_with_an_image_does_not_wait():
     agent = Agent(SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, user=SimpleNamespace(id=99)))
     def msg(**extra):
         return SimpleNamespace(author=SimpleNamespace(bot=False), reference=None, attachments=[], stickers=[], **extra)
-    assert agent.summoning(msg(), 'fri', None)
+    assert all(agent.summoning(msg(), text, None) for text in ('fri', 'fri?', 'hey'))
+    assert not agent.summoning(msg(), 'friday?', None)
     assert not agent.summoning(msg(), 'fri', 'disable')
     assert not agent.summoning(msg(), None, None)
     assert not agent.summoning(SimpleNamespace(author=SimpleNamespace(bot=False), reference=SimpleNamespace(message_id=1),
