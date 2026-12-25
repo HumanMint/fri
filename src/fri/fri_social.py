@@ -17,7 +17,7 @@ from .fri_agent_model import STRING, obj
 from .fri_context import ChatSource, addressed_content, discord_source
 from .fri_errors import HELD, ControllerRejected
 from .fri_links import link_posts
-from .fri_memory import before_removal
+from .fri_memory import before_removal, units
 from .fri_memory_panel import channel_generation, forgets, withdrawals
 from .fri_outcomes import fallback
 from .fri_workspace import CHANGED, send_once, taken_back
@@ -191,14 +191,14 @@ def render(kind, row):
 def reminder_embed(row):
     """Keep the full exact text separate from metadata; never clip a confirmation."""
     body = discord.utils.escape_markdown(discord.utils.escape_mentions(row['body']))
-    if len(body.encode('utf-16-le'))//2 > 4096:
+    if units(body) > 4096:
         raise commands.UserFeedbackCheckFailure('The reminder text exceeds Discord’s embed limit. Prepare a shorter reminder.')
     return discord.Embed(description=body) if body else None
 
 
 def presentation(kind, row, steps=()):
     content, view = render(kind, row)
-    if len(content.encode('utf-16-le'))//2 > 2000:
+    if units(content) > 2000:
         raise commands.UserFeedbackCheckFailure('The preview exceeds Discord’s message limit. Prepare a shorter preview.')
     return {'content': fallback(steps, content), 'view': view, 'embed': reminder_embed(row) if kind == 'reminder' else None,
             'allowed_mentions': NO_MENTIONS}

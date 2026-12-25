@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 import discord
 
 from .fri_agent_model import STRING, obj
+from .fri_memory import units
 from .persona import joined, side
 from .private_files import private_json
 
@@ -49,11 +50,6 @@ class PinFailed(Exception):
     """The notes are posted, but Discord didn't pin them; a rerun only tries the pin again."""
 
 
-def length(text):
-    """Discord's count: UTF-16 units, so most emoji count 2."""
-    return len(text.encode('utf-16-le')) // 2
-
-
 def parts(text):
     """Packs whole paragraphs (split at blank lines) into as few messages as fit."""
     text = text.replace('\r\n', '\n').strip()
@@ -62,10 +58,10 @@ def parts(text):
     chunks = ['']
     for paragraph in re.split(r'\n\s*\n', text):
         paragraph = paragraph.strip('\n')
-        if length(paragraph) > LIMIT:
+        if units(paragraph) > LIMIT:
             raise NotesRefused(f'a paragraph is over {LIMIT} characters')
         joined_text = f'{chunks[-1]}\n\n{paragraph}' if chunks[-1] else paragraph
-        if length(joined_text) <= LIMIT:
+        if units(joined_text) <= LIMIT:
             chunks[-1] = joined_text
         else:
             chunks.append(paragraph)
@@ -241,7 +237,7 @@ async def send(version, text, *, token, owner_id, data, out=print, guild_id=None
                     raise SendFailed(f'Discord answered part {index} with message id {message.id!r} in {dm.id!r}')
                 part.update(message_id=str(message.id), channel_id=str(dm.id))
                 private_json(path, state)
-                out(f'part {index}/{len(chunks)}: sent as message {message.id} ({length(chunk)} chars)')
+                out(f'part {index}/{len(chunks)}: sent as message {message.id} ({units(chunk)} chars)')
             if channel is not None:
                 await pin(dm, entry, version, out)
                 private_json(path, state)
@@ -340,7 +336,7 @@ def main(argv=None):
             if args.channel is not None and len(chunks) != 1:
                 raise NotesRefused(f'a channel post is one message, and this summary needs {len(chunks)}; shorten it')
             for index, chunk in enumerate(chunks, 1):
-                print(f'--- part {index} ({length(chunk)} chars)\n{chunk}')
+                print(f'--- part {index} ({units(chunk)} chars)\n{chunk}')
             return 0
         if args.command == 'draft':
             if not text.strip():

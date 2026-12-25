@@ -11,6 +11,7 @@ import httpx
 from . import feedback as commands
 from .fri_context import discord_source
 from .fri_errors import HELD, ControllerRejected
+from .fri_memory import units
 from .fri_outcomes import fallback
 from .guild_channels import guild_channels
 from .privacy import clean
@@ -251,7 +252,7 @@ async def send_once(fri, post, *, transport=None, embed=None, reply_to=None, use
     reply_to quotes a message in the same channel, and Discord refuses the send if it's gone.
     """
     target = str(int(post['target_id']))
-    if len(post['body'].encode('utf-16-le'))//2 > 2000:
+    if units(post['body']) > 2000:
         raise ValueError('Message content exceeds Discord’s UTF-16 limit')
     payload = {'content': post['body'], 'allowed_mentions': {'parse': [], **({'users': [str(int(u)) for u in users]} if users else {})},
                'nonce': str(int(post['id'][:20], 16)), 'enforce_nonce': True, 'flags': 4}
@@ -259,7 +260,7 @@ async def send_once(fri, post, *, transport=None, embed=None, reply_to=None, use
         payload['message_reference'] = {'message_id': str(int(reply_to)), 'channel_id': target,
                                         'fail_if_not_exists': True}
     if embed is not None:
-        if len(embed.get('description', '').encode('utf-16-le'))//2 > 4096:
+        if units(embed.get('description', '')) > 4096:
             raise ValueError('Reminder embed exceeds Discord’s UTF-16 limit')
         payload.update(embeds=[embed], flags=0)
     async with asyncio.timeout(25), httpx.AsyncClient(timeout=20, trust_env=False, follow_redirects=False, transport=transport) as client:
