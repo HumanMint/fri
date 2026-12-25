@@ -441,21 +441,16 @@ class Agent:
             **self.identity(user, self.fri.guild_id), 'channel_id': str(channel)})
 
     async def profiles(self, channel, users):
-        """Many members' profiles in one controller call; one by one where profile is replaced or the controller lacks it."""
+        """Many members' profiles in one controller call; one by one where a test replaced profile."""
         users = list(dict.fromkeys(map(str, users)))
-        one_by_one = 'profile' in self.__dict__ or type(self).profile is not Agent.profile
+        if 'profile' in self.__dict__:
+            return {user: await self.profile(channel, user) for user in users}
         found = {}
-        try:
-            for start in range(0, 0 if one_by_one else len(users), 100):  # The controller takes at most 100 ids a call.
-                got = await self.fri.api('POST', '/agent/contexts', {
-                    'guild_id': str(self.fri.guild_id), 'channel_id': str(channel), 'user_ids': users[start:start+100]})
-                if not isinstance(got, dict) or not isinstance(got.get('profiles'), dict):
-                    break  # An older controller (or a stand-in) that doesn't know the path.
-                found.update(got['profiles'])
-        except ControllerRejected as exc:
-            if exc.status not in (404, 405):
-                raise
-        return {**found, **{user: await self.profile(channel, user) for user in users if user not in found}}
+        for start in range(0, len(users), 100):  # The controller takes at most 100 ids a call.
+            found.update((await self.fri.api('POST', '/agent/contexts', {
+                'guild_id': str(self.fri.guild_id), 'channel_id': str(channel),
+                'user_ids': users[start:start+100]}))['profiles'])
+        return found
 
     async def member(self, user, fresh=False, guild_id=None):
         guild_id = guild_id or self.fri.guild_id
