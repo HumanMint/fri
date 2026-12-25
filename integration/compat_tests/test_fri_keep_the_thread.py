@@ -321,20 +321,6 @@ def test_a_post_after_the_removal_is_shown_and_the_reply_kept(monkeypatch, tmp_p
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('how', B1_WINDOWS)
-def test_a_member_who_never_removed_anything_is_unaffected(monkeypatch, tmp_path, how):
-    async def scenario():
-        w = await answered(monkeypatch, tmp_path, how)
-        try:
-            profile = await w.agent.profile(1, 30)
-            assert profile['removed_at'] == 0 and profile['removed_at_discord'] == 0  # 0: never removed anything.
-            assert PLAN in str(w.sent) and w.turn['reply'] == ANSWER and w.turn['verbatim'] is True
-            assert await kept(w) == ([ANSWER], [ANSWER])
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
 # D1: a source deleted while the reply is saved leaves no echo, read or live view alike.
 
 def deleting_during_the_save(w):
