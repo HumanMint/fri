@@ -13,6 +13,7 @@ import time
 import discord
 
 from .fri_errors import ControllerRejected, ControllerUnavailable
+from .fri_usage import normalized
 from .private_files import private_json
 
 LOG = logging.getLogger('fri.watch')
@@ -45,10 +46,7 @@ def held_for(why):
 
 
 def health_requested(text):
-    text = ' '.join(text.casefold().replace('’', "'").split()).strip(' .!?')
-    text = re.sub(r'^(?:(?:hey|yo)\s+)?fri\b[,:]?\s*', '', text)
-    text = re.sub(r'^(?:please|pls)\s+', '', text)
-    return bool(HEALTH.fullmatch(text))
+    return bool(HEALTH.fullmatch(normalized(text)))
 
 
 def span(seconds):

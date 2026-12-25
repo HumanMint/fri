@@ -9,6 +9,7 @@ from .fri_context import discord_source
 from .fri_member_summary import usable as summaries_usable
 from .fri_memory import clip, note_place, profiled, units
 from .fri_reports import privacy_change
+from .previews import erasures
 
 NO_MENTIONS = discord.AllowedMentions.none()
 SHOWN = 25  # Discord's limit for one select menu.
@@ -65,8 +66,7 @@ async def allowed(cog, interaction, scope, *, message=True, tell=False):
 def forgets(agent):
     """Every member's "forget me"s taken in here so far, by ID as text (see Agent.forget): what makes a listing read
     before them stale. A member's own memory control isn't one."""
-    counts = getattr(agent, 'erased', None)
-    return {str(member): count for member, count in counts.items()} if isinstance(counts, dict) else {}
+    return erasures(agent, 'erased')
 
 
 def channel_generation(cog):
