@@ -4,7 +4,6 @@ Gene retires a saved reply that drew on the member's summary once that summary g
 reports it as no longer verbatim. The echo of it in the live view is rechecked there before a later turn reuses it,
 before every request, and before delivery. Against the real controller."""
 
-import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -101,23 +100,3 @@ def test_current_replies_stay_in_view(monkeypatch, tmp_path):
         finally:
             await w.fri.close()
     run(scenario)
-
-
-
-
-def lookups(w, since=0):
-    return [payload['message_ids'] for path, payload in w.calls[since:] if path == SOURCES]
-
-
-def stalled(w, stuck):
-    """The sources lookup gets no answer while stuck() holds; everything else answers as before."""
-    api = w.fri.api
-
-    async def call(method, path, payload=None):
-        if path == SOURCES and stuck():
-            w.calls.append((path, payload))
-            await asyncio.sleep(3600)
-        return await api(method, path, payload)
-    w.fri.api = call
-
-

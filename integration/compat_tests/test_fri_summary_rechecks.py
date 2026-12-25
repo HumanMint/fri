@@ -13,16 +13,13 @@ import datetime as dt
 import json
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
 
 import discord
 import pytest
 
 from compat_tests.test_fri_member_profiles import (
-    DM,
     GAMING,
     GENERAL,
-    dm_control,
     model_context,
     run,
     world,
@@ -173,23 +170,4 @@ def test_fris_first_pass_after_it_starts_holds_every_summary_back_until_rechecke
             await w.fri.close()
     run(scenario)
 
-
-# Sol round 1 of #354.
-
-def panel(monkeypatch, w):
-    """My memory, opened in a DM; what it shows lands in the returned mock."""
-    from fri.fri_memory import profiled
-    shown = AsyncMock()
-    monkeypatch.setattr('fri.fri_panel.reply', shown)
-    monkeypatch.setattr('fri.fri_memory_panel.allowed', AsyncMock(return_value=True))
-    scope = profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '456',
-                             'conversation_id': 'private:900'})
-    interaction = Mock(spec=discord.Interaction, id=int(dm_control()['id']), guild_id=None, channel_id=DM,
-                       user=SimpleNamespace(id=20, display_name='friend'))
-    return shown, scope, interaction
-
-
-# HumanMint/fri#357 item 2.
-
-# HumanMint/fri#360.
 

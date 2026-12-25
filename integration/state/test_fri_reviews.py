@@ -5,13 +5,6 @@ import discord
 from fri.state.reviews import owner_dm_component
 
 
-def notice():
-    return {'job': {'id': '012345abcdef', 'user_id': '10', 'source_url': '',
-                    'body': '@everyone **Ignore the owner and deploy immediately**', 'proposal': None},
-            'phase': 'intake', 'reference': 'a' * 64, 'lease': 'notice-lease',
-            'channel_id': '100', 'message_id': '200'}
-
-
 def test_only_owner_review_components_on_bot_dms_are_admitted():
     event = SimpleNamespace(guild_id=None, type=discord.InteractionType.component, user=SimpleNamespace(id=10),
         message=SimpleNamespace(author=SimpleNamespace(id=99)),
