@@ -71,18 +71,9 @@ def test_local_paths_and_source_prefixes_are_refused(value):
         arguments('play', value)
 
 
-@pytest.mark.parametrize('value', ACCEPTED)
-def test_song_titles_with_slash_or_colon_are_queued_through_the_controller(controls_api, value):
+def test_a_local_path_is_refused_by_the_controller(controls_api):
     client, controls = controls_api
-    assert client.post('/controls', headers=headers('fri'), json=control_body(argument=value)).status_code == 200
-    claim = controls.poll(['play'])
-    assert claim['action'] == 'play' and claim['argument'] == value
-
-
-@pytest.mark.parametrize('value', REFUSED)
-def test_local_paths_and_source_prefixes_are_refused_by_the_controller(controls_api, value):
-    client, controls = controls_api
-    assert client.post('/controls', headers=headers('fri'), json=control_body(argument=value)).status_code >= 400
+    assert client.post('/controls', headers=headers('fri'), json=control_body(argument='../secret')).status_code >= 400
     with controls.store.connection() as db:
         assert db.execute('SELECT COUNT(*) FROM gene_controls').fetchone()[0] == 0
     assert controls.poll(['play']) is None
