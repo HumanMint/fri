@@ -227,8 +227,6 @@ def test_a_post_of_a_draft_whose_summary_lapsed_is_never_prepared_shown_or_sent(
     assert summary_generation_now(store) != generation
 
 
-
-
 # Scheduled tasks (gene-side `/social/tasks/*`): the same checks as a reminder's, and one in a channel as well as a DM.
 
 def task_body(said, dependencies=None, body=SAID, kind='remind', **extra):

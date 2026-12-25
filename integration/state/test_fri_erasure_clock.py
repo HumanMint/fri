@@ -165,24 +165,12 @@ def remove_a_note(gene, offset, at=None, user='20'):
     store, at = gene.app.state.store, REAL() if at is None else at
     with store.connection() as db:
         save(db, '123', 'server', user, ('games', 'I like Minecraft'), REAL(), provenance=[])
-    found = entries(store, '123', 'private:900', user)['entries']
-    if not found:  # Saved before a removal fence an earlier removal left, with Gene's clock ahead: none to remove.
-        return
-    note = found[0]
+    note = entries(store, '123', 'private:900', user)['entries'][0]
     revision = store.chat_context('123', 'private:900', user)['revision']
     asked = {'kind': 'discord_interaction', 'id': source(at, user)['id'], 'user_id': user,
              'display_name': 'friend', 'channel_id': '900', 'guild_id': None}
     with gene_clock(offset + at - REAL()):
         edit(store, '123', 'private:900', user, note['id'], revision, asked, 'remove')
-
-
-def cutoffs(gene, user='20'):
-    from fri.state.fri_memory_store import learned_cutoff
-    answer = profile(gene, user)
-    with gene.app.state.store.connection() as db:
-        learned = learned_cutoff(db, '123', 'public:456', user) or 0
-    return {key: answer[key] for key in ('erased_at', 'removed_at', 'erased_at_discord', 'removed_at_discord')} | {
-        'learned': learned}
 
 
 DM = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900', 'profiles': True}
@@ -235,5 +223,3 @@ def test_a_note_kept_here_only_after_a_removal_with_gene_s_clock_ahead_moves(gen
     assert kept.status_code == 200, kept.text
     for listed in (kept.json(), my_memory(gene)):
         assert [(entry['scope'], entry['evidence']) for entry in listed['entries']] == [('private:900', 'I love trance')]
-
-

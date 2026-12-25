@@ -76,8 +76,3 @@ def test_owner_schedule_change_or_pause_takes_precedence_over_window(learning):
     assert scheduler.claim() is None
     with pytest.raises(ValueError, match='Enable learning'):
         scheduler.start_learning_window(30, 24, 5, 'maintainer:codex')
-
-
-INTERRUPTED = {'blocked': 'The previous pass was interrupted. Its report is pending; its allowance remains reserved.'}
-
-

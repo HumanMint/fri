@@ -8,8 +8,6 @@ under an older controller too."""
 
 import time
 
-import pytest
-
 from fri.state.fri_channel_withdrawal import remember_parent
 from fri.state.fri_channel_withdrawal import withdraw as withdraw_channels
 from fri.state.fri_social_store import Social
@@ -18,9 +16,8 @@ from state.test_erasure_rollback import without_task_triggers
 from state.test_fri_agent import finish as learn
 from state.test_fri_agent import record, setup_agent  # noqa: F401
 from state.test_fri_endings import source
-from state.test_fri_learning import learning  # noqa: F401 (the fixture)
 from state.test_fri_social import DM, PUBLIC, task, task_rows
-from state.test_turn_withdrawal import SCOPE, post_turn, turn, world  # noqa: F401
+from state.test_turn_withdrawal import post_turn, turn, world  # noqa: F401
 
 THREAD = '70'  # A thread under channel 51.
 
@@ -79,8 +76,6 @@ def test_a_deleted_channel_takes_what_was_saved_from_it(world):  # noqa: F811
                    "'[\"public:51\"]',?,?)", (now, now))
         db.execute("INSERT INTO fri_member_summaries VALUES ('123','30','talks about chess',0,'[]',"
                    "'[\"public:52\"]',?,?)", (now, now))
-        db.execute('CREATE TABLE IF NOT EXISTS agent_summaries (channel_id TEXT PRIMARY KEY, body TEXT NOT NULL, '
-                   "authors TEXT NOT NULL, at REAL NOT NULL, revisions TEXT NOT NULL DEFAULT '{}')")
         db.execute("INSERT INTO agent_summaries(channel_id,body,authors,at) VALUES ('51','minecraft talk','[]',?)", (now,))
         db.execute("INSERT INTO agent_summaries(channel_id,body,authors,at) VALUES ('52','chess talk','[]',?)", (now,))
     assert notes(store) == ['i like chess', 'i like minecraft']
@@ -165,9 +160,9 @@ def test_the_controller_says_which_channels_it_holds_anything_from(world):  # no
     assert [row['id'] for row in held['channels']] == ['51', THREAD]
 
 
-@pytest.mark.parametrize('body', [{'guild_id': '999', 'channel_ids': ['51']}])
-def test_only_fri_and_only_its_server(world, body):  # noqa: F811
+def test_only_fri_and_only_its_server(world):  # noqa: F811
     client, _ = world
+    body = {'guild_id': '999', 'channel_ids': ['51']}
     assert client.post('/chat/channels/withdraw', headers=headers('runtime'), json=body).status_code == 401
     assert client.post('/chat/channels/withdraw', headers=headers('fri'), json=body).status_code == 403
     for invalid in ({'channel_ids': []}, {'channel_ids': ['general']}, {'channel_ids': [str(i) for i in range(101)]}):
@@ -228,8 +223,6 @@ def test_what_outlived_its_exchanges_goes_too(world):  # noqa: F811
     late = turn(source(channel='52'), 'and now?', channel_id='52', conversation_id='public:52',
                 drew_on=[first['source']['id']])
     assert client.post('/chat/turn/check', headers=headers('fri'), json=late).status_code == 409
-
-
 
 
 def test_a_deleted_channel_cancels_the_tasks_scheduled_in_it_and_its_threads_and_no_others(store):
