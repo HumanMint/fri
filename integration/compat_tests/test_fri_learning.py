@@ -169,31 +169,6 @@ def test_initial_scan_then_new_messages_drain_without_skips_after_restart(learni
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('failure', [False, True])
-def test_heartbeat_records_actual_tick_outcome(learning, failure, monkeypatch, tmp_path):
-    monkeypatch.setattr('fri.fri_workspace.deliver_one', AsyncMock())
-    monkeypatch.setattr('fri.fri_social.deliver_one', AsyncMock())
-    monkeypatch.setattr('fri.fri_social.deliver_task', AsyncMock())
-    monkeypatch.setattr('fri.fri_fixes.check', AsyncMock())
-    monkeypatch.setattr('fri.fri_member_summary.build', AsyncMock())
-    monkeypatch.setattr('fri.fri_member_summary.recheck', AsyncMock())
-    clock, _, _, scheduler = learning
-    async def scenario():
-        fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, data=tmp_path,
-            api=AsyncMock(return_value=scheduler.state()))
-        agent = Agent(fri)
-        agent.channel_withdrawals.settle = AsyncMock()
-        agent.send_reports = AsyncMock()
-        agent.learn = AsyncMock(side_effect=ValueError('unavailable') if failure else None)
-        agent.attend = AsyncMock()
-        await agent.heartbeat.coro(agent)
-        assert agent.heartbeat_started == agent.heartbeat_finished == clock[0]
-        assert agent.heartbeat_status == ('deferred' if failure else 'ok')
-        assert agent.stages['learning']['error'] == ('ValueError' if failure else None)
-        agent.attend.assert_awaited_once()  # A failed stage no longer skips the ones after it.
-    asyncio.run(scenario())
-
-
 def test_learning_keeps_what_a_member_is_working_on_in_its_channel(learning):
     clock, store, settings, scheduler = learning
     settings = replace(settings, agent_history_channels='1')

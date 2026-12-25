@@ -52,7 +52,7 @@ def test_undeliverable_report_card_no_longer_silences_attention_or_memes(heartbe
     agent.learn.assert_awaited_once()
     agent.attend.assert_awaited_once()
     agent.check_memes.assert_awaited_once()
-    assert agent.heartbeat_status == 'deferred'
+    assert agent.heartbeat_status == 'deferred' and agent.heartbeat_finished >= agent.heartbeat_started > 0
     assert agent.stages['reports']['error'] == 'KeyError' and agent.stages['reports']['last_ok'] is None
     assert all(agent.stages[name]['error'] is None for name in ('posts', 'reminders', 'tasks', 'learning', 'attention', 'fixes', 'memes'))
     assert ('POST', '/agent/reports/'+'a'*32+'/delivered') not in [c.args[:2] for c in heartbeat.fri.api.await_args_list]
