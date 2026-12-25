@@ -85,7 +85,7 @@ def test_look_again_searches_the_speakers_own_earlier_question(monkeypatch, tmp_
 
 
 @pytest.mark.parametrize('case', ['another_member', 'fri_reply', 'edited_since', 'deleted_since', 'memory_off',
-                                  'nowhere'])
+                                  'nowhere', 'private_detail'])
 def test_look_again_never_searches_anything_else(monkeypatch, tmp_path, controls_api, case):  # noqa: F811
     async def scenario():
         client, controls = controls_api
@@ -95,20 +95,21 @@ def test_look_again_never_searches_anything_else(monkeypatch, tmp_path, controls
         elif case == 'fri_reply':
             said(store, text='what about that quest', reply='you mean '+TOPIC+'?')
         else:
-            asked = said(store)
+            asked = said(store, ASKED+' friend@example.com' if case == 'private_detail' else ASKED)
         if case == 'memory_off':
             store.personal_control('20', 'disable')
             store.personal_control('20', 'enable')
         fri, actions, calls = turn_b(monkeypatch, tmp_path, client)
         if case.endswith('_since'):  # Taken back after Fri read its context: only the controller can tell.
             store.withdraw_turn('123', 'public:1', '20', asked['id'], deleted=case == 'deleted_since')
-        query = 'a topic nobody asked about' if case == 'nowhere' else TOPIC
+        query = {'nowhere': 'a topic nobody asked about', 'private_detail': 'friend@example.com'}.get(case, TOPIC)
         with patch.object(Actions, 'lookup_public', new=found()) as lookup:
             result = await actions.execute({'kind': 'web_search', 'query': query})
         lookup.assert_not_awaited()
         assert result['blocked'].endswith('Ask briefly which topic they mean.')
         assert 'own recent messages' in result['blocked']
         assert ('/chat/research/start' in calls) == case.endswith('_since')
+        assert bool(actions.event.channel.fetch_message.await_count) == case.endswith('_since')
         await fri.close()
     asyncio.run(scenario())
 
