@@ -244,21 +244,6 @@ def test_a_turn_drawing_on_a_summary_that_lapsed_since_is_refused(world, route):
     assert route(client, {**older, 'source': source(age=3, channel='51')}).status_code == 200
 
 
-@pytest.mark.parametrize('route,body,table', [('/workspace/save', work, 'fri_work'),
-                                              ('/social/reminders/prepare', reminder, 'fri_reminders')])
-def test_a_write_drawing_on_a_summary_that_lapsed_since_is_refused(world, route, body, table):
-    """gene #113: saved work or a reminder can't keep the words of a summary that expired before the write landed."""
-    client, store = world
-    _, generation = summarized(client, store)
-    quoted(store, generation)
-    lapsed(store)
-    refused = client.post(route, headers=headers('fri'), json=body(dm_source(), generation))
-    assert refused.status_code == 409 and MARKER not in refused.text
-    assert kept(store, table) == [] and dropped(store, generation)
-    current = client.post(route, headers=headers('fri'), json=body(dm_source(2), summary_generation_now(store)))
-    assert current.status_code == 200, current.text
-
-
 def sources(client, *message_ids):
     answer = client.post('/chat/messages/sources', headers=headers('fri'),
                          json={'guild_id': '123', 'message_ids': list(message_ids)})

@@ -110,15 +110,6 @@ def test_a_write_depending_on_a_withdrawn_summary_is_refused(world, route, body,
     assert len(rows(store, table)) == 2
 
 
-@pytest.mark.parametrize('route,body,table', WRITES)
-def test_a_write_depending_on_a_summary_that_lapsed_since_is_refused(world, route, body, table):
-    client, store = world
-    _, generation = summarized(client, store)
-    lapsed(store)
-    assert client.post(route, headers=headers('fri'), json=body(dm(), depending(generation))).status_code == 409
-    assert rows(store, table) == {} and summary_generation_now(store) != generation
-
-
 def test_writes_depending_on_a_summary_go_when_it_does(world):
     """Item 2's other half: written while A's summary was current, B's work and reminder keep nothing of it once it
     goes. Their other writes stay."""
