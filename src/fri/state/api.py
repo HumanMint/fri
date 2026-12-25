@@ -595,18 +595,17 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         return store.withdraw_turn(body.guild_id, body.conversation_id, body.user_id, body.message_id,
                                    deleted=body.deleted, revision=body.revision)
 
+    def fri_server(guild_id):
+        if guild_id != settings.guild_id and not (settings.test_guild_id and guild_id == settings.test_guild_id):
+            raise HTTPException(403, 'Use Fri in a configured server')
+
     @app.post('/chat/turn/withdraw/saved', dependencies=[auth('fri')])
     def chat_turn_withdraw_saved(body: SavedWithdrawal):
-        if body.guild_id != settings.guild_id and not (settings.test_guild_id and body.guild_id == settings.test_guild_id):
-            raise HTTPException(403, 'Use Fri in a configured server')
+        fri_server(body.guild_id)
         return store.withdraw_saved(body.guild_id, body.message_ids, deleted=body.deleted)
 
     app.state.withdraw_turn = chat_turn_withdraw
     app.state.withdraw_saved = chat_turn_withdraw_saved
-
-    def fri_server(guild_id):
-        if guild_id != settings.guild_id and not (settings.test_guild_id and guild_id == settings.test_guild_id):
-            raise HTTPException(403, 'Use Fri in a configured server')
 
     @app.post('/chat/channels/withdraw', dependencies=[auth('fri')])
     def chat_channels_withdraw(body: ChannelWithdrawal):
