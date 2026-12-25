@@ -205,13 +205,35 @@ def test_dm_target_cannot_fall_back_to_workshop_or_an_arbitrary_channel(controls
         assert client.post('/controls', headers=headers('fri'), json={**body, 'target_channel_id': channel}).status_code == 403
 
 
-def test_a_parked_poll_wakes_on_enqueue_and_a_finish_wakes_its_waiter_and_nothing_leaks(tmp_path):
-    settings = Settings(tmp_path/'api.sqlite3', '123', '10',
+def settings(tmp_path):
+    return Settings(tmp_path/'api.sqlite3', '123', '10',
         'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,
         workshop_channel_id='456', command_channel_id='2', agent_channels='1,2', test_guild_id='777', test_channel_id='7')
 
+
+async def polled(app, gone):
+    """The answer to a runtime poll, its body, from a client that hangs up once `gone` is set."""
+    asked, sent = [], []
+
+    async def receive():
+        if not asked:
+            asked.append(1)
+            return {'type': 'http.request', 'body': json.dumps({'actions': list(COMMANDS)}).encode(), 'more_body': False}
+        await gone.wait()
+        return {'type': 'http.disconnect'}
+
+    async def send(message):
+        sent.append(message)
+    await app({'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1', 'method': 'POST', 'scheme': 'http', 'path': '/runtime/controls/poll',
+               'raw_path': b'/runtime/controls/poll', 'query_string': b'', 'root_path': '', 'server': ('controller', 80), 'client': ('red', 1),
+               'headers': [(k.lower().encode(), v.encode()) for k, v in {**headers('runtime'), 'content-type': 'application/json'}.items()]},
+              receive, send)
+    return b''.join(m.get('body', b'') for m in sent)
+
+
+def test_a_parked_poll_wakes_on_enqueue_and_a_finish_wakes_its_waiter_and_nothing_leaks(tmp_path):
     async def scenario():
-        app = create_app(settings, poll_wait=5.0)
+        app = create_app(settings(tmp_path), poll_wait=5.0)
         signals, poll = app.state.control_signals, {'actions': list(COMMANDS)}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://controller') as client:
             parked = asyncio.create_task(client.post('/runtime/controls/poll', headers=headers('runtime'), json=poll))
@@ -237,63 +259,28 @@ def test_a_parked_poll_wakes_on_enqueue_and_a_finish_wakes_its_waiter_and_nothin
 
 
 def test_a_poll_whose_client_hung_up_while_parked_claims_nothing(tmp_path):
-    settings = Settings(tmp_path/'api.sqlite3', '123', '10',
-        'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,
-        workshop_channel_id='456', command_channel_id='2', agent_channels='1,2', test_guild_id='777', test_channel_id='7')
-
     async def scenario():
-        app = create_app(settings, poll_wait=5.0)
-        poll, gone, sent, asked = {'actions': list(COMMANDS)}, asyncio.Event(), [], []
-
-        async def receive():
-            if not asked:
-                asked.append(1)
-                return {'type': 'http.request', 'body': json.dumps(poll).encode(), 'more_body': False}
-            await gone.wait()
-            return {'type': 'http.disconnect'}
-
-        async def send(message):
-            sent.append(message)
-        scope = {'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1', 'method': 'POST', 'scheme': 'http', 'path': '/runtime/controls/poll',
-                 'raw_path': b'/runtime/controls/poll', 'query_string': b'', 'root_path': '', 'server': ('controller', 80), 'client': ('red', 1),
-                 'headers': [(k.lower().encode(), v.encode()) for k, v in {**headers('runtime'), 'content-type': 'application/json'}.items()]}
-        parked = asyncio.create_task(app(scope, receive, send))
+        app = create_app(settings(tmp_path), poll_wait=5.0)
+        poll, gone = {'actions': list(COMMANDS)}, asyncio.Event()
+        parked = asyncio.create_task(polled(app, gone))
         await asyncio.sleep(0.3)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://controller') as client:
             gone.set()  # Red hangs up during the park, then a control is queued.
             assert (await client.post('/controls', headers=headers('fri'), json=control_body())).status_code == 200
-            await asyncio.wait_for(parked, 2)
-            assert b'null' in b''.join(m.get('body', b'') for m in sent)
+            assert b'null' in await asyncio.wait_for(parked, 2)
             claim = (await client.post('/runtime/controls/poll', headers=headers('runtime'), json=poll)).json()
             assert claim and claim['action'] == 'play'  # Still queued for a poller that is there.
     asyncio.run(scenario())
 
 
 def test_a_poll_whose_client_was_already_gone_claims_nothing(tmp_path):
-    settings = Settings(tmp_path/'api.sqlite3', '123', '10',
-        'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32, fri_token='fri-'+'x'*32,
-        workshop_channel_id='456', command_channel_id='2', agent_channels='1,2', test_guild_id='777', test_channel_id='7')
-
     async def scenario():
-        app = create_app(settings)
-        poll, sent, asked = {'actions': list(COMMANDS)}, [], []
-
-        async def receive():  # The body, then straight away a hang-up.
-            if not asked:
-                asked.append(1)
-                return {'type': 'http.request', 'body': json.dumps(poll).encode(), 'more_body': False}
-            return {'type': 'http.disconnect'}
-
-        async def send(message):
-            sent.append(message)
-        scope = {'type': 'http', 'asgi': {'version': '3.0'}, 'http_version': '1.1', 'method': 'POST', 'scheme': 'http', 'path': '/runtime/controls/poll',
-                 'raw_path': b'/runtime/controls/poll', 'query_string': b'', 'root_path': '', 'server': ('controller', 80), 'client': ('red', 1),
-                 'headers': [(k.lower().encode(), v.encode()) for k, v in {**headers('runtime'), 'content-type': 'application/json'}.items()]}
+        app, gone, poll = create_app(settings(tmp_path)), asyncio.Event(), {'actions': list(COMMANDS)}
+        gone.set()  # The hang-up comes straight after the body.
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://controller') as client:
             assert (await client.post('/runtime/controls/poll', headers=headers('runtime'), json=poll)).json() is None  # Offers the catalog.
             assert (await client.post('/controls', headers=headers('fri'), json=control_body())).status_code == 200  # Already queued.
-            await app(scope, receive, send)
-            assert b'null' in b''.join(m.get('body', b'') for m in sent)
+            assert b'null' in await polled(app, gone)
             claim = (await client.post('/runtime/controls/poll', headers=headers('runtime'), json=poll)).json()
             assert claim and claim['action'] == 'play'  # Still queued for a poller that is there.
     asyncio.run(scenario())
