@@ -37,8 +37,8 @@ def pending_notice(job, active_sha):
     return 'status', hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
-def owner_dm_component(interaction, bot_id, owner_id):
-    """Allow only the owner's review buttons on our own DM messages."""
+def owner_dm_component(interaction, bot_id, owner_id, pattern=REVIEW_ID):
+    """Allow only the owner's review buttons, or those `pattern` names, on our own DM messages."""
     if not bot_id or not owner_id or getattr(interaction, 'guild_id', None) is not None:
         return False
     if str(getattr(getattr(interaction, 'user', None), 'id', '')) != str(owner_id):
@@ -51,4 +51,4 @@ def owner_dm_component(interaction, bot_id, owner_id):
         return False
     data = getattr(interaction, 'data', None)
     custom_id = data.get('custom_id') if isinstance(data, dict) else None
-    return isinstance(custom_id, str) and REVIEW_ID.fullmatch(custom_id) is not None
+    return isinstance(custom_id, str) and pattern.fullmatch(custom_id) is not None

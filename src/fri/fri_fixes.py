@@ -22,6 +22,7 @@ from . import feedback as commands
 from .fri_errors import ControllerRejected
 from .fri_notices import notice_text
 from .private_files import private_json
+from .reviews import owner_dm_component
 
 LOG = logging.getLogger('fri.fixes')
 NO_MENTIONS = discord.AllowedMentions.none()
@@ -263,22 +264,6 @@ def offers_tell(fri, notice):
                 str(job.get('user_id', '')).isdigit() and str(job['user_id']) not in bots)
 
 
-def tell_component(interaction, bot_id, owner_id):
-    """Only the owner's Tell reporter buttons on Fri's own DMs."""
-    if not bot_id or not owner_id or getattr(interaction, 'guild_id', None) is not None:
-        return False
-    if str(getattr(getattr(interaction, 'user', None), 'id', '')) != str(owner_id):
-        return False
-    kind = getattr(interaction, 'type', None)
-    if getattr(kind, 'value', kind) != 3:
-        return False
-    if getattr(getattr(getattr(interaction, 'message', None), 'author', None), 'id', None) != bot_id:
-        return False
-    data = getattr(interaction, 'data', None)
-    custom_id = data.get('custom_id') if isinstance(data, dict) else None
-    return isinstance(custom_id, str) and TELL_ID.fullmatch(custom_id) is not None
-
-
 class Unreachable(Exception):
     pass
 
@@ -429,7 +414,7 @@ class TellReporter(discord.ui.DynamicItem[discord.ui.Button], template=TELL_ID):
         return cls(match['job_id'])
 
     async def interaction_check(self, interaction):
-        return tell_component(interaction, interaction.client.user.id, interaction.client.owner_id)
+        return owner_dm_component(interaction, interaction.client.user.id, interaction.client.owner_id, TELL_ID)
 
     async def callback(self, interaction):
         if not await self.interaction_check(interaction):
