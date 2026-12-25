@@ -3,20 +3,15 @@ Nothing here decodes an animation: an uploaded GIF, or an animated preview, is s
 
 import asyncio
 import io
-import json
-from types import MethodType, SimpleNamespace
+from types import SimpleNamespace
 
 import discord
 import httpx
 import pytest
 from PIL import Image
 
-from compat_tests.mention_helpers import environment
-from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_looking import loads, picture, read_harness
-from fri.fri import Fri
 from fri.fri_actions import Actions
-from fri.fri_chat import Chat
 from fri.fri_images import looked_unchanged
 from fri.fri_meme_media import allowed_url, load_image, sources
 
@@ -116,25 +111,3 @@ def test_a_read_looks_at_a_tenor_gif_and_labels_a_link_cards_picture_apart(monke
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-
-def outside_world(monkeypatch, tmp_path, caption='https://tenor.com/view/dance-123'):
-    """An outside-channel mention below a Tenor post, with a model whose requests land in `sent`."""
-    fri, agent, store, _, channel, message, _, rows = environment(monkeypatch, tmp_path)
-    fri.data = tmp_path
-    post = message(caption, user=30, age=60)
-    post.embeds = [tenor_embed()]
-    event = message('<@99> pick the best gif above')
-    loads(monkeypatch)
-    fri.chat_once = MethodType(Fri.chat_once, fri)
-    sent = []
-
-    def handler(request):
-        sent.append(json.loads(request.content))
-        answer = {'response_kind': 'reply', 'reaction': None, 'reply': 'the dancing one',
-                  'request_draft': None, 'notes': [], 'allow_closing': False}
-        return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(answer)))+'\n\n')
-    fri.chat = Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(handler))
-    return fri, agent, store, channel, rows, post, event, sent
-
-
