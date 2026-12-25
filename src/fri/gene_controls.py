@@ -8,7 +8,6 @@ from .state.gene_controls import (  # noqa: F401
     arguments,
     control_text,
     current_music_context,
-    grounded,
     quick_control,
 )
 

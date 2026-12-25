@@ -38,13 +38,6 @@ def arguments(action, value):
     return value
 
 
-def grounded(receipts):
-    """A legacy companion's argument may quote anyone, and Red's output can echo it: show only that it ran."""
-    return [r if r.get('grounded') or not r.get('argument') else
-            {**r, 'argument': '[not kept]', 'result': {'done': r.get('result', {}).get('done'), 'output': '[not kept]'}}
-            for r in receipts]
-
-
 def control_text(text):
     text = ' '.join(text.casefold().replace('’', "'").split()).strip(' .!?')
     text = re.sub(r'^(?:(?:hey|yo)\s+)?(?:fri|<@!?\d+>)[,:]?\s+', '', text)

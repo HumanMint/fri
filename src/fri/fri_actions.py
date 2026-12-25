@@ -28,7 +28,7 @@ from .fri_scope import with_roles
 from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
 from .fri_workspace import taken_back
-from .gene_controls import arguments, grounded, own_words
+from .gene_controls import arguments, own_words
 from .privacy import clean
 from .state.fri_pending import Clarification, completion, research_query
 from .state.web_policy import public_query
@@ -651,7 +651,7 @@ class Actions:
             'target_channel_id': target, 'request_text': clean(self.event.content, 4000),
             'action': verb, 'argument': argument, 'revision': self.revision, 'turn': self.turn,
             'continuation_id': (burst or self.pending)['source']['id'] if continued else '',
-            'burst_origin': self.conversation['message_burst'][-2] if burst else None, 'grounded': True,
+            'burst_origin': self.conversation['message_burst'][-2] if burst else None,
             'addressed_bot_id': str(getattr(getattr(self.fri, 'user', None), 'id', ''))})
         result, delays = None, iter((0.25, 0.5, 1.0))
         signals = getattr(getattr(self.fri, 'controller', None), 'signals', None)  # Embedded: woken as Red finishes.
@@ -695,7 +695,7 @@ class Actions:
             recent = await self.fri.api('POST', '/controls/recent', self.scope)
         except commands.UserFeedbackCheckFailure:
             return {'uncertain': 'The independent health check is unavailable; no repair has started.'}
-        receipts = grounded([r for r in recent.get('receipts', []) if r['channel_id'] in channels])
+        receipts = [r for r in recent.get('receipts', []) if r['channel_id'] in channels]
         self.sources.update(r['channel_id'] for r in receipts)
         repairs = []
         auto_available = self.agent.state.get('auto_repairs_enabled', False)

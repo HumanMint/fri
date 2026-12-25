@@ -85,8 +85,7 @@ class Controls:
         """What Fri may show of a stored command."""
         payload = json.loads(row['payload'])
         receipt = {'at': row['created'], 'action': payload['action'], 'argument': payload['argument'],
-            'grounded': bool(payload.get('grounded')), 'state': row['state'],
-            'channel_id': payload['target_channel_id'], 'result': self._result(row)}
+            'state': row['state'], 'channel_id': payload['target_channel_id'], 'result': self._result(row)}
         if receipt['result'].get('output'):
             receipt['result']['output'] = receipt['result']['output'][:1000]
         return receipt
