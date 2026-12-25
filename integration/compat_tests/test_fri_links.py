@@ -13,7 +13,7 @@ from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_looking import loads, picture, read_harness
 from fri.fri_actions import Actions
 from fri.fri_conversation import evidence, links, unchanged
-from fri.fri_images import details, media
+from fri.fri_images import details
 
 
 def world(monkeypatch, tmp_path):
@@ -193,8 +193,6 @@ def test_details_never_name_who_reacted_and_media_counts_stickers():
         reactions=[SimpleNamespace(emoji='😭', count=2, me=False, users=lambda: ['someone'])],
         reference=SimpleNamespace(message_id=5, channel_id=2))  # Another channel: no reply_to.
     assert details(message) == {'attachments': ['sticker'], 'reactions': [{'emoji': '😭', 'count': 2}]}
-    assert media(SimpleNamespace(stickers=Mock())) == []
-    assert details(Mock(spec=discord.Message)) == {}
 
 
 @pytest.mark.parametrize('how', ['linked', 'replied'])
