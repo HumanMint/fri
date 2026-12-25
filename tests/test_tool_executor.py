@@ -657,7 +657,7 @@ def test_a_task_outlives_a_forget_asked_for_in_the_same_message(tmp_path, monkey
         reply = (await talk(env)).reply
         assert drew == ['likes chess'] and await tasks(env) == [('stretch', 'scheduled')] and ('avoid', 'no spoilers') in await saved_notes(env)
         assert ran == [('skip', '')]  # The rest of the job goes on.
-        assert re.fullmatch(rf'reminder: scheduled that {kind} for <t:\d+:F>\.\nforget: that step was rejected: '
+        assert re.fullmatch(r'reminder: scheduled that remind for <t:\d+:F>\.\nforget: that step was rejected: '
                             r'forgetting now would cancel the task just set\.\nskip: gene returned:\nSkipped', reply)
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri remind me to stretch, forget that I want no spoilers and skip this')
 
