@@ -7,25 +7,11 @@ import time
 from .fri_context import discord_source, same_source
 from .privacy import clean
 from .state.fri_conversation import (
-    BURST_SECONDS as BURST_SECONDS,
-)
-from .state.fri_conversation import (
-    MAX_MESSAGES as MAX_MESSAGES,
-)
-from .state.fri_conversation import (
-    MAX_TEXT as MAX_TEXT,
-)
-from .state.fri_conversation import (
-    REPLY_SECONDS as REPLY_SECONDS,
-)
-from .state.fri_conversation import (
-    SourceText as SourceText,
-)
-from .state.fri_conversation import (
-    burst_continuation as burst_continuation,
-)
-from .state.fri_conversation import (
-    checked_burst as checked_burst,
+    BURST_SECONDS,
+    MAX_MESSAGES,
+    MAX_TEXT,
+    REPLY_SECONDS,
+    checked_burst,
 )
 
 STARTER_SECONDS = 6 * 3600  # How long a thread opened on a post is about that post (see thread_starter).
@@ -33,9 +19,7 @@ MAX_STARTERS = 1000  # Threads whose start is remembered (see opened_on).
 
 
 class Burst(list):
-    """One burst's rows, and its author's erasure baseline (see Agent.erasure) as they came in.
-
-"""
+    """One burst's rows, and its author's erasure baseline (see Agent.erasure) as they came in."""
 
     def __init__(self, since=None, alone=False):
         super().__init__()

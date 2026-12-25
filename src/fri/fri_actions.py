@@ -149,7 +149,7 @@ class Actions:
         rows = self.conversation.get('message_burst', [])
         if not self.event or len(rows) < 2:
             return None
-        from .fri_conversation import burst_continuation
+        from .state.fri_conversation import burst_continuation
         return burst_continuation(rows[-2], discord_source(self.event), clean(self.event.content, 4000),
             action.get('action'), action.get('argument'), self.revision,
             str(getattr(getattr(self.fri, 'user', None), 'id', '')))
