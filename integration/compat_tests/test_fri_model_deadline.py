@@ -47,7 +47,7 @@ class Stream(httpx.AsyncByteStream):
 
 def test_endless_streams_release_both_slots_and_serve_next_member(monkeypatch, tmp_path):
     monkeypatch.setenv('FRI_DATA', str(tmp_path))
-    monkeypatch.setattr('fri.fri_chat.MODEL_DEADLINE', 0.15, raising=False)
+    monkeypatch.setattr('fri.fri_chat.MODEL_DEADLINE', 0.15)
 
     async def scenario():
         fri, agent, _, _, channel, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1)
@@ -93,7 +93,7 @@ def test_endless_streams_release_both_slots_and_serve_next_member(monkeypatch, t
 
 @pytest.mark.parametrize('stage', ['connect', 'read'])
 def test_deadline_covers_waiting_for_headers_and_silent_read(monkeypatch, stage):
-    monkeypatch.setattr('fri.fri_chat.MODEL_DEADLINE', 0.02, raising=False)
+    monkeypatch.setattr('fri.fri_chat.MODEL_DEADLINE', 0.02)
 
     async def scenario():
         class Silent(Stream):
