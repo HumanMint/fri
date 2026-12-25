@@ -669,7 +669,7 @@ def ascii_baseline():
         module.model_json = json.dumps
 
 
-async def main(suite='voice', baseline=False, provider=None, claude_model=None, record=None, grader=None):
+async def main(suite='voice', baseline=False, provider=None, claude_model=None, grader=None):
     """Only controller status/settings reads and anonymous usage writes are permitted here."""
     if baseline:
         ascii_baseline()
@@ -702,7 +702,7 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
         settings.raise_for_status()
         config = settings.json()['config']
         notes = config['voice_notes']
-        # The grader recorded is the one used: the plan at the reply model and effort unless asked otherwise.
+        # The grader: the plan at the reply model and effort unless asked otherwise.
         asked = {k: v for k, v in (grader or {}).items() if v}
         provider_of = asked.get('provider', 'chatgpt')
         grader = {'provider': provider_of, 'effort': asked.get('effort') or status['chat_effort'],
@@ -733,14 +733,10 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
-        responder = {'provider': chat.force_provider, 'effort': status['chat_effort'],
+        responder = {'provider': chat.force_provider,
                      'model': (chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-6'))
                      if chat.force_provider == 'claude' else status['chat_model']}
-        cases = baselines.outcomes(entries, responder, grader)
-        if record:
-            key = baselines.key(suite, responder, grader)
-            made = baselines.new_record(key, cases)
-            Path(record).write_text(json.dumps(made, sort_keys=True, indent=1) + '\n')
+        cases = baselines.outcomes(entries, responder)
         found, stops = baselines.by_outcome(cases), []
         if found['fail']:
             stops.append('Evaluation failed: '+', '.join(found['fail']))
@@ -760,7 +756,6 @@ def arguments(argv=None):
     parser.add_argument('--claude', dest='provider', action='store_const', const='claude', help='Same as --provider claude')
     parser.add_argument('--claude-model', choices=('claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5'),
                         help='Use this Claude reply model without changing the controller')
-    parser.add_argument('--record', metavar='PATH', help='Write one run record (JSON) with its baseline key')
     parser.add_argument('--grader-provider', choices=('claude', 'chatgpt'), help='Default: the ChatGPT plan')
     parser.add_argument('--grader-model', help="Default: the controller's chat model (a Claude model with claude)")
     parser.add_argument('--grader-effort', help="Default: the controller's chat effort")
@@ -772,5 +767,5 @@ def arguments(argv=None):
 
 if __name__ == '__main__':
     args = arguments()
-    asyncio.run(main(args.suite, args.baseline, args.provider, args.claude_model, args.record,
+    asyncio.run(main(args.suite, args.baseline, args.provider, args.claude_model,
                      {'provider': args.grader_provider, 'model': args.grader_model, 'effort': args.grader_effort}))
