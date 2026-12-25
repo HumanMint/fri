@@ -1088,8 +1088,8 @@ runs in exactly one):
 - `ruff`.
 
 Only the `red` leg and a plain `setup` need a Gene checkout. A leg that runs past
-`FRI_OFFLINE_LEG_TIMEOUT` is stopped. CI runs the legs as the `runtime`, `integration`, `state-shard` and
-`state` jobs ([contributing.md](contributing.md#ci)).
+`FRI_OFFLINE_LEG_TIMEOUT` is stopped. CI runs the legs in parallel jobs
+([contributing.md](contributing.md#ci)).
 
 The guarantee comes from an OS layer. On macOS, `sandbox-exec` denies outbound IP and the
 `mDNSResponder` resolver socket; an IP-only rule still let names resolve. On Linux, `unshare -rn`

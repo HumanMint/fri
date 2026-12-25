@@ -82,8 +82,10 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/uv
-          key: uv-integration-${{ runner.os }}-${{ hashFiles('uv.lock', 'docs/integration-pair.json') }}
-          restore-keys: uv-integration-${{ runner.os }}-
+          key: uv-integration-${{ matrix.part }}-${{ runner.os }}-${{ hashFiles('uv.lock', 'docs/integration-pair.json') }}
+          restore-keys: |
+            uv-integration-${{ matrix.part }}-${{ runner.os }}-
+            uv-integration-${{ runner.os }}-
       - name: Fetch the paired Gene commit
         if: matrix.part == 'unit'
         run: |
