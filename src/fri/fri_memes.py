@@ -19,7 +19,6 @@ from .fri_agent_model import STRING, obj
 from .fri_errors import ControllerRejected, ControllerUnavailable
 from .fri_meme_media import load_image, sources, unsigned
 from .persona import joined, side
-from .persona.core import CHAT_LINE, INSTRUCTION, PERSONA  # noqa: F401 (the old names stay importable from here)
 from .privacy import clean
 from .private_files import private_json
 

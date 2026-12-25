@@ -21,7 +21,8 @@ from fri.fri_agent import Agent
 from fri.fri_chat import Chat
 from fri.fri_errors import ControllerRejected
 from fri.fri_meme_media import MAX_BYTES, allowed_url, load_image, sources
-from fri.fri_memes import INSTRUCTION, Memes
+from fri.fri_memes import Memes
+from fri.persona.core import INSTRUCTION
 from fri.state.api import create_app
 from fri.state.fri_agent_store import AgentStore
 

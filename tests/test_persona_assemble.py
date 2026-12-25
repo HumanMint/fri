@@ -7,15 +7,10 @@ from pathlib import Path
 import pytest
 from persona_contexts import CONTEXTS
 
-from fri import fri_chat, fri_memes
+from fri import fri_chat
 from fri.persona import rules
 from fri.persona.assemble import LegacyTurn, Role, assemble
-from fri.persona.core import (
-    INSTRUCTION,
-    INSTRUCTIONS,
-    PERSONA,
-    VOICE,
-)
+from fri.persona.core import INSTRUCTIONS
 from fri.privacy import clean
 
 SRC = Path(__file__).resolve().parents[1] / 'src' / 'fri'
@@ -29,12 +24,6 @@ def turn(name):
 
 def parts_for(name, provider='chatgpt'):
     return assemble(turn(name), provider=provider)
-
-
-def test_the_old_names_still_import():
-    assert (fri_chat.VOICE, fri_chat.INSTRUCTIONS) == (VOICE, INSTRUCTIONS)
-    assert (fri_memes.PERSONA, fri_memes.INSTRUCTION) == (PERSONA, INSTRUCTION)
-    assert fri_chat.CARDS_RULE is rules.CARDS_RULE
 
 
 @pytest.mark.parametrize('provider', PROVIDERS)

@@ -10,8 +10,8 @@ from compat_tests.test_fri_looking import picture, read_harness
 from compat_tests.test_fri_memes import attachment
 from compat_tests.test_fri_memes import harness as harness  # noqa: F401
 from fri.fri_actions import Actions
-from fri.fri_chat import INSTRUCTIONS
-from fri.fri_memes import INSTRUCTION, NOTE, Memes, carried, reacted
+from fri.fri_memes import NOTE, Memes, carried, reacted
+from fri.persona.core import INSTRUCTION, INSTRUCTIONS
 
 
 def test_a_reaction_keeps_what_fri_saw_with_whose_post_it_was(harness):  # noqa: F811

@@ -24,10 +24,12 @@ from compat_tests.test_fri_member_profiles import (
     world,
 )
 from fri.fri import SUMMARIZED, Fri
-from fri.fri_chat import INSTRUCTIONS, SUMMARY_RULE, Chat, ChatResult
+from fri.fri_chat import Chat, ChatResult
 from fri.fri_member_summary import SCHEMA, build
 from fri.fri_memory import profiled
 from fri.fri_memory_panel import EditSummary, show
+from fri.persona.core import INSTRUCTIONS
+from fri.persona.rules import SUMMARY_RULE
 
 ASH = {'user_id': '30', 'revision': 0}
 SUMMARY = 'they keep planning a raid and asking about builds'

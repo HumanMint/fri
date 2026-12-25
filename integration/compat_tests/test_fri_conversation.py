@@ -9,6 +9,7 @@ from compat_tests.shared_helpers import event
 from compat_tests.test_fri_runtime import configured
 from fri.fri_addressing import addressed_text
 from fri.fri_memory import CATEGORIES, memory_intent
+from fri.persona.core import INSTRUCTIONS
 from fri.state import fri_memory as controller_memory
 
 

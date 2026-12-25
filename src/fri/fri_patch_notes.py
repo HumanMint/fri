@@ -26,7 +26,6 @@ import discord
 
 from .fri_agent_model import STRING, obj
 from .persona import joined, side
-from .persona.core import PATCH_NOTES  # noqa: F401
 from .private_files import private_json
 
 LIMIT = 2000  # Discord's message length, in UTF-16 units.

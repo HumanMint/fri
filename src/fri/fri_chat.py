@@ -25,8 +25,6 @@ from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
 from .fri_times import render as render_times
 from .persona.assemble import LegacyTurn, Role, assemble
-from .persona.core import INSTRUCTIONS, VOICE  # noqa: F401 (the old names stay importable)
-from .persona.rules import BESIDE_RULE, CARDS_RULE, SUMMARY_RULE, UNSEEN_RULE  # noqa: F401 (likewise)
 from .privacy import clean, model_json
 from .subscription import RESOURCE, SubscriptionError
 
@@ -46,6 +44,7 @@ IMAGE_LINK = 'couldn’t load that image on my end, so nothing got sent. attach 
 REFUSED = 'gonna pass on that one.'
 
 
+# A tool call is the model's way to act, so the reply has no action of its own.
 REPLY_SCHEMA = {'type': 'object', 'properties': {
           'response_kind': {'type': 'string', 'enum': list(KINDS)},
           'allow_closing': {'type': 'boolean'},
@@ -56,7 +55,6 @@ REPLY_SCHEMA = {'type': 'object', 'properties': {
               'category': {'type': 'string', 'enum': list(CATEGORIES)}, 'evidence': {'type': 'string'}},
               'required': ['category', 'evidence'], 'additionalProperties': False}}},
           'required': ['response_kind', 'allow_closing', 'reaction', 'reply', 'request_draft', 'notes'], 'additionalProperties': False}
-SCHEMA = REPLY_SCHEMA  # The old name; a tool call is the model's way to act, so the reply has no action of its own.
 
 
 def request_view(row):

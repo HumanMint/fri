@@ -23,6 +23,8 @@ from fri.fri_chat import (
 from fri.fri_provider import Failover, call, cost_micros, route
 from fri.fri_responses import REACTIONS
 from fri.persona import rules
+from fri.persona.core import INSTRUCTIONS
+from fri.persona.rules import CARDS_RULE
 from fri.state.store import CLAUDE_MODELS
 from fri.subscription import SubscriptionError
 
@@ -140,7 +142,7 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
     request, sent = FakeClaude.requests[0], calls[0]
     # Breakpoint 1: INSTRUCTIONS alone, byte for byte; the turn's variable rules after it, uncached.
     first, second = request['system']
-    assert first == {'type': 'text', 'text': fri_chat.INSTRUCTIONS, 'cache_control': {'type': 'ephemeral'}}
+    assert first == {'type': 'text', 'text': INSTRUCTIONS, 'cache_control': {'type': 'ephemeral'}}
     assert 'cache_control' not in second
     assert first['text'] + second['text'] == sent['instructions'] + rules.CLAUDE
     assert 'cache_control' not in request  # No automatic breakpoint after the changing last message.
@@ -171,7 +173,7 @@ def test_link_card_rule_reaches_claude_in_its_reordered_place(claude):
     calls = []
     asyncio.run(chat(calls=calls).respond('this?', context(message_link_cards=[{'title': 'x'}])))
     assert ''.join(block['text'] for block in FakeClaude.requests[0]['system']).startswith(calls[0]['instructions'])
-    assert calls[0]['instructions'].startswith(fri_chat.INSTRUCTIONS + fri_chat.CARDS_RULE)
+    assert calls[0]['instructions'].startswith(INSTRUCTIONS + CARDS_RULE)
 
 
 @pytest.mark.parametrize('content', [None, '  \n'])
