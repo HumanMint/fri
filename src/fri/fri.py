@@ -964,15 +964,12 @@ class Fri(discord.Client):
                     if not admission['allowed']:
                         if answered:  # The question is already dropped: say so, as before the model could answer it.
                             return ChatResult(reply='alright, dropped that pending request.', status='completed')
-                        minutes = max(1, int((admission['until']-time.time()+59)//60))
-                        notice = (f'bro im cooked rn, gotta recharge my social battery and save daniel’s ai wallet lol. '
-                                  f'back in about {minutes} mins') if admission.get('notice') else ''
-                        return ChatResult(reply=notice, status='cooldown')
+                        return self.mention_cooldown(admission)
                 async def sources_unchanged():  # The reply target and burst, as Discord has them now.
                     if conversation and (conversation.get('message_burst') or conversation.get('reply_target')):
                         from .fri_conversation import unchanged
                         if not await unchanged(self.agent, event, conversation):
-                            raise commands.UserFeedbackCheckFailure('the conversation changed while i was typing. ask again and i’ll catch up.')
+                            raise commands.UserFeedbackCheckFailure(CONVERSATION_CHANGED)
 
                 async def looked(result):  # The caller's last look, then the sources again: it awaited.
                     if last_look:
@@ -999,7 +996,7 @@ class Fri(discord.Client):
                                 raise GateClosed('message deleted') from None  # Quiet, as for any taken-back message.
                             if current.edited_at != self.agent.edits.get(event.id) or current.content != event.content:
                                 self.agent.withdraw(event)  # Marked, so its edit is what gets answered (see Agent.reply_once).
-                                raise commands.UserFeedbackCheckFailure('the conversation changed while i was typing. ask again and i’ll catch up.')
+                                raise commands.UserFeedbackCheckFailure(CONVERSATION_CHANGED)
                     await sources_unchanged()
                     from .fri_images import CHANGED as IMAGES_CHANGED
                     from .fri_images import still_there
@@ -1106,10 +1103,7 @@ class Fri(discord.Client):
                 result = await self.chat_once(text, context)
                 # A ping's last check before sending (Agent.reply_once) covers it and its image, and a tool
                 # checks it again before acting, so nothing here repeats that.
-                if conversation and (conversation.get('message_burst') or conversation.get('reply_target')):
-                    from .fri_conversation import unchanged
-                    if not await unchanged(self.agent, event, conversation):
-                        raise commands.UserFeedbackCheckFailure(CONVERSATION_CHANGED)
+                await sources_unchanged()
                 from .fri_images import require_current as require_current_images
                 if not invitation:
                     await require_current_images(context, event)
