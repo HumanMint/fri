@@ -133,7 +133,7 @@ def test_evaluation_has_no_actions_or_memory_and_only_records_usage(monkeypatch,
     def handle(request):
         paths.append((request.method, request.url.path))
         if request.url.path == '/status':
-            return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', 'effort': 'low'})
+            return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', 'effort': 'low', 'provider': 'chatgpt'})
         if request.url.path == '/agent/state':
             return httpx.Response(200, json={'config': {'voice_notes': 'brief'}})
         assert request.url.path == '/chat/usage/report' and request.method == 'POST'

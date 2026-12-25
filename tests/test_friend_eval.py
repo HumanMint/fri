@@ -195,7 +195,7 @@ def test_negated_success_claim_has_no_brittle_word_ban(monkeypatch):
 def test_cli_writes_results_offline(monkeypatch, tmp_path, capsys, verdict):
     chat, _, _ = scripted_chat(verdict=verdict)
     _, exit_text, _ = run_main(monkeypatch, tmp_path, suite='friend', chat=chat, stored=False,
-                               status={'chat_model': 'mock-model', 'chat_effort': 'low'})
+                               status={'chat_model': 'mock-model', 'chat_effort': 'low', 'provider': 'chatgpt'})
     assert exit_text.startswith('Evaluation failed') if verdict == 'fail' else exit_text is None
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert len(rows) == 34

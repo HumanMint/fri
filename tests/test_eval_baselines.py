@@ -51,7 +51,7 @@ def test_key_shape_and_id():
 def controller_for(status, posted, stored):
     def controller(request):
         if request.url.path == '/status':
-            return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', **status})
+            return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', 'provider': 'chatgpt', **status})
         if request.url.path == '/agent/state':
             return httpx.Response(200, json={'config': {'voice_notes': ''}})
         assert request.url.path == '/chat/usage/report'

@@ -679,22 +679,19 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
         status = await client.get('/status')
         status.raise_for_status()
         status = status.json()
-        # Replies only, on the provider asked for or the controller's (an older one names none: the plan, as before).
-        # Graders still use the ChatGPT plan.
-        chat.force_provider = provider or status.get('provider')
+        # Replies only, on the provider asked for or the controller's. Graders still use the ChatGPT plan.
+        chat.force_provider = provider or status['provider']
         chat.claude_chat_model = claude_model or status.get('claude_chat_model') or ''
         chat.claude_spend_guard = status.get('claude_spend_guard') is True
         # Unflagged runs follow the controller, which a fresh one sets to Claude: say which, so no score is misread.
         source = '--provider' if provider else "the controller's model_provider"
         if provider:
             label = source
-        elif not status.get('provider'):
-            label = 'older controller with no provider setting: the legacy plan-first route'
         elif status.get('model_provider') == 'claude' and chat.claude_spend_guard and status['provider'] != 'claude':
             label = "Claude spend guard fallback; the controller's model_provider is claude"
         else:
             label = "the controller's effective /status provider"
-        print(f'eval provider: {chat.force_provider or "plan, then Claude"} ({label})', file=sys.stderr, flush=True)
+        print(f'eval provider: {chat.force_provider} ({label})', file=sys.stderr, flush=True)
         if chat.force_provider == 'claude':
             if chat.claude_spend_guard:
                 raise SystemExit('Gene’s Claude spend guard is active')
@@ -736,7 +733,7 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
-        responder = {'provider': chat.force_provider or 'chatgpt', 'effort': status['chat_effort'],
+        responder = {'provider': chat.force_provider, 'effort': status['chat_effort'],
                      'model': (chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-6'))
                      if chat.force_provider == 'claude' else status['chat_model']}
         cases = baselines.outcomes(entries, responder, grader)

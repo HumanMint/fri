@@ -22,7 +22,6 @@ def test_the_claude_model_flag_refuses_an_unknown_model(capsys):
 
 
 @pytest.mark.parametrize('status,flag,expected', [
-    ({}, None, None),  # An older controller: the plan first, Claude on a limit, as before.
     ({'provider': 'claude', 'claude_chat_model': 'claude-sonnet-5-5'}, None, 'claude'),
     ({'provider': 'claude', 'claude_chat_model': ''}, 'chatgpt', 'chatgpt')])
 @pytest.mark.parametrize('acknowledged', [False, True])
