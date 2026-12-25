@@ -936,8 +936,7 @@ page, where the full notes live (owner request, 2026-10-28): `for more detailed 
 pointing at `https://github.com/HumanMint/fri/releases/tag/v<version>` (`FRI_RELEASE_NOTES_URL`, with
 `{version}`, points a fork elsewhere; it must be a plain https URL). The send adds the line, so the notes file
 holds the summary alone, and the post goes out with link embeds off, so the link shows no preview. Publish
-the release page first. A summary that doesn't fit one message with the link, or notes that still carry a
-`<!-- changelog -->` section (the attached changelog file of 2026-10-27 is gone), are refused before login.
+the release page first. A summary that doesn't fit one message with the link is refused before login.
 `preview <version> --channel <name>` prints the post exactly as it goes out. Versions posted earlier keep
 their records: 1.0.0 (no changelog) and 1.0.1 (changelog attached) both pin from their record with `pin`,
 and a new post never matches an older code's unfinished attached post, so it is refused rather than resent. There is no way to

@@ -30,7 +30,6 @@ from .private_files import private_json
 
 LIMIT = 2000  # Discord's message length, in UTF-16 units.
 MAX_PARTS = 4
-CHANGELOG_MARK = '<!-- changelog -->'
 RELEASE_PAGE = 'https://github.com/HumanMint/fri/releases/tag/v{version}'
 VERSION = re.compile(r'(0|[1-9]\d{0,3})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,5})')
 ID = re.compile(r'[1-9]\d{0,19}')
@@ -75,12 +74,6 @@ def parts(text):
     return chunks
 
 
-def summary_only(text):
-    if any(line.strip() == CHANGELOG_MARK for line in text.splitlines()):
-        raise NotesRefused(f'patch notes no longer attach a changelog: remove the {CHANGELOG_MARK} line and after')
-    return text
-
-
 def release_link(version):
     url = (os.getenv('FRI_RELEASE_NOTES_URL') or RELEASE_PAGE).replace('{version}', version)
     parsed = urlsplit(url) if re.fullmatch(r'[^\s()<>]+', url) else None
@@ -94,7 +87,7 @@ def release_link(version):
 
 
 def channel_post(version, text):
-    summary = summary_only(text).strip()
+    summary = text.strip()
     if not summary:
         raise NotesRefused('the notes are empty')
     return f'{summary}\n\n{release_link(version)}'
@@ -208,7 +201,8 @@ async def pin_posted(version, *, token, data, guild_id, channel, out=print):
 
 
 async def send(version, text, *, token, owner_id, data, out=print, guild_id=None, channel=None):
-    text = summary_only(text) if channel is None else channel_post(version, text)
+    if channel is not None:
+        text = channel_post(version, text)
     chunks = parts(text)
     if channel is not None and len(chunks) != 1:
         raise NotesRefused(f'a channel post is one message, and this summary needs {len(chunks)}; shorten it')
@@ -341,7 +335,7 @@ def main(argv=None):
         except UnicodeDecodeError:
             raise NotesRefused('the notes are not UTF-8') from None
         if args.command == 'preview':
-            post = summary_only(text) if args.channel is None else channel_post(args.version, text)
+            post = text if args.channel is None else channel_post(args.version, text)
             chunks = parts(post)
             if args.channel is not None and len(chunks) != 1:
                 raise NotesRefused(f'a channel post is one message, and this summary needs {len(chunks)}; shorten it')
