@@ -1,8 +1,18 @@
 """Public channel readability for profile privacy and channel selection."""
 
+import copy
+
 import discord
 
 PUBLIC_THREADS = (discord.ChannelType.public_thread, discord.ChannelType.news_thread)
+
+
+def with_roles(channel, roles):
+    """A copy of the fetched channel whose server has the fetched roles, so permissions_for judges by them."""
+    channel, guild = copy.copy(channel), copy.copy(channel.guild)
+    guild._roles = {role.id: role for role in roles}
+    channel.guild = guild
+    return channel
 
 
 def server_wide(channel, fetched=None) -> bool:

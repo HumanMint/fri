@@ -5,6 +5,7 @@ import re
 import time
 
 from .fri_context import discord_source, same_source
+from .fri_scope import with_roles
 from .privacy import clean
 from .state.fri_conversation import (
     BURST_SECONDS,
@@ -299,8 +300,6 @@ async def fetched(channel):
     """A linked channel (a thread's parent) with its fetched overwrites and the server's fetched roles.
 
     The cache can lag a revoke, and a link crosses channels (see Invitation.access). None if gone."""
-    import copy
-
     import discord
 
     guild = channel.guild
@@ -312,11 +311,7 @@ async def fetched(channel):
         return None
     if current.id != channel.id or parent.guild.id != guild.id:
         return None
-    fresh_guild = copy.copy(guild)
-    fresh_guild._roles = {role.id: role for role in roles}
-    parent = copy.copy(parent)
-    parent.guild = fresh_guild
-    return parent
+    return with_roles(parent, roles)
 
 
 async def target_row(agent, channel, message_id, guild_id, posts, gone=None):

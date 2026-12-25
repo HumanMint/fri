@@ -1,7 +1,6 @@
 """Discord harness for Fri's scoped conversations, heartbeat and owner controls."""
 
 import asyncio
-import copy
 import datetime as dt
 import io
 import json
@@ -51,6 +50,7 @@ from .fri_outcomes import fallback
 from .fri_provider import Failover, save_receipt
 from .fri_reports import report_message
 from .fri_requests import DraftView
+from .fri_scope import with_roles
 from .fri_turn_withdrawal import SavedTurns
 from .fri_turns import Arrivals, Turns
 from .fri_usage import usage_requested
@@ -1360,12 +1360,9 @@ class Agent:
         try:
             channel = await guild.fetch_channel(message.channel.id)
             parent = await guild.fetch_channel(channel.parent_id) if isinstance(channel, discord.Thread) else channel
-            fresh = copy.copy(guild)
-            fresh._roles = {role.id: role for role in await guild.fetch_roles()}
+            parent = with_roles(parent, await guild.fetch_roles())
         except discord.HTTPException:
             return None
-        parent = copy.copy(parent)
-        parent.guild = fresh
         permissions = parent.permissions_for(member)
         return parent if permissions.view_channel and permissions.read_message_history else None
 

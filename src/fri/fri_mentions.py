@@ -1,6 +1,5 @@
 """One live ping invites bounded evidence, never ambient collection or new tools."""
 
-import copy
 import datetime as dt
 import hashlib
 import time
@@ -14,6 +13,7 @@ from .fri_errors import AuthorErased, ControllerUnavailable
 from .fri_images import details, lookable, started_a_thread, stills
 from .fri_meme_media import gif_previews, sources, unsigned
 from .fri_memes import reacted
+from .fri_scope import with_roles
 from .privacy import clean
 
 NEARBY_SECONDS = 6 * 3600  # "The memes above" in a slow channel can be hours old; MAX_MESSAGES still bounds it.
@@ -205,10 +205,7 @@ class Invitation:
         if getattr(parent, 'nsfw', False):
             return self.refuse('nsfw channel')
         # Current role permissions matter as well as fresh channel overwrites.
-        fresh_guild = copy.copy(guild)
-        fresh_guild._roles = {role.id: role for role in await guild.fetch_roles()}
-        parent = copy.copy(parent)
-        parent.guild = fresh_guild
+        parent = with_roles(parent, await guild.fetch_roles())
         self.fetched = parent  # Whether everyone can read it is judged from this read too (see Fri.talk).
         for user in (event.author.id, self.fri.user.id):
             member = await guild.fetch_member(user)
