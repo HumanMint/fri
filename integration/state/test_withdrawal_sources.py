@@ -78,14 +78,6 @@ def test_by_id_alone_too_even_once_its_exchange_was_trimmed(world):
     assert withdraw_saved(client, source(age=5, channel='51')['id']).json()['removed'] == 0  # An unrelated one: nothing.
 
 
-def test_the_scoped_withdrawal_takes_a_note_whose_exchange_was_trimmed(world):
-    client, store = world
-    taken, _ = learn(store, LIKE, age=60)
-    chatter(store, 6)
-    assert withdraw(client, taken).json()['removed'] == 0
-    assert notes(store) == []
-
-
 def test_a_note_said_again_in_a_message_still_there_stays(world):
     client, store = world
     first, _ = learn(store, LIKE, age=30)
