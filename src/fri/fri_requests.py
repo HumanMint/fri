@@ -41,9 +41,7 @@ class DraftView(PagedPreview):
             self.add_item(button)
 
     async def interaction_check(self, interaction):
-        from .fri_buttons import answers, not_yours, unchecked
-        if not answers(interaction, 'view'):  # The ended-view fallback took this click (fri_buttons.Ended).
-            return False
+        from .fri_buttons import not_yours, unchecked
         if interaction.user.id != self.user_id:
             await not_yours(interaction)
             return False

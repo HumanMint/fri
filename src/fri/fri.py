@@ -246,14 +246,12 @@ async def patiently(fri, read):
 
 
 def persistent_buttons():
-    """Buttons found again by their custom ID after a timeout or restart, plus the fallback that says a
-    draft's, preview's or memory panel's view ended (fri_buttons.Ended)."""
-    from .fri_buttons import Ended
+    """Buttons found again by their custom ID after a timeout or restart."""
     from .fri_fixes import TellReporter
     from .fri_memory_panel import MemoryOpen
     from .fri_social import SocialButton
     from .fri_workspace import PostButton
-    return ReviewButton, ReportButton, PostButton, SocialButton, TellReporter, MemoryOpen, Ended
+    return ReviewButton, ReportButton, PostButton, SocialButton, TellReporter, MemoryOpen
 
 
 class Fri(discord.Client):
