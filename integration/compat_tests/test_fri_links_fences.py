@@ -19,7 +19,7 @@ from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_conversation import evidence, unchanged
 from fri.fri_images import image_context, look, looked_unchanged
-from fri.fri_memory import open_to_everyone
+from fri.fri_scope import server_wide
 
 
 def signing_in(w, change):
@@ -148,7 +148,7 @@ def test_a_channel_that_keeps_out_one_role_or_member_is_not_opened_from_public(m
         try:
             # Member 40 reads #general either way; @everyone can view #gaming either way.
             assert channels[GENERAL].permissions_for(members[40]).read_message_history
-            assert open_to_everyone(channels[GAMING]) == (kept_out == 'nobody')
+            assert server_wide(channels[GAMING]) == (kept_out == 'nobody')
             rows = (await evidence(w.fri.agent, public, []))['reply_target']
             assert [row['text'] for row in rows] == (['not for everyone'] if kept_out == 'nobody' else [])
             # In a DM only the speaker reads the answer, and they can read #gaming.

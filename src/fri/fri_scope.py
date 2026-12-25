@@ -5,7 +5,7 @@ import discord
 PUBLIC_THREADS = (discord.ChannelType.public_thread, discord.ChannelType.news_thread)
 
 
-def everyone_can_read(channel, fetched=None) -> bool:
+def server_wide(channel, fetched=None) -> bool:
     """Everyone in the server can read it and its history, now. Only such a channel feeds a member's profile.
 
     A private thread, an age-restricted channel, one the default role can't view or read back, or one that

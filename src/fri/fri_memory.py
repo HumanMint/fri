@@ -5,7 +5,7 @@ import re
 
 import discord
 
-from .fri_scope import everyone_can_read
+from .fri_scope import server_wide
 from .state.fri_memory_search import STOP
 
 CATEGORIES = ('nickname', 'games', 'music', 'hobbies', 'conversation', 'projects', 'preferences', 'avoid')  # Gene keeps projects where said.
@@ -27,11 +27,6 @@ SOURCES = 'withdrawal-sources'
 # It names the summaries each saved exchange drew on when asked, and takes a turn's dependencies on writes of the model's
 # words (saved work, reminders), refusing and retiring them once one goes (fri #216).
 SAVED = 'saved-dependencies'
-
-
-def server_wide(channel, fetched=None):
-    """Everyone in the server can read it and its history, now (see fri_scope.everyone_can_read)."""
-    return everyone_can_read(channel, fetched)
 
 
 def place_notes(get_channel, context, conversation):
@@ -83,11 +78,6 @@ def said_to_everyone(get_channel, origin):
         return True
     kind, _, channel_id = str(origin).partition(':')
     return kind == 'public' and channel_id.isdigit() and server_wide(get_channel(int(channel_id)))
-
-
-def open_to_everyone(channel):
-    """Everyone in the server can read it and its history, now (see fri_scope.everyone_can_read)."""
-    return everyone_can_read(channel)
 
 
 def valid_time(value):

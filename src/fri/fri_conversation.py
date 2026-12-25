@@ -202,7 +202,7 @@ async def reply_target(agent, message, posts=None, gone=None):
 
     posts, when given, collects each target's Discord message, for the images look() may inspect; gone, the IDs
     Discord said were deleted."""
-    from .fri_memory import open_to_everyone
+    from .fri_scope import server_wide
 
     rows = []
     reference = getattr(message, 'reference', None)
@@ -225,7 +225,7 @@ async def reply_target(agent, message, posts=None, gone=None):
         now = await fetched(linked)
         # Said in a server channel, it must be one everyone in the server can read anyway, or this one.
         if now is None or age_restricted(now) or (message.guild and linked.id != channel.id and
-                                                  not open_to_everyone(now)):
+                                                  not server_wide(now)):
             continue
         if not await readable(agent, message, linked, now):
             continue

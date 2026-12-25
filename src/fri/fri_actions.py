@@ -211,11 +211,10 @@ class Actions:
         """What this member can read through Fri: in public, this channel.
 
         around, for read_recent, adds active public threads, and in public the other channels Fri
-        reads that everyone in the server could read anyway (open_to_everyone). This channel's own
+        reads that everyone in the server could read anyway (server_wide). This channel's own
         threads and, in a thread, its parent and siblings have this channel's audience.
         around also adds the meme channels unless memes=False."""
-        from .fri_memory import open_to_everyone
-        from .fri_scope import PUBLIC_THREADS
+        from .fri_scope import PUBLIC_THREADS, server_wide
 
         member = await self.agent.member(self.user, fresh=fresh, guild_id=self.guild)
         if not member or not self.agent.config['enabled']:
@@ -239,7 +238,7 @@ class Actions:
                      & set(self.agent.state['history_channels'] + memes_listed)) or getattr(channel, 'nsfw', False) or
                     (isinstance(channel, discord.Thread) and (channel.is_private() or getattr(channel.parent, 'nsfw', True)))):
                 return False
-            if elsewhere(channel) and not open_to_everyone(channel):
+            if elsewhere(channel) and not server_wide(channel):
                 return False
             permissions = channel.permissions_for(member)
             return permissions.view_channel and permissions.read_message_history
@@ -266,7 +265,7 @@ class Actions:
         overwrites and roles: the cached channel can lag a revoke (see Invitation.access). One read
         outside this channel's audience must also still keep nobody out."""
         from .fri_conversation import age_restricted
-        from .fri_memory import open_to_everyone
+        from .fri_scope import server_wide
 
         read = sorted(self.sources & channels.keys())
         guild = channels[read[0]].guild  # channels() keeps only this server's channels
@@ -283,7 +282,7 @@ class Actions:
                 parent.guild = fresh_guild
                 permissions = parent.permissions_for(member)
                 if (not (permissions.view_channel and permissions.read_message_history) or age_restricted(parent) or
-                        (elsewhere(channels[channel_id]) and not open_to_everyone(parent))):
+                        (elsewhere(channels[channel_id]) and not server_wide(parent))):
                     del channels[channel_id]
         except discord.HTTPException:
             return {key: value for key, value in channels.items() if key not in self.sources}

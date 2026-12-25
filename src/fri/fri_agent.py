@@ -1370,7 +1370,7 @@ class Agent:
     async def can_read(self, message, member):
         """Whether `member` can read the message's channel now, from fetched overwrites and roles: the
         cached channel can lag (see Invitation.access). If so, that channel (a thread's parent) as fetched,
-        so whether everyone can is judged from the same read (see fri_memory.server_wide); else None."""
+        so whether everyone can is judged from the same read (see fri_scope.server_wide); else None."""
         guild = message.guild
         try:
             channel = await guild.fetch_channel(message.channel.id)
