@@ -8,7 +8,7 @@ import pytest
 
 from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_runtime import configured
-from fri.fri import UNATTRIBUTED, UNAVAILABLE
+from fri.fri import UNATTRIBUTED
 from fri.fri_chat import ChatResult
 from fri.fri_errors import ControllerRejected
 from fri.panels import PrivatePanels
@@ -92,33 +92,6 @@ def test_displayed_panel_answer_is_recorded(monkeypatch):
         await fri.close()
     asyncio.run(scenario())
 
-
-
-def test_unresolved_fri_reference_is_withheld_from_the_model(monkeypatch, tmp_path):
-    from compat_tests.test_fri_endings import source
-    async def scenario():
-        fri, agent, store, _, channel, message, calls, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        old = message('ash is moving to denver next month', user=99, age=20)
-        old.author.bot = True
-        store.save_chat('123', 'public:1', '20', 0, 'where is ash moving', old.content, 'm', 'high',
-                        source=source(age=30, channel='1'), provenance=[{'user_id': '30', 'revision': 0}],
-                        reply_message_id=str(old.id), verbatim=True)
-        store.personal_control('30', 'disable')  # The Fri reply's source erases.
-        event = message('fri wait where?', user=40)
-        event.reference = SimpleNamespace(message_id=old.id, channel_id=channel.id)
-        fri.chat_once.return_value = ChatResult(status='completed', reply='which one? i dont have that anymore')
-        try:
-            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
-                await agent.handle(event)
-            context = fri.chat_once.await_args.args[1]
-            assert context['reply_target'][0]['text'] == UNAVAILABLE and context['unattributed_reference']
-            assert 'denver' not in str(context['reply_target'])
-            event.reply.assert_awaited_once()
-            saved = store.chat_context('123', 'public:1', '40')['turns']
-            assert saved and saved[-1]['reply'] == UNATTRIBUTED
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
 
 
 def test_nested_diagnosis_is_kept_only_as_a_breadcrumb(monkeypatch, tmp_path):

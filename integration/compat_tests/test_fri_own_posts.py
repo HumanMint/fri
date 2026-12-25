@@ -122,6 +122,7 @@ def test_fri_answer_whose_source_erased_stays_unavailable(monkeypatch, tmp_path,
             context = await answered(agent, fri, event)
             assert context['reply_target'][0]['text'] == UNAVAILABLE and context['unattributed_reference']
             assert 'denver' not in str(context['reply_target'])
+            event.reply.assert_awaited_once()
             assert store.chat_context('123', 'public:1', '40')['turns'][-1]['reply'] == UNATTRIBUTED
         finally:
             await fri.close()
