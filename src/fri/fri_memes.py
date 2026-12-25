@@ -145,7 +145,7 @@ class Memes:
             state['entries'] = {k: v for k, v in state['entries'].items() if v['at'] > now-KEEP}
             state['reactions'] = [at for at in state['reactions'] if at > now-86400]
         remaining = 2
-        # One maintainer-scoped channel initially; bounded even if configured with more.
+        # Bounded however many are configured.
         for channel_id in self.agent.state.get('meme_channels', [])[:3]:
             self.agent.progressed()  # Each channel and post a step of the heartbeat: two long looks aren't a stall.
             channel = self.fri.get_channel(int(channel_id))

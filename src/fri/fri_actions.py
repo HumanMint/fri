@@ -99,14 +99,14 @@ class Actions:
 
     def summarized(self):
         """The generation of Fri's summary of the member that the turn's model request had, or None (see
-        Fri.summary_generation): only with a controller offering summary generations, and only once it reached the model."""
+        Fri.summary_generation): only once it reached the model."""
         fence = (self.turn_context or {}).get('fence') or {}
         generation = fence.get('summary_generation')
         return generation if type(generation) is int and 'turn' in fence else None
 
     def depends(self):
         """The summaries the turn's requests carried through Fri's earlier replies (see Fri.depend), for its steps and
-        writes: only once they reached the model, and only from a controller that takes them (fri #216)."""
+        writes: only once they reached the model (fri #216)."""
         fence = (self.turn_context or {}).get('fence') or {}
         if 'turn' not in fence:
             return []
@@ -129,7 +129,7 @@ class Actions:
     def summary_generation(self):
         """For a write of the model's words: that generation, which the controller refuses inside the write once it has
         moved (fri #171), and the summaries the turn depends on, refused the same way and kept with what's written, so
-        it goes when one does (fri #216). Each only to a controller that takes it on writes; an older one rejects it."""
+        it goes when one does (fri #216)."""
         generation, depends = self.summarized(), self.depends()
         written = {} if generation is None else {
             'summary_generation': generation}

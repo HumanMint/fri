@@ -19,7 +19,7 @@ from .privacy import clean
 NEARBY_SECONDS = 6 * 3600  # "The memes above" in a slow channel can be hours old; MAX_MESSAGES still bounds it.
 REFERENCE_SECONDS = 7 * 86400
 MAX_MESSAGES = 12
-# A direct reply to Fri's answer outside its channels reads that answer this long after it went out (NX1).
+# A direct reply to Fri's answer outside its channels reads that answer this long after it went out.
 RECEIPT_SECONDS = 15 * 60
 MAX_RECEIPTS = 100
 MAX_EVIDENCE = 25  # Posts one privacy read can name (Gene's Profiles.evidence).
@@ -72,7 +72,7 @@ def version(message, kind):
 
 
 class Receipts:
-    """Fri's delivered answers to outside pings, newest last, so a direct reply to one can read it (NX1).
+    """Fri's delivered answers to outside pings, newest last, so a direct reply to one can read it.
 
     In memory only: a restart forgets them, and a reply to one then reads as before. Each names the posts and
     authors its answer drew on, as Fri read them, never their words. One whose answer, or any post it drew on,

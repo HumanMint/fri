@@ -233,8 +233,8 @@ class ImageShare:
 
 async def send_reply(message, result, *, still=None, **kwargs):
     """One reply, current event only. Never retry an ambiguous file send. `still()`, awaited: whether the reply may
-    still go out, checked after the image's own check reads, with nothing awaited after it before the send (fri #375's
-    round 1, B3). A reply with no image reads nothing here."""
+    still go out, checked after the image's own check reads, with nothing awaited after it before the send (fri
+    #375). A reply with no image reads nothing here."""
     media = result.media
     if media is None:
         if still and not await still():
