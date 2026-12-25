@@ -254,7 +254,9 @@ def test_corrupt_state_fails_closed_without_resetting_limits(harness):
     with pytest.raises(ValueError):
         asyncio.run(h.agent.memes.check())
     h.agent.run.assert_not_awaited()
-    assert h.agent.memes.status() == {'enabled': False, 'status': 'state_unavailable'}
+    for damaged in ('{"version": 999}', '{"version": 1}', '{"version": 1, "channels": []}', '{"version": 1, "channels": {"3": 4}}'):
+        h.agent.memes.path.write_text(damaged)
+        assert h.agent.memes.status() == {'enabled': False, 'status': 'state_unavailable'}
 
 
 def test_heartbeat_runs_meme_checks_independently_of_learning_and_does_not_die_on_denied_history(harness, monkeypatch):

@@ -55,7 +55,6 @@ class Memes:
         self.refetching = None  # The notes' refetch pass, if any: one at a time, never cancelled (see verify).
         self.replies = {}  # A reply's message ID -> (ID of the message it replies to, when), for LAUGH_SECONDS.
         self.tasks = set()  # The laugh-started check running, if any: one at a time (see heard).
-        self._status_cache = None  # (the file's mtime and size, its state): status() reads the disk only when it moved.
 
     @property
     def path(self):
@@ -71,42 +70,25 @@ class Memes:
                 fcntl.flock(lock, fcntl.LOCK_EX)
             state = json.loads(self.path.read_text()) if self.path.exists() else {
                 'version': 1, 'next_check': 0, 'entries': {}, 'reactions': [], 'channels': {}}
-            if not isinstance(state, dict) or state.get('version') != 1 or not all(k in state for k in (
-                    'next_check', 'entries', 'reactions', 'channels')):
+            if not isinstance(state, dict) or state.get('version') != 1:
                 raise ValueError('Meme state is invalid; do not reset its limits automatically')
-            if (not isinstance(state['entries'], dict) or not isinstance(state['channels'], dict) or
-                    not isinstance(state['next_check'], (float, int)) or
-                    not isinstance(state['reactions'], list) or
-                    any(not isinstance(at, (float, int)) for at in state['reactions']) or
-                    any(not isinstance(v, dict) or not isinstance(v.get('at'), (float, int))
-                        for v in state['entries'].values())):
-                raise ValueError('Meme state limits are invalid')
             yield state
             if write:
                 private_json(self.path, state)
-                self._status_cache = None
 
     def status(self, channel=None):
         """Counts/times only; no memes, people, or cross-channel conversation snippets."""
         try:
-            try:
-                stat = self.path.stat()
-                key = stat.st_mtime_ns, stat.st_size
-            except FileNotFoundError:
-                key = None
-            if self._status_cache is None or self._status_cache[0] != key:
-                with self.state(write=False) as state:
-                    self._status_cache = key, state
-            state = self._status_cache[1]
-            allowed = self.agent.state.get('meme_channels', [])
-            channels = {key: dict(value) for key, value in state['channels'].items()
-                        if key in allowed and (channel is None or key == str(channel))}
+            with self.state(write=False) as state:
+                allowed = self.agent.state.get('meme_channels', [])
+                channels = {key: dict(value) for key, value in state['channels'].items()
+                            if key in allowed and (channel is None or key == str(channel))}
             return {'enabled': self.agent.config['enabled'] and self.agent.config['meme_enabled'],
                     'model': self.agent.config['meme_model'], 'effort': self.agent.config['meme_effort'],
                     'interval_minutes': self.agent.config['meme_interval_minutes'],
                     'channels': channels, 'next_check': state['next_check'],
                     'scope': 'Recent still images and text only; no videos, GIFs or external page browsing.'}
-        except (ValueError, OSError):
+        except (ValueError, OSError, KeyError, TypeError, AttributeError):  # The last three: a damaged file.
             return {'enabled': False, 'status': 'state_unavailable'}
 
     def readable(self, channel):
