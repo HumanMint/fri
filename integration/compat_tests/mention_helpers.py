@@ -36,10 +36,7 @@ def environment(monkeypatch, tmp_path, *, channel_id=8, provider='chatgpt'):
     client = TestClient(create_app(settings))
     store = client.app.state.store
     controller = AgentStore(store, settings)
-    changes = {'enabled': True}
-    if provider is not None and 'model_provider' in controller.state():
-        changes['model_provider'] = provider
-    controller.update(changes, 0, '10')
+    controller.update({'enabled': True, 'model_provider': provider}, 0, '10')
     fri = configured(monkeypatch)
     fri._connection.user = SimpleNamespace(id=99)
     agent = fri.agent = Agent(fri)

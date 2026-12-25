@@ -6,9 +6,6 @@ import asyncio
 import pytest
 
 from compat_tests.mention_helpers import environment
-from compat_tests.panel_helpers import (
-    LEARNING_WITHDRAWALS as LEARNING_WITHDRAWALS,
-)
 from compat_tests.panel_helpers import batch as batch
 from compat_tests.panel_helpers import model
 from compat_tests.panel_helpers import panel as panel

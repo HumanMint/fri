@@ -43,16 +43,12 @@ async def asked(w):
     return remembered(seen[-1])
 
 
-def queue(w):
-    return getattr(w.fri.agent, 'channel_withdrawals', None)
-
-
 async def landed(w):
     """Whatever the deletion queued, sent: its own send, and the heartbeat's stage after it."""
-    if (channels := queue(w)) is not None:
-        if channels.sending is not None:
-            await channels.sending
-        await channels.settle()
+    channels = w.fri.agent.channel_withdrawals
+    if channels.sending is not None:
+        await channels.sending
+    await channels.settle()
 
 
 async def deleted(w, cid, threads=()):
@@ -60,8 +56,7 @@ async def deleted(w, cid, threads=()):
     with the threads under it the cache still held (only those get an event of their own)."""
     channel = w.channels.pop(cid)
     channel.threads = [w.channels[t] for t in threads]
-    if handler := getattr(w.fri, 'on_guild_channel_delete', None):
-        await handler(channel)
+    await w.fri.on_guild_channel_delete(channel)
     for thread in threads:
         await thread_deleted(w, thread, settle=False)
     await landed(w)
@@ -69,9 +64,8 @@ async def deleted(w, cid, threads=()):
 
 async def thread_deleted(w, tid, settle=True):
     thread = w.channels.pop(tid)
-    if handler := getattr(w.fri, 'on_raw_thread_delete', None):
-        await handler(SimpleNamespace(thread_id=tid, guild_id=123, parent_id=thread.parent_id, thread=thread,
-                                      thread_type=thread.type))
+    await w.fri.on_raw_thread_delete(SimpleNamespace(thread_id=tid, guild_id=123, parent_id=thread.parent_id,
+                                                     thread=thread, thread_type=thread.type))
     if settle:
         await landed(w)
 
@@ -172,8 +166,6 @@ def test_a_permission_change_withdraws_nothing(monkeypatch, tmp_path):
             await w.say(GAMING, 'fri I like chess', 'cool', note('I like chess'))
             w.readable[GAMING] = False
             gaming = w.channels[GAMING]
-            if handler := getattr(w.fri, 'on_guild_channel_update', None):
-                await handler(gaming, gaming)
             await landed(w)
             guild = w.fri.get_guild(123)
             guild.fetch_channels = AsyncMock(return_value=[w.channels[GENERAL], gaming])
@@ -181,15 +173,13 @@ def test_a_permission_change_withdraws_nothing(monkeypatch, tmp_path):
             for answer in (discord.Forbidden(SimpleNamespace(status=403, reason='Forbidden'),
                                              {'code': 50001, 'message': 'Missing Access'}), gone(10003)):
                 guild.fetch_channel = AsyncMock(side_effect=answer)
-                if queue(w) is not None:
-                    queue(w).swept = 0
+                w.fri.agent.channel_withdrawals.swept = 0
                 await landed(w)
             guild.fetch_channels = AsyncMock(return_value=[w.channels[GENERAL]])  # Not even in the list now.
             for answer in (discord.Forbidden(SimpleNamespace(status=403, reason='Forbidden'),
                                              {'code': 50001, 'message': 'Missing Access'}), gone(10004)):
                 guild.fetch_channel = AsyncMock(side_effect=answer)  # Not Unknown Channel: nothing says it's gone.
-                if queue(w) is not None:
-                    queue(w).swept = 0
+                w.fri.agent.channel_withdrawals.swept = 0
                 await landed(w)
             assert withdrawals(w) == []
             context = w.store.chat_context('123', 'private:20', '20', True)
@@ -229,10 +219,8 @@ def test_a_deletion_in_another_server_queues_nothing(monkeypatch, tmp_path):
         try:
             await w.say(GENERAL, 'fri I like Minecraft', 'cubes', note('I like Minecraft'))
             elsewhere = SimpleNamespace(id=4242, guild=SimpleNamespace(id=777), threads=[])
-            if handler := getattr(w.fri, 'on_guild_channel_delete', None):
-                await handler(elsewhere)
-            if handler := getattr(w.fri, 'on_raw_thread_delete', None):
-                await handler(SimpleNamespace(thread_id=4243, guild_id=777, parent_id=4242, thread=None))
+            await w.fri.on_guild_channel_delete(elsewhere)
+            await w.fri.on_raw_thread_delete(SimpleNamespace(thread_id=4243, guild_id=777, parent_id=4242, thread=None))
             await landed(w)
             assert withdrawals(w) == [] and await asked(w) == ['I like Minecraft']
         finally:
