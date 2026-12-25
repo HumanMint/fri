@@ -1,4 +1,4 @@
-"""Structural saved-answer ancestry, including question-only history and old clients."""
+"""Structural saved-answer ancestry, including question-only history."""
 import pytest
 
 from fri.state.store import DRAWN, Store

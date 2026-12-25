@@ -1,4 +1,4 @@
-"""Wave 2B area 3: scoped full-text search, friend-grade notes, server lore and Fri's self-model.
+"""Scoped full-text search, friend-grade notes, server lore and Fri's self-model.
 
 All of it is additive to an older controller's tables, so a rollback window can write any of them: every case below
 that an older controller could cause is made with plain SQL, as it would, and must still settle.

@@ -1,10 +1,8 @@
-"""HumanMint/fri#358 D1: a channel or thread deleted in Discord takes what was saved from it.
+"""HumanMint/fri#358: a channel or thread deleted in Discord takes what was saved from it.
 
-Deleting a channel or thread deletes every message in it, with no event per message, so nothing withdrawn by message ID
-reached what was saved from it: a server-profile note learned there still reached a later private-panel request. Fri
-now asks the controller to withdraw the channel itself. Everything held from it, and from its threads, goes as a
-deleted message's does, and a record of the channel's ID (never words) keeps anything still on its way from it out,
-under an older controller too."""
+Discord sends no event per message then, so Fri asks the controller to withdraw the channel itself. Everything held
+from it, and from its threads, goes as a deleted message's does, and a record of the channel's ID (never words) keeps
+anything still on its way from it out."""
 
 import time
 
@@ -29,7 +27,7 @@ def withdraw(client, *channels, guild='123'):
 
 
 def taken(answer):
-    """A withdrawal's answer, but the messages it names (see test_the_controller_names_the_messages_it_withdrew)."""
+    """A withdrawal's answer, but the messages it names."""
     return {key: value for key, value in answer.json().items() if key != 'messages'}
 
 def said(client, text, channel='51', conversation=None, user='20', audience='server', **extra):
@@ -58,10 +56,9 @@ def count(store, table, where='1', *args):
 
 
 def test_a_deleted_channel_takes_what_was_saved_from_it(world):  # noqa: F811
-    """The issue's repro: a server-profile note learned in a channel, which is then deleted with no event per message,
-    no longer reaches a private-panel request. Its exchanges, a conversation note, a question it left open, research
-    it permitted, a member summary drawing on it, its history summary and explore notes go too; another channel's
-    stay."""
+    """A server-profile note learned in a channel that is then deleted no longer reaches a private-panel request. Its
+    exchanges, a conversation note, a question it left open, research it permitted, a member summary drawing on it and
+    its history summary go too; another channel's stay."""
     client, store = world
     said(client, 'i like minecraft')
     said(client, 'i like chess', channel='52')
@@ -188,7 +185,7 @@ def test_a_withdrawn_channel_is_kept_out_by_the_database_itself(world):  # noqa:
             db.execute("INSERT INTO chat_pending VALUES ('123',?,'20','1',?,0,'{}')", (conversation, time.time()))
         db.execute("UPDATE personal_notes SET origin='public:51' WHERE evidence='i like public:52'")
     assert count(store, 'chat_turns') == 1 and count(store, 'chat_pending') == 1
-    # A note moved there is refused before it changes, so it stays where it was (Sol round 1 of #243, G1).
+    # A note moved there is refused before it changes, so it stays where it was.
     assert notes(store, 'public:52') == ['i like chess', 'i like public:52']
     assert count(store, 'personal_notes', "evidence='i like public:52' AND origin='public:52'") == 1
 

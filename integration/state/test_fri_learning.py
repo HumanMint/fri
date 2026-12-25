@@ -1,4 +1,4 @@
-"""Exercise the real Discord iterator, controller API, and persisted learning scheduler offline."""
+"""Exercise the persisted learning scheduler offline."""
 
 from dataclasses import replace
 
