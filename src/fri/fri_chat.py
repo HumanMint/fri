@@ -24,7 +24,7 @@ from .fri_responses import KINDS, REACTIONS, acknowledgment_allowed, validate_re
 from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
 from .fri_times import render as render_times
-from .persona.assemble import LegacyTurn, Role, assemble, plain
+from .persona.assemble import LegacyTurn, Role, assemble
 from .persona.core import INSTRUCTIONS, VOICE  # noqa: F401 (the old names stay importable)
 from .persona.rules import BESIDE_RULE, CARDS_RULE, SUMMARY_RULE, UNSEEN_RULE  # noqa: F401 (likewise)
 from .privacy import clean, model_json
@@ -376,8 +376,8 @@ def claude_content(content):
 def wire_content(part):
     """A part's Responses API content: its text, and images after it as input_image blocks."""
     if not part.images:
-        return plain(part)
-    return [{'type': 'input_text', 'text': plain(part)}] + [
+        return part.content
+    return [{'type': 'input_text', 'text': part.content}] + [
         {'type': 'input_image', 'image_url': value, 'detail': 'auto'} for value in part.images]
 
 
@@ -404,8 +404,8 @@ def claude_request(payload, context, model, effort):
         messages.append({'role': 'user', 'content': [{'type': 'tool_result', 'tool_use_id': identifier, 'content': result}]})
     system = [part for part in parts if part.role is Role.system]
     request = {'model': model, 'max_tokens': 16000, 'messages': messages,
-               'system': [{'type': 'text', 'text': plain(system[0]), 'cache_control': {'type': 'ephemeral'}},
-                          {'type': 'text', 'text': ''.join(map(plain, system[1:]))}],
+               'system': [{'type': 'text', 'text': system[0].content, 'cache_control': {'type': 'ephemeral'}},
+                          {'type': 'text', 'text': ''.join(part.content for part in system[1:])}],
                'output_config': {'effort': effort, 'format': {'type': 'json_schema', 'schema': claude_reply_schema(
                    payload['text']['format']['schema'])}}}
     names, choice = tool_names(context)
@@ -581,7 +581,7 @@ class Chat:
                 'reaction': {'type': 'null'}}}
         payload = Payload({'model': context['model'], 'reasoning': {'effort': context['effort']},
                            'store': False, 'stream': True,
-                           'instructions': ''.join(plain(p) for p in parts if p.role is Role.system),
+                           'instructions': ''.join(p.content for p in parts if p.role is Role.system),
                            'input': [{'role': p.role.value, 'content': wire_content(p)}
                                      for p in parts if p.role is not Role.system] + [
                                item for index, step in enumerate(context.get('tool_trace') or ())

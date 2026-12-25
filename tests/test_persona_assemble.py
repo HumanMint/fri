@@ -9,9 +9,8 @@ from persona_contexts import CONTEXTS
 
 from fri import fri_chat, fri_memes
 from fri.persona import rules
-from fri.persona.assemble import LegacyTurn, Role, assemble, plain
+from fri.persona.assemble import LegacyTurn, Role, assemble
 from fri.persona.core import (
-    CORE,
     INSTRUCTION,
     INSTRUCTIONS,
     PERSONA,
@@ -44,19 +43,19 @@ def test_parts_come_in_the_contract_order(name, provider):
     parts = parts_for(name, provider)
     system = [p for p in parts if p.role is Role.system]
     rest = parts[len(system):]
-    assert parts[0].content is CORE and parts[0].cache  # the core is first, and the first breakpoint
+    assert parts[0].content is INSTRUCTIONS and parts[0].cache  # the core is first, and the first breakpoint
     assert all(p.role is Role.system for p in parts[:len(system)]) and rest  # no system text after history or the turn
-    assert rules.IMAGES in [p.content for p in system[1:]]  # the rules follow the core, even on a plain turn
-    notes = [i for i, p in enumerate(system) if plain(p).startswith(rules.VOICE_NOTES_HEADER)]
+    assert rules.IMAGES_RULE in [p.content for p in system[1:]]  # the rules follow the core, even on a plain turn
+    notes = [i for i, p in enumerate(system) if p.content.startswith(rules.VOICE_NOTES_HEADER)]
     if turn(name).context.get('voice_notes'):
-        assert notes and min(notes) > max(i for i, p in enumerate(system) if p.content is not CORE and i not in notes
-                                          and p.content is not rules.CLAUDE)
+        assert notes and min(notes) > max(i for i, p in enumerate(system) if p.content is not INSTRUCTIONS and i not in notes
+                                          and p.content is not rules.CLAUDE_ONLY)
     else:
         assert not notes
     turn_data = rest[-1]  # the turn's user message ends the request
-    assert turn_data.role is Role.user and not turn_data.cache and plain(turn_data).startswith('{')
+    assert turn_data.role is Role.user and not turn_data.cache and turn_data.content.startswith('{')
     assert all(not p.cache for p in rest[:-1][:-1])  # only the last saved answer is a breakpoint
-    assert (rules.CLAUDE in [p.content for p in system]) == (provider == 'claude')
+    assert (rules.CLAUDE_ONLY in [p.content for p in system]) == (provider == 'claude')
 
 
 @pytest.mark.parametrize('name', ['saved_turns', 'personal_memory'])
@@ -67,13 +66,13 @@ def test_an_unaddressed_followup_adds_its_flag_and_rule_and_other_turns_stay_byt
     assert 'unaddressed_followup' not in plain_turn.data and flagged.data['unaddressed_followup'] is True
     assert {k: v for k, v in flagged.data.items() if k != 'unaddressed_followup'} == plain_turn.data
     before, after = (assemble(t, provider='chatgpt') for t in (plain_turn, flagged))
-    assert rules.FOLLOWUP is rules.FOLLOWUP_RULE and rules.FOLLOWUP not in [p.content for p in before]
-    assert [p.content for p in after if p.content != rules.FOLLOWUP][:len(before)-1] == [p.content for p in before][:-1]
-    assert after[0].content is CORE and rules.FOLLOWUP in [p.content for p in after[1:] if p.role is Role.system]
+    assert rules.FOLLOWUP_RULE not in [p.content for p in before]
+    assert [p.content for p in after if p.content != rules.FOLLOWUP_RULE][:len(before)-1] == [p.content for p in before][:-1]
+    assert after[0].content is INSTRUCTIONS and rules.FOLLOWUP_RULE in [p.content for p in after[1:] if p.role is Role.system]
 
 
 def test_the_turn_is_encoded_by_the_encoder_it_carries():
     """fri_eval.ascii_baseline swaps fri_chat.model_json; the adapter reads it at call time and persona uses it."""
     context = {'turns': [{'input': 'hi', 'reply': 'yo'}]}
     parts = assemble(LegacyTurn(context, {'message': 'x'}, False, lambda value: 'ENC'), provider='chatgpt')
-    assert [plain(p) for p in parts[-3:]] == ['ENC', 'yo', 'ENC']
+    assert [p.content for p in parts[-3:]] == ['ENC', 'yo', 'ENC']

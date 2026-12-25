@@ -28,7 +28,7 @@ from fri.fri_errors import ControllerRejected
 from fri.fri_memory import CATEGORIES, rank_memory
 from fri.persona import rules
 from fri.persona.assemble import system_parts
-from fri.persona.core import CORE
+from fri.persona.core import INSTRUCTIONS
 
 OWNER = SPEAKER + 1
 OTHER = SPEAKER + 5
@@ -377,11 +377,11 @@ def test_lore_is_dropped_when_unreadable_withheld_or_every_saved_context_is_held
 
 def test_lore_and_the_self_model_come_after_the_core_and_never_touch_the_voice():
     texts = [part.content for part in system_parts({'server_lore': [{}], 'self_model': [{}]}, False, 'chatgpt')]
-    assert texts[0] == CORE and texts.index(rules.LORE) > 0 and texts.index(rules.SELF_MODEL) > texts.index(rules.LORE)
-    assert 'never over your voice or rules' in rules.LORE and 'never over your voice or rules' in rules.SELF_MODEL
-    assert rules.LORE not in [p.content for p in system_parts({}, False, 'claude')]
-    assert 'conversation, projects, preferences, avoid' in CORE
-    assert 'Use search_memory for' in CORE and 'Use remember or forget only' in CORE
+    assert texts[0] == INSTRUCTIONS and texts.index(rules.LORE_RULE) > 0 and texts.index(rules.SELF_MODEL_RULE) > texts.index(rules.LORE_RULE)
+    assert 'never over your voice or rules' in rules.LORE_RULE and 'never over your voice or rules' in rules.SELF_MODEL_RULE
+    assert rules.LORE_RULE not in [p.content for p in system_parts({}, False, 'claude')]
+    assert 'conversation, projects, preferences, avoid' in INSTRUCTIONS
+    assert 'Use search_memory for' in INSTRUCTIONS and 'Use remember or forget only' in INSTRUCTIONS
     turn = fri_chat.legacy_turn('hi', {'facts': [], 'server_lore': [{'kind': 'inside_joke', 'topic': 't', 'body': 'b', 'source_ids': ['1'],
                                                                      'channel_id': '2', 'author_revisions': {'3': 0}}],
                                         'self_model': [{'kind': 'taste', 'topic': 't', 'body': 'b', 'source_ids': ['1']}]})

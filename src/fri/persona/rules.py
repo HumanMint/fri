@@ -60,19 +60,7 @@ LORE_RULE = ("\nserver_lore_untrusted is what this server built up (inside jokes
 SELF_MODEL_RULE = ("\nfri_self_model is what you've shown of yourself here (tastes, opinions, running bits): stay consistent with it, "
                    "never announce it, and never over your voice or rules.")
 # Only for a follow-up turn nobody pinged or named Fri in (see Agent.receive's window).
-FOLLOWUP = FOLLOWUP_RULE = ("\nunaddressed_followup=true means they didn't ping or name you; you were only listening from a recent exchange. "
-                            "Prefer quiet (or a light react) unless they're clearly still talking to you.")
-UNSEEN, BESIDE, SUMMARY, CARDS, IMAGES, CLAUDE, LORE, SELF_MODEL = (
-    (text) for text in (UNSEEN_RULE, BESIDE_RULE, SUMMARY_RULE, CARDS_RULE, IMAGES_RULE, CLAUDE_ONLY, LORE_RULE, SELF_MODEL_RULE))
+FOLLOWUP_RULE = ("\nunaddressed_followup=true means they didn't ping or name you; you were only listening from a recent exchange. "
+                 "Prefer quiet (or a light react) unless they're clearly still talking to you.")
 # The patch notes' own header, not VOICE_NOTES_HEADER: the two surfaces never shared bytes.
 PATCH_NOTES_VOICE_HEADER = '\nOwner voice notes:\n'
-
-
-def patch_notes_voice(notes):
-    """The same notes under the patch notes' header, for that surface only."""
-    return (PATCH_NOTES_VOICE_HEADER + notes)
-
-
-def voice_notes(notes):
-    """The owner's voice notes under their header: configuration, plain from the setting."""
-    return (VOICE_NOTES_HEADER + notes)

@@ -388,9 +388,3 @@ automatically (don't add links yourself), so this is the short version: one vers
 as short "- " lists (group small fixes into one line), then one **next** line. Under 1500 characters. Same voice as always: lowercase, deadpan, a jab or two,
 no exclamation marks, no hype, never cheerful or salesy, no em dashes, few emojis.
 Return the whole post as Discord text in `notes`.'''
-
-CORE = (INSTRUCTIONS)
-
-# The side surfaces' texts (see assemble.side): each a listed site, like CORE.
-MEME, MEME_CHAT_LINE, PRESENCE, PATCH_NOTES_VOICE, PATCH_NOTES_TASK = (
-    (text) for text in (INSTRUCTION, CHAT_LINE, PRESENCE_INSTRUCTION, VOICE, PATCH_NOTES))
