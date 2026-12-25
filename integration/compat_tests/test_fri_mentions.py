@@ -284,52 +284,23 @@ def test_no_notice_goes_out_after_the_author_erases_through_gene(monkeypatch, tm
     asyncio.run(scenario())
 
 
-def test_a_controller_outage_as_a_configured_ping_comes_in_says_so(monkeypatch, tmp_path, caplog):
+@pytest.mark.parametrize('text,dm', [('<@99> you there?', False), ('<@99> forget me', False), ('hey', True)])
+def test_a_message_that_comes_in_during_an_outage_hears_about_it(monkeypatch, tmp_path, caplog, text, dm):
     caplog.set_level(logging.INFO, logger='fri')
     async def scenario():
-        fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        event = message('<@99> you there?')
-        agent.profile = AsyncMock(side_effect=ControllerUnavailable(UNREACHABLE))
-        try:
-            with pytest.raises(ControllerUnavailable):
-                await agent.handle(event)
-            assert [item.args for item in event.reply.await_args_list] == [(UNREACHABLE,)]
-            fri.chat_once.assert_not_awaited()
-            assert mention_lines(caplog) == []
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_forget_me_ping_hears_about_an_outage(monkeypatch, tmp_path, caplog):
-    caplog.set_level(logging.INFO, logger='fri')
-    async def scenario():
-        fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        event = message('<@99> forget me')
-        agent.profile = AsyncMock(side_effect=ControllerUnavailable(UNREACHABLE))
-        try:
-            with pytest.raises(ControllerUnavailable):
-                await agent.handle(event)
-            assert [item.args for item in event.reply.await_args_list] == [(UNREACHABLE,)]
-            assert mention_lines(caplog) == []
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_dm_that_comes_in_during_an_outage_gets_the_outage_notice(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path)
+        fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=8 if dm else 1)
         agent.config['support_dms'] = True
         agent.member = AsyncMock(return_value=SimpleNamespace(id=20))
         agent.profile = AsyncMock(side_effect=ControllerUnavailable(UNREACHABLE))
-        event = message('hey')
-        event.guild = None
+        event = message(text)
+        if dm:
+            event.guild = None
         try:
             with pytest.raises(ControllerUnavailable):
                 await agent.handle(event)
             assert [item.args for item in event.reply.await_args_list] == [(UNREACHABLE,)]
             fri.chat_once.assert_not_awaited()
+            assert mention_lines(caplog) == []
         finally:
             await fri.close()
     asyncio.run(scenario())
