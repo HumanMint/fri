@@ -162,8 +162,7 @@ class Controls:
             identifier = next(key for key in keys if key not in slots)
             if not slots and source_used(db, body['guild_id'], source.id):
                 raise ValueError('This request was already handled')
-            row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (body['user_id'],)).fetchone()
-            if body['revision'] != (row[0] if row else 0):
+            if body['revision'] != self.store._privacy_state(db, body['user_id'])[0]:
                 raise ValueError('Conversation changed before the action could start')
             from .fri_pending import clear, completion, read
             pending = read(db, body['guild_id'], body['conversation_id'], body['user_id'], body['revision'])
@@ -222,8 +221,7 @@ class Controls:
             if not row or row['state'] != 'claimed' or row['created'] < time.time()-45:
                 raise ValueError('That action expired or was already started')
             body = json.loads(row['payload'])
-            current = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (row['user_id'],)).fetchone()
-            if body['revision'] != (current[0] if current else 0):
+            if body['revision'] != self.store._privacy_state(db, row['user_id'])[0]:
                 raise ValueError('Conversation was cleared before Gene started')
             db.execute("UPDATE gene_controls SET state='running' WHERE id=?", (identifier,))
 
