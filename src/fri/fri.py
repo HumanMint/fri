@@ -637,10 +637,9 @@ class Fri(discord.Client):
             if self.agent:
                 own = [row.get('source', {}).get('id') for row in context.get('message_burst', []) +
                        ([fence['turn']] if fence and 'turn' in fence else [])]
-                since = self.agent.arrival(own)
                 if (any(str(row.get('source', {}).get('id')) in self.agent.withdrawn for row in
                         context.get('reply_target', []) + context.get('invited_context', [])) or
-                        any(self.agent.taken_back(i, since) for i in own)):
+                        any(str(i) in self.agent.withdrawn for i in own)):
                     raise commands.UserFeedbackCheckFailure(WITHDRAWN)
             # A post it quotes, looked at or read, edited since the turn began (after its last fetch, say): this
             # turn's copy may hold what it said before. The live view's rows show an edit as it comes in. The
@@ -963,7 +962,7 @@ class Fri(discord.Client):
                         if after_admit and event.id in self.agent.unsent:
                             raise GateClosed('message deleted')
                         untouched = (after_admit and arrived is not None and
-                                     not self.agent.taken_back(event.id, arrived) and 0 <= time.time()-arrived < 2.0)
+                                     str(event.id) not in self.agent.withdrawn and 0 <= time.time()-arrived < 2.0)
                         if not untouched:
                             try:
                                 current = await event.channel.fetch_message(event.id)

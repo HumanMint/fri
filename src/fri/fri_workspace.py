@@ -30,8 +30,7 @@ def taken_back(actions):
     a write, after its waits: the request's fetch came before them, and an edit during one may take it back."""
     agent = actions.agent
     own = [actions.event.id, *(row['source']['id'] for row in actions.conversation.get('message_burst', []))]
-    since = agent.arrival(own)
-    return any(int(i) in agent.unsent or agent.taken_back(i, since) for i in own)
+    return any(int(i) in agent.unsent or str(i) in agent.withdrawn for i in own)
 
 
 async def capabilities(fri, target_id=''):

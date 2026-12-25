@@ -260,7 +260,7 @@ class Agent:
         self.seen = {}
         self.withdrawn = {}  # Message IDs edited or deleted while handled, newest last (see withdraw).
         self.revised = {}  # Message ID -> when a member edited it after a model request carried it (see edit).
-        self.arrived = {}  # Discord message ID -> time.time() as handle() took it (see taken_back).
+        self.arrived = {}  # Discord message ID -> time.time() as handle() took it, for the check right after admission.
         self.edits = {}  # Discord message ID -> its edited_at as handle() took it, if edited by then.
         self.last_attention = {}
         self.last_spoke = {}
@@ -726,7 +726,7 @@ class Agent:
         row yet (its arrival reads), and its last check before the model then refuses it (see Fri.chat_once).
         One a model request carried is also marked revised, for the other turns that carried it: one still
         running may hold what it said before, so its reply, reaction or save stops (see reply_once), while a
-        later read gets the edit. A turn's own messages go by withdrawn and arrived instead (see taken_back).
+        later read gets the edit. A turn's own messages go by withdrawn instead.
         A partial update has no author, so whose it is and what it says now are unknown: it counts as a
         member's edit, and a row it drops is withdrawn (fri #135). One Fri never had in hand marks nothing."""
         sender = getattr(message, 'author', None)
@@ -1332,11 +1332,6 @@ class Agent:
         at = self.withdrawn.get(str(i))
         return at is not None and at >= since
 
-    def arrival(self, ids):
-        """When the earliest of these messages was taken in (time.time()); 0 if any wasn't, so every mark counts."""
-        times = [self.arrived.get(int(i)) if str(i).isdigit() else None for i in ids]
-        return 0 if not times or None in times else min(times)
-
     async def excluded(self, message, dm, invitation=None, privacy=None, text=''):
         """Why a message that waited (its turn, or another control) is no longer one Fri answers, by
         the gates it passed coming in; None if it still is."""
@@ -1605,7 +1600,7 @@ class Agent:
                 profile = await self.profile(parent, message.author.id)
                 # Deleted or edited while the profile read waited: like a text post, it stays out.
                 if (profile['enabled'] and not before_removal(message.id, profile) and message.id not in self.unsent and
-                        not self.taken_back(message.id, self.arrived.get(message.id, sent))):
+                        str(message.id) not in self.withdrawn):
                     self.recent[channel].append({'id': str(message.id), 'user_id': str(message.author.id),
                         'name': clean(message.author.display_name, 60), 'text': '', 'attachments': media(message),
                         'at': time.time(), 'revision': profile.get('revision', 0), 'gene_error': False})
@@ -1658,7 +1653,7 @@ class Agent:
                 return self.miss(message, PREDATES)
             # Not if it was deleted or edited while its profile was read.
             if (profile['enabled'] and not privacy and not before_removal(message.id, profile) and
-                    message.id not in self.unsent and not self.taken_back(message.id, self.arrived.get(message.id, sent))):
+                    message.id not in self.unsent and str(message.id) not in self.withdrawn):
                 if directed is not None or dedicated:
                     self.answer_directly(message)
                 self.recent[channel].append({'id': str(message.id), 'user_id': str(message.author.id),
@@ -1907,7 +1902,6 @@ class Agent:
         counts = {str(member): count for member, count in self.forgotten.items()}
         began = time.time()  # A nearby post edited before this was read as it is now (see changed).
         deleted_after = time.monotonic()  # Deletions are timed so (see unsend).
-        arrival = self.arrival(event.id for event in events)  # Its own messages as they read when they came in.
         own = {event.id for event in events}
 
         def changed(ids):
@@ -1919,12 +1913,12 @@ class Agent:
             return (self.unsent.keys() | edited) & set(ids)
 
         def taken(event):  # One this turn answers, deleted or edited (an edit may take it back) while it ran.
-            return event.id in self.unsent or self.taken_back(event.id, arrival)
+            return event.id in self.unsent or str(event.id) in self.withdrawn
 
         def edited():
             """Its own messages: one edited since it came in, none deleted."""
             return (not any(event.id in self.unsent for event in events) and
-                    any(self.taken_back(event.id, arrival) for event in events))
+                    any(str(event.id) in self.withdrawn for event in events))
 
         def outage():
             return self.outage(message, events, burst, invitation, since, ambient=ambient)
