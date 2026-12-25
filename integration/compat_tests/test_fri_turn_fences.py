@@ -297,22 +297,6 @@ def test_gene_error_text_reaches_only_the_repair_investigation(monkeypatch, tmp_
     asyncio.run(scenario())
 
 
-def relabel_ash_mid_turn(fri, store):
-    """Ash clears chats after Bo's history was read; a fresh summary then labels ash with the new revision."""
-    import time
-    controller, changed = fri.api, []
-
-    async def api(method, path, payload=None):
-        if path == '/agent/context' and not changed:
-            changed.append(True)
-            store.clear_chats('30')
-            with store.connection() as db:
-                db.execute('INSERT INTO agent_summaries(channel_id,body,authors,at,revisions) VALUES (?,?,?,?,?)',
-                           ('1', 'ash now likes chess', '["30"]', time.time(), '{"30": 1}'))
-        return await controller(method, path, payload)
-    fri.api = api
-
-
 def test_own_erasure_after_the_draft_fence_refuses_the_request(monkeypatch, tmp_path):
     from fri.fri_requests import DraftView
     async def scenario():
@@ -405,19 +389,6 @@ def test_an_answer_sent_while_the_question_is_being_saved_is_not_lost(monkeypatc
             await task
             await fri.close()
     asyncio.run(scenario())
-
-
-def hold_first_save(fri):
-    saving, release = asyncio.Event(), asyncio.Event()
-    controller = fri.api
-
-    async def api(method, path, body=None):
-        if path == '/chat/turn' and not saving.is_set():
-            saving.set()
-            await release.wait()
-        return await controller(method, path, body)
-    fri.api = api
-    return saving, release
 
 
 @pytest.mark.parametrize('text', ['fri forget me', '<@99> forget me'])
