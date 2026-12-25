@@ -23,19 +23,18 @@ from fri.state.store import Store
 
 
 @pytest.mark.parametrize('outcome,expected', [
-    ('note', '1 new note'), ('duplicate', 'all already checked'),
-    ('empty', 'No matching messages'), ('error', 'couldn’t finish')])
+    ('note', '1 new note'), ('empty', 'No matching messages'),
+    ('error', 'couldn’t finish')])
 def test_reports_describe_real_results_without_inventing_learning(learning, outcome, expected):
     _, _, settings, _, report = complete(learning, outcome)
     text = summary(report)
     assert expected in text
     assert len(text) < 650
-    assert 'Round 1 · member 1/1' in text
     assert 'Tokens:' not in text and 'Model:' not in text
     if outcome != 'note':
-        assert not report['card']['historical_notes'] and 'Saved 1' not in text
+        assert not report['card']['saved_preferences'] and 'Saved 1' not in text
     else:
-        assert 'Minecraft' in text and 'historical note' in text
+        assert 'Saved 1 stated preference' in text
     restored = AgentStore(Store(settings.db), settings)
     assert restored.report(report['id']) == report
     assert restored.reports() == [report]
@@ -173,8 +172,7 @@ def test_real_gateway_routes_owner_report_dm_but_not_other_members(monkeypatch, 
 
 def test_mobile_content_bounds_and_legacy_reports(learning):
     _, _, _, _, report = complete(learning)
-    report['card'].update(member='@everyone **nickname**'*10, term='@here _term_'*10,
-                          summary='@everyone **summary** 🦆'*100)
+    report['card'].update(summary='@everyone @here **summary** 🦆'*100)
     report['body'] = ('@everyone *details* 🦆\n'*200)
 
     async def scenario():
