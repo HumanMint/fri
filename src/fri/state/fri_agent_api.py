@@ -81,8 +81,7 @@ class Finish(BaseModel):
     oldest: float | None = Field(default=None, ge=0)
     newest: float | None = Field(default=None, ge=0)
     newest_id: str | None = Field(default=None, pattern=r'^\d{1,25}$')
-    # With an error: Fri stopped the pass before its model was asked, so its reservation goes back (gene #262, Sol round
-    # 1 of #264). An older Fri never sends it, and an older controller ignores it.
+    # With an error: Fri stopped the pass before its model was asked, so its reservation goes back (gene #262).
     before_model: bool = False
 
 

@@ -433,9 +433,8 @@ class AgentStore:
                 self.put(db, 'cursors', cursors)
             # What the pass's reservation didn't use goes back: what it didn't scan; or, after an error Fri says came
             # before its model was asked (before_model: it stopped the pass), all of it, since its cursor stays and the
-            # next pass reads that slice again (gene #262). Any other error keeps it all, as before: the model may have
-            # read the batch, and passes ended by an incomplete answer would send it more than the day's allowance (Sol
-            # round 1 of #264, S1). An older Fri never says.
+            # next pass reads that slice again (gene #262). Any other error keeps it all: the model may have read the
+            # batch, and passes ended by an incomplete answer would send it more than the day's allowance.
             budget = self.get(db, 'budget', {})
             if claim.get('budget_day') == budget.get('day'):
                 back = claim['limit']-scanned if not error else claim['limit'] if before_model else 0
@@ -443,8 +442,8 @@ class AgentStore:
                 self.put(db, 'budget', budget)
             self.put(db, 'learning_claim', None)
             # Reports past their week still to be delivered go with this one, which says how many (gene #250): Fri sends
-            # one a read, after each pass, so one ahead of each pass's own would keep every report a pass behind (Sol
-            # round 1 of #256, B1). Wordless first, as they'd go out.
+            # one a read, after each pass, so one ahead of each pass's own would keep every report a pass behind.
+            # Wordless first, as they'd go out.
             ls.expire(db, now)
             missed = db.execute('UPDATE agent_reports SET delivered=1 WHERE delivered=0 AND at<?', (now-ls.KEPT,)).rowcount
             dates = [r['at'] for r in records]

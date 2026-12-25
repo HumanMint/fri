@@ -150,8 +150,7 @@ def held(store, guild):
 
 def withdraw(store, guild, channels):
     """Channels and threads deleted in Discord: everything held from them, and from the threads under each channel,
-    goes, in one transaction (see take). Names the messages it took, for Fri's own fences (HumanMint/fri#372, Sol round
-    1, F1)."""
+    goes, in one transaction (see take). Names the messages it took, for Fri's own fences (HumanMint/fri#372)."""
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         return take(db, guild, channels, time.time())
@@ -213,8 +212,7 @@ def take(db, guild, channels, now):
     messages |= lored  # Replies may have drawn on them, past their turns' week.
     for table in ('fri_server_lore', 'fri_self_model'):  # Lore from it.
         db.execute(f'DELETE FROM {table} WHERE guild_id=? AND channel_id IN ({marks(ids)})', (guild, *ids))
-    # Learning reports and their cards keep a breadcrumb, channel summaries and archive observations go (gene #247,
-    # round 1's G5).
+    # Learning reports and their cards keep a breadcrumb, channel summaries and archive observations go (gene #247).
     from .fri_learning_sources import withdraw as withdraw_learning
     withdraw_learning(db, channels=ids)
     for table in BY_CHANNEL:

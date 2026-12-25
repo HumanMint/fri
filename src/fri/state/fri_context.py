@@ -3,6 +3,7 @@
 import datetime as dt
 from typing import Literal
 
+import discord
 from pydantic import BaseModel, ConfigDict, Field
 
 from .privacy import clean
@@ -48,8 +49,6 @@ class ChatSource(BaseModel):
 
 
 def discord_source(event, text=None, bot_id=0):
-    # Imports stay local: the controller need not install the Discord runtime.
-    import discord
     if isinstance(event, discord.Message):
         if text is not None:
             visible = addressed_content(event.content, bot_id) or 'hey'
