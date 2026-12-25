@@ -206,9 +206,7 @@ async def select_source(event, recent=None):
     author's own uncaptioned attachment post within a minute (an empty view, as on a cold start, always asks)."""
     if has_attachments(event):
         return event
-    if (not isinstance(event, discord.Message) or
-            not isinstance(getattr(event, 'attachments', None), (list, tuple)) or
-            not callable(getattr(event.channel, 'history', None))):
+    if not isinstance(event, discord.Message):
         return None
     if prev := max((r for r in recent or () if str(r['id']).isdigit() and int(r['id']) < event.id),
                    key=lambda r: int(r['id']), default=None):
@@ -245,8 +243,6 @@ async def attach(context, event, text, *, source=None, invitation=None):
     attachments = source.attachments
     # In normal chat accept only the requester's own attachments, not arbitrary
     # external embeds, referenced posts, or images from recent channel context.
-    if not isinstance(getattr(source, 'embeds', None), (list, tuple)):
-        return
     urls = sources(source, cards=True)  # A video link's card beside a still voids nothing (see own_links).
     attachment_urls = [str(a.url) for a in attachments]
     if urls is None or urls != attachment_urls:
@@ -468,9 +464,7 @@ async def own_links(context, event, *, invitation=None):
     unwatched, with its text (own_media_not_inspected), never shown. Only a turn that may look."""
     from .fri_conversation import LINK
     content = LINK.sub('', str(getattr(event, 'content', '') or ''))  # Discord unfurls no message link.
-    if (not isinstance(event, discord.Message) or
-            not ('https://' in content or 'http://' in content) or
-            not callable(getattr(getattr(event, 'channel', None), 'fetch_message', None))):
+    if not isinstance(event, discord.Message) or not ('https://' in content or 'http://' in content):
         return
     beside = has_attachments(event)
     if beside and not (context.get('image_event') is event and context.get('image_sources')):
