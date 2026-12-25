@@ -28,10 +28,10 @@ def gene(tmp_path):
     return TestClient(create_app(settings))
 
 
-def source(at, user='20'):
+def source(at):
     """A message of the member's in the workshop, sent at `at` on Discord's clock."""
     return {'kind': 'discord_message', 'id': str(discord.utils.time_snowflake(dt.datetime.fromtimestamp(at, dt.timezone.utc))),
-            'user_id': user, 'display_name': 'friend', 'channel_id': '456', 'guild_id': '123'}
+            'user_id': '20', 'display_name': 'friend', 'channel_id': '456', 'guild_id': '123'}
 
 
 @contextmanager
