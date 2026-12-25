@@ -562,7 +562,7 @@ class Chat:
         if provider:
             order = [choice for choice in order if choice[0] == provider]
         fence = context.get('fence') or {}
-        result, _ = await call(order, attempt, fence.get('record'))
+        result = await call(order, attempt, fence.get('record'))
         if result is None:  # Nothing was sent: Claude alone was asked, and it's unavailable.
             result = ChatResult(status='failed', error=RATE_LIMITED)
         result.elapsed_ms = round((time.monotonic()-began)*1000)

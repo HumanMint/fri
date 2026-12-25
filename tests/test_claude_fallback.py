@@ -421,20 +421,21 @@ def test_a_stored_claude_model_is_the_one_asked(claude):
 
 
 def test_call_tries_the_second_provider_once_and_only_after_a_failover():
-    tried = []
+    tried, sent = [], []
 
     async def attempt(provider, model, effort):
         tried.append(provider)
         if provider == 'a':
             raise Failover('overloaded', 'first')
         raise Failover('rate_limited', 'second')
-    result, attempts = asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e'), ('c', 'm', 'e')], attempt))
+    result = asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e'), ('c', 'm', 'e')], attempt,
+                              record=lambda *made: sent.append((made[0], made[4]))))
     assert tried == ['a', 'b'] and result == 'second'
-    assert [(a[0], a[4]) for a in attempts] == [('a', 'overloaded'), ('b', 'rate_limited')]
+    assert sent == [('a', 'overloaded'), ('b', 'rate_limited')]
 
     async def answers(provider, model, effort):
         return provider
-    assert asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e')], answers))[0] == 'a'
+    assert asyncio.run(call([('a', 'm', 'e'), ('b', 'm', 'e')], answers)) == 'a'
 
 
 def test_cost_counts_cache_reads_and_writes_at_their_own_price():

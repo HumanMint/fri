@@ -12,7 +12,6 @@ import pytest
 
 from fri import fri as runtime
 from fri.fri_chat import ChatResult
-from fri.fri_provider import CAPABILITY
 from fri.fri_watch import Watch
 
 
@@ -52,7 +51,6 @@ def fake_respond(bot, seen):
 
 
 def test_each_attempt_spools_provider_fields(bot):
-    bot.capabilities = frozenset({CAPABILITY})
     seen = {}
     fake_respond(bot, seen)
 
@@ -89,7 +87,6 @@ def turn_fence(**extra):
 def test_the_full_checks_before_a_second_provider_refuse_what_changed(bot, fence):
     """fri #418: an erasure or the DM switch during the first attempt stops the second one, and the
     first attempt's receipt is still kept."""
-    bot.capabilities = frozenset({CAPABILITY})
     fake_respond(bot, {})
     bot.flush_usage = AsyncMock()
 
@@ -103,9 +100,8 @@ def test_the_full_checks_before_a_second_provider_refuse_what_changed(bot, fence
     assert [report['status'] for report in receipts(bot)] == ['failed']
 
 
-def queue(bot, capable):
-    """One reply's receipts as the turn wrote them, for a controller that did or didn't keep provider fields."""
-    bot.capabilities = frozenset({CAPABILITY} if capable else ())
+def queue(bot):
+    """One reply's receipts as the turn wrote them."""
     fake_respond(bot, {})
     asyncio.run(bot.chat_once('hi', context(fence=turn_fence())))
 
@@ -122,14 +118,13 @@ async def main_flush(bot):
         path.unlink(missing_ok=True)
 
 
-@pytest.mark.parametrize('older', ['cold_start', 'controller_rollback', 'fri_rollback'])
+@pytest.mark.parametrize('older', ['controller_rollback', 'fri_rollback'])
 def test_an_older_controller_or_fri_takes_the_counters_and_leaves_the_rest_for_later(bot, older):
     """fri #424 round 1, B3: after a rollback the counters still go, provider fields stay in usage/provider/ for a
     controller that keeps them, and that one's acknowledgment clears them."""
     bot.flush_usage, deliver = AsyncMock(), bot.flush_usage
-    queue(bot, capable=older != 'cold_start')
+    queue(bot)
     bot.flush_usage = deliver
-    # Gene can roll back without changing the capability Fri cached at startup.
     asyncio.run(main_flush(bot) if older == 'fri_rollback' else bot.flush_usage())
     posted = reports(bot)
     spooled = receipts(bot, ['provider'])
@@ -148,7 +143,7 @@ def test_an_older_controller_or_fri_takes_the_counters_and_leaves_the_rest_for_l
 
 def test_a_capable_controller_takes_each_receipt_once_with_its_provider_fields(bot):
     bot.flush_usage, deliver = AsyncMock(), bot.flush_usage
-    queue(bot, capable=True)
+    queue(bot)
     bot.flush_usage = deliver
     bot.api.return_value = {'ok': True, 'metadata_stored': True}
     asyncio.run(bot.flush_usage())
@@ -160,7 +155,7 @@ def test_a_capable_controller_takes_each_receipt_once_with_its_provider_fields(b
 @pytest.mark.parametrize('reply', [{'metadata_stored': False}, {'metadata_stored': 1}, {'metadata_stored': 'true'}])
 def test_only_the_enriched_post_can_acknowledge_metadata(bot, reply):
     bot.flush_usage, deliver = AsyncMock(), bot.flush_usage
-    queue(bot, capable=True)
+    queue(bot)
     bot.flush_usage = deliver
     bot.api.side_effect = lambda _, path, report: reply if 'provider' in report else {'metadata_stored': True}
     asyncio.run(bot.flush_usage())
@@ -169,7 +164,7 @@ def test_only_the_enriched_post_can_acknowledge_metadata(bot, reply):
 
 def test_a_controller_outage_keeps_both_files(bot):
     bot.flush_usage, deliver = AsyncMock(), bot.flush_usage
-    queue(bot, capable=True)
+    queue(bot)
     bot.flush_usage = deliver
     bot.api.side_effect = runtime.ControllerUnavailable('down')
     with pytest.raises(runtime.ControllerUnavailable):

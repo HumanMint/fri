@@ -126,7 +126,7 @@ async def analyze(chat, instruction, data, model, effort, schema, *, images=(), 
     try:
         order = analysis_order(chat, model, effort, provider_config, provider)
         async with asyncio.timeout(DEADLINE):
-            result, _ = await call(order, attempt, record=record)
+            result = await call(order, attempt, record=record)
     except AnalysisErased:
         return {}, {}, 'erased'
     except TimeoutError:

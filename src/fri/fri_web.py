@@ -82,7 +82,7 @@ async def lookup(chat, query, model, effort, *, previous=None, ready=None, provi
         routing = {'claude_chat_model': chat.claude_chat_model}
     order = analysis_order(chat, model, effort, routing, None)
     try:
-        result, _ = await call(order, attempt, record=record)
+        result = await call(order, attempt, record=record)
     except AnalysisErased:
         return {'error': UNVERIFIED}, {}, 'erased'
     return (result.value, result.counters, result.status) if result is not None else ({'error': UNVERIFIED}, {}, 'failed')
