@@ -138,7 +138,7 @@ def held(store, guild):
         for table in INVENTORY:
             found |= {str(row[0]) for row in db.execute(f'SELECT DISTINCT channel_id FROM {table}') if str(row[0]).isdigit()}
         # A learning report, by the channel its card or body names. One withdrawn or expired to a breadcrumb holds
-        # nothing; one held back holds what's set aside for it.
+        # nothing; one v1.1.0 held back holds what's set aside for it.
         for body, card in db.execute('SELECT r.body,c.body FROM agent_reports r LEFT JOIN agent_report_cards c ON '
                                      'c.report_id=r.id').fetchall():
             if not body.endswith((TAKEN, EXPIRED)) and (channel := report_channel(body, json.loads(card) if card else {})).isdigit():

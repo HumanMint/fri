@@ -483,17 +483,13 @@ class AgentStore:
             config = self.config(db)
             day = int((now-self.get(db, 'started', now))//86400)
             budget = self.get(db, 'budget', {})
-            from .fri_learning_sources import SHOWN_SUMMARY, shown
             reports = [dict(r) for r in db.execute(
-                "SELECT r.id,r.at,r.body,r.delivered,coalesce(s.held,0) AS held FROM agent_reports r LEFT JOIN "
-                "fri_learning_sources s ON s.kind='report' AND s.item=r.id WHERE r.at>? ORDER BY r.at DESC LIMIT 3",
-                (now-7*86400,))]
-            for report in reports:  # One held back shows no words (gene #244).
-                report['body'] = shown(report['id'], report['body'], {}, report.pop('held'))[0]
+                'SELECT id,at,body,delivered FROM agent_reports WHERE at>? ORDER BY at DESC LIMIT 3', (now-7*86400,))]
+            for report in reports:
                 channel = re.search(r'Channel: <#(\d+)>', report['body'])
                 report['channel_id'] = channel[1] if channel else None
             summaries = [{k: r[k] for k in ('channel_id', 'body', 'at')} for r in db.execute(
-                f'SELECT channel_id,body,at,authors,revisions FROM agent_summaries WHERE at>? AND {SHOWN_SUMMARY} '
+                'SELECT channel_id,body,at,authors,revisions FROM agent_summaries WHERE at>? '
                 'ORDER BY at DESC LIMIT 5', (now-2*86400,))
                 if r['channel_id'] in self.settings.agent_history_channels.split(',')
                 and self._summary_current(db, r)]  # The same revision fence as ordinary context.
@@ -516,9 +512,8 @@ class AgentStore:
         """Each user's profile in the channel, on one connection and one read of the channel's summary."""
         guild = guild or self.settings.guild_id
         with self.store.connection() as db:
-            from .fri_learning_sources import SHOWN_SUMMARY
-            row = db.execute(f'SELECT body,authors,revisions FROM agent_summaries WHERE channel_id=? AND at>? '
-                             f'AND {SHOWN_SUMMARY}', (channel, time.time()-2*86400)).fetchone()  # Not one held back.
+            row = db.execute('SELECT body,authors,revisions FROM agent_summaries WHERE channel_id=? AND at>?',
+                             (channel, time.time()-2*86400)).fetchone()
             if row and not self._summary_current(db, row):
                 row = None  # Left for prune_expired: a read writes nothing.
             return {user: self._profile(db, channel, user, guild, row) for user in dict.fromkeys(users)}
@@ -547,10 +542,8 @@ class AgentStore:
             return False
         return all(self.store._privacy_state(db, author) == (revision, True) for author, revision in revisions.items())
 
-    # A report with its card, and whether it's held back (gene #244).
-    REPORT = ("SELECT r.id,r.at,r.body,c.body AS card,coalesce(s.held,0) AS held FROM agent_reports r LEFT JOIN "
-              "agent_report_cards c ON c.report_id=r.id LEFT JOIN fri_learning_sources s ON s.kind='report' AND "
-              "s.item=r.id ")
+    REPORT = ('SELECT r.id,r.at,r.body,c.body AS card FROM agent_reports r LEFT JOIN agent_report_cards c ON '
+              'c.report_id=r.id ')
 
     def reports(self):
         """The outbox Fri delivers after each pass: one report a read, as it is then, since Fri sends what a read handed
@@ -562,15 +555,12 @@ class AgentStore:
             rows = [dict(r) for r in db.execute(self.REPORT+'WHERE r.delivered=0 ORDER BY r.at<?, r.at LIMIT 1', (now-ls.KEPT,))]
         for r in rows:  # Past its week: its wordless breadcrumb now, whether or not prune_expired has run (a read writes nothing).
             if r['at'] < now-ls.KEPT and (gone := ls.expired_projection(r)):
-                r['body'], r['card'], r['held'] = *gone, 0  # Wordless, and shown as it is, not as held.
+                r['body'], r['card'] = gone
         return [self.report_row(r) for r in rows]
 
     @staticmethod
     def report_row(row):
-        """As delivered and shown: one held back as a wordless placeholder (see fri_learning_sources.shown)."""
-        from .fri_learning_sources import shown
-        body, card = shown(row['id'], row['body'], json.loads(row['card']) if row['card'] else {}, row['held'])
-        return {'id': row['id'], 'body': body, 'card': card}
+        return {'id': row['id'], 'body': row['body'], 'card': json.loads(row['card']) if row['card'] else {}}
 
     def report(self, report_id):
         with self.store.connection() as db:
