@@ -294,17 +294,11 @@ def before_erasure(db, user, source):
     return bool(source and at is not None and source.timestamp().timestamp() <= at)
 
 
-def last_removal(db, guild, user, on_discord=False):
+def last_removal(db, guild, user):
     """When the member last edited or removed any note, or turned memory off; Fri's own caches drop what they said
-    before it, and so does learning (HumanMint/fri#321). `on_discord`: with the erasure on Discord's clock (see
-    erased_on_discord), as a newer Fri compares it (HumanMint/fri#337), and each removal too (see removal_on_discord,
-    HumanMint/fri#368)."""
-    where, args = unexpired()
-    removals = (removals_on_discord(db, user, guild) if on_discord else
-                db.execute(f'SELECT max(at) FROM personal_note_removals WHERE guild_id=? AND user_id=? AND {where}',
-                           (guild, user, *args)).fetchone()[0])
-    cutoffs = [removals, (erased_on_discord if on_discord else erased)(db, user)]
-    return max((at for at in cutoffs if at is not None), default=0)
+    before it, and so does learning (HumanMint/fri#321). On Discord's clock, which a message's snowflake is on: the
+    erasure (see erased_on_discord, HumanMint/fri#337) and each removal (see removal_on_discord, HumanMint/fri#368)."""
+    return max(removals_on_discord(db, user, guild) or 0, erased_on_discord(db, user) or 0)
 
 
 def fences():

@@ -337,7 +337,7 @@ async def target_row(agent, channel, message_id, guild_id, posts, gone=None):
             from .fri_memory import before_removal
             profile = await agent.profile(getattr(channel, 'parent_id', None) or channel.id, target.author.id)
             # Nor one sent at or before its author last turned memory off or removed a note (the controller's
-            # removed_at): the live view leaves it out, so a reply or a link can't bring it back (fri #337).
+            # removed_at_discord): the live view leaves it out, so a reply or a link can't bring it back (fri #337).
             if not profile['enabled'] or before_removal(target.id, profile):
                 return []
         row = {'source': source.model_dump(), 'text': clean(target.content, 1800),

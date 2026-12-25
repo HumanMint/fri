@@ -151,7 +151,7 @@ def _search(store, body, match, scope):
             for row in {**inputs, **whole}.values():
                 who, ids = row['user_id'], messages_of(row)
                 if (store._privacy_state(db, who) != (row['speaker_revision'], True) or fenced(db, guild, ids) or not store._provenance_current(db, row['provenance'])
-                        or min((((int(i) >> 22) + 1420070400000) / 1000 for i in ids if i.isdigit()), default=row['at']) <= last_removal(db, guild, who, True)):
+                        or min((((int(i) >> 22) + 1420070400000) / 1000 for i in ids if i.isdigit()), default=row['at']) <= last_removal(db, guild, who)):
                     continue
                 kept = row['id'] in whole and references_current(db, guild, summaries_of(row))
                 if kept or row['id'] in inputs:  # Else it matched on a reply it can't show: that it matched at all would tell.

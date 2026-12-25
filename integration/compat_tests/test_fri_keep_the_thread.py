@@ -296,7 +296,7 @@ def test_a_post_from_before_its_authors_last_memory_removal_is_not_shown(monkeyp
         w = await removed(monkeypatch, tmp_path, how)
         try:
             profile = await w.agent.profile(1, 30)  # The real controller's cutoff, between the two posts.
-            assert profile['removed_at'] > 0 and snowflake_at(w.said) <= profile['removed_at_discord'] < snowflake_at(w.later)
+            assert snowflake_at(w.said) <= profile['removed_at_discord'] < snowflake_at(w.later)
             assert PLAN not in str(w.sent)  # Never shown to the model.
             assert PLAN not in str(w.turn) and str(w.said.id) not in (w.turn['drew_on'] or ())
             assert PLAN not in str(await w.agent.context_messages(1))  # Nor in the echo.

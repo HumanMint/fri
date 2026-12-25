@@ -116,14 +116,14 @@ def register(app, store, settings, auth, actor):
     def context(body: Context):
         if not context_scope(settings, body):
             profile = agent.context(body.channel_id, body.user_id, body.guild_id)
-            return {key: profile[key] for key in ('enabled', 'revision', 'removed_at', 'removed_at_discord')}
+            return {key: profile[key] for key in ('enabled', 'revision', 'removed_at_discord')}
         return agent.context(body.channel_id, body.user_id, body.guild_id)
 
     @app.post('/agent/contexts', dependencies=[auth('fri')])
     def contexts(body: Contexts):
         wide = context_scope(settings, body)
         profiles = agent.contexts(body.channel_id, body.user_ids, body.guild_id)
-        keys = ('enabled', 'revision', 'removed_at', 'removed_at_discord')
+        keys = ('enabled', 'revision', 'removed_at_discord')
         return {'profiles': profiles if wide else {u: {k: p[k] for k in keys} for u, p in profiles.items()}}
 
     @app.post('/agent/authors/check', dependencies=[auth('fri')])

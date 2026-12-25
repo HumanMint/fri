@@ -132,7 +132,7 @@ class HistorySearch:
                 return False
             profile = await a.agent.profile(a.fri.workshop_id, a.user)
             if (not profile.get('enabled') or type(profile.get('revision')) is not int
-                    or valid_time(profile.get('removed_at_discord', profile.get('removed_at'))) is None
+                    or valid_time(profile.get('removed_at_discord')) is None
                     or profile.get('revision') != self.dm_revision
                     or not self.dm_local()):
                 return False
