@@ -93,6 +93,7 @@ jobs:
       - run: scripts/offline-checks.sh setup ${{ matrix.share != 'alone' && 'fri' || '' }}
         env:
           GENE_REPO: ${{ runner.temp }}/gene
+          UV_COMPILE_BYTECODE: 1  # The checks write no bytecode, so each process would compile every package again.
       - name: Check the timed tests with nothing beside them, then red and ruff
         if: matrix.share == 'alone'
         run: |
