@@ -791,9 +791,8 @@ class SavedTurns:
         tried = set()
         try:
             while True:
-                if not self.due(tried):
+                if not (due := self.due(tried)):
                     break
-                due = self.due(tried)
                 for i in [i for i in due if not self.sendable(self.pending[i])]:
                     self.wait(self.pending[i])
                     tried.add(self.pending[i]['gen'])
