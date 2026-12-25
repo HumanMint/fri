@@ -30,6 +30,7 @@ from state.test_turn_withdrawal import (
     claimed,
     post_turn,
     readable,
+    sent,
     turn,
     withdraw,
 )
@@ -121,9 +122,9 @@ def test_an_older_controllers_rebuild_not_sent_the_old_summary_retires_what_depe
     asking(client, generation)
     written(client, '/workspace/save', work(dm(1), depending(generation)))
     written(client, '/social/reminders/prepare', reminder(dm(2), depending(generation)))
-    claim_id, conversations, _ = rebuilding(client, store)
+    claim_id, conversations, offer = rebuilding(client, store)
     with older():
-        assert finish(client.app.state.agent, claim_id, 'they made new plans', 'completed', conversations, False)['kept']
+        assert finish(client.app.state.agent, claim_id, 'they made new plans', 'completed', conversations, False, sent(offer))['kept']
     assert retired(saved_reply(store)) and pending(store) == 0
     assert not holds(store) and dependencies(store) == []
 

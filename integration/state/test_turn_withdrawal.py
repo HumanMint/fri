@@ -151,9 +151,13 @@ def claimed(agent):
     return offer['id'], sorted({row['conversation_id'] for row in offer['exchanges']}), offer
 
 
+def sent(offer):
+    return [message for row in offer['exchanges'] for message in row['messages']]
+
+
 def finish(agent, claim_id, conversations, offer, text):
     from fri.state.fri_member_summary import finish as finished
-    return finished(agent, claim_id, text, 'completed', conversations, offer['previous'] is not None)
+    return finished(agent, claim_id, text, 'completed', conversations, offer['previous'] is not None, sent(offer))
 
 
 def test_a_summary_built_on_the_message_goes_with_it(world, caplog):

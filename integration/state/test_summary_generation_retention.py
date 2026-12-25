@@ -19,6 +19,7 @@ from state.test_turn_withdrawal import (
     claimed,
     post_turn,
     readable,
+    sent,
     summary,
     summary_generation_now,
     turn,
@@ -91,8 +92,8 @@ def test_every_way_the_summary_goes_retires_what_drew_on_it(world):
     readable(store, 'and more of them', 4900, conversation='public:52')
     with store.connection() as db:
         db.execute('DELETE FROM fri_member_summary_calls')
-    claim_id, conversations, _ = claimed(agent)
-    assert finish(agent, claim_id, 'they made new plans', 'completed', conversations, False) == {'kept': True}
+    claim_id, conversations, offer = claimed(agent)
+    assert finish(agent, claim_id, 'they made new plans', 'completed', conversations, False, sent(offer)) == {'kept': True}
     assert retired(replies(store)[-1])
     newer = summary_generation_now(store)
     quoted(store, newer, reply='your new plans '+MARKER, message_id='702')
@@ -104,8 +105,8 @@ def test_every_way_the_summary_goes_retires_what_drew_on_it(world):
     readable(store, 'of plans', 3650, conversation='public:52')
     with store.connection() as db:
         db.execute('DELETE FROM fri_member_summary_calls')
-    claim_id, conversations, _ = claimed(agent)
-    finish(agent, claim_id, 'they made a third plan', 'completed', conversations, False)
+    claim_id, conversations, offer = claimed(agent)
+    finish(agent, claim_id, 'they made a third plan', 'completed', conversations, False, sent(offer))
     quoted(store, summary_generation_now(store), reply='your third plan '+MARKER, message_id='703')
     with store.connection() as db:  # It drew on member 30's words too.
         db.execute("UPDATE fri_member_summaries SET provenance=json_array(json_object('user_id','30','revision',0))")
@@ -125,8 +126,8 @@ def test_a_rebuild_sent_the_old_summary_keeps_its_replies_until_a_withdrawal_rea
     readable(store, 'and more of them', 4900, conversation='public:52')
     with store.connection() as db:
         db.execute('DELETE FROM fri_member_summary_calls')
-    claim_id, conversations, _ = claimed(agent)
-    assert finish(agent, claim_id, 'they made new plans', 'completed', conversations, True) == {'kept': True}
+    claim_id, conversations, offer = claimed(agent)
+    assert finish(agent, claim_id, 'they made new plans', 'completed', conversations, True, sent(offer)) == {'kept': True}
     newer = summary_generation_now(store)
     assert newer != generation and QUOTING in replies(store)
     assert referenced(store, '704')['verbatim'] is True
