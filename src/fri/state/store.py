@@ -1516,8 +1516,6 @@ class Store:
     @staticmethod
     def _withdraw_turn(db, guild_id, conversation_id, user_id, message_id, *, deleted=False, revision=None):
         now = time.time()
-        db.execute('DELETE FROM chat_turn_withdrawals WHERE at<?', (now-WITHDRAWN_SECONDS,))
-        db.execute('DELETE FROM chat_turn_deletions WHERE at<?', (now-WITHDRAWN_SECONDS,))
         current, enabled = Store._privacy_state(db, user_id)
         recorded = enabled and revision in (None, current)  # Else erased or changed since: no trace of them again.
         if recorded:
@@ -1734,7 +1732,6 @@ class Store:
         edit stops only a learning batch already reading it (see withdrawn_during), so it's kept only while one is:
         a save of the member's own edited message is Fri answering it again as it reads now, under the same ID, and
         Fri itself withdraws one of the old words landing late (fri #224)."""
-        db.execute('DELETE FROM chat_message_fences WHERE at<?', (now-WITHDRAWN_SECONDS,))
         for message in messages:
             user = revision = None
             if (author := Store._author(db, guild_id, message)) is not None:
