@@ -16,7 +16,7 @@ import httpx
 
 from . import feedback as commands
 from .fri_agent_model import STRING, obj
-from .fri_errors import ControllerRejected, ControllerUnavailable
+from .fri_errors import ControllerRejected, ControllerUnavailable, log_failure
 from .fri_meme_media import load_image, sources, unsigned
 from .persona import joined, side
 from .privacy import clean
@@ -227,8 +227,7 @@ class Memes:
 
     def lurked(self, task):
         self.tasks.discard(task)
-        if not task.cancelled() and task.exception() is not None:
-            LOG.info('Laugh check ended: %s', type(task.exception()).__name__)
+        log_failure(task, LOG, 'Laugh check')
 
     async def lurk(self, channel_id, post_id):
         """One check of a line other members laughed at, through inspect() like a meme post's, with the lines
@@ -370,15 +369,10 @@ class Memes:
         if not self.noted or (self.refetching is not None and not self.refetching.done()):
             return
         task = self.refetching = asyncio.create_task(self.refetch())
-        task.add_done_callback(self.refetched)
+        task.add_done_callback(lambda task: log_failure(task, LOG, 'Meme note refetch'))
         done, _ = await asyncio.wait({task}, timeout=REFETCH_WAIT)
         if not done:
             LOG.info('Meme note refetch still waiting on Discord; the heartbeat moves on')
-
-    def refetched(self, task):
-        """A pass that fails after its heartbeat moved on is still logged, not left unretrieved."""
-        if not task.cancelled() and task.exception() is not None:
-            LOG.info('Meme note refetch ended: %s', type(task.exception()).__name__)
 
     async def refetch(self):
         """Drop the notes whose post was deleted or edited: a read can't return a deleted post, so nothing

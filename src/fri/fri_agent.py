@@ -40,6 +40,7 @@ from .fri_errors import (
     ControllerRejected,
     ControllerUnavailable,
     GateClosed,
+    log_failure,
     message_gone,
 )
 from .fri_images import forwarded, media, started_a_thread
@@ -2615,12 +2616,11 @@ class Agent:
         if channel is not None:
             self.ambient_replies[channel] = task
 
-        def ended(task):  # A failure after attention moved on is still logged, not left unretrieved.
+        def ended(task):
             self.attending.discard(task)
             if channel is not None and self.ambient_replies.get(channel) is task:
                 del self.ambient_replies[channel]
-            if not task.cancelled() and task.exception() is not None:
-                LOG.info('Attention work ended: %s', type(task.exception()).__name__)
+            log_failure(task, LOG, 'Attention work')
         task.add_done_callback(ended)
         done, _ = await asyncio.wait({task}, timeout=ATTENTION_WAIT)
         return task if done else None

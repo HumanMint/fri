@@ -15,6 +15,12 @@ def message_gone(exc):
     return getattr(exc, 'code', None) == UNKNOWN_MESSAGE
 
 
+def log_failure(task, log, what):
+    """A background task that fails once nothing waits on it any more is still logged, not left unretrieved."""
+    if not task.cancelled() and task.exception() is not None:
+        log.info('%s ended: %s', what, type(task.exception()).__name__)
+
+
 class ControllerRejected(commands.UserFeedbackCheckFailure):
     """A controller 4xx response confirms this submission was rejected."""
 

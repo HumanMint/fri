@@ -19,7 +19,7 @@ import discord
 import httpx
 
 from . import feedback as commands
-from .fri_errors import ControllerRejected
+from .fri_errors import ControllerRejected, log_failure
 from .fri_notices import notice_text
 from .private_files import private_json
 from .state.reviews import owner_dm_component
@@ -138,8 +138,7 @@ async def react(agent, channel_id, message_id):
 
 def marked(task):
     MARKING.discard(task)
-    if not task.cancelled() and task.exception() is not None:
-        LOG.info('Gene error mark ended: %s', type(task.exception()).__name__)
+    log_failure(task, LOG, 'Gene error mark')
 
 
 def can_send(channel):
@@ -212,17 +211,11 @@ async def check(agent):
     task = RUNNING.get(agent)
     if task is None or task.done():
         task = RUNNING[agent] = asyncio.create_task(sweep(agent))
-        task.add_done_callback(ended)
+        task.add_done_callback(lambda task: log_failure(task, LOG, 'Gene fix pass'))
     done, _ = await asyncio.wait({task}, timeout=PASS)
     if not done:
         raise TimeoutError('Gene fix pass still running')
     task.result()
-
-
-def ended(task):
-    """A pass that fails after its heartbeat moved on is still logged, not left unretrieved."""
-    if not task.cancelled() and task.exception() is not None:
-        LOG.info('Gene fix pass ended: %s', type(task.exception()).__name__)
 
 
 async def sweep(agent):
