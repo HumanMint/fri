@@ -36,7 +36,7 @@ from .fri_agent_settings import DEFAULTS, RANGES
 from .fri_context import addressed_content, discord_source
 from .fri_conversation import Bursts
 from .fri_errors import (
-    UNREACHABLE_FIXED,
+    UNREACHABLE,
     AuthorErased,
     ControllerRejected,
     ControllerUnavailable,
@@ -1461,7 +1461,7 @@ class Agent:
         self.unreachable_notices[message.channel.id] = None  # The five minutes start once members can see it.
         posted = False
         try:
-            await message.reply(UNREACHABLE_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
+            await message.reply(UNREACHABLE, allowed_mentions=NO_MENTIONS, mention_author=False)
             posted = True
         except discord.HTTPException:
             LOG.info('Controller outage notice was not delivered')
@@ -2043,10 +2043,8 @@ class Agent:
             if any(taken(event) for event in events):  # Taken back while Fri composed.
                 if edited() and not ambient:
                     # Edited, so maybe taken back, and not answered again: say so rather than go quiet.
-                    from .fri import (
-                        WITHDRAWN_FIXED,  # Already lowercase: notice_text leaves it as it is.
-                    )
-                    await message.reply(WITHDRAWN_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
+                    from .fri import WITHDRAWN  # Already lowercase: notice_text leaves it as it is.
+                    await message.reply(WITHDRAWN, allowed_mentions=NO_MENTIONS, mention_author=False)
                     self.answered(events, told='message withdrawn')
                 else:
                     self.missed(events, 'message deleted')
@@ -2090,7 +2088,7 @@ class Agent:
             # Neither outcome renews active attention or the ambient reply timer.
             await self.fri.waiting_notices.clear(message.author.id)
             return
-        from .fri import PANEL_SKIPPED_FIXED, draws_on_summary
+        from .fri import PANEL_SKIPPED, draws_on_summary
         author, turn = str(message.author.id), result.turn or {}
         drew = {str(row.get('user_id')) for row in turn.get('provenance') or []}
         saved = draws_on_summary(turn) or bool(turn.get('drew_on'))
@@ -2110,7 +2108,7 @@ class Agent:
                                            fenced=since is not None, control=since is None)
             if dms_off():
                 return self.missed(events, 'dms off')
-            await message.reply(PANEL_SKIPPED_FIXED, allowed_mentions=NO_MENTIONS, mention_author=False)
+            await message.reply(PANEL_SKIPPED, allowed_mentions=NO_MENTIONS, mention_author=False)
             self.explained(events, 'source privacy changed')
             await self.fri.waiting_notices.clear(message.author.id)
 

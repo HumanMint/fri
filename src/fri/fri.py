@@ -104,11 +104,9 @@ CHANNELS_MOVED = 'something i was reading changed while i was on it. ask again.'
 REREADS = 2  # How often a request's saved context is read again past a channel's withdrawal (see chat_once).
 # What a request reads again then: what ChannelWithdrawals.drop takes that the controller's chat context holds.
 REREAD = ('turns', 'pending', 'elsewhere', 'personal_memory', 'note_sources', 'profile_origins', 'member_summary', 'server_lore', 'self_model', 'lore_pool')
-WITHDRAWN_FIXED = ('the message i was answering got edited or deleted while i was on it. ask again if you still want it.')
-WITHDRAWN = WITHDRAWN_FIXED
+WITHDRAWN = ('the message i was answering got edited or deleted while i was on it. ask again if you still want it.')
 # A /fri panel turn that stopped, as a DM's goes quiet: the panel says so rather than keep thinking (fri #288).
-PANEL_SKIPPED_FIXED = ('skipped that one, something changed while i was on it. ask again if you still want it.')
-PANEL_SKIPPED = PANEL_SKIPPED_FIXED
+PANEL_SKIPPED = ('skipped that one, something changed while i was on it. ask again if you still want it.')
 CLOSED ='a channel i was pulling from just went private while i was replying, so that stays unsaid. ask again.'
 # Reads of other channels, archives, learning reports or diagnostics stay neutral breadcrumbs.
 PRIVATE_READS = frozenset({'read_recent', 'history_search', 'learning_overview', 'run_learning', 'gene_diagnose', 'search_memory'})

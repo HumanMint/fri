@@ -2,8 +2,7 @@
 
 from . import feedback as commands
 
-UNREACHABLE_FIXED = ('can’t reach my memory rn, so i’m sitting this one out. try again in a few.')
-UNREACHABLE = UNREACHABLE_FIXED
+UNREACHABLE = ('can’t reach my memory rn, so i’m sitting this one out. try again in a few.')
 # The controller's answer for something held back while a member summary it depends on is read again: refused for now,
 # not for good (fri #355). A delivery it puts back this way isn't recorded as failed.
 HELD = 423
