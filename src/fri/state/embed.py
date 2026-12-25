@@ -14,8 +14,8 @@ LISTEN = 'FRI_CONTROLLER_LISTEN'  # host:port of the outside listener Red reache
 DEFAULT_LISTEN = '0.0.0.0:8787'
 # Settings field -> the env name the controller has always read it from, so one environment feeds both.
 TEXT = {'guild_id': 'GENE_GUILD_ID', 'owner_id': 'GENE_OWNER_ID', 'workshop_channel_id': 'GENE_WORKSHOP_CHANNEL_ID',
-        'history_channel_id': 'GENE_HISTORY_CHANNEL_ID', 'runtime_guild_id': 'GENE_RUNTIME_GUILD_ID',
-        'agent_channels': 'FRI_CHANNEL_IDS', 'agent_history_channels': 'FRI_HISTORY_CHANNEL_IDS',
+        'runtime_guild_id': 'GENE_RUNTIME_GUILD_ID', 'agent_channels': 'FRI_CHANNEL_IDS',
+        'agent_history_channels': 'FRI_HISTORY_CHANNEL_IDS',
         'agent_role_id': 'FRI_LEARNING_ROLE_ID', 'test_guild_id': 'FRI_TEST_GUILD_ID',
         'test_channel_id': 'FRI_TEST_CHANNEL_ID', 'command_channel_id': 'GENE_COMMAND_CHANNEL_ID',
         'meme_channel_ids': 'FRI_MEME_CHANNEL_IDS', 'status_context_channels': 'FRI_STATUS_CONTEXT_CHANNEL_IDS'}

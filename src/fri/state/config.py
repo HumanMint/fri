@@ -13,7 +13,6 @@ class Settings:
     worker_token: str
     deploy_token: str
     workshop_channel_id: str = ''
-    history_channel_id: str = ''
     fri_token: str = ''
     runtime_guild_id: str = ''
     agent_channels: str = ''

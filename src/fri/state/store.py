@@ -1257,7 +1257,7 @@ class Store:
             return {'ok': True}
 
     def save_chat(self, guild_id, channel_id, user_id, revision, text, reply, model, effort,
-                  input_tokens=None, output_tokens=None, notes=(), source=None, web_receipt=None, clarification=None,
+                  notes=(), source=None, web_receipt=None, clarification=None,
                   *, response_kind='reply', reaction=None, allow_closing=False, burst=(), provenance=None,
                   reply_message_id=None, verbatim=False, audience='conversation', summary_generation=None,
                   summary_dependencies=(), drew_on=(), carried_answers=(), parent=None):
@@ -1380,11 +1380,11 @@ class Store:
                 else None
             drawn = sorted({str(message) for message in drew_on} - set(own))  # Its own go with it already.
             inserted = db.execute('INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,'
-                       'input_tokens,output_tokens,source,response_kind,reaction,allow_closing,burst,provenance,'
+                       'source,response_kind,reaction,allow_closing,burst,provenance,'
                        'reply_message_id,verbatim,speaker_revision,attributed,audience,summary_generation,'
-                       'summary_dependencies,drew_on,answer_messages_unknown) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                       'summary_dependencies,drew_on,answer_messages_unknown) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                        (guild_id, channel_id, user_id, clean(text, 4000), clean(reply, 3500), model, effort,
-                        time.time(), input_tokens, output_tokens, source.model_dump_json() if source else '', response_kind,
+                        time.time(), source.model_dump_json() if source else '', response_kind,
                         reaction, allow_closing, json.dumps(burst), json.dumps(provenance), reply_message_id,
                         bool(verbatim), revision, attributed, audience, summary_generation, dependencies,
                         json.dumps(drawn) if drawn else None, ancestry_unknown))

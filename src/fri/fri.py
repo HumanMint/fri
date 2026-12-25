@@ -1260,8 +1260,7 @@ class Fri(discord.Client):
             'reply': reply, 'response_kind': result.response_kind, 'reaction': result.reaction,
             'allow_closing': result.allow_closing, 'burst': context.get('message_burst', []),
             'model': model or result.model or context['model'], 'effort': '' if model else result.effort or context['effort'],
-            'notes': result.notes, 'input_tokens': 0 if model else result.counters.get('input_tokens'),
-            'output_tokens': 0 if model else result.counters.get('output_tokens'), 'provenance': provenance,
+            'notes': result.notes, 'provenance': provenance,
             'verbatim': result.response_kind == 'reply' and reply == result.reply,
             **(self.summary_generation(context) if derived else {}),
             **self.drawn_on(context, derived),
@@ -1649,7 +1648,6 @@ class Fri(discord.Client):
                     'model': result.model or context['model'], 'effort': result.effort or context['effort'], 'notes': [],
                     'burst': [], 'clarification': None,
                     'response_kind': 'reply', 'reaction': None, 'allow_closing': False,
-                    'input_tokens': result.counters.get('input_tokens'), 'output_tokens': result.counters.get('output_tokens'),
                     'web_receipt': research}
                 return result
         finally:

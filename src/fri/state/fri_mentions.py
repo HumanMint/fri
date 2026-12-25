@@ -186,11 +186,11 @@ def save_turn(store, body):
                        (body.guild_id, body.user_id, body.conversation_id,
                         body.guild_id, body.user_id, body.conversation_id))
         db.execute('INSERT INTO chat_turns(guild_id,channel_id,user_id,input,reply,model,effort,at,'
-                   'input_tokens,output_tokens,source,response_kind,reaction,allow_closing,burst) '
-                   'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                   'source,response_kind,reaction,allow_closing,burst) '
+                   'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
                    (body.guild_id, body.conversation_id, body.user_id, BREADCRUMB_INPUT, BREADCRUMB_REPLY,
-                    body.model, body.effort, time.time(), body.input_tokens, body.output_tokens,
-                    row['source'], body.response_kind, body.reaction, False, '[]'))
+                    body.model, body.effort, time.time(), row['source'],
+                    body.response_kind, body.reaction, False, '[]'))
         db.execute('DELETE FROM chat_turns WHERE guild_id=? AND channel_id=? AND user_id=? '
                    'AND id NOT IN (SELECT id FROM chat_turns WHERE guild_id=? AND channel_id=? '
                    'AND user_id=? ORDER BY id DESC LIMIT 6)',

@@ -168,6 +168,7 @@ class ChatTurn(ChatScope):
     reaction: str | None = Field(default=None, max_length=16)
     model: str = Field(max_length=100)
     effort: str = Field(max_length=20)
+    # Kept nowhere. An older Fri sends them, and a mention turn's fingerprint covers them (fri_mentions.save_turn).
     input_tokens: int | None = Field(default=None, ge=0)
     output_tokens: int | None = Field(default=None, ge=0)
     notes: list[dict] = Field(default_factory=list, max_length=3)
@@ -567,7 +568,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         chat_scope(body)
         remember_parent(store, body.guild_id, body.conversation_id, body.channel_id)
         return store.save_chat(body.guild_id, body.conversation_id, body.user_id, body.revision, body.input,
-                              body.reply, body.model, body.effort, body.input_tokens, body.output_tokens, body.notes,
+                              body.reply, body.model, body.effort, body.notes,
                               body.source.model_dump(), body.web_receipt.model_dump() if body.web_receipt else None,
                               body.clarification.model_dump() if body.clarification else None,
                               response_kind=body.response_kind, reaction=body.reaction, allow_closing=body.allow_closing,
