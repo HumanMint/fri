@@ -590,10 +590,7 @@ adds nothing to the model's input.
 
 ## Reply checks
 
-Needs a controller that advertises the optional `reply-checks` capability at startup; against an
-older one Fri still starts and simply never claims a batch. If the controller refuses a claim while
-Fri runs (it was rolled back underneath), Fri stops asking until it restarts. Off until the owner
-applies `reply_check_enabled` through the usual settings preview (“enable reply checks”). The
+Off until the owner applies `reply_check_enabled` through the usual settings preview (“enable reply checks”). The
 controller's operations guide describes the settings, retention, export and rollback purge.
 
 On the heartbeat, Fri waits for its background model slot and signs in to the subscription, then
