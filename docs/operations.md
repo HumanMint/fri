@@ -1101,16 +1101,13 @@ A Python guard adds a second layer in each Python process:
 
 The guard covers only Python's socket layer. Non-Python subprocesses and native code, such as
 uvloop's resolver, depend on an OS layer. OS-level DNS denial was verified manually: `example.com`
-resolved under the IP-only profile and failed with the resolver socket denied. It has no per-run
-canary, because proving it needs a real lookup.
+resolved under the IP-only profile and failed with the resolver socket denied.
 
 If no OS layer can be applied here (for example nested inside a Codex reviewer's sandbox), the
 script refuses to run unless `OFFLINE_ISOLATION=python` explicitly accepts the guard alone as best
 effort, relying on the outer sandbox.
 
-Every run first proves each active layer with canaries. These target RFC 5737/6761 test
-addresses, and a backstop hook stops any probe the guard misses before it sends traffic. The run
-prints the isolation it used and exits non-zero on any failure. No Python starts with the
+The run prints the isolation it used and exits non-zero on any failure. No Python starts with the
 caller's environment before `check` clears it.
 
 Overrides:

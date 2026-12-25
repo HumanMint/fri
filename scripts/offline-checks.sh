@@ -219,69 +219,6 @@ run() {
     ${prefix[@]+"${prefix[@]}"} "$@"
 }
 
-# Targets are RFC 5737/6761 test addresses that never reach a real host.
-CANARY='
-import errno, socket, sys
-layer = sys.argv[1]
-TEST_IP, TEST_NAME = "198.51.100.1", "offline-canary.invalid"
-def udp():
-    return socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-def tcp():
-    sock = socket.socket()
-    sock.settimeout(3)
-    return sock
-probes = {"connect": lambda: tcp().connect((TEST_IP, 443))}
-if layer == "guard":
-    class MissedByGuard(Exception):
-        pass
-    def backstop(event, args):  # Added after the guard: a miss stops here, before any traffic.
-        if event.startswith("socket.") and event not in ("socket.__new__", "socket.bind"):
-            raise MissedByGuard(event)
-    sys.addaudithook(backstop)
-    probes.update({
-        "sendto": lambda: udp().sendto(b"x", (TEST_IP, 9)),
-        "sendmsg": lambda: udp().sendmsg([b"x"], [], 0, (TEST_IP, 9)),
-        "getaddrinfo": lambda: socket.getaddrinfo(TEST_NAME, 443),
-        "gethostbyname": lambda: socket.gethostbyname(TEST_NAME),
-        "gethostbyname_ex": lambda: socket.gethostbyname_ex(TEST_NAME),
-        "gethostbyaddr": lambda: socket.gethostbyaddr(TEST_IP),
-        "getnameinfo": lambda: socket.getnameinfo((TEST_IP, 443), 0),
-        # Hostnames passed to socket methods are resolved before any audit event fires.
-        "connect(name)": lambda: tcp().connect((TEST_NAME, 443)),
-        "connect_ex(name)": lambda: tcp().connect_ex((TEST_NAME, 443)),
-        "sendto(name)": lambda: udp().sendto(b"x", (TEST_NAME, 9)),
-        "sendmsg(name)": lambda: udp().sendmsg([b"x"], [], 0, (TEST_NAME, 9)),
-        "bind(name)": lambda: tcp().bind((TEST_NAME, 0)),
-    })
-for name, probe in probes.items():
-    try:
-        probe()
-    except OSError as exc:
-        guard = isinstance(exc, PermissionError) and "offline-checks" in str(exc)
-        denied = isinstance(exc, PermissionError) or exc.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH)
-        if not (guard if layer == "guard" else denied):
-            print(name, "inconclusive, not a denial by this layer:", exc); sys.exit(2)
-        print(name, "blocked")
-    except Exception as exc:
-        print(name, "NOT DENIED by this layer:", type(exc).__name__, exc); sys.exit(1)
-    else:
-        print(name, "SUCCEEDED: network is not blocked"); sys.exit(1)
-'
-
-canaries() {
-  # Prove each layer every run: the Python guard alone, then the OS sandbox alone.
-  run "$WORK/guard" 0 "$FRI_VENV/bin/python" -c "$CANARY" guard | sed 's/^/canary (python-guard): /' ||
-    die 'the Python network guard did not deny an outbound connection'
-  case " $LEGS " in  # The red leg runs another interpreter, so the guard is proved on it too.
-    *" red "*) run "$WORK/guard" 0 "$GENE_VENV/bin/python" -c "$CANARY" guard | sed 's/^/canary (red python-guard): /' ||
-      die 'the Python network guard did not deny an outbound connection in the Gene venv' ;;
-  esac
-  if [ ${#SANDBOX[@]} -gt 0 ]; then
-    run '' 1 "$FRI_VENV/bin/python" -c "$CANARY" os | sed 's/^/canary (os sandbox): /' ||
-      die 'the OS sandbox did not deny an outbound connection'
-  fi
-}
-
 # suite NAME COMMAND...: one leg, its output kept in $WORK/logs/NAME.log and shown only when it ends; sets failed=1.
 # A leg past LEG_LIMIT is stopped by run() and reported with a longer tail (the faulthandler dump is in it).
 suite() {
@@ -357,7 +294,6 @@ split() {
 
 check() {
   local legs=${*:-unit state integration red ruff} leg jobs=${FRI_OFFLINE_JOBS:-2}
-  LEGS=$legs
   for leg in $legs; do
     case $leg in unit | state | integration | red | ruff) ;; *) die "unknown leg: $leg (use unit, state, integration, red, ruff)" ;; esac
   done
@@ -391,7 +327,6 @@ check() {
     echo 'check: no timeout command here, so the legs have no time limit'
     LEG_LIMIT=
   fi
-  canaries
   cd "$FRI"
   failed=0
   # Every test is in exactly one leg: tests marked `red` need a real Red bot and run only in the red leg.

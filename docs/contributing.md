@@ -55,8 +55,8 @@ scripts/offline-checks.sh check       # every leg, network denied
   `git archive` from `GENE_REPO` (default `../gene`) into `~/.cache/fri-offline/<gene sha>/`, with its own
   venv built from that commit's `uv.lock`. Your Gene checkout's branch and venv are never used. If the
   commit is missing, `git -C ../gene fetch origin` first.
-- `check` clears the environment (no tokens, a temporary home), proves the network is denied with
-  canaries, then runs the legs: `unit` (`tests/`), `state` (Gene's controller tests, ported to
+- `check` clears the environment (no tokens, a temporary home), denies the network,
+  then runs the legs: `unit` (`tests/`), `state` (Gene's controller tests, ported to
   `integration/state`), `integration` (`integration/compat_tests/`, `integration/replay/`), `red` (only the
   tests marked `red`, in the Gene venv, with the controller still coming from `fri.state`) and `ruff`.
   Each test runs in one leg. Network denial comes from `sandbox-exec` on macOS or `unshare -rn` on
