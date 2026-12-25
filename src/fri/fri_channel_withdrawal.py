@@ -173,9 +173,6 @@ class ChannelWithdrawals:
             from .state.fri_channel_withdrawal import withdraw
             ids = [str(channel_id), *(str(thread) for thread in threads)]
             body = ChannelWithdrawal(guild_id=str(guild_id), channel_ids=ids)
-            settings = controller.settings
-            if body.guild_id not in (settings.guild_id, settings.test_guild_id):
-                return
             try:
                 answer = withdraw(controller.app.state.store, body.guild_id, body.channel_ids)
             except (sqlite3.Error, OSError) as exc:
@@ -211,9 +208,6 @@ class ChannelWithdrawals:
             except (ControllerUnavailable, discord.DiscordException, aiohttp.ClientError, asyncio.TimeoutError,
                     OSError) as exc:
                 LOG.warning('A channel withdrawal was not sent: %s; it stays queued', type(exc).__name__)
-                return
-            if not isinstance(answer, dict) or answer.get('ok') is not True or not isinstance(answer.get('messages'), list):
-                LOG.warning('A channel withdrawal was not confirmed; it stays queued')
                 return
             self.taken(answer['messages'], channels=[channel, *entry['threads']])
             if self.pending.get(channel) is entry:

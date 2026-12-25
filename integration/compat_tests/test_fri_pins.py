@@ -41,7 +41,7 @@ def test_a_pins_read_shows_pinned_posts_of_any_age_from_members_who_allow_it(mon
         pin('old bot rules', user=77, bot=True)
         pin('opted out pin', user=50)
         post('just chatting', age=60)  # Not pinned: a pins read never shows it.
-        agent.profile = AsyncMock(side_effect=lambda scope, user: {'enabled': user != 50, 'revision': 0, 'summary': '', 'removed_at': 0})
+        agent.profile = AsyncMock(side_effect=lambda scope, user: {'enabled': user != 50, 'revision': 0, 'summary': '', 'removed_at_discord': 0})
         actions = Actions(agent, 20, 999, False)
         actions.event = SimpleNamespace(id=1, channel=SimpleNamespace(id=999))
         try:

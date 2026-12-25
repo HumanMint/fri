@@ -86,7 +86,7 @@ def test_recent_read_is_bounded_excludes_bots_optouts_and_revalidates_sources(mo
     async def scenario():
         fri, agent, _, reads = harness(monkeypatch, tmp_path)
         async def profile(channel, user):
-            return {'enabled': user != 30, 'revision': 0, 'removed_at': 0}
+            return {'enabled': user != 30, 'revision': 0, 'removed_at_discord': 0}
         agent.profile.side_effect = profile
         actions = Actions(agent, 10, 999, False)
         receipt = await actions.execute({'kind': 'read_recent', 'channel_id': '1'})
@@ -171,7 +171,7 @@ def test_catch_up_reads_what_others_said_since_the_speaker_left(monkeypatch, tmp
     async def scenario():
         fri, agent, channels, reads = harness(monkeypatch, tmp_path)
         async def profile(channel, user):
-            return {'enabled': user != 30, 'revision': 0, 'removed_at': 0}
+            return {'enabled': user != 30, 'revision': 0, 'removed_at_discord': 0}
         agent.profile.side_effect = profile
         messages = catch_up_channel(channels, reads, [
             (10, 'back', 60), (20, 'wb', 90), (99, 'now playing', 100), (20, 'ash found a modpack', 3600),

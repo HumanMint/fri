@@ -351,9 +351,7 @@ advertises it, so the controller must be released first.
   whose names can be kept least long go first, but none is released before the controller took it (fri
   #256): every saved context is held back until nothing those name can be kept, that deadline written to
   `withdrawals.closed.json` first (as for an unreadable record, above), and if it can't be written none
-  goes. The same holds where a start reads more than 40,000 from disk, more than it holds while reading:
-  what it lets go is held back the same way, and until that's written down the record isn't replaced, so
-  the next start reads all of it again. `withdrawals.closed.json` also says why (`why`: `unreadable`,
+  goes. The same holds for what a start reads from disk. `withdrawals.closed.json` also says why (`why`: `unreadable`,
   `capacity`), which `fri health` shows; one an older Fri wrote doesn't say. Rolled back to a Fri from
   before fri #329, the record reads as before, but that Fri counts each entry from its message's time
   again and cuts a deadline past 90 days from now, as it always did.
@@ -882,10 +880,7 @@ Before rolling the Gene controller back past member profiles, stop it and run
 removes profile notes, copies their removals to every configured channel so an older controller saves
 no note from the member's earlier messages, and keeps every conversation's own notes and chats. It
 refuses to run when it can't tell the channels. It never migrates the database, so going below both member
-profiles and turn provenance, it and `gene.provenance_downgrade` can run in either order. A Fri-only rollback needs nothing: an older Fri sends no audience
-and doesn't ask for profiles, so the controller gives it only each conversation's own notes, within the
-limits it was built for. Profile notes stay stored, unseen, until a newer Fri returns or they expire, and
-"forget me" still erases them.
+profiles and turn provenance, it and `gene.provenance_downgrade` can run in either order. There is no Fri-only rollback: since 1.1.0 Fri and its controller ship in one image.
 
 Before rolling the controller back past member summaries, stop it and run
 `python -m gene.fri_member_summary purge <controller database>` (`batch-release.sh` records and runs it

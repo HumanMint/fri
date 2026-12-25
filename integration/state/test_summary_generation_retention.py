@@ -19,6 +19,7 @@ from state.test_turn_withdrawal import (
     claimed,
     post_turn,
     readable,
+    sent,
     summary,
     summary_generation_now,
     turn,
@@ -51,7 +52,7 @@ def quoted(store, generation, *, conversation='private:9', user='20', reply=QUOT
 
 
 def replies(store, conversation='private:9', user='20'):
-    return [t['reply'] for t in store.chat_context('123', conversation, user, True, True)['turns']]
+    return [t['reply'] for t in store.chat_context('123', conversation, user, True)['turns']]
 
 
 def referenced(store, message_id='700'):
@@ -74,7 +75,7 @@ def test_a_saved_reply_quoting_a_withdrawn_summary_stops_coming_back(world, conv
     assert summary(store) is None
     reply = replies(store, conversation)[-1]
     assert retired(reply)
-    assert MARKER not in str(store.chat_context('123', conversation, '20', True, True))
+    assert MARKER not in str(store.chat_context('123', conversation, '20', True))
     assert referenced(store)['verbatim'] is False  # A reference to Fri's message fails closed as a breadcrumb's does.
     with store.connection() as db:
         assert MARKER not in str([tuple(row) for row in db.execute('SELECT reply FROM chat_turns')])
@@ -91,8 +92,8 @@ def test_every_way_the_summary_goes_retires_what_drew_on_it(world):
     readable(store, 'and more of them', 4900, conversation='public:52')
     with store.connection() as db:
         db.execute('DELETE FROM fri_member_summary_calls')
-    claim_id, conversations, _ = claimed(agent)
-    assert finish(agent, claim_id, 'they made new plans', 'completed', conversations, False) == {'kept': True}
+    claim_id, conversations, offer = claimed(agent)
+    assert finish(agent, claim_id, 'they made new plans', 'completed', conversations, False, sent(offer)) == {'kept': True}
     assert retired(replies(store)[-1])
     newer = summary_generation_now(store)
     quoted(store, newer, reply='your new plans '+MARKER, message_id='702')
@@ -104,8 +105,8 @@ def test_every_way_the_summary_goes_retires_what_drew_on_it(world):
     readable(store, 'of plans', 3650, conversation='public:52')
     with store.connection() as db:
         db.execute('DELETE FROM fri_member_summary_calls')
-    claim_id, conversations, _ = claimed(agent)
-    finish(agent, claim_id, 'they made a third plan', 'completed', conversations, False)
+    claim_id, conversations, offer = claimed(agent)
+    finish(agent, claim_id, 'they made a third plan', 'completed', conversations, False, sent(offer))
     quoted(store, summary_generation_now(store), reply='your third plan '+MARKER, message_id='703')
     with store.connection() as db:  # It drew on member 30's words too.
         db.execute("UPDATE fri_member_summaries SET provenance=json_array(json_object('user_id','30','revision',0))")
@@ -125,8 +126,8 @@ def test_a_rebuild_sent_the_old_summary_keeps_its_replies_until_a_withdrawal_rea
     readable(store, 'and more of them', 4900, conversation='public:52')
     with store.connection() as db:
         db.execute('DELETE FROM fri_member_summary_calls')
-    claim_id, conversations, _ = claimed(agent)
-    assert finish(agent, claim_id, 'they made new plans', 'completed', conversations, True) == {'kept': True}
+    claim_id, conversations, offer = claimed(agent)
+    assert finish(agent, claim_id, 'they made new plans', 'completed', conversations, True, sent(offer)) == {'kept': True}
     newer = summary_generation_now(store)
     assert newer != generation and QUOTING in replies(store)
     assert referenced(store, '704')['verbatim'] is True
@@ -148,10 +149,10 @@ def test_a_question_a_summary_derived_turn_left_open_goes_with_it(world):
         store.save_chat('123', f'private:{dm}', '20', 0, 'fri play a song', asked['question'], 'model', 'high',
                         source=source(age=1, channel=dm, guild=None), provenance=[], clarification=asked,
                         summary_generation=kept_generation)
-        assert store.chat_context('123', f'private:{dm}', '20', True, True)['pending']['question'] == asked['question']
+        assert store.chat_context('123', f'private:{dm}', '20', True)['pending']['question'] == asked['question']
     withdraw(client, taken)
-    assert store.chat_context('123', 'private:9', '20', True, True)['pending'] is None
-    assert store.chat_context('123', 'private:8', '20', True, True)['pending']['question'] == asked['question']
+    assert store.chat_context('123', 'private:9', '20', True)['pending'] is None
+    assert store.chat_context('123', 'private:8', '20', True)['pending']['question'] == asked['question']
 
 
 def test_a_summary_lapsing_as_context_is_read_retires_its_replies_in_that_same_read(world):
@@ -161,7 +162,7 @@ def test_a_summary_lapsing_as_context_is_read_retires_its_replies_in_that_same_r
     quoted(store, generation)
     with store.connection() as db:
         db.execute('UPDATE fri_member_summaries SET refreshed=?', (time.time()-TTL-60,))
-    context = store.chat_context('123', 'private:9', '20', True, True)
+    context = store.chat_context('123', 'private:9', '20', True)
     assert context['member_summary'] is None and retired(context['turns'][-1]['reply'])
 
 

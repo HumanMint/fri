@@ -8,7 +8,6 @@ from compat_tests.test_fri_social import (
     PUBLIC,
     confirmed,
     due,
-    future,
     plan,
     published,
     reminder,
@@ -126,15 +125,6 @@ def test_memory_off_shows_nothing_and_forget_me_erases_it(store):
     assert loops(store) == DM_EMPTY and loops(store, 'public:456') == CHANNEL_EMPTY
     store.personal_control('10', 'enable')
     assert loops(store) == DM_EMPTY and loops(store, 'public:456') == CHANNEL_EMPTY
-
-
-def test_the_api_returns_loops_for_the_speakers_conversation(store):
-    social = Social(store)
-    social.reminder_prepare(DM, source(), 0, 'stretch', future(2), 'UTC')
-    context = store.chat_context('123', 'private:999', '10', False)  # An older Fri gets them too and ignores them.
-    assert [row['text'] for row in context['loops']['reminders']] == ['stretch']
-
-
 
 
 def test_tasks_show_in_the_conversation_they_were_scheduled_in_with_their_ids_and_never_cross(store):

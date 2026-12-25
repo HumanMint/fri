@@ -5,7 +5,13 @@ import time
 import pytest
 
 from fri.state.fri_memory import TTL
-from fri.state.fri_memory_store import erased, erased_on_discord, last_removal, record_erasure
+from fri.state.fri_memory_store import (
+    erased,
+    erased_on_discord,
+    last_removal,
+    record_erasure,
+    removed,
+)
 from fri.state.fri_social_store import Social
 from fri.state.store import Store
 from state.test_fri_erasure_clock import (  # noqa: F401
@@ -27,8 +33,9 @@ def replayed(store, offset):
 
 def cutoffs(store):
     with store.connection() as db:
-        return {'removed_at': last_removal(db, '123', '20'), 'removed_at_discord': last_removal(db, '123', '20', True),
-                'erased_at': erased(db, '20') or 0, 'erased_at_discord': erased_on_discord(db, '20') or 0}
+        stamp = erased(db, '20') or 0
+        return {'removed_at': max(removed(db, '123', 'server', '20') or 0, stamp), 'removed_at_discord': last_removal(db, '123', '20'),
+                'erased_at': stamp, 'erased_at_discord': erased_on_discord(db, '20') or 0}
 
 
 def test_an_older_genes_erasure_never_lowers_a_removals_cutoff(gene):  # noqa: F811

@@ -182,7 +182,7 @@ def test_a_permission_change_withdraws_nothing(monkeypatch, tmp_path):
                 w.fri.agent.channel_withdrawals.swept = 0
                 await landed(w)
             assert withdrawals(w) == []
-            context = w.store.chat_context('123', 'private:20', '20', True)
+            context = w.store.chat_context('123', 'private:20', '20')
             assert remembered(context) == ['I like chess']
         finally:
             await w.fri.close()

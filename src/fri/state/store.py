@@ -778,13 +778,8 @@ class Store:
     @classmethod
     def someone_elses_in(cls, db, message_id, user_id):
         """someone_elses, read in a transaction already open: a memory edit's (HumanMint/gene#223)."""
-        for query in cls.MESSAGE_AUTHORS:
-            try:
-                if any(str(row[0]) != str(user_id) for row in db.execute(query, (str(message_id),))):
-                    return True
-            except sqlite3.OperationalError:  # A table this store never set up.
-                continue
-        return False
+        return any(str(row[0]) != str(user_id) for query in cls.MESSAGE_AUTHORS
+                   for row in db.execute(query, (str(message_id),)))
 
     def erase_user(self, user_id, discord_at=None, margin=0):
         self.personal_control(user_id, 'disable', discord_at, margin)
@@ -797,11 +792,8 @@ class Store:
             db.execute('UPDATE jobs SET approved_by="deleted" WHERE approved_by=?', (user_id,))
             db.execute('UPDATE jobs SET intake_approved_by="deleted" WHERE intake_approved_by=?', (user_id,))
 
-    def chat_context(self, guild_id, channel_id, user_id, profiles=True, summaries=False, sources=False,
-                     dependencies=False):
-        """profiles=False is an older Fri: only this conversation's notes, as before profiles existed.
-
-        summaries: a Fri that knows the member summary, which it alone may pass to its model and recheck.
+    def chat_context(self, guild_id, channel_id, user_id, summaries=False, sources=False, dependencies=False):
+        """summaries: a Fri that knows the member summary, which it alone may pass to its model and recheck.
         An older one never gets it, so it can't reach a model that wasn't told what it is.
         sources: a Fri that keeps what a withdrawn message taught out of its requests until its withdrawal lands (fri
         #215). Each note's messages come beside the notes, never in them (an older Fri passes the notes to its model
@@ -811,11 +803,10 @@ class Store:
         summaries with their generations (`summaries`), as the sources lookup does. Fri's model reads none of it.
         """
         with self.connection() as db:
-            profile = self._personal_context(db, guild_id, channel_id, user_id, profiles, origins=profiles,
-                                             sources=sources)
+            profile = self._personal_context(db, guild_id, channel_id, user_id, origins=True, sources=sources)
             # Where each profile note was said, beside the notes rather than in them: an older Fri passes the
             # notes to its model whole. A newer one drops a note said where not everyone can read now (fri #98).
-            origins = [note.pop('origin') for note in profile['notes']] if profiles else None
+            origins = [note.pop('origin') for note in profile['notes']]
             learned = [note.pop('sources') for note in profile['notes']] if sources else None
             # Before the turns: a summary that lapses as it's read retires the replies that drew on it (fri #172).
             summary = self._member_summary(db, guild_id, user_id) if summaries and profile['enabled'] else None
@@ -864,14 +855,13 @@ class Store:
                 pending = None
             return {'pending': pending, 'turns': turns, 'facts': facts, 'revision': revision,
                     'elsewhere': self._elsewhere(db, guild_id, channel_id, user_id, sources)
-                    if profiles and profile['enabled'] else [],
+                    if profile['enabled'] else [],
                     'requests': self._own_requests(db, guild_id, channel_id, user_id) if profile['enabled'] else [],
                     'loops': self._open_loops(db, guild_id, channel_id, user_id, revision, profile['enabled']),
                     'web_research': [json.loads(row[0]) for row in db.execute(
                         'SELECT receipt FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? AND created>=? '
                         'ORDER BY id DESC LIMIT 3', (guild_id, channel_id, user_id, time.time() - 86400))],
-                    'personal_memory': profile, **context_memory(db, guild_id),
-                    **({'profile_origins': origins} if profiles else {}),
+                    'personal_memory': profile, **context_memory(db, guild_id), 'profile_origins': origins,
                     **({'note_sources': learned} if sources else {}),
                     **({'member_summary': summary} if summaries else {}),
                     'model': self._setting(db, 'chat_model'), 'effort': self._setting(db, 'chat_effort'),
@@ -1413,10 +1403,9 @@ class Store:
                 db.execute('DELETE FROM personal_notes WHERE id=?', (note_id,))
 
     @staticmethod
-    def _personal_context(db, guild_id, channel_id, user_id, profiles=True, origins=False, sources=False):
+    def _personal_context(db, guild_id, channel_id, user_id, origins=False, sources=False):
         """The member's profile and this conversation's own notes: never another conversation's.
 
-        An older Fri (profiles=False) gets only this conversation's notes, within the bounds it was built for.
         origins: each note also says where a profile note was said (see chat_context), for Fri to recheck.
         sources: and the messages it was learned from, None if unknown (see chat_context).
         """
@@ -1427,21 +1416,19 @@ class Store:
             # Read only: one learned while other members' words were in view, since changed, is left out (see _drop_stale_notes).
             return [r for r in db.execute(
                 'SELECT category,evidence,provenance,origin,sources,sources_at,at FROM personal_notes WHERE guild_id=? AND '
-                "channel_id=? AND user_id=? AND at>=? AND (? OR provenance IS NULL OR provenance='[]') ORDER BY at DESC",
-                (guild_id, scope, user_id, time.time() - TTL, profiles))
+                "channel_id=? AND user_id=? AND at>=? ORDER BY at DESC",
+                (guild_id, scope, user_id, time.time() - TTL))
                 if Store._provenance_current(db, r['provenance'])][:limit(scope)]
-        # With profiles, each note says whose words were in view when it was learned: a reply built on it
-        # inherits them, as a reply built on an exchange does. An older Fri can't carry that, so it gets
-        # only the notes that drew on no one else, or that it can't tell, as it always has. A note of unknown
-        # provenance (saved before profiles, or by a turn that didn't say) is a conversation note: it shows
-        # only where it was said, and so does a reply built on it, as before.
+        # Each note says whose words were in view when it was learned: a reply built on it inherits them, as a reply
+        # built on an exchange does. A note of unknown provenance (saved before profiles, or by a turn that didn't say)
+        # is a conversation note: it shows only where it was said, and so does a reply built on it, as before.
         return {'enabled': enabled,
                 'notes': [{'category': r['category'], 'evidence': r['evidence'],
                            'scope': 'server' if scope == SERVER else 'here',
-                           **({'provenance': json.loads(r['provenance'] or '[]')} if profiles else {}),
+                           'provenance': json.loads(r['provenance'] or '[]'),
                            **({'origin': r['origin'] if scope == SERVER else None} if origins else {}),
                            **({'sources': learned(r)} if sources else {})}
-                          for scope in ((SERVER, channel_id) if profiles else (channel_id,)) for r in current(scope)]}
+                          for scope in (SERVER, channel_id) for r in current(scope)]}
 
     def personal_control(self, user_id, action, discord_at=None, margin=0):
         """`discord_at`: when the Discord message or interaction that asked was sent, on Discord's clock, if known: an
@@ -1458,7 +1445,6 @@ class Store:
                 erase_workspace(db, user_id)
                 from .fri_social_store import erase as erase_social
                 erase_social(db, user_id)
-                db.execute('DELETE FROM web_research WHERE user_id=?', (user_id,))
                 db.execute('DELETE FROM personal_notes WHERE user_id=?', (user_id,))
                 from .fri_memory_search import erase as erase_lore
                 erase_lore(db, user_id)
@@ -1483,35 +1469,27 @@ class Store:
                            'w.message_id=chat_turn_deletions.message_id)', (user_id, user_id))
                 db.execute('DELETE FROM chat_turn_withdrawals WHERE user_id=?', (user_id,))
                 db.execute('DELETE FROM chat_message_fences WHERE user_id=?', (user_id,))  # Gene #149.
-                db.execute('DELETE FROM chat_turns WHERE user_id=?', (user_id,))
-                db.execute('DELETE FROM chat_pending WHERE user_id=?', (user_id,))
-                db.execute('DELETE FROM web_requests WHERE user_id=?', (user_id,))
-                db.execute('DELETE FROM web_request_sources WHERE user_id=?', (user_id,))
-                db.execute("UPDATE gene_controls SET user_id='deleted',payload='{}',state='cancelled',result='{}' WHERE user_id=?", (user_id,))
-                for row in db.execute('SELECT channel_id,authors FROM agent_summaries').fetchall():
-                    if user_id in json.loads(row['authors']):
-                        db.execute('DELETE FROM agent_summaries WHERE channel_id=?', (row['channel_id'],))
-                # Reports can derive from several people. Remove pending/retained copies
-                # conservatively; already delivered Discord messages are separate.
-                db.execute('DELETE FROM agent_reports')
+                self._erase_chats(db, user_id)
             # Invalidate even an in-flight reply that began before memory was toggled.
             self.advance_revision(db, user_id)
 
     def clear_chats(self, user_id):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            db.execute('DELETE FROM web_research WHERE user_id=?', (user_id,))
-            db.execute('DELETE FROM chat_turns WHERE user_id=?', (user_id,))
-            for row in db.execute('SELECT channel_id,authors FROM agent_summaries').fetchall():
-                if user_id in json.loads(row['authors']):
-                    db.execute('DELETE FROM agent_summaries WHERE channel_id=?', (row['channel_id'],))
-            # Learning reports can quote several members; remove retained and queued copies, as disable does.
-            db.execute('DELETE FROM agent_reports')
-            db.execute('DELETE FROM chat_pending WHERE user_id=?', (user_id,))
-            db.execute('DELETE FROM web_requests WHERE user_id=?', (user_id,))
-            db.execute('DELETE FROM web_request_sources WHERE user_id=?', (user_id,))
-            db.execute("UPDATE gene_controls SET user_id='deleted',payload='{}',state='cancelled',result='{}' WHERE user_id=?", (user_id,))
+            self._erase_chats(db, user_id)
             self.advance_revision(db, user_id)
+
+    @staticmethod
+    def _erase_chats(db, user_id):
+        for table in ('web_research', 'chat_turns', 'chat_pending', 'web_requests', 'web_request_sources'):
+            db.execute(f'DELETE FROM {table} WHERE user_id=?', (user_id,))
+        db.execute("UPDATE gene_controls SET user_id='deleted',payload='{}',state='cancelled',result='{}' WHERE user_id=?", (user_id,))
+        for row in db.execute('SELECT channel_id,authors FROM agent_summaries').fetchall():
+            if user_id in json.loads(row['authors']):
+                db.execute('DELETE FROM agent_summaries WHERE channel_id=?', (row['channel_id'],))
+        # Reports can derive from several people. Remove pending/retained copies
+        # conservatively; already delivered Discord messages are separate.
+        db.execute('DELETE FROM agent_reports')
 
     def withdraw_turn(self, guild_id, conversation_id, user_id, message_id, *, deleted=False, revision=None):
         """A member's message edited or deleted after Fri saved their exchange with it (fri #129): the exchanges
@@ -1533,8 +1511,6 @@ class Store:
     @staticmethod
     def _withdraw_turn(db, guild_id, conversation_id, user_id, message_id, *, deleted=False, revision=None):
         now = time.time()
-        db.execute('DELETE FROM chat_turn_withdrawals WHERE at<?', (now-WITHDRAWN_SECONDS,))
-        db.execute('DELETE FROM chat_turn_deletions WHERE at<?', (now-WITHDRAWN_SECONDS,))
         current, enabled = Store._privacy_state(db, user_id)
         recorded = enabled and revision in (None, current)  # Else erased or changed since: no trace of them again.
         if recorded:
@@ -1600,32 +1576,16 @@ class Store:
     def _carrying(db, guild_id, messages):
         """Saved turns reached through exact, indexed message IDs or saved-answer IDs."""
         messages = {str(message) for message in messages if message}
-        rows, seen = [], set()
-        for message in sorted(messages):
-            for row in db.execute('SELECT t.id,t.user_id,t.reply_message_id,t.answer_key,'
-                                  "json_extract(NULLIF(t.source,''),'$.id') AS source_id "
-                                  'FROM chat_drawn_messages d JOIN chat_turns t ON t.id=d.turn_id '
-                                  'WHERE d.guild_id=? AND d.message_id=?', (guild_id, message)):
-                if row['id'] not in seen:
-                    seen.add(row['id'])
-                    rows.append(row)
-        for message in sorted(messages):
-            for row in db.execute('SELECT t.id,t.user_id,t.reply_message_id,t.answer_key,'
-                                  "json_extract(NULLIF(t.source,''),'$.id') AS source_id "
-                                  'FROM chat_answer_ancestors a JOIN chat_turns t ON t.id=a.turn_id '
-                                  'WHERE a.guild_id=? AND a.answer_id=?', (guild_id, message)):
-                if row['id'] not in seen:
-                    seen.add(row['id'])
-                    rows.append(row)
-        for message in sorted(messages):
-            for row in db.execute('SELECT t.id,t.user_id,t.reply_message_id,t.answer_key,'
-                                  "json_extract(NULLIF(t.source,''),'$.id') AS source_id "
-                                  'FROM chat_answer_messages a JOIN chat_turns t ON t.id=a.turn_id '
-                                  'WHERE a.guild_id=? AND a.message_id=?', (guild_id, message)):
-                if row['id'] not in seen:
-                    seen.add(row['id'])
-                    rows.append(row)
-        return rows
+        rows = {}
+        for table, column in (('chat_drawn_messages', 'message_id'), ('chat_answer_ancestors', 'answer_id'),
+                              ('chat_answer_messages', 'message_id')):
+            for message in sorted(messages):
+                for row in db.execute('SELECT t.id,t.user_id,t.reply_message_id,t.answer_key,'
+                                      "json_extract(NULLIF(t.source,''),'$.id') AS source_id "
+                                      f'FROM {table} d JOIN chat_turns t ON t.id=d.turn_id '
+                                      f'WHERE d.guild_id=? AND d.{column}=?', (guild_id, message)):
+                    rows.setdefault(row['id'], row)
+        return list(rows.values())
 
     @staticmethod
     def _retire_drawn(db, guild_id, messages):
@@ -1751,7 +1711,6 @@ class Store:
         edit stops only a learning batch already reading it (see withdrawn_during), so it's kept only while one is:
         a save of the member's own edited message is Fri answering it again as it reads now, under the same ID, and
         Fri itself withdraws one of the old words landing late (fri #224)."""
-        db.execute('DELETE FROM chat_message_fences WHERE at<?', (now-WITHDRAWN_SECONDS,))
         for message in messages:
             user = revision = None
             if (author := Store._author(db, guild_id, message)) is not None:
@@ -1781,10 +1740,7 @@ class Store:
     @staticmethod
     def _learning(db):
         """When the learning batch reading history now was claimed (time.time()), or None if none is."""
-        try:
-            row = db.execute("SELECT value FROM agent_state WHERE key='learning_claim'").fetchone()
-        except sqlite3.OperationalError:  # A store Fri's learning tables were never set up in.
-            return None
+        row = db.execute("SELECT value FROM agent_state WHERE key='learning_claim'").fetchone()
         claim = json.loads(row[0]) if row else None
         return claim.get('at') if isinstance(claim, dict) else None
 

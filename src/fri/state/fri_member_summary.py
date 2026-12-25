@@ -881,11 +881,12 @@ def ready(agent, claim_id, conversations, previous):
         return current_claim(db, record, conversations, record['previous'] if previous else None)[0]
 
 
-def finish(agent, claim_id, summary, status, conversations, previous, messages=None):
+def finish(agent, claim_id, summary, status, conversations, previous, messages):
     """Keep a finished build, only if no one it draws on, the member included, changed anything since the claim.
 
     conversations: those Fri still found everyone could read and sent to the model; previous: whether it
-    sent the earlier summary too. What it left out is left out of the provenance and origins as well.
+    sent the earlier summary too; messages: those it sent of the claim's. What it left out is left out of the
+    provenance and origins as well.
     """
     from .store import Conflict
     now = time.time()
@@ -917,18 +918,10 @@ def finish(agent, claim_id, summary, status, conversations, previous, messages=N
                    (agent.settings.guild_id, record['user_id'], text, record['revision'],
                     json.dumps([{'user_id': u, 'revision': r} for u, r in sorted(provenance)]), json.dumps(origins),
                     now, record['through']))
-        # What it drew on: the messages Fri says it sent of those the claim named (all those of the conversations it
-        # sent, from a Fri that doesn't say), and the earlier summary's where it was sent too. Unknown for either (a
-        # claim from before this, or an earlier summary whose own aren't known): none kept, so the next claim says
-        # they aren't known (HumanMint/fri#333).
-        drawn = record.get('messages')
-        if drawn is not None and messages is not None:
-            drawn = [m for m in drawn if m['id'] in set(messages)]
-        if drawn is not None and earlier is not None:
-            drawn = None if earlier.get('messages') is None else [*earlier['messages'], *drawn]
-        if drawn is not None and len(drawn) > DRAWN_MOST:
-            drawn = None  # Past what Fri checks in one build: not carried on, so a chain of them starts again.
-        if drawn is None:
+        # What it drew on: the messages Fri says it sent of those the claim named, and the earlier summary's where it
+        # was sent too (HumanMint/fri#333).
+        drawn = [*(earlier['messages'] if earlier else ()), *(m for m in record['messages'] if m['id'] in set(messages))]
+        if len(drawn) > DRAWN_MOST:  # Past what Fri checks in one build: not carried on, so a chain of them starts again.
             db.execute('DELETE FROM fri_member_summary_sources WHERE guild_id=? AND user_id=?',
                        (agent.settings.guild_id, record['user_id']))
         else:
@@ -936,10 +929,10 @@ def finish(agent, claim_id, summary, status, conversations, previous, messages=N
             db.execute('INSERT INTO fri_member_summary_sources VALUES (?,?,?,?) ON CONFLICT(guild_id, user_id) DO UPDATE '
                        'SET through=excluded.through,messages=excluded.messages',
                        (agent.settings.guild_id, record['user_id'], record['through'], json.dumps(kept_messages)))
-        if messages is not None:  # A Fri that read every message it sent again first: that's a check (fri #349).
-            db.execute('INSERT INTO fri_member_summary_rechecks(guild_id,user_id,through,checked,held) VALUES (?,?,?,?,0) '
-                       "ON CONFLICT(guild_id, user_id) DO UPDATE SET through=excluded.through,checked=excluded.checked,"
-                       "held=0,claim='',claimed=0", (agent.settings.guild_id, record['user_id'], record['through'], now))
+        # Fri read every message it sent again first: that's a check (fri #349).
+        db.execute('INSERT INTO fri_member_summary_rechecks(guild_id,user_id,through,checked,held) VALUES (?,?,?,?,0) '
+                   "ON CONFLICT(guild_id, user_id) DO UPDATE SET through=excluded.through,checked=excluded.checked,"
+                   "held=0,claim='',claimed=0", (agent.settings.guild_id, record['user_id'], record['through'], now))
         return {'kept': bool(text)}
 
 
@@ -1075,7 +1068,7 @@ def edit(store, guild, conversation, user, revision, source, action, text=''):
             # Their own words draw on no message: known, and empty, so a recheck keeps them.
             db.execute("INSERT INTO fri_member_summary_sources VALUES (?,?,?,'[]') ON CONFLICT(guild_id, user_id) "
                        'DO UPDATE SET through=excluded.through,messages=excluded.messages', (guild, user, now))
-    return entries(store, guild, conversation, user, summaries=True)
+    return entries(store, guild, conversation, user)
 
 
 class SummaryScope(BaseModel):
@@ -1086,8 +1079,8 @@ class SummaryScope(BaseModel):
 class Finish(SummaryScope):
     summary: str = Field(default='', max_length=4*LENGTH)
     status: str = Field(pattern=r'^(completed|failed|incomplete|interrupted|invalid_output|skipped)$')
-    # The messages Fri sent, of those the claim named (HumanMint/fri#333); None from a Fri that doesn't say.
-    messages: list[str] | None = Field(default=None, max_length=EXCHANGES*10+DRAWN_MOST)
+    # The messages Fri sent, of those the claim named (HumanMint/fri#333).
+    messages: list[str] = Field(max_length=EXCHANGES*10+DRAWN_MOST)
 
 
 class Recheck(BaseModel):

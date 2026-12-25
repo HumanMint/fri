@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import copy
 import datetime as dt
 import json
 import time
@@ -25,6 +24,7 @@ from .fri_errors import (
 from .fri_history_search import HistorySearch, valid_action
 from .fri_images import details, image_context, look, lookable, media, started_a_thread
 from .fri_memes import carried, reacted
+from .fri_scope import with_roles
 from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
 from .fri_workspace import taken_back
@@ -261,16 +261,14 @@ class Actions:
         read = sorted(self.sources & channels.keys())
         guild = channels[read[0]].guild  # channels() keeps only this server's channels
         try:
-            fresh_guild = copy.copy(guild)
-            fresh_guild._roles = {role.id: role for role in await guild.fetch_roles()}
+            roles = await guild.fetch_roles()
             for channel_id in read:
                 channel = await guild.fetch_channel(int(channel_id))
                 if isinstance(channel, discord.Thread) and channel.archived is True:  # Reads take active threads.
                     del channels[channel_id]
                     continue
                 parent = await guild.fetch_channel(channel.parent_id) if isinstance(channel, discord.Thread) else channel
-                parent = copy.copy(parent)
-                parent.guild = fresh_guild
+                parent = with_roles(parent, roles)
                 permissions = parent.permissions_for(member)
                 if (not (permissions.view_channel and permissions.read_message_history) or age_restricted(parent) or
                         (elsewhere(channels[channel_id]) and not server_wide(parent))):

@@ -80,8 +80,6 @@ def start(store, guild, conversation, user, revision, source, text, query, *, me
         if not valid:
             raise ValueError('Research needs the current public question, its pending clarification, '
                              'or the member\'s own earlier message here')
-        db.execute('DELETE FROM web_requests WHERE created<?', (time.time()-REQUEST_TTL,))
-        db.execute('DELETE FROM web_request_sources WHERE created<?', (time.time()-REQUEST_TTL,))
         old = db.execute('SELECT query,revision FROM web_requests WHERE guild_id=? AND channel_id=? '
                          'AND user_id=? AND source_id=?', (guild, conversation, user, event.id)).fetchone()
         if old:

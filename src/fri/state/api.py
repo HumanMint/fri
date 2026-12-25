@@ -141,8 +141,6 @@ class ChatScope(Actor):
     conversation_id: str = Field(pattern=r'^(private|public):[0-9]{1,25}$')
     mention_grant: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
     source: ChatSource | None = None
-    # Sent by a Fri that understands member profiles. An older Fri gets this conversation's notes only.
-    profiles: bool = False
     # Sent by a Fri that understands the member summary. An older Fri never gets it.
     summaries: bool = False
 
@@ -522,8 +520,8 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
             from .fri_mentions import context
             return context(store, body)
         chat_scope(body)
-        return store.chat_context(body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
-                                  body.sources, body.dependencies)
+        return store.chat_context(body.guild_id, body.conversation_id, body.user_id, body.summaries, body.sources,
+                                  body.dependencies)
 
     @app.post('/chat/pending', dependencies=[auth('fri')])
     def chat_pending(body: ChatScope):
@@ -650,8 +648,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
     def personal_notes(body: ContextRequest):
         chat_scope(body)
         from .fri_memory_store import entries
-        return entries(store, body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
-                       sources=body.sources)
+        return entries(store, body.guild_id, body.conversation_id, body.user_id, sources=body.sources)
 
     @app.post('/chat/memory/summary', dependencies=[auth('fri')])
     def edit_summary(body: SummaryEdit):
@@ -665,7 +662,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         chat_scope(body)
         from .fri_memory_store import edit
         return edit(store, body.guild_id, body.conversation_id, body.user_id, identifier,
-                    body.revision, body.source.model_dump(), body.action, body.evidence, profiles=body.profiles)
+                    body.revision, body.source.model_dump(), body.action, body.evidence)
 
     @app.post('/chat/usage/report', dependencies=[auth('fri')])
     def chat_usage_report(body: ChatUsage):

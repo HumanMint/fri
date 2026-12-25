@@ -27,15 +27,15 @@ def test_memory_turned_off_and_on_again_keeps_its_cutoff(learning):
     clock, store, settings, _ = learning
     client = TestClient(create_app(settings))
     before = profile(client)
-    assert before['removed_at'] == 0
+    assert before['removed_at_discord'] == 0
     store.personal_control('11', 'disable')
     turned_off = time.time()
     clock[0] += 60
     store.personal_control('11', 'enable')
     answer = profile(client)
     assert answer['enabled'] and answer['revision'] == 2
-    assert answer['removed_at'] == turned_off
-    assert profile(client, '14')['removed_at'] == 0  # Nobody else's.
+    assert answer['removed_at_discord'] == turned_off
+    assert profile(client, '14')['removed_at_discord'] == 0  # Nobody else's.
     assert set(answer) == set(before)  # The same answer an older Fri reads, with the same fields.
 
 
@@ -73,7 +73,7 @@ def test_an_erasure_cutoff_holds_no_words_and_lasts_as_long_as_archive_search_re
         assert [tuple(row) for row in db.execute('SELECT * FROM personal_erasures')] == [('11', time.time())]
     clock[0] += HORIZON-60
     store.chat_context('123', 'public:1', '11')  # Retention runs as a context is read.
-    assert profile(client)['removed_at']
+    assert profile(client)['removed_at_discord']
     clock[0] += 120
     store.chat_context('123', 'public:1', '11')
-    assert profile(client)['removed_at'] == 0
+    assert profile(client)['removed_at_discord'] == 0

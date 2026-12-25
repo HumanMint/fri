@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
-from fri.state.fri_memory_store import MARGIN
+from fri.state.fri_memory_store import MARGIN, erased
 from state.test_api import headers
 
 REAL = time.time
@@ -97,10 +97,14 @@ def test_gene_ahead_of_discord_a_message_sent_just_after_the_reenable_is_kept(ge
     assert saved(gene, now - 0.5).get('kept') is not False
 
 
-def test_the_profile_says_the_cutoffs_on_discords_clock_beside_gene_s_own(gene):
-    """Fri holds a member's words to the same cutoff (fri #331, #337), so the profile says it: erased_at and
-    removed_at as before, on Gene's clock, which an older Fri reads, and the same on Discord's clock beside them.
-    A history channel's narrower answer, which older Fris check field for field, is as before."""
+def stamped(gene, user='20'):
+    with gene.app.state.store.connection() as db:
+        return erased(db, user)
+
+
+def test_the_profile_says_the_cutoffs_on_discords_clock(gene):
+    """Fri holds a member's words to the same cutoff (fri #331, #337), so the profile says it on
+    Discord's clock, while the erasure keeps Gene's stamp. A history channel's narrower answer says the removal alone."""
     now = REAL()
     before = profile(gene)
     assert before['erased_at_discord'] == before['removed_at_discord'] == 0
@@ -110,12 +114,12 @@ def test_the_profile_says_the_cutoffs_on_discords_clock_beside_gene_s_own(gene):
     answer = profile(gene)
     asked = discord.utils.snowflake_time(int(source(now)['id'])).timestamp()
     assert answer['erased_at_discord'] == answer['removed_at_discord'] == pytest.approx(asked, abs=0.002)
-    assert within(answer['erased_at'], erasing, -2)
-    assert set(profile(gene, channel='3')) == {'enabled', 'revision', 'removed_at'}
+    assert within(stamped(gene), erasing, -2)
+    assert set(profile(gene, channel='3')) == {'enabled', 'revision', 'removed_at_discord'}
 
 
 def test_an_erasure_with_no_discord_event_holds_a_few_seconds_past_gene_s_stamp(gene):
-    """Red's data deletion request carries no Discord message: its erasure keeps Gene's stamp (erased_at), and its
+    """Red's data deletion request carries no Discord message: its erasure keeps Gene's stamp, and its
     cutoff on Discord's clock is a few seconds (MARGIN) later (HumanMint/fri#368). With Gene's clock two seconds
     behind, the member's message sent half a second before it is held back."""
     now = REAL()
@@ -123,8 +127,8 @@ def test_an_erasure_with_no_discord_event_holds_a_few_seconds_past_gene_s_stamp(
         assert gene.post('/privacy/erase', headers=headers('fri'), json={'guild_id': '123', 'user_id': '20'}).status_code == 200
     control(gene, 'enable', now + 0.2, -2)
     answer = profile(gene)
-    assert within(answer['erased_at'], erasing, -2)
-    assert answer['erased_at_discord'] == pytest.approx(answer['erased_at'] + MARGIN, abs=0.001)
+    assert within(stamped(gene), erasing, -2)
+    assert answer['erased_at_discord'] == pytest.approx(stamped(gene) + MARGIN, abs=0.001)
     assert saved(gene, now - 0.5) == {'ok': True, 'first_memory': False, 'kept': False}
     assert saved(gene, now - 3, text='i love jazz') == {'ok': True, 'first_memory': False, 'kept': False}
 

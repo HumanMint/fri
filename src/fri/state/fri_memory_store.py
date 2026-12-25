@@ -294,17 +294,11 @@ def before_erasure(db, user, source):
     return bool(source and at is not None and source.timestamp().timestamp() <= at)
 
 
-def last_removal(db, guild, user, on_discord=False):
+def last_removal(db, guild, user):
     """When the member last edited or removed any note, or turned memory off; Fri's own caches drop what they said
-    before it, and so does learning (HumanMint/fri#321). `on_discord`: with the erasure on Discord's clock (see
-    erased_on_discord), as a newer Fri compares it (HumanMint/fri#337), and each removal too (see removal_on_discord,
-    HumanMint/fri#368)."""
-    where, args = unexpired()
-    removals = (removals_on_discord(db, user, guild) if on_discord else
-                db.execute(f'SELECT max(at) FROM personal_note_removals WHERE guild_id=? AND user_id=? AND {where}',
-                           (guild, user, *args)).fetchone()[0])
-    cutoffs = [removals, (erased_on_discord if on_discord else erased)(db, user)]
-    return max((at for at in cutoffs if at is not None), default=0)
+    before it, and so does learning (HumanMint/fri#321). On Discord's clock, which a message's snowflake is on: the
+    erasure (see erased_on_discord, HumanMint/fri#337) and each removal (see removal_on_discord, HumanMint/fri#368)."""
+    return max(removals_on_discord(db, user, guild) or 0, erased_on_discord(db, user) or 0)
 
 
 def fences():
@@ -383,27 +377,21 @@ def visible(conversation):
     return (SERVER, conversation)
 
 
-def manageable(conversation, scope, profiles=True):
-    """Only the member can see a private conversation, so it lists and edits all of their notes.
-
-    An older Fri (profiles=False) manages only this conversation's notes, as before profiles existed.
-    """
-    if not profiles:
-        return scope == conversation
+def manageable(conversation, scope):
+    """Only the member can see a private conversation, so it lists and edits all of their notes."""
     return conversation.startswith('private:') or scope in visible(conversation)
 
 
-def entries(store, guild, conversation, user, profiles=True, summaries=False, sources=False):
-    """summaries: a Fri that shows the member's summary, which only a private conversation lists. sources: each note
-    also names the messages it was learned from (None if unknown), for a Fri that holds back one whose withdrawal is
-    still on its way (fri #215)."""
+def entries(store, guild, conversation, user, sources=False):
+    """With the member's summary, which only a private conversation lists. sources: each note also names the messages it
+    was learned from (None if unknown), for a Fri that holds back one whose withdrawal is still on its way (fri #215)."""
     with store.connection() as db:
-        profile = store._personal_context(db, guild, conversation, user, profiles)
+        profile = store._personal_context(db, guild, conversation, user)
         row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
         notes = []
         for scope in [r[0] for r in db.execute('SELECT DISTINCT channel_id FROM personal_notes WHERE guild_id=? '
                                                 'AND user_id=? ORDER BY channel_id', (guild, user))]:
-            if manageable(conversation, scope, profiles):
+            if manageable(conversation, scope):
                 # Read only: expired or stale-provenance notes are left out, as in _personal_context; edit() drops them.
                 notes += [{**{key: r[key] for key in ('id', 'category', 'evidence', 'at', 'origin')}, 'scope': scope,
                            **({'sources': learned(r)} if sources else {})} for r in [r for r in db.execute(
@@ -413,13 +401,11 @@ def entries(store, guild, conversation, user, profiles=True, summaries=False, so
         # The profile first, then this conversation, then anywhere else; newest first within each.
         order = {SERVER: 0, conversation: 1}
         notes.sort(key=lambda r: (order.get(r['scope'], 2), r['scope'], -r['at'], -r['id']))
-        listed = {'enabled': profile['enabled'], 'revision': row[0] if row else 0,
-                  'entries': [{**row, 'expires_at': row['at']+TTL} for row in notes]}
-        if summaries:
-            from .fri_member_summary import read, view
-            shown = view(read(db, guild, user)) if conversation.startswith('private:') else None
-            listed['summary'] = shown and {key: shown[key] for key in ('text', 'refreshed', 'expires_at')}
-        return listed
+        from .fri_member_summary import read, view
+        shown = view(read(db, guild, user)) if conversation.startswith('private:') else None
+        return {'enabled': profile['enabled'], 'revision': row[0] if row else 0,
+                'entries': [{**row, 'expires_at': row['at']+TTL} for row in notes],
+                'summary': shown and {key: shown[key] for key in ('text', 'refreshed', 'expires_at')}}
 
 
 def fresh(source, guild, conversation, user):
@@ -429,11 +415,11 @@ def fresh(source, guild, conversation, user):
     return source
 
 
-def edit(store, guild, conversation, user, identifier, revision, source, action, evidence='', *, profiles=True):
+def edit(store, guild, conversation, user, identifier, revision, source, action, evidence=''):
     source = fresh(source, guild, conversation, user)
     if action not in ('remove', 'replace', 'share', 'keep') or (action != 'replace' and evidence):
         raise ValueError('Choose Remove or Replace for one saved preference')
-    if action in ('share', 'keep') and not (profiles and conversation.startswith('private:')):
+    if action in ('share', 'keep') and not conversation.startswith('private:'):
         raise ValueError('Move a preference from My memory in your DMs')
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -448,11 +434,11 @@ def edit(store, guild, conversation, user, identifier, revision, source, action,
         store._drop_stale_notes(db, guild, user)
         row = db.execute('SELECT * FROM personal_notes WHERE id=? AND guild_id=? AND user_id=?',
                          (identifier, guild, user)).fetchone()
-        if not row or not manageable(conversation, row['channel_id'], profiles):
+        if not row or not manageable(conversation, row['channel_id']):
             raise ValueError('That saved preference is no longer available here')
         scope = row['channel_id']
         if action == 'share':
-            return share(store, db, guild, conversation, user, row, profiles)
+            return share(store, db, guild, conversation, user, row)
         if action == 'keep':
             if scope != SERVER:
                 raise ValueError('That preference already stays where you said it')
@@ -492,7 +478,7 @@ def edit(store, guild, conversation, user, identifier, revision, source, action,
                         fenced=False):
                 raise ValueError('That preference can’t be moved now. Open My memory again.')
         cleared(store, db, guild, user, scope, revision)
-    return entries(store, guild, conversation, user, profiles)
+    return entries(store, guild, conversation, user)
 
 
 def cleared(store, db, guild, user, scope, revision):
@@ -537,7 +523,7 @@ def moved(db, guild, scope, user, row, place):
         raise ValueError(f"{place} is full for {row['category']}. Remove one there first.")
 
 
-def share(store, db, guild, conversation, user, row, profiles):
+def share(store, db, guild, conversation, user, row):
     """The member's own press moves a note they said somewhere narrower into their profile.
 
     Only their own words: a note that drew on someone else, or saved before notes said whose words they drew on,
@@ -554,7 +540,7 @@ def share(store, db, guild, conversation, user, row, profiles):
     if not save(db, guild, SERVER, user, (row['category'], row['evidence']), time.time(), conversation, (), learned(row)):
         raise ValueError('That preference can’t be shared now. Open My memory again.')
     db.commit()
-    return entries(store, guild, conversation, user, profiles)
+    return entries(store, guild, conversation, user)
 
 
 def checked(store, db, guild, conversation, user, revision, source):

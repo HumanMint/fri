@@ -43,11 +43,11 @@ def said(client, text, channel='51', conversation=None, audience='server', **ext
 
 def notes(store, conversation='private:20'):
     return sorted(note['evidence'] for note in
-                  store.chat_context('123', conversation, '20', True)['personal_memory']['notes'])
+                  store.chat_context('123', conversation, '20')['personal_memory']['notes'])
 
 
 def turns(store, conversation):
-    return [row['input'] for row in store.chat_context('123', conversation, '20', True)['turns']]
+    return [row['input'] for row in store.chat_context('123', conversation, '20')['turns']]
 
 
 def count(store, table, where='1', *args):
@@ -80,7 +80,7 @@ def test_a_deleted_channel_takes_what_was_saved_from_it(world):
     assert notes(store) == ['i like chess']
     assert notes(store, 'public:51') == ['i like chess'] and turns(store, 'public:51') == []
     assert turns(store, 'public:52') == ['i like chess']
-    assert store.chat_context('123', 'public:51', '20', True)['pending'] is None
+    assert store.chat_context('123', 'public:51', '20')['pending'] is None
     for table in ('web_requests', 'web_research'):
         assert count(store, table, "channel_id='public:51'") == 0
     assert count(store, 'fri_member_summaries', "user_id='20'") == 0

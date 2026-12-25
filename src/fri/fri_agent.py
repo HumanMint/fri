@@ -1,7 +1,6 @@
 """Discord harness for Fri's scoped conversations, heartbeat and owner controls."""
 
 import asyncio
-import copy
 import datetime as dt
 import io
 import json
@@ -44,13 +43,14 @@ from .fri_errors import (
     message_gone,
 )
 from .fri_images import forwarded, media, started_a_thread
-from .fri_memory import before_erasure, before_removal, erased_cutoff, memory_intent, valid_time
+from .fri_memory import before_erasure, before_removal, memory_intent, valid_time
 from .fri_mentions import Invitation, Receipts, force_text, notice_for
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_outcomes import fallback
 from .fri_provider import Failover, save_receipt
 from .fri_reports import report_message
 from .fri_requests import DraftView
+from .fri_scope import with_roles
 from .fri_turn_withdrawal import SavedTurns
 from .fri_turns import Arrivals, Turns
 from .fri_usage import usage_requested
@@ -260,7 +260,7 @@ class Agent:
         self.seen = {}
         self.withdrawn = {}  # Message IDs edited or deleted while handled, newest last (see withdraw).
         self.revised = {}  # Message ID -> when a member edited it after a model request carried it (see edit).
-        self.arrived = {}  # Discord message ID -> time.time() as handle() took it (see taken_back).
+        self.arrived = {}  # Discord message ID -> time.time() as handle() took it, for the check right after admission.
         self.edits = {}  # Discord message ID -> its edited_at as handle() took it, if edited by then.
         self.last_attention = {}
         self.last_spoke = {}
@@ -437,28 +437,20 @@ class Agent:
         return await analyze(self.fri.chat, instruction, data, model, effort, schema, headers=headers, **options)
 
     async def profile(self, channel, user):
-        # A history channel's narrower answer says the removal cutoff on Discord's clock to a Fri that asks, where the
-        # controller offers it (#368); older Fris check that answer field for field, so it's only on request.
         return await self.fri.api('POST', '/agent/context', {
-            **self.identity(user, self.fri.guild_id), 'channel_id': str(channel), 'discord_cutoffs': True})
+            **self.identity(user, self.fri.guild_id), 'channel_id': str(channel)})
 
     async def profiles(self, channel, users):
-        """Many members' profiles in one controller call; one by one where profile is replaced or the controller lacks it."""
+        """Many members' profiles in one controller call; one by one where a test replaced profile."""
         users = list(dict.fromkeys(map(str, users)))
-        one_by_one = 'profile' in self.__dict__ or type(self).profile is not Agent.profile
+        if 'profile' in self.__dict__:
+            return {user: await self.profile(channel, user) for user in users}
         found = {}
-        try:
-            for start in range(0, 0 if one_by_one else len(users), 100):  # The controller takes at most 100 ids a call.
-                got = await self.fri.api('POST', '/agent/contexts', {
-                    'guild_id': str(self.fri.guild_id), 'channel_id': str(channel), 'user_ids': users[start:start+100],
-                    'discord_cutoffs': True})
-                if not isinstance(got, dict) or not isinstance(got.get('profiles'), dict):
-                    break  # An older controller (or a stand-in) that doesn't know the path.
-                found.update(got['profiles'])
-        except ControllerRejected as exc:
-            if exc.status not in (404, 405):
-                raise
-        return {**found, **{user: await self.profile(channel, user) for user in users if user not in found}}
+        for start in range(0, len(users), 100):  # The controller takes at most 100 ids a call.
+            found.update((await self.fri.api('POST', '/agent/contexts', {
+                'guild_id': str(self.fri.guild_id), 'channel_id': str(channel),
+                'user_ids': users[start:start+100]}))['profiles'])
+        return found
 
     async def member(self, user, fresh=False, guild_id=None):
         guild_id = guild_id or self.fri.guild_id
@@ -729,7 +721,7 @@ class Agent:
         row yet (its arrival reads), and its last check before the model then refuses it (see Fri.chat_once).
         One a model request carried is also marked revised, for the other turns that carried it: one still
         running may hold what it said before, so its reply, reaction or save stops (see reply_once), while a
-        later read gets the edit. A turn's own messages go by withdrawn and arrived instead (see taken_back).
+        later read gets the edit. A turn's own messages go by withdrawn instead.
         A partial update has no author, so whose it is and what it says now are unknown: it counts as a
         member's edit, and a row it drops is withdrawn (fri #135). One Fri never had in hand marks nothing."""
         sender = getattr(message, 'author', None)
@@ -1070,11 +1062,8 @@ class Agent:
     async def revision(self, user):
         """The member's privacy revision, which erasing through Fri, the panel, Gene or Red advances."""
         profile = await self.profile(self.fri.workshop_id, user)
-        current = profile['revision']
-        if not isinstance(current, int) or isinstance(current, bool):
-            return current  # As the controller gave it, so callers check it as before.
-        read = Revision(current)
-        read.erased_at = (valid_time(erased_cutoff(profile)) or 0) if profile.get('enabled') else 0
+        read = Revision(profile['revision'])
+        read.erased_at = (valid_time(profile.get('erased_at_discord')) or 0) if profile.get('enabled') else 0
         return read
 
     async def erasure(self, user, forgotten, revision=None):
@@ -1338,11 +1327,6 @@ class Agent:
         at = self.withdrawn.get(str(i))
         return at is not None and at >= since
 
-    def arrival(self, ids):
-        """When the earliest of these messages was taken in (time.time()); 0 if any wasn't, so every mark counts."""
-        times = [self.arrived.get(int(i)) if str(i).isdigit() else None for i in ids]
-        return 0 if not times or None in times else min(times)
-
     async def excluded(self, message, dm, invitation=None, privacy=None, text=''):
         """Why a message that waited (its turn, or another control) is no longer one Fri answers, by
         the gates it passed coming in; None if it still is."""
@@ -1376,12 +1360,9 @@ class Agent:
         try:
             channel = await guild.fetch_channel(message.channel.id)
             parent = await guild.fetch_channel(channel.parent_id) if isinstance(channel, discord.Thread) else channel
-            fresh = copy.copy(guild)
-            fresh._roles = {role.id: role for role in await guild.fetch_roles()}
+            parent = with_roles(parent, await guild.fetch_roles())
         except discord.HTTPException:
             return None
-        parent = copy.copy(parent)
-        parent.guild = fresh
         permissions = parent.permissions_for(member)
         return parent if permissions.view_channel and permissions.read_message_history else None
 
@@ -1581,7 +1562,7 @@ class Agent:
                                                               forgotten)) is not None:
                 if self.forgotten.get(message.author.id, 0) != forgotten:
                     return self.miss(message, 'author privacy changed')  # During that read, as below.
-                if profile.get('enabled') and before_erasure(message.id, erased_cutoff(profile)):  # Never a control.
+                if profile.get('enabled') and before_erasure(message.id, profile.get('erased_at_discord')):  # Never a control.
                     return self.miss(message, PREDATES)
                 await self.respond(message, await addressed_text(message, self.fri.user.id), invitation=invitation, addressed=True,
                                    forgotten=forgotten, revision=invitation.revision)
@@ -1611,7 +1592,7 @@ class Agent:
                 profile = await self.profile(parent, message.author.id)
                 # Deleted or edited while the profile read waited: like a text post, it stays out.
                 if (profile['enabled'] and not before_removal(message.id, profile) and message.id not in self.unsent and
-                        not self.taken_back(message.id, self.arrived.get(message.id, sent))):
+                        str(message.id) not in self.withdrawn):
                     self.recent[channel].append({'id': str(message.id), 'user_id': str(message.author.id),
                         'name': clean(message.author.display_name, 60), 'text': '', 'attachments': media(message),
                         'at': time.time(), 'revision': profile.get('revision', 0), 'gene_error': False})
@@ -1660,11 +1641,11 @@ class Agent:
             if not privacy and self.forgotten.get(message.author.id, 0) != forgotten:
                 return self.miss(message, 'author privacy changed')  # During that read: it may be from after.
             observed = profile.get('revision', 0)
-            if profile['enabled'] and not privacy and before_erasure(message.id, erased_cutoff(profile)):
+            if profile['enabled'] and not privacy and before_erasure(message.id, profile.get('erased_at_discord')):
                 return self.miss(message, PREDATES)
             # Not if it was deleted or edited while its profile was read.
             if (profile['enabled'] and not privacy and not before_removal(message.id, profile) and
-                    message.id not in self.unsent and not self.taken_back(message.id, self.arrived.get(message.id, sent))):
+                    message.id not in self.unsent and str(message.id) not in self.withdrawn):
                 if directed is not None or dedicated:
                     self.answer_directly(message)
                 self.recent[channel].append({'id': str(message.id), 'user_id': str(message.author.id),
@@ -1913,7 +1894,6 @@ class Agent:
         counts = {str(member): count for member, count in self.forgotten.items()}
         began = time.time()  # A nearby post edited before this was read as it is now (see changed).
         deleted_after = time.monotonic()  # Deletions are timed so (see unsend).
-        arrival = self.arrival(event.id for event in events)  # Its own messages as they read when they came in.
         own = {event.id for event in events}
 
         def changed(ids):
@@ -1925,12 +1905,12 @@ class Agent:
             return (self.unsent.keys() | edited) & set(ids)
 
         def taken(event):  # One this turn answers, deleted or edited (an edit may take it back) while it ran.
-            return event.id in self.unsent or self.taken_back(event.id, arrival)
+            return event.id in self.unsent or str(event.id) in self.withdrawn
 
         def edited():
             """Its own messages: one edited since it came in, none deleted."""
             return (not any(event.id in self.unsent for event in events) and
-                    any(self.taken_back(event.id, arrival) for event in events))
+                    any(str(event.id) in self.withdrawn for event in events))
 
         def outage():
             return self.outage(message, events, burst, invitation, since, ambient=ambient)
@@ -2367,22 +2347,13 @@ class Agent:
 
     async def gene_withdrawn(self, batch, held):
         """Of these (message ID, author) a learning pass is about to send, those Gene knows were withdrawn, as its
-        finish would refuse them: a withdrawal only Gene knows about, one Fri never saw (fri #335). A controller that
-        can't say, or an answer that isn't one, raises ValueError: nothing is sent, and the pass stops as a failed read
-        does, its batch read again."""
+        finish would refuse them: a withdrawal only Gene knows about, one Fri never saw (fri #335)."""
         held = [(str(i), str(user)) for i, user in held]
         if not held:
             return set()
         answer = await self.fri.api('POST', f'/agent/learning/{batch}/withdrawn',
                                     {'messages': [{'id': i, 'user_id': user} for i, user in held]})
-        withdrawn = answer.get('withdrawn') if isinstance(answer, dict) else None
-        asked = {i for i, _ in held}
-        # Only the IDs it was asked about, as strings: anything else (null, an object, a number, another ID) means the
-        # answer can't be trusted at all, so nothing is sent (fri #346).
-        if (not isinstance(withdrawn, list) or len(withdrawn) > len(asked)
-                or not all(isinstance(i, str) and i in asked for i in withdrawn)):
-            raise ValueError("What Gene knows was taken back couldn't be read; this pass waits")
-        return set(withdrawn)
+        return set(answer['withdrawn'])
 
     def unmoved(self, channel, records, held, window=None, verify=None):
         """A learning pass's summary request's fence (Agent.run's `erased`, see learn), so no erased
@@ -2574,7 +2545,7 @@ class Agent:
                 'authors': [{'user_id': str(user), 'revision': revision} for user, revision in sorted(authors)]})
         except ControllerRejected:
             return False
-        return isinstance(answer, dict) and answer.get('ok') is True
+        return answer.get('ok') is True
 
     def versions(self, channel):
         """The live view's rows by ID, as when each was taken in."""

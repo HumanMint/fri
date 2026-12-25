@@ -304,11 +304,10 @@ class ReplyChecks:
         from .store import summaries
         return references_current(db, self.settings.guild_id, [*summaries(earlier), *summaries(later)])
 
-    def _payload_current(self, db, pair, *, allow_legacy=False):
+    def _payload_current(self, db, pair):
         turns = self._current_pair(db, pair)
         return bool(turns and turns[0]['verbatim'] and self._summaries_current(db, *turns) and
-                    ((allow_legacy and 'text_digest' not in pair) or
-                     text_digest(pair_text(*turns)) == pair.get('text_digest')))
+                    text_digest(pair_text(*turns)) == pair.get('text_digest'))
 
     def ready(self, claim_id):
         """Check the original batch again before sending it to a model."""
@@ -343,7 +342,7 @@ class ReplyChecks:
                         any(finding[key] not in allowed for key, allowed in LABELS.items())):
                     continue
                 seen.add(finding['pair_id'])
-                if not self._payload_current(db, pair, allow_legacy=True):
+                if not self._payload_current(db, pair):
                     continue
                 db.execute('INSERT INTO fri_reply_findings(at,turn_at,user_id,revision,provenance,space,category,'
                            'severity,topic,fix) VALUES (?,?,?,?,?,?,?,?,?,?)',
