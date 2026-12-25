@@ -33,7 +33,7 @@ def test_a_shipped_member_repair_replies_once(store):
     finish(store, job['id'], first['lease'], 'sent', '555')
     with pytest.raises(Conflict, match='already told'):
         claim(store, job['id'], 'owner')
-    # Its answer lost, the same finish hears what was recorded (see test_recording_again_after_a_lost_answer...).
+    # Its answer lost, the same finish hears what was recorded.
     assert finish(store, job['id'], first['lease'], 'failed') == {'state': 'sent', 'reason': None}
     with store.connection() as db:
         row = db.execute('SELECT * FROM requester_notices WHERE job_id=?', (job['id'],)).fetchone()

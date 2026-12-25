@@ -176,7 +176,7 @@ def test_a_writers_forget_me_takes_their_writes_dependencies_too(world):
 
 
 def test_an_older_controllers_privacy_change_retires_dependent_writes_at_once(world):
-    """Delta review of the 2026-10-30 release: an older controller, which knows nothing of these links, moves A's
+    """An older controller, which knows nothing of these links, moves A's
     privacy revision the way it always has. The database's triggers retire B's writes and drop the links naming A
     then and there, so nothing identifying A outlives the change during a rollback window."""
     client, store = world

@@ -1,6 +1,6 @@
 """gene #147, #148, #161, #162: what depends on a member's summary while an older controller serves this database.
 
-A rollback window: an older controller, the live release say, knows nothing of the summaries other members' saved
+A rollback window: a controller from before gene #137 knows nothing of the summaries other members' saved
 replies, drafts and reminders depend on (fri #193, fri #216). Its withdrawals, erasures and rebuilds drop or replace a
 member's summary the way they always have, and leave other members' copies of its words in place until this code
 starts again and settles. Triggers on the summaries' own table, which it runs too, retire those copies the moment the

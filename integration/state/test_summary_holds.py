@@ -91,7 +91,7 @@ def test_a_saved_reply_drawing_on_a_held_summary_is_withheld_until_it_checks_out
     assert MARKER not in reply and not retired(reply)
     assert QUOTING not in str(store.chat_context('123', conversation, '20', True, True, dependencies=True))
     assert referenced(store)['verbatim'] is False and 'summaries' not in referenced(store)
-    assert referenced(store).get('held') is True  # Not retired: Fri keeps its copy (Sol round 1, S1).
+    assert referenced(store).get('held') is True  # Not retired: Fri keeps its copy.
     assert QUOTING in stored_replies(store)
     answered(client, claim, 'ok')
     assert QUOTING in replies(store, conversation) and referenced(store)['verbatim'] is True

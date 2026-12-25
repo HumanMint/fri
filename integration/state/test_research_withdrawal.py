@@ -70,8 +70,6 @@ def test_other_messages_and_members_leave_it(store):
     assert store.chat_context('123', 'public:1', '30')['web_research'] == []
 
 
-# Review round 1 of gene #297: each fails on db4fe8a.
-
 def test_a_clarification_topic_withdrawn_in_flight_keeps_no_receipt(store):
     from fri.state.fri_research import start
     asking = source(age=30, channel='1')

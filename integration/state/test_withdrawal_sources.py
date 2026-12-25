@@ -267,8 +267,6 @@ def test_context_names_where_notes_and_exchanges_elsewhere_came_from_only_when_a
     assert asked == plain  # Nothing else differs.
 
 
-# Sol round 1 of gene #145.
-
 def test_a_note_belongs_to_the_message_in_its_burst_that_says_it(world):
     """Its exact words come from one message of the burst: withdrawing another leaves the note, as main does, and
     withdrawing that one takes it."""
@@ -350,8 +348,6 @@ def test_my_memory_names_where_each_note_came_from_only_when_asked(world):
     assert [row.pop('sources') for row in asked['entries']] == [[taken]]
     assert asked == plain
 
-
-# Sol round 2 of gene #145.
 
 def deletions(store):
     with store.connection() as db:
