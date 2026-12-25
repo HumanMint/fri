@@ -1088,8 +1088,8 @@ runs in exactly one):
 - `ruff`.
 
 Only the `red` leg and a plain `setup` need a Gene checkout. A leg that runs past
-`FRI_OFFLINE_LEG_TIMEOUT` is stopped. CI runs the legs as the `runtime`, `integration`, `state-shard` and
-`state` jobs ([contributing.md](contributing.md#ci)).
+`FRI_OFFLINE_LEG_TIMEOUT` is stopped. CI runs the legs in parallel jobs
+([contributing.md](contributing.md#ci)).
 
 The guarantee comes from an OS layer. On macOS, `sandbox-exec` denies outbound IP and the
 `mDNSResponder` resolver socket; an IP-only rule still let names resolve. On Linux, `unshare -rn`
@@ -1123,6 +1123,8 @@ Overrides:
 - `FRI_OFFLINE_KEEP`: how many other prepared Gene commits `setup` keeps besides the current one (default 10;
   older ones unused for 7 days are removed);
 - `FRI_OFFLINE_LEG_TIMEOUT`: a per-leg `timeout` duration (default `45m`);
+- `FRI_SHARD`: `i/n` runs one share of the `unit`, `state` or `integration` leg, `alone` the timed tests that unit and
+  integration shards leave out (listed in `integration/shard.py`);
 - `FRI_VENV`: Fri venv, for a fresh review checkout without `.venv`;
 - `OFFLINE_ISOLATION=python`: accept the Python guard alone (best effort) inside an outer network-denied sandbox.
 

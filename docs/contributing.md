@@ -63,6 +63,8 @@ scripts/offline-checks.sh check       # every leg, network denied
   Linux, plus a Python socket guard.
 - Expect several minutes: the suites are a few thousand tests. A leg that runs past `FRI_OFFLINE_LEG_TIMEOUT`
   (default 45 minutes) is stopped.
+- `FRI_SHARD=i/n` runs one share of the `unit`, `state` or `integration` leg. Unit and integration shards leave out the
+  timed tests listed in `integration/shard.py`, which `FRI_SHARD=alone` runs by themselves; state shards keep theirs.
 - Every setup keeps the current Gene commit plus the `FRI_OFFLINE_KEEP` (default 10) most recently used
   ones in the cache and removes older ones.
 
@@ -75,15 +77,17 @@ overrides (`GENE_SHA`, `GENE_REPO`, `FRI_VENV`, `FRI_OFFLINE_CACHE`, `FRI_OFFLIN
 ## CI
 
 GitHub Actions ([`checks.yml`](../.github/workflows/checks.yml)) runs on pull requests and on pushes to
-`main` and skips Markdown-only changes. Four jobs:
+`main` and skips Markdown-only changes. Five jobs:
 
 - `runtime` runs the unit tests and ruff, then builds the runtime image and imports every module in it as
   UID 10001 with no network, checking that neither Gene nor Red is inside, and that a source-only rebuild
   shares the dependency layers.
-- `integration` runs the offline checks `unit integration red ruff`. It fetches the Gene commit pinned in
-  `docs/integration-pair.json` for the red leg (Gene is public, so no credentials are needed); only setup
-  uses the network.
-- `state-shard` runs the ported controller tests (`state` leg) in four parallel shards, split per test by
+- `integration-shard` runs the offline checks `unit integration red ruff` on four runners. `alone` runs the timed tests,
+  then red and ruff, one after the other. It fetches the Gene commit pinned in `docs/integration-pair.json` for the
+  red leg (Gene is public, so no credentials are needed). `unit` runs the unit tests, and `0` and `1` each run half of
+  the integration leg, several processes side by side on each. Only setup uses the network.
+- `integration` is one summary check that is green only when all four parts passed.
+- `state-shard` runs the ported controller tests (`state` leg) in three parallel shards, split per test by
   `integration/shard.py`, with no Gene checkout.
 - `state` is one summary check that is green only when every shard passed.
 

@@ -60,12 +60,17 @@ jobs:
           assert layers[0] != layers[1], 'probe did not rebuild the source layer'
           print('A source-only rebuild shares the dependency layers')
           PY
-  integration:
+  integration-shard:
     # The unit, integration and replay suites against the in-repo controller (fri.state), plus the red leg, as
-    # scripts/offline-checks.sh runs them locally. Only the red leg needs Gene (a Red bot): it is public, so its
+    # scripts/offline-checks.sh runs them locally, over four runners: `alone` (the timed tests, then red and ruff),
+    # `unit`, and `0` and `1` with half of the integration leg each. Only the red leg needs Gene (a Red bot): it is public, so its
     # exact paired commit is fetched without credentials. Only setup uses the network.
     timeout-minutes: 90
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [alone, unit, 0, 1]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -77,9 +82,12 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/uv
-          key: uv-integration-${{ runner.os }}-${{ hashFiles('uv.lock', 'docs/integration-pair.json') }}
-          restore-keys: uv-integration-${{ runner.os }}-
+          key: uv-integration-${{ matrix.part }}-${{ runner.os }}-${{ hashFiles('uv.lock', 'docs/integration-pair.json') }}
+          restore-keys: |
+            uv-integration-${{ matrix.part }}-${{ runner.os }}-
+            uv-integration-${{ runner.os }}-
       - name: Fetch the paired Gene commit
+        if: matrix.part == 'alone'
         run: |
           read -r repository commit < <(python3 -c "import json; pair = json.load(open('docs/integration-pair.json')); print(pair['controller_repository'], pair['verified_controller_commit'])")
           git init -q "$RUNNER_TEMP/gene"
@@ -91,21 +99,43 @@ jobs:
             sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           unshare -rn true
-      - run: scripts/offline-checks.sh setup
+      - run: scripts/offline-checks.sh setup ${{ matrix.part != 'alone' && 'fri' || '' }}
         env:
           GENE_REPO: ${{ runner.temp }}/gene
-      - run: scripts/offline-checks.sh check unit integration red ruff
+      - name: Check the timed tests with nothing beside them, then red and ruff
+        if: matrix.part == 'alone'
+        run: |
+          FRI_SHARD=alone scripts/offline-checks.sh check unit integration
+          scripts/offline-checks.sh check red ruff
+      # Side by side with xargs, not `&`: bash starts `&` jobs with SIGINT ignored, which breaks the signal tests,
+      # and xargs fails when any of its commands fails.
+      - name: Check three unit shards side by side
+        if: matrix.part == 'unit'
+        run: seq 0 2 | xargs -P 3 -I{} env FRI_SHARD={}/3 scripts/offline-checks.sh check unit
+      - name: Check four integration shards side by side
+        if: matrix.part != 'alone' && matrix.part != 'unit'
+        run: seq ${{ matrix.part }} 2 7 | xargs -P 4 -I{} env FRI_SHARD={}/8 scripts/offline-checks.sh check integration
+
+  integration:
+    # One check named `integration`, green only when every part passed.
+    timeout-minutes: 5
+    needs: integration-shard
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.integration-shard.result }}" = success
+
   state-shard:
     # Gene's controller tests, ported to fri.state: no Gene checkout, run in parallel with the integration job.
-    # Split per test across four runners (integration/shard.py), so the leg takes about integration's time.
+    # Split per test across three runners (integration/shard.py), so the leg takes about integration's time.
     timeout-minutes: 60
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2]
     env:
-      FRI_STATE_SHARD: ${{ matrix.shard }}/4
+      FRI_SHARD: ${{ matrix.shard }}/3
     steps:
       - uses: actions/checkout@v4
         with:
