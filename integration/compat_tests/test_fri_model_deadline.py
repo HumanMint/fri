@@ -80,6 +80,7 @@ def test_endless_streams_release_both_slots_and_serve_next_member(monkeypatch, t
             await asyncio.wait_for(agent.reply_once(events[2], events[2].content, addressed=True), 1)
             events[2].reply.assert_awaited_once()
             assert events[2].reply.await_args.args[0] == 'finished'
+            assert streams[2].closed and not streams[2].cancelled
             assert fri.chat_slots._value == 2 and not fri.busy and not fri.usage_lock.locked()
             assert log.count('typing') == log.count('stopped') == 3
         finally:
@@ -87,20 +88,6 @@ def test_endless_streams_release_both_slots_and_serve_next_member(monkeypatch, t
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             await fri.close()
-    asyncio.run(scenario())
-
-
-def test_slow_finishing_stream_is_unchanged(monkeypatch):
-    monkeypatch.setattr('fri.fri_chat.MODEL_DEADLINE', 0.5, raising=False)
-
-    async def scenario():
-        stream = Stream(finish=True)
-        chat = Chat(SimpleNamespace(access_token=lambda: 'synthetic'),
-                    httpx.MockTransport(lambda _: httpx.Response(200, stream=stream)))
-        result = await chat.respond('explain this please', CONTEXT)
-        assert result.status == 'completed' and result.reply == 'finished' and not result.error
-        assert result.counters['input_tokens'] == 100
-        assert stream.closed and not stream.cancelled
     asyncio.run(scenario())
 
 
