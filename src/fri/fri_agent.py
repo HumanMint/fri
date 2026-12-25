@@ -2408,18 +2408,6 @@ class Agent:
             keep(lambda record, baseline: profiles[baseline[0]]['enabled'] and
                  profiles[baseline[0]]['revision'] == record['revision'])
 
-        async def checked():
-            """Gene's one atomic check of every author kept, at the revision their record was read under (fri #291):
-            True only on its explicit yes; a refusal names nobody."""
-            authors = sorted({(str(author), record['revision']) for record, (author, _) in zip(records, held)})
-            try:
-                answer = await self.fri.api('POST', '/agent/authors/check', {
-                    'guild_id': str(self.fri.guild_id), 'channel_id': str(channel),
-                    'authors': [{'user_id': user, 'revision': revision} for user, revision in authors]})
-            except ControllerRejected:
-                return False
-            return isinstance(answer, dict) and answer.get('ok') is True
-
         async def moved():
             if verify is not None and records:  # What Fri may never have seen withdrawn goes first (fri #335).
                 gone = await verify([dict(record) for record in records])
@@ -2429,7 +2417,8 @@ class Agent:
                 # reads. Refused, who moved is found and dropped, and the rest checked again; refused throughout, the
                 # pass stops, as any failed read does, and the batch is read again.
                 for _ in range(3):
-                    if not records or await checked():
+                    if not records or await self.authors_allow(channel, {
+                            (str(author), record['revision']) for record, (author, _) in zip(records, held)}):
                         break
                     await reread()
                 else:
@@ -2568,22 +2557,24 @@ class Agent:
         if await self.retired(records, channel=parent):  # A reply of Fri's whose summary went (fri #187).
             return False
         # One check of every author under the controller's lock (fri #84): no erasure through Gene lands
-        # between two authors' reads. Any refusal names nobody and sends nothing; nor do more authors than
+        # between two authors' reads. Any refusal sends nothing; nor do more authors than
         # the controller checks at once (200), rather than reading them one by one.
-        if len(authors) > 200:
+        if len(authors) > 200 or authors and not await self.authors_allow(parent, authors):
             return False
-        if authors:
-            try:
-                checked = await self.fri.api('POST', '/agent/authors/check', {
-                    'guild_id': str(self.fri.guild_id), 'channel_id': str(parent),
-                    'authors': [{'user_id': str(user), 'revision': revision} for user, revision in sorted(authors)]})
-            except ControllerRejected:
-                return False
-            if not isinstance(checked, dict) or checked.get('ok') is not True:
-                return False  # Only Gene's explicit yes lets the batch go; anything else stays quiet.
         # Again after those reads: a row withdrawn or forgotten during them must not go out either.
         live = self.versions(channel)
         return all(self.current(row, live) for row in records)
+
+    async def authors_allow(self, channel, authors):
+        """Gene's one atomic check of every author at the revision their words were read under (fri #291): True only
+        on its explicit yes; a refusal names nobody."""
+        try:
+            answer = await self.fri.api('POST', '/agent/authors/check', {
+                'guild_id': str(self.fri.guild_id), 'channel_id': str(channel),
+                'authors': [{'user_id': str(user), 'revision': revision} for user, revision in sorted(authors)]})
+        except ControllerRejected:
+            return False
+        return isinstance(answer, dict) and answer.get('ok') is True
 
     def versions(self, channel):
         """The live view's rows by ID, as when each was taken in."""
