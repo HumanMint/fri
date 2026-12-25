@@ -1,9 +1,5 @@
-"""Learning receipt persistence, owner-only navigation and actual Discord call signatures."""
+"""Learning receipt persistence and owner-only navigation."""
 
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, create_autospec
-
-import discord
 import pytest
 from compat_tests.fri_reports_helpers import complete as complete
 from fastapi.testclient import TestClient
@@ -46,21 +42,6 @@ def test_report_endpoint_requires_fri_service_and_configured_owner(learning):
     assert scheduler.reports() == [report]  # Reading never acknowledges or approves anything.
     clock[0] += 7*86400+1
     assert client.post(endpoint, headers=headers('fri'), json=identity).status_code == 404
-
-
-def event(report):
-    # Autospec checks real discord.py method parameters, not just mock call counts.
-    interaction = create_autospec(discord.Interaction, instance=True)
-    fri = SimpleNamespace(owner_id=10, guild_id=123, user=SimpleNamespace(id=99),
-        api=AsyncMock(return_value=report), agent=SimpleNamespace(member=AsyncMock(return_value=object())))
-    interaction.client, interaction.guild_id = fri, None
-    interaction.type = discord.InteractionType.component
-    interaction.user = SimpleNamespace(id=10)
-    interaction.message = SimpleNamespace(author=SimpleNamespace(id=99))
-    interaction.data = {'custom_id': f"fri:learning:{report['id']}:0"}
-    interaction.response = SimpleNamespace(defer=AsyncMock())
-    interaction.followup = SimpleNamespace(send=AsyncMock())
-    return fri, interaction
 
 
 def test_a_held_report_past_its_week_reads_as_expired_before_pruning(learning):
