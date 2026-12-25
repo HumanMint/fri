@@ -57,9 +57,9 @@ def say(store, text, reply='okay', user='20', conv='public:51', age=1, **extra):
     return said['id']
 
 
-def ask(store, query, user='20', conv='public:51', scope='turns', public=('51', '52')):
+def ask(store, query, user='20', conv='public:51', scope='turns'):
     return fms.search(store, fms.Search(guild_id=G, user_id=user, channel_id=conv.split(':')[1], conversation_id=conv,
-                                        query=query, scope=scope, public_channel_ids=list(public)))
+                                        query=query, scope=scope, public_channel_ids=['51', '52']))
 
 
 def said(found):

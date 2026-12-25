@@ -28,10 +28,10 @@ def gene(tmp_path):
     return TestClient(create_app(settings))
 
 
-def source(at, user='20', channel='456'):
+def source(at, user='20'):
     """A message of the member's in the workshop, sent at `at` on Discord's clock."""
     return {'kind': 'discord_message', 'id': str(discord.utils.time_snowflake(dt.datetime.fromtimestamp(at, dt.timezone.utc))),
-            'user_id': user, 'display_name': 'friend', 'channel_id': channel, 'guild_id': '123'}
+            'user_id': user, 'display_name': 'friend', 'channel_id': '456', 'guild_id': '123'}
 
 
 @contextmanager
@@ -60,9 +60,9 @@ def within(value, times, offset=0):
     return times[0] + offset <= value <= times[1] + offset
 
 
-def control(gene, action, at, offset, user='20', **changes):
-    body = {'guild_id': '123', 'user_id': user, 'channel_id': '456', 'conversation_id': 'public:456',
-            'action': action, 'source': source(at, user), **changes}
+def control(gene, action, at, offset):
+    body = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'public:456',
+            'action': action, 'source': source(at)}
     with gene_clock(offset):
         assert gene.post('/chat/memory/control', headers=headers('fri'), json=body).status_code == 200
 
@@ -155,19 +155,19 @@ def test_a_delayed_erasure_never_moves_the_cutoff_earlier(gene, offset, delayed)
     assert saved(gene, now - 10.5, revision=3) == {'ok': True, 'first_memory': False, 'kept': False}
 
 
-def remove_a_note(gene, offset, at=None, user='20'):
+def remove_a_note(gene, offset, at=None):
     """The member removes a saved note through My memory at `at` on Discord's clock (now if None), with Gene's clock
     `offset` seconds off Discord's while it carries it out then."""
     from fri.state.fri_memory_store import edit, entries, save
     store, at = gene.app.state.store, REAL() if at is None else at
     with store.connection() as db:
-        save(db, '123', 'server', user, ('games', 'I like Minecraft'), REAL(), provenance=[])
-    note = entries(store, '123', 'private:900', user)['entries'][0]
-    revision = store.chat_context('123', 'private:900', user)['revision']
-    asked = {'kind': 'discord_interaction', 'id': source(at, user)['id'], 'user_id': user,
+        save(db, '123', 'server', '20', ('games', 'I like Minecraft'), REAL(), provenance=[])
+    note = entries(store, '123', 'private:900', '20')['entries'][0]
+    revision = store.chat_context('123', 'private:900', '20')['revision']
+    asked = {'kind': 'discord_interaction', 'id': source(at)['id'], 'user_id': '20',
              'display_name': 'friend', 'channel_id': '900', 'guild_id': None}
     with gene_clock(offset + at - REAL()):
-        edit(store, '123', 'private:900', user, note['id'], revision, asked, 'remove')
+        edit(store, '123', 'private:900', '20', note['id'], revision, asked, 'remove')
 
 
 DM = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900', 'profiles': True}
@@ -191,11 +191,11 @@ def pressed(gene, evidence, action, offset, replacement=''):
             **DM, 'revision': listed['revision'], 'source': asked, 'action': action, 'evidence': replacement})
 
 
-def profile_notes(gene, *notes, at=None):
+def profile_notes(gene, *notes):
     from fri.state.fri_memory_store import save
     with gene.app.state.store.connection() as db:
         for note in notes:
-            assert save(db, '123', 'server', '20', note, REAL() if at is None else at, provenance=[])
+            assert save(db, '123', 'server', '20', note, REAL(), provenance=[])
 
 
 def test_a_replacement_after_a_removal_with_gene_s_clock_ahead_is_kept(gene):

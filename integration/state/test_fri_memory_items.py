@@ -8,8 +8,8 @@ from state.test_api import headers
 from state.test_gene_controls import control_body
 
 
-def remember(store, text='I like Minecraft', category='games', user='20', scope='public:1', revision=0):
-    return store.save_chat('123', scope, user, revision, text, 'noted', 'model', 'high',
+def remember(store, text='I like Minecraft', category='games', scope='public:1', revision=0):
+    return store.save_chat('123', scope, '20', revision, text, 'noted', 'model', 'high',
                           notes=[{'category': category, 'evidence': text}])
 
 

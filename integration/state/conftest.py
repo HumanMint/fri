@@ -1,8 +1,8 @@
 from fri.state.reviews import request_reference
 
 
-def request(store, user='member', source='message-1'):
-    job = store.request('guild', user, source, 'https://discord.com/channels/1/2/3',
+def request(store, source='message-1'):
+    job = store.request('guild', 'member', source, 'https://discord.com/channels/1/2/3',
                         'Add a useful feature for our server')
     if job['state'] == 'awaiting_owner':
         store.review_decision(job['id'], 'intake', request_reference(job), 'approve', 'owner')

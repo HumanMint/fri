@@ -47,10 +47,9 @@ def older(monkeypatch):
     return running
 
 
-def drafted(client, generation, age=1, scope=OWNER, said=None):
+def drafted(client, generation, scope=OWNER):
     """A DM draft depending on member 20's summary, whose title repeats it too."""
-    said = said or dm(age, scope['user_id'])
-    return written(client, '/workspace/save', {**work(said, depending(generation)), **scope, 'title': TITLE})
+    return written(client, '/workspace/save', {**work(dm(1, scope['user_id']), depending(generation)), **scope, 'title': TITLE})
 
 
 def posted(client, draft, age, state):
@@ -78,11 +77,10 @@ def shown(client, post_id):
     return answer.json()
 
 
-def privacy_change(store, user='20'):
+def privacy_change(store):
     """An older controller's own statement for a member's privacy change (gene #160's triggers act on it)."""
     with store.connection() as db:
-        db.execute('INSERT INTO chat_revisions VALUES (?,1) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1',
-                   (user,))
+        db.execute("INSERT INTO chat_revisions VALUES ('20',1) ON CONFLICT(user_id) DO UPDATE SET revision=revision+1")
 
 
 @pytest.mark.parametrize('way', ['withdrawal', 'older withdrawal', 'older privacy change'])
@@ -218,8 +216,8 @@ def test_a_post_of_a_draft_whose_summary_lapsed_is_never_prepared_shown_or_sent(
 
 # Scheduled tasks (gene-side `/social/tasks/*`): the same checks as a reminder's, and one in a channel as well as a DM.
 
-def task_body(said, dependencies=None, body=SAID, kind='remind', **extra):
-    return {**reminder(said, dependencies, body), 'kind': kind, **extra}
+def task_body(said, dependencies=None, body=SAID, kind='remind'):
+    return {**reminder(said, dependencies, body), 'kind': kind}
 
 
 def due_task(client, store, generation, age=1):

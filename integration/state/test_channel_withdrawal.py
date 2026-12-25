@@ -30,24 +30,24 @@ def taken(answer):
     """A withdrawal's answer, but the messages it names."""
     return {key: value for key, value in answer.json().items() if key != 'messages'}
 
-def said(client, text, channel='51', conversation=None, user='20', audience='server', **extra):
-    """Member `user` says `text` in `conversation` (channel `channel`'s own, or a thread under it), noted for them."""
+def said(client, text, channel='51', conversation=None, audience='server', **extra):
+    """Member 20 says `text` in `conversation` (channel `channel`'s own, or a thread under it), noted for them."""
     conversation = conversation or 'public:' + channel
     where = conversation.split(':')[1]
-    body = turn(source(user=user, channel=where), text, user=user, channel_id=channel, conversation_id=conversation,
+    body = turn(source(user='20', channel=where), text, user='20', channel_id=channel, conversation_id=conversation,
                 audience=audience, notes=[{'category': 'games', 'evidence': text}], **extra)
     answer = post_turn(client, body)
     assert answer.status_code == 200, answer.text
     return body
 
 
-def notes(store, conversation='private:20', user='20'):
+def notes(store, conversation='private:20'):
     return sorted(note['evidence'] for note in
-                  store.chat_context('123', conversation, user, True)['personal_memory']['notes'])
+                  store.chat_context('123', conversation, '20', True)['personal_memory']['notes'])
 
 
-def turns(store, conversation, user='20'):
-    return [row['input'] for row in store.chat_context('123', conversation, user, True)['turns']]
+def turns(store, conversation):
+    return [row['input'] for row in store.chat_context('123', conversation, '20', True)['turns']]
 
 
 def count(store, table, where='1', *args):

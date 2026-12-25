@@ -33,9 +33,9 @@ def arm(store, body=None, topic=''):
     return store.chat_context(body['guild_id'], body['conversation_id'], body['user_id'])['pending']
 
 
-def answer(pending, **changes):
+def answer(pending):
     return control_body(request_text='blind melon no rain', argument='blind melon no rain',
-                        continuation_id=pending['source']['id'], **changes)
+                        continuation_id=pending['source']['id'])
 
 
 def test_pending_request_survives_restart_and_only_one_answer_can_enqueue(store):
