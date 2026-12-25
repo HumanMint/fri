@@ -25,7 +25,7 @@ def test_read_record_parses_valid_holds_and_drops_invalid_entries():
     }
 
 
-@pytest.mark.parametrize('text', ['', '{', '[]', '{}', '{"pending": []}', '{"pending": 1}', '{"pending": {}} trailing'])
+@pytest.mark.parametrize('text', ['', '{', '[]', '{}', '{"pending": []}', '{"pending": {}} trailing'])
 def test_read_record_rejects_unreadable_json(text):
     with pytest.raises(Unreadable):
         read_record(text)

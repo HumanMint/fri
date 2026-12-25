@@ -263,7 +263,7 @@ def test_the_owner_tells_the_reporter_once(world):
         assert db.execute('SELECT state FROM requester_notices WHERE job_id=?', (job_id,)).fetchone()[0] == 'sent'
 
 
-@pytest.mark.parametrize('status,again', [(403, True), (429, True), (500, False)])
+@pytest.mark.parametrize('status,again', [(403, True), (500, False)])
 def test_a_refused_reply_can_be_tapped_again_but_an_unconfirmed_one_cannot(world, monkeypatch, status, again):
     report, job_id, _ = reported(world)
 

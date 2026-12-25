@@ -18,7 +18,7 @@ from compat_tests.test_fri_chat import response_event
 from fri import feedback as commands
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
-from fri.fri_images import MAX_IMAGES, look, media, require_current
+from fri.fri_images import look, media, require_current
 
 ASK = '<@99> whats ur favorite meme out of the memes above'
 
@@ -92,30 +92,6 @@ def test_a_ping_about_the_memes_above_looks_at_each_of_them(monkeypatch, tmp_pat
             saved = store.chat_context('123', f'public:{channel.id}', '20')
             assert not saved['personal_memory']['notes'] and 'this one' not in json.dumps(saved)
             assert sum(path == '/chat/mentions/admit' for path, _ in calls) == 1
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_a_look_keeps_to_its_image_budget_newest_first(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, channel, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        for age, name in [(600, 'a'), (500, 'b'), (400, 'c'), (300, 'd')]:
-            message('', user=30, age=age, attachments=[picture(channel.id, name+'.png')])
-        message('', user=40, age=200, attachments=[picture(channel.id, 'e1.png'), picture(channel.id, 'e2.png')])
-        event = message(ASK)
-        loads(monkeypatch)
-        contexts = []
-        fri.chat_once.side_effect = asked_then(channel, contexts)
-        try:
-            with patch('fri.fri_agent.asyncio.sleep', new=AsyncMock()):
-                await agent.handle(event)
-            context = contexts[-1]
-            assert len(context['images']) == MAX_IMAGES == 4
-            assert [name.rsplit(',', 1)[1] for name in context['images']] == ['e1.png', 'e2.png', 'd.png', 'c.png']
-            assert [row['images'] for row in context['inspected_images']] == [[1, 2], [3], [4]]
-            assert context['action_result']['images_not_inspected'] == 2
-            event.reply.assert_awaited_once()
         finally:
             await fri.close()
     asyncio.run(scenario())

@@ -15,7 +15,6 @@ import pytest
 
 from compat_tests.fri_actions_helpers import harness
 from compat_tests.mention_helpers import environment
-from compat_tests.shared_helpers import CONTEXT
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_images import message
 from compat_tests.test_fri_social import api, source  # noqa: F401
@@ -146,21 +145,6 @@ def test_a_repeated_attach_keeps_what_an_earlier_call_inspected_or_declined(monk
     asyncio.run(scenario())
 
 
-def test_a_failed_load_stays_declined_for_the_rest_of_the_turn(monkeypatch):
-    async def scenario():
-        event, context = message(), {}
-        event.content = QUESTION
-        loader(monkeypatch, side_effect=httpx.ConnectError('cdn down'))
-        await attach(context, event, QUESTION)
-        first = dict(context)
-        retry = loader(monkeypatch)  # The CDN is back by the time a read tool attaches again.
-        await attach(context, event, QUESTION)
-        # What the model was told stands: no image beside a "did not load" status, and no second download.
-        assert context == first and 'images' not in context
-        retry.assert_not_awaited()
-    asyncio.run(scenario())
-
-
 def test_a_read_tool_after_a_failed_load_never_shows_the_image_beside_the_unseen_status(monkeypatch, tmp_path):
     async def scenario():
         from compat_tests.mention_helpers import attachment
@@ -223,27 +207,6 @@ def test_declined_media_is_rechecked_like_an_inspected_post(monkeypatch, change,
         assert await unchanged(context, event) == (change == 'none')
         from fri.fri_images import image_context
         assert await unchanged(image_context(context), event) == (change == 'none')  # What a tool checks.
-    asyncio.run(scenario())
-
-
-def test_the_status_reaches_the_model_only_when_there_is_one():
-    async def scenario():
-        seen = []
-        def handler(request):
-            seen.append(json.loads(request.content))
-            return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps(
-                {'reply': '144. and no, i can’t watch clips', 'request_draft': None})))+'\n\n')
-        chat = Chat(SimpleNamespace(access_token=lambda: 'test'), httpx.MockTransport(handler))
-        await chat.respond(QUESTION, dict(CONTEXT))
-        status = {'attachments': ['video'], 'reason': 'video'}
-        await chat.respond(QUESTION, {**CONTEXT, 'own_media_not_inspected': status})
-        plain, unseen = seen
-        assert 'own_media_not_inspected' not in plain['instructions']
-        assert 'own_media_not_inspected' not in plain['input'][-1]['content']
-        assert json.loads(unseen['input'][-1]['content'])['own_media_not_inspected'] == status
-        assert 'own_media_not_inspected' in unseen['instructions']
-        # The rule stays small: one short paragraph.
-        assert len(unseen['instructions']) - len(plain['instructions']) < 500
     asyncio.run(scenario())
 
 

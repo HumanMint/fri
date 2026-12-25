@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zoneinfo import ZoneInfo
 
+import app_memo
 import pytest
 from fastapi.testclient import TestClient
 
@@ -17,6 +18,7 @@ def pytest_configure(config):
     config.addinivalue_line('markers', 'red: needs a real Red bot; runs in the red leg (Gene venv)')
 
 
+app_memo.install()
 gene_test_config = TemporaryDirectory(prefix='gene-test-config-')
 os.environ['XDG_CONFIG_HOME'] = gene_test_config.name
 # Tomorrow's window, not a fixed date: gene #65 allows one deployment per local day, counted from rows the store

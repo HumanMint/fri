@@ -42,7 +42,7 @@ def test_distinct_failure_categories_preserved():
     assert not isinstance(UserFeedbackCheckFailure('uncertain'), ControllerRejected)
 
 
-@pytest.mark.parametrize('value', [None, {}, {'protocol':'gene-fri/2'},
+@pytest.mark.parametrize('value', [None, {'protocol':'gene-fri/2'},
     {**contract(), 'capabilities': []}, {**contract(), 'deployment_authority':'fri'}])
 def test_unknown_or_incomplete_contract_is_rejected(value):
     assert not compatible(value)

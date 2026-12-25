@@ -69,7 +69,8 @@ def test_a_signal_to_the_script_alone_stops_its_shares(start, tmp_path, number):
     script.send_signal(number)
     script.communicate(timeout=30)  # Ends once no share holds the output open.
     assert script.returncode == 128 + number
-    assert len(start.shares()) == 2 and not any(alive(pid) for pid, _ in start.shares())
+    assert len(start.shares()) == 2
+    wait_for(lambda: not any(alive(pid) for pid, _ in start.shares()))  # A dead one stays visible until it is reaped.
     assert not list((tmp_path / 'tmp').iterdir())
 
 
