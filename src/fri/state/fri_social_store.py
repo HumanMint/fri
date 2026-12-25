@@ -450,7 +450,7 @@ class Social:
                 return [derived(row)
                         for row in map(dict, db.execute(f'SELECT {columns} FROM {table} WHERE {where} AND ({LIVE} OR (?=1 AND max(due,lease_until)>?))',
                                                         (*args, *recent))) if row['id'] not in held]
-            rows = read('fri_tasks', TASKS_DEP, 'id,kind,body,due,local_time,timezone,state,message_id,result_note,source_id,conversation_id,own_summary_gen IS NOT NULL AS summary_derived',
+            rows = read('fri_tasks', TASKS_DEP, 'id,kind,body,due,local_time,timezone,state,message_id,source_id,conversation_id,own_summary_gen IS NOT NULL AS summary_derived',
                         'guild_id=? AND user_id=?' + ' AND conversation_id=?' * public, (*key, *[scope['conversation_id']] * public))
             if not public:
                 rows += [{**row, 'legacy': True, 'kind': 'remind'} for row in read('fri_reminders', REMINDERS, 'id,body,due,local_time,timezone,state,message_id,source_id',
@@ -521,7 +521,7 @@ class Social:
             db.execute("UPDATE fri_tasks SET state='sending',lease_until=? WHERE id=?", (now+120, item))
             return {**row, 'state': 'sending'}
 
-    def task_finish(self, item, lease, state, message_id='', result_note=''):
+    def task_finish(self, item, lease, state, message_id=''):
         if state not in ('sent', 'failed', 'uncertain', 'cancelled', 'suppressed') or (state == 'sent' and not message_id):
             raise ValueError('A successful delivery needs its exact Discord message ID.')
         with self.store.connection() as db:
@@ -531,9 +531,9 @@ class Social:
                 raise ValueError('This task delivery is closed.')
             if state == 'sent' and row['message_id'] and row['message_id'] != message_id:
                 raise ValueError('A successful delivery needs its exact Discord message ID.')
-            wipe = state in ('cancelled', 'suppressed')
-            db.execute('UPDATE fri_tasks SET state=?,message_id=?,body=?,result_note=?,expires=max(expires,lease_until+?) WHERE id=?',
-                       (state, message_id, '' if wipe else row['body'], '' if wipe else redact(result_note)[:200], LOOP_SETTLED_SECONDS, item))
+            body = '' if state in ('cancelled', 'suppressed') else row['body']
+            db.execute("UPDATE fri_tasks SET state=?,message_id=?,body=?,result_note='',expires=max(expires,lease_until+?) WHERE id=?",
+                       (state, message_id, body, LOOP_SETTLED_SECONDS, item))
             return {'state': state}
 
     @staticmethod

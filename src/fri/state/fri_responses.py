@@ -61,13 +61,13 @@ def quick_closure(text, context):
     return not SERIOUS.search(recent)
 
 
-def validate_response(kind, reply, reaction, *, draft=None, notes=(), action=None):
+def validate_response(kind, reply, reaction, *, draft=None, notes=()):
     """Validate intent, not authority: reactions can never double as tool calls."""
     if kind not in KINDS or not isinstance(reply, str):
         raise ValueError('Invalid response kind')
     if kind == 'reply':
-        if reaction is not None or (not reply.strip() and action is None):
+        if reaction is not None or not reply.strip():
             raise ValueError('Text replies need text and no reaction')
-    elif (reply or draft is not None or notes or action is not None or
+    elif (reply or draft is not None or notes or
           (reaction not in REACTIONS if kind == 'react' else reaction is not None)):
-        raise ValueError('Acknowledgments cannot contain text, notes, drafts or actions')
+        raise ValueError('Acknowledgments cannot contain text, notes or drafts')

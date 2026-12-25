@@ -6,7 +6,6 @@ import time
 
 ZONE = 'America/Los_Angeles'
 OPENS, CLOSES = dt.time(3, 30), dt.time(7, 30)
-WINDOW = f'[{OPENS:%H:%M}, {CLOSES:%H:%M}) {ZONE}'
 CLAIM_MARGIN = dt.timedelta(minutes=10)
 EARLIEST = 1793059200  # 2026-10-27T00:00Z
 DRAINED = 'batch_drained'

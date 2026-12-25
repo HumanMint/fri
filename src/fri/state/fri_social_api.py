@@ -69,7 +69,6 @@ class TaskCancel(Event):
 
 class TaskFinish(Finish):
     state: Literal['sent', 'failed', 'uncertain', 'cancelled', 'suppressed']
-    result_note: str = Field(default='', max_length=200)
 
 
 def register(app, store, settings, auth, chat_scope):

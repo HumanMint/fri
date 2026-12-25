@@ -249,7 +249,7 @@ def parse_reply(result, output, context):
         notes = parsed.get('notes', [])
         if not isinstance(notes, list) or len(notes) > 3:
             raise Refused('Invalid notes')
-        validate_response(response_kind, reply, reaction, draft=draft, notes=notes, action=None)
+        validate_response(response_kind, reply, reaction, draft=draft, notes=notes)
         allow_closing = parsed.get('allow_closing', False)
         if type(allow_closing) is not bool:
             raise Refused('Only a completed text exchange can allow a shortcut')

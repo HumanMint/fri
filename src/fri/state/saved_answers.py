@@ -2,7 +2,6 @@
 import json
 import re
 
-CAPABILITY = 'saved-answer-ids'
 MAX_ANSWERS = 1000
 MAX_DEPTH = 64
 MAX_TURNS = 10000

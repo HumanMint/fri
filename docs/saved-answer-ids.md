@@ -1,7 +1,7 @@
 # Carried saved answers
 
 **In 1.1.0** the controller is embedded, so the `saved-answer-ids` capability ships in this repository
-(`src/fri/state/saved_answers.py`: `CAPABILITY = 'saved-answer-ids'`, `MAX_MESSAGES = 100`) and Fri and the
+(`src/fri/state/saved_answers.py`: `MAX_MESSAGES = 100`) and Fri and the
 controller always agree on it. The notes below describe the original contract and its rollback behavior,
 which still holds against an older separate controller.
 
