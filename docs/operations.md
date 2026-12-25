@@ -8,8 +8,7 @@ Fri process: Fri calls it in process through an ASGI transport (`TimedASGITransp
 passes unauthenticated `/health` plus Red's six authenticated routes (`/status`, `/privacy/erase`,
 `/runtime/health`, `/runtime/controls/poll`, `/runtime/controls/<id>/start|finish`). `GENE_DB` (required) holds the database in
 its own directory, apart from `FRI_DATA`. The legacy mode, a separately deployed controller reached over
-`GENE_CONTROLLER_URL`, remains for evals, patch notes and rollback, and several sections below
-(existing-installation migration, rollback) describe that layout. Replies go to Claude first (key file
+`GENE_CONTROLLER_URL`, remains for evals and patch notes. Replies go to Claude first (key file
 `FRI_ANTHROPIC_KEY_FILE`) with the ChatGPT plan as the fallback; the model uses native tools, and members'
 one-shot tasks are delivered by the heartbeat's `tasks` stage. [architecture.md](architecture.md) has the
 diagram.
@@ -678,10 +677,9 @@ checkout, SSH key or GitHub credential inside the companion.
 
 The trusted release coordinator is Gene's maintainer tooling (`ops/maintainer/batch-release.sh`), which
 uses its own reviewed Compose files; this repository's `ops/` holds only the runtime image's
-`ops/Dockerfile`. The earlier layout, a separate controller container with Fri in its own project
-(`gene.fri_release` with Gene's `ops/fri-compose.yml`), is the legacy rollback context for the sections
-below. Fri's feature code cannot select service mounts. The Gene feature deployer still activates only Red
-and does not read Fri release pins.
+`ops/Dockerfile`. The script refuses a server that still runs a separate controller container. Fri's
+feature code cannot select service mounts. The Gene feature deployer still activates only Red and does not
+read Fri release pins.
 
 ## Watching Gene and the controller
 
@@ -808,82 +806,61 @@ Fri can't restart anything. It only notices and says so.
   reaction stuck in a Discord rate limit finishes on its own and is never cancelled. A 👀 a shutdown
   cut off is added by the next pass while the watch is open; one Discord refused is not retried.
 
-## Existing installation migration
+## Images and private files
 
-1. Deploy a reviewed Gene controller supporting `/fri/contract` and `gene-fri/1`.
-   Keep the old companion image/configuration available. The compatibility companion
-   in that Gene release also has the shared data-directory singleton lock.
-2. Build this repository's reviewed commit with:
+Moving Fri from Gene's repository to this one is finished, and the command that did it
+(`python -m gene.fri_release`) no longer releases anything. A new server follows
+[Gene's setup guide](https://github.com/HumanMint/gene/blob/main/docs/setup.md); every later release goes
+through the [release script](https://github.com/HumanMint/gene/blob/main/ops/maintainer/batch-release.md).
+Both build Fri's image from a reviewed commit:
 
-   ```sh
-   docker build -f ops/Dockerfile --build-arg FRI_RELEASE_SHA=<full-reviewed-sha> \
-     -t fri-runtime:<full-reviewed-sha> .
-   ```
+```sh
+docker build -f ops/Dockerfile --build-arg FRI_RELEASE_SHA=<full-reviewed-sha> \
+  -t fri-runtime:<full-reviewed-sha> .
+```
 
-   The image makes its root-owned checked-in `/app/src` readable and traversable
-   by UID `10001`, including when the source archive was extracted with restrictive
-   permissions. CI builds from owner-only source and imports the image as that UID
-   without network access. Auth and state mounts retain their separate permissions.
+The image makes its root-owned checked-in `/app/src` readable and traversable
+by UID `10001`, including when the source archive was extracted with restrictive
+permissions. CI builds from owner-only source and imports the image as that UID
+without network access. Auth and state mounts retain their separate permissions.
 
-3. Create `/srv/fri/install.json`, owned by the trusted maintainer and mode `0600`.
-   With Gene's default `/srv/gene` layout the values are:
+The setup guide writes `/srv/fri/install.json`, mode `0600`, with the paths of Fri's private environment
+file, data directory and login directory, and the network. The release script reads it.
 
-   ```json
-   {
-     "env_file": "/srv/gene/secrets/fri.env",
-     "data_dir": "/srv/gene/data/fri",
-     "auth_dir": "/srv/gene/secrets/fri-chatgpt",
-     "network": "gene_default",
-     "controller_url": "http://controller:8787",
-     "legacy_container": "gene-fri-1"
-   }
-   ```
-
-4. After independent exact-commit review, run the trusted coordinator as the
-   maintainer on the host:
-
-   ```sh
-   sudo /srv/gene/venv/bin/python -m gene.fri_release <full-reviewed-sha>
-   ```
-
-   Ensure that host environment contains the reviewed Gene coordinator version.
-   A source-based invocation can instead set `PYTHONPATH=/srv/gene/source/src`.
-   The command verifies the image's revision label, stops the old singleton and
-   disables its restart policy, snapshots data, starts only Fri, checks fresh health,
-   then records the Fri SHA in the controller audit and `/srv/fri/release.json`.
-
-The complete data directory stays in place: `usage/`, `post-receipts/`,
+A release keeps the complete data directory in place: `usage/`, `post-receipts/`,
 `reminder-receipts/`, status/meme state and health files. Keep the complete writable
 subscription directory and lock inode, including session, registration and host-ID
 records. Never make independent active copies of a rotating refresh token.
 
-The same application, owner, guild, channel allowlists, model settings, preferences,
-pending reviews and persistent button IDs are preserved. Controller database tables
-are not migrated. Pure client validation supplements the controller's authorization;
-it does not replace it.
+Pure client validation supplements the controller's authorization; it does not replace it.
 
 ## Rollback and future releases
 
-`/srv/fri/release.env` is separate from Gene's `release.env`. A later reviewed Fri
-commit uses the same coordinator. To roll back an independent Fri release, run it
-with the previously retained, compatible full Fri SHA/image.
+`/srv/fri/release.env` is separate from Gene's `release.env`. Releases and rollbacks both go through
+Gene's `ops/maintainer/batch-release.sh`; its
+[guide](https://github.com/HumanMint/gene/blob/main/ops/maintainer/batch-release.md) has the phases. It
+rolls back only to the release that was live before: `rollback-fri` when the release changed only Fri,
+`rollback-gene` when it changed Gene, then `resume-old`.
+
+On 25 December 2026 the live server still had an older version of the script (Gene `8d3e4d4a`). Its phases
+have the same names, and the old `gene.fri_release` command already refuses to run there.
 
 Before rolling the Gene controller back past member profiles, stop it and run
 `python -m gene.profile_downgrade <controller database>` in the controller's environment. That
 removes profile notes, copies their removals to every configured channel so an older controller saves
 no note from the member's earlier messages, and keeps every conversation's own notes and chats. It
 refuses to run when it can't tell the channels. It never migrates the database, so going below both member
-profiles and turn provenance, it and `gene.provenance_downgrade` can run in either order. There is no Fri-only rollback: since 1.1.0 Fri and its controller ship in one image.
+profiles and turn provenance, it and `gene.provenance_downgrade` can run in either order.
+Since 1.1.0 Fri and its controller ship in one image, so `rollback-fri` takes both back.
 
 Before rolling the controller back past member summaries, stop it and run
-`python -m gene.fri_member_summary purge <controller database>` (`batch-release.sh` records and runs it
-as a downgrade).
+`python -m gene.fri_member_summary purge <controller database>`. The release script no longer does this
+itself, and it can't roll back that far.
 
 Rollback changes the image/configuration against **current** data. It never restores
 an old controller database, reminder/post receipt, erased memory or subscription
 session. Data snapshots are disaster-recovery evidence, not automatic rollback inputs.
-Failed initial cutover restarts the preserved legacy singleton. Failed later releases
-restore the previous independent image. A failed recovery requires operator attention.
+The rollback phases put the previous image back. A failed recovery requires operator attention.
 
 Do not start the old Gene companion profile after migration. The shared data-directory
 lock prevents overlapping processes, but repeatedly restarting a retired service is
@@ -997,13 +974,10 @@ Create a private Fri environment file from `.env.example` and directories owned 
 `10001:10001`. In the embedded topology also set `GENE_DB` to a database file in its own mounted
 directory (never inside or around `FRI_DATA`), plus `GENE_FRI_TOKEN` and `GENE_RUNTIME_TOKEN` (distinct,
 at least 32 characters); no separate Gene controller is needed, though Gene's Red bot must be configured
-for the outside listener. For legacy installs, install a compatible Gene controller first. For model
-access, place an Anthropic API key in a `0600` file owned by `10001:10001` and point
+for the outside listener. For model access, place an Anthropic API key in a `0600` file owned by `10001:10001` and point
 `FRI_ANTHROPIC_KEY_FILE` at it (the default `/auth/anthropic-key` sits in the auth directory); and/or
 obtain subscription authorization on a trusted machine only if supported for the account and
-transfer the entire identity/session bundle securely. Set `legacy_container` to an
-empty string in the installation JSON when no earlier companion exists. Adapt all
-paths/network names to the installation; do not expose controller access publicly.
+transfer the entire identity/session bundle securely. Adapt all paths/network names to the installation; do not expose controller access publicly.
 
 For a **new subscription connection**, run `uv run --no-sync python
 scripts/connect_chatgpt.py` on the trusted workstation. Its local outputs map to the
