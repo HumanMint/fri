@@ -41,15 +41,19 @@ class Profiles(MentionEvent):
     evidence: list[ChatSource] = Field(max_length=25)
 
 
-def explicit_mention(content, bot_id):
-    """A literal mention in code, a quotation, or a URL is not an invitation."""
+def visible_content(content):
+    # Unfinished quotes and code count too.
     visible = re.sub(r'(?ms)^[ \t]*>>>.*\Z', '', content)
     visible = re.sub(r'(?m)^[ \t]*>[^\n]*', '', visible)
     visible = re.sub(r'(?s)(`{3,}|~{3,}).*?(?:\1|\Z)', '', visible)
     visible = re.sub(r'(?s)(`+).*?(?:\1|\Z)', '', visible)
     visible = re.sub(r'(?i)https?://\S+', '', visible)
-    visible = re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\'[^\'\n]*\'', '', visible)
-    return bool(re.search(r'(?<!\\)<@!?' + re.escape(str(bot_id)) + r'>', visible))
+    return re.sub(r'"[^"\n]*"|“[^”\n]*”|(?<!\w)\'[^\'\n]*\'', '', visible)
+
+
+def explicit_mention(content, bot_id):
+    """A literal mention in code, a quotation, or a URL is not an invitation."""
+    return bool(re.search(r'(?<!\\)<@!?' + re.escape(str(bot_id)) + r'>', visible_content(content)))
 
 
 def initialize(db):
