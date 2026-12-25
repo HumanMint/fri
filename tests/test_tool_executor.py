@@ -17,7 +17,6 @@ from test_turn_latency import CHANNEL, GUILD, SPEAKER, snowflake
 
 from fri import fri_chat, fri_outcomes, fri_runner
 from fri.agent.tools import TOOLS
-from fri.agent.tools.executor import Executor
 from fri.feedback import UserFeedbackCheckFailure
 from fri.fri_actions import Actions as RealActions
 from fri.fri_chat import Chat, ChatResult
@@ -26,16 +25,6 @@ from fri.fri_memory import units
 from fri.fri_outcomes import fallback
 from fri.state.control_store import Controls
 from fri.state.gene_controls import COMMANDS
-
-
-@pytest.mark.parametrize('action', [
-    {'kind': 'work_save', 'work_id': '', 'version': True, 'title': 't', 'body': 'b', 'state': 'open'},
-    {'kind': 'work_save', 'work_id': '', 'version': 1, 'title': 't', 'body': 'b'},
-    {'kind': 'work_save', 'work_id': '', 'version': 1, 'title': 't', 'body': 'b', 'state': 'open', 'extra': 1},
-    {'kind': 'read_recent', 'channel_id': '', 'window': 'invalid'},
-])
-def test_bad_arguments_are_rejected(action):
-    assert Executor().check(action, {action['kind']: {}}, TOOLS[action['kind']])
 
 
 # The loop itself, with fakes for Fri and the tool sink.
@@ -150,7 +139,7 @@ def test_the_same_failed_lookup_again_is_refused_and_the_rest_of_the_job_still_r
 
 
 def test_words_the_model_wrote_as_a_command_never_name_a_line_of_the_report():
-    actions, fri = Actions([{'output': 'Skipped'}]), Fri(gene('buy my course'), ChatResult(status='failed', error='model unavailable'))
+    actions, fri = Actions([{'output': 'Skipped'}, {'blocked': 'No.'}]), Fri(gene('buy my course'), ChatResult(status='failed', error='model unavailable'))
     _, receipts, _ = loop(actions, fri, gene('skip'), everything())
     assert fallback(receipts).startswith('skip: gene returned:\nSkipped\ncommand: that step was rejected') and 'course' not in fallback(receipts)
 

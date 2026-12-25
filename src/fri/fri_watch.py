@@ -97,7 +97,6 @@ class Watch:
         self.state = None
         self.delivering = None
         self.read_at = None  # time.monotonic() at this process's last read.
-        self.stall = None  # The heartbeat progress mark the last stalled read was timed from (see observe).
 
     @property
     def path(self):
@@ -163,13 +162,12 @@ class Watch:
         """Fri's own heartbeat, once Gene and its controller read fine: a tick that hasn't moved forward for STALL or
         longer, by the monotonic clock, is stuck in the step it's on. A long tick that keeps reaching new stages or
         channels isn't. The time since it last moved dates the start, as Gene's heartbeat does, and a step forward
-        ends the stall, so the DM never names a stage the tick has left. `moved`, that last progress mark, tells one
-        stall from the next even when no read saw the tick moving in between (see observe)."""
+        ends the stall, so the DM never names a stage the tick has left."""
         agent = self.fri.agent
         moved, current = (getattr(agent, 'heartbeat_progress', None), agent.heartbeat_current) if agent else (None, None)
         if moved is None or current is None or (age := time.monotonic()-moved) < STALL:
             return 'ok', {}
-        return 'stalled', {'age': age, 'stage': current['stage'], 'moved': moved}
+        return 'stalled', {'age': age, 'stage': current['stage']}
 
     @staticmethod
     def recovered(alert, at):
@@ -204,14 +202,6 @@ class Watch:
             state['bad'] = 0  # Fri was away, or can't tell how long: reads from before don't make a streak.
         state['checked'], self.read_at = now, time.monotonic()
         alert = state['alert']
-        if kind == 'stalled':
-            if alert and alert['open'] and alert['kind'] == 'stalled' and detail['moved'] != self.stall:
-                # The tick moved on since the stall the DM names (or Fri restarted), unseen, and is stuck again: that
-                # stall ended when it moved, as an `ok` read would have said, and this one starts a streak of its own.
-                # The DM keeps its nonce and delivery state, so the new stall edits it as any relapse would.
-                self.recovered(alert, now-detail['age'])
-                state['bad'] = 0
-            self.stall = detail['moved']
         if kind == 'ok':
             state.update(bad=0, kind='')
             self.recovered(alert, now)

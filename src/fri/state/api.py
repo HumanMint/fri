@@ -88,9 +88,7 @@ class RequesterNoticeSend(Lease):
     user_id: str
 
 
-class RequesterNoticeResult(Lease):
-    guild_id: str | None = None  # Both omitted only by a Fri from before the owner-scoped finish.
-    user_id: str | None = None
+class RequesterNoticeResult(RequesterNoticeSend):
     state: Literal['sent', 'failed', 'uncertain']
     message_id: str = Field(default='', pattern=r'^[0-9]{0,25}$')
 
@@ -457,12 +455,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
 
     @app.post('/requests/{job_id}/requester-notice/finish', dependencies=[auth('fri')])
     def requester_notice_finish(job_id: str, body: RequesterNoticeResult):
-        if body.guild_id is None and body.user_id is None:
-            # A Fri-only rollback: its claim was already the owner's, and the lease is that claim's.
-            if store.get(job_id)['guild_id'] != settings.guild_id:
-                raise HTTPException(403, 'Request belongs to a different server')
-        else:
-            requester_notice_scope(job_id, body)
+        requester_notice_scope(job_id, body)
         from .requester_notices import finish
         # state is what was recorded: "invalidated" when a sent reply's claim stopped holding, and reason says why.
         return {'ok': True, **finish(store, job_id, body.lease, body.state, body.message_id)}
@@ -537,8 +530,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         chat_scope(body)
         from .fri_pending import read
         with store.connection() as db:
-            row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (body.user_id,)).fetchone()
-            pending = read(db, body.guild_id, body.conversation_id, body.user_id, row[0] if row else 0)
+            pending = read(db, body.guild_id, body.conversation_id, body.user_id, store._privacy_state(db, body.user_id)[0])
         return {'pending': bool(pending)}
 
     @app.post('/chat/pending/cancel', dependencies=[auth('fri')])

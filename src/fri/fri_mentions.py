@@ -192,8 +192,6 @@ class Invitation:
         event, guild = self.event, self.event.guild
         if not control and not self.agent.config['enabled']:
             return self.refuse('fri disabled')
-        if guild.id != self.fri.guild_id and not self.agent.allowed(event.channel):
-            return self.refuse('outside the main server')
         channel = await guild.fetch_channel(event.channel.id)
         if channel.id != event.channel.id or channel.guild.id != guild.id:
             return self.refuse('channel changed')

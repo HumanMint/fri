@@ -35,7 +35,7 @@ async def image_search(actions, offering):
 
 
 def at_home(actions):
-    return actions.guild == actions.fri.guild_id and isinstance(actions.event, discord.Message)
+    return isinstance(actions.event, discord.Message)
 
 
 async def gene_diagnose(actions, offering):
@@ -43,11 +43,10 @@ async def gene_diagnose(actions, offering):
 
 
 async def gene_command(actions, offering):
-    from ...fri_actions import controls_catalog
     from ...gene_controls import COMMANDS
     if not at_home(actions):
         return None
-    catalog = await controls_catalog(actions.fri)
+    catalog = await actions.fri.controls_catalog()
     commands = {key: COMMANDS[key][2] for key in catalog.get('actions', []) if key in COMMANDS}
     return {'commands': commands, 'description': GENE_COMMAND} if commands else None
 

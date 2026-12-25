@@ -28,6 +28,7 @@ import aiohttp
 import discord
 
 from .fri_errors import ControllerRejected, ControllerUnavailable
+from .fri_turn_withdrawal import drop_saved
 from .guild_channels import guild_channels
 from .subscription import private_json
 
@@ -339,14 +340,7 @@ class ChannelWithdrawals:
         """Every saved context of a request read before a channel's withdrawal (see moved): what it held of the
         channel can't be told from the rest, so none of it goes to the model, as when a withdrawals record can't be
         read (SavedTurns.withhold). The request reads it again where it can (see Fri.chat_once)."""
-        context['turns'], context['pending'], context['elsewhere'] = [], None, []
-        if context.get('personal_memory'):
-            context['personal_memory']['notes'] = []
-        for key in ('note_sources', 'profile_origins'):
-            if context.get(key) is not None:
-                context[key] = {}
-        context['member_summary'] = None
-        context.pop('server_lore', None), context.pop('self_model', None), context.pop('lore_pool', None)  # Lore and self-model, which a channel's words may be in.
+        drop_saved(context)
         # And what a tool read for its follow-up request (an owner's report, say): it can hold the channel's words as
         # well, and can't be read again (Sol round 3 of #372).
         context['action_result'], context['action_results'] = None, []

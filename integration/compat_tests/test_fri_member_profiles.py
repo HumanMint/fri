@@ -17,7 +17,7 @@ from compat_tests.mention_helpers import TextChannel, environment
 from compat_tests.shared_helpers import CONTEXT, headers
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_runtime import configured
-from fri.fri import FIRST_HERE, FIRST_PROFILE, Fri
+from fri.fri import FIRST_HERE_ALONE, FIRST_PROFILE_ALONE, Fri
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_context import discord_source
@@ -164,7 +164,7 @@ def test_a_preference_said_in_general_follows_the_member_to_gaming_and_dms(monke
             _, saved, sent = await w.say(GENERAL, 'fri I like Minecraft', 'cubes, groundbreaking', note('I like Minecraft'))
             assert turns(w)[-1]['audience'] == 'server'
             assert saved == {'ok': True, 'first_memory': True, 'memory_scope': 'server'}
-            sent.edit.assert_awaited_once_with(content='cubes, groundbreaking'+FIRST_PROFILE)
+            sent.edit.assert_awaited_once_with(content='cubes, groundbreaking\n\n'+FIRST_PROFILE_ALONE)
             for where in (GAMING, THREAD, DM):
                 await w.say(where, 'fri what should i play tonight')
                 notes = model_context(w)['personal_memory']['notes']
@@ -193,7 +193,7 @@ def test_what_is_said_privately_or_in_restricted_places_stays_there(monkeypatch,
             _, saved, sent = await w.say(where, 'fri I like private jazz', 'noted, sicko', note('I like private jazz', 'music'))
             assert turns(w)[-1]['audience'] == 'conversation'
             assert saved['memory_scope'] == 'conversation'
-            sent.edit.assert_awaited_once_with(content='noted, sicko'+FIRST_HERE)
+            sent.edit.assert_awaited_once_with(content='noted, sicko\n\n'+FIRST_HERE_ALONE)
             await w.say(GENERAL, 'fri recommend me something')
             context = model_context(w)
             assert context['personal_memory']['notes'] == []
@@ -214,8 +214,8 @@ def test_what_a_member_is_working_on_stays_in_the_channel_they_said_it(monkeypat
             _, saved, sent = await w.say(GENERAL, 'fri '+project, 'another belt person', note(project, 'projects'))
             assert turns(w)[-1]['audience'] == 'server'  # Everyone can read #general, and still it stays.
             assert saved == {'ok': True, 'first_memory': True, 'memory_scope': 'conversation'}
-            sent.edit.assert_awaited_once_with(content='another belt person'+FIRST_HERE)
-            assert 'working on' in FIRST_HERE
+            sent.edit.assert_awaited_once_with(content='another belt person\n\n'+FIRST_HERE_ALONE)
+            assert 'working on' in FIRST_HERE_ALONE
             await w.say(GENERAL, 'fri what should i do tonight')
             assert model_context(w)['personal_memory']['notes'] == [
                 {'category': 'projects', 'evidence': project, 'scope': 'here', 'provenance': []}]
@@ -226,8 +226,8 @@ def test_what_a_member_is_working_on_stays_in_the_channel_they_said_it(monkeypat
             text = 'fri I like Minecraft and I main Mercy'
             _, saved, sent = await w.say(GAMING, text, 'sure', note('I like Minecraft')+note('I main Mercy', 'projects'))
             assert saved == {'ok': True, 'first_memory': True, 'memory_scope': 'server'}
-            sent.edit.assert_awaited_once_with(content='sure'+FIRST_PROFILE)
-            assert 'working on stays where you said it' in FIRST_PROFILE
+            sent.edit.assert_awaited_once_with(content='sure\n\n'+FIRST_PROFILE_ALONE)
+            assert 'working on stays where you said it' in FIRST_PROFILE_ALONE
             await w.say(GENERAL, 'fri hi')
             assert [(n['scope'], n['evidence']) for n in model_context(w)['personal_memory']['notes']] == [
                 ('server', 'I like Minecraft'), ('here', project)]

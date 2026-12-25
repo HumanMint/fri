@@ -127,14 +127,10 @@ def loops_view(loops, source=None):
 
     Each one already belongs to this conversation: the controller sends reminders only in their DM, saved
     work only where it was saved, and game-night cards only in their channel, with the card's counts. A /fri
-    panel is private too, so its empty reminder list becomes null: reminders never show there. A kind or row
-    in an unexpected shape is dropped rather than breaking the reply.
+    panel is private too, so its empty reminder list becomes null: reminders never show there.
     """
-    def rows(kind):
-        value = loops.get(kind) if isinstance(loops, dict) else None
-        return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else None
     dm = (source or {}).get('kind') == 'discord_message' and (source or {}).get('guild_id') is None
-    reminders, saved_work, game_nights, tasks = rows('reminders'), rows('saved_work'), rows('game_nights'), rows('tasks')
+    reminders, saved_work, game_nights, tasks = (loops.get(kind) for kind in ('reminders', 'saved_work', 'game_nights', 'tasks'))
     return {'reminders': None if reminders is None or not dm else
                 [{**row, 'text': str(row.get('text', ''))[:300], 'due': iso(row.get('due'))} for row in reminders],
             **({} if tasks is None else {'tasks': [{**row, 'text': str(row.get('text', ''))[:300], 'due': iso(row.get('due'))}
@@ -142,8 +138,8 @@ def loops_view(loops, source=None):
             'saved_work': None if saved_work is None else
                 [{**row, 'updated': iso(row.get('updated'))} for row in saved_work],
             'game_nights': None if game_nights is None else
-                [{**row, 'options': [iso(value) for value in row['options']] if isinstance(row.get('options'), list)
-                  else None, 'chosen': iso(row.get('chosen'))} for row in game_nights]}
+                [{**row, 'options': [iso(value) for value in row['options']], 'chosen': iso(row.get('chosen'))}
+                 for row in game_nights]}
 
 
 def submittable(draft):
@@ -433,6 +429,36 @@ def claude_failover(anthropic, exc):
     return None
 
 
+async def claude_sdk(chat):
+    if (latch := chat.latched()):
+        raise Failover(latch['reason'])
+    key = claude_key()
+    if key is None:  # Like a refused key: skipped a while, and the owner hears why (see Fri.owner_reviews).
+        chat.claude_off = (time.monotonic() + CLAUDE_LATCH, 'auth', time.time())
+        raise Failover('auth')
+    try:  # Only when it's needed (the SDK costs memory), and off the event loop: the first import takes ~0.4 s.
+        sdk = sys.modules.get('anthropic') or await asyncio.to_thread(importlib.import_module, 'anthropic')
+    except Exception:
+        raise Failover('connection') from None
+    return sdk, key
+
+
+def claude_failed(chat, sdk, exc, opened):
+    reason = None if opened else claude_failover(sdk, exc)
+    if reason in ('auth', 'billing'):
+        chat.claude_off = (time.monotonic() + CLAUDE_LATCH, reason, time.time())
+    return reason
+
+
+def claude_usage(message, model):
+    """A message's counters, and its cost at `model`'s price."""
+    data = message.usage
+    cached, created = data.cache_read_input_tokens or 0, data.cache_creation_input_tokens or 0
+    return {'input_tokens': data.input_tokens + cached + created, 'output_tokens': data.output_tokens,
+            'cached_input_tokens': cached, 'reasoning_output_tokens': None}, cost_micros(
+        model, data.input_tokens, data.output_tokens, cached, created)
+
+
 def legacy_turn(text, context):
     """shortcut: today's plain dicts handed to persona.assemble as one LegacyTurn, the only caller-facing shape until
     a typed turn context builds the user message. `text` is the cleaned current message."""
@@ -702,18 +728,7 @@ class Chat:
     async def claude(self, context, model, effort, cleared):
         """The same request on Claude's API. Failover on a limit, an outage, a lost connection before any output, or a
         key that's missing or refused; billing and auth (a missing key too) also skip Claude for CLAUDE_LATCH seconds."""
-        if (self.claude_spend_guard or context.get('claude_spend_guard') is True):
-            raise Failover('spend_guard')
-        if (latch := self.latched()):
-            raise Failover(latch['reason'])
-        key = claude_key()
-        if key is None:  # Like a refused key: skipped a while, and the owner hears why (see Fri.owner_reviews).
-            self.claude_off = (time.monotonic() + CLAUDE_LATCH, 'auth', time.time())
-            raise Failover('auth')
-        try:  # Only when it's needed (the SDK costs memory), and off the event loop: the first import takes ~0.4 s.
-            anthropic = sys.modules.get('anthropic') or await asyncio.to_thread(importlib.import_module, 'anthropic')
-        except Exception:
-            raise Failover('connection') from None
+        anthropic, key = await claude_sdk(self)
         payload = await cleared()
         result = ChatResult(status='failed', error=FIZZLED, model=model, effort=effort, provider='claude')
         try:
@@ -737,23 +752,17 @@ class Chat:
                     message = await stream.get_final_message()
                     result.llm_total_ms = (time.monotonic()-began)*1000
         except Exception as exc:  # Any failure (API, a dropped or malformed stream) is a failed reply, never a dead turn.
-            reason = None if opened else claude_failover(anthropic, exc)
+            reason = claude_failed(self, anthropic, exc, opened)
             LOG.info('Claude attempt: model=%s stop_reason=None cache_read=0 failover=%s', model, reason)
-            if reason in ('billing', 'auth'):
-                self.claude_off = (time.monotonic() + CLAUDE_LATCH, reason, time.time())
             if reason:
                 result.error = RATE_LIMITED if reason in ('rate_limited', 'billing') else CUT_OFF
                 raise Failover(reason, result) from None
             return result
-        data = message.usage
-        cached, created = data.cache_read_input_tokens or 0, data.cache_creation_input_tokens or 0
-        result.counters = {'input_tokens': data.input_tokens + cached + created, 'output_tokens': data.output_tokens,
-                           'cached_input_tokens': cached, 'reasoning_output_tokens': None}
         # shortcut: priced as the model asked for, even when the server's refusal fallback answered on another.
-        result.cost_micros = cost_micros(model, data.input_tokens, data.output_tokens, cached, created)
+        result.counters, result.cost_micros = claude_usage(message, model)
         result.model = message.model or model
         LOG.info('Claude attempt: model=%s stop_reason=%s cache_read=%s failover=None', result.model,
-                 message.stop_reason, cached)
+                 message.stop_reason, result.counters['cached_input_tokens'])
         if not finished or message.stop_reason is None:
             result.error = CUT_OFF
             return result

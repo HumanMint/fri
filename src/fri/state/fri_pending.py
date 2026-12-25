@@ -48,16 +48,8 @@ def answer_text(text, bot_id=''):
     return ' '.join(addressed_content(text, bot_id).split())
 
 
-def _current(db, sources):
-    for item in sources:
-        row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (item['user_id'],)).fetchone()
-        enabled = db.execute('SELECT enabled FROM personal_preferences WHERE user_id=?', (item['user_id'],)).fetchone()
-        if (row[0] if row else 0) != item['revision'] or (enabled is not None and not enabled[0]):
-            return False
-    return True
-
-
 def read(db, guild, conversation, user, revision):
+    from .store import Store
     row = db.execute('SELECT * FROM chat_pending WHERE guild_id=? AND conversation_id=? AND user_id=? '
                      'AND revision=? AND created>=?', (guild, conversation, user, revision, time.time()-TTL)).fetchone()
     if not row:
@@ -66,7 +58,8 @@ def read(db, guild, conversation, user, revision):
     # A question shaped by another member's words goes when their privacy changes. So does one from a request sent
     # before the member last turned memory off, once it's on again: an older controller saved those (HumanMint/fri#337),
     # and save_chat now leaves none. While memory is still off, it's read as before, so their answer can finish it.
-    if not _current(db, body.get('provenance', [])) or _erased_since(db, user, body):
+    if (any(Store._privacy_state(db, item['user_id']) != (item['revision'], True) for item in body.get('provenance', []))
+            or _erased_since(db, user, body)):
         return None  # Left for prune_expired: a read writes nothing.
     return body
 
@@ -95,8 +88,7 @@ def cancel(store, guild, conversation, user, text, source):
         raise ValueError('Cancellation needs a fresh explicit Discord message')
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
-        pending = read(db, guild, conversation, user, row[0] if row else 0)
+        pending = read(db, guild, conversation, user, store._privacy_state(db, user)[0])
         if not pending or int(source.id) <= int(pending['source']['id']):
             return {'cancelled': False}
         clear(db, guild, conversation, user)

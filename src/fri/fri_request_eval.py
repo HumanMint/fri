@@ -71,11 +71,23 @@ def cases():
     ]
 
 
-async def evaluate(chat, model, effort, voice_notes, *, judge=None):
-    async def grade(data):
-        grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
-        return await analyze(chat, JUDGE, data, grader_model, grader_effort, VERDICT, encode=model_json, **extra)
-    judge = judge or grade
+async def judged(chat, model, effort, case, result, guarded, prompt, data, checks='guards_passed'):
+    """A case's row, graded against `prompt` once its checks without a model passed, then its judge's own row."""
+    row = {'name': case['name'], 'expect': case['expect']}
+    if not guarded:
+        yield {**row, 'passed': False, 'evidence': {checks: False}}, result
+        return
+    grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
+    data = {'rubric': case['expect'], 'message': case['text'], **data, 'reply': result.reply}
+    verdict, counters, status = await analyze(chat, prompt, data, grader_model, grader_effort, VERDICT,
+                                              encode=model_json, **extra)
+    yield {**row, 'passed': status == 'completed' and verdict.get('verdict') == 'pass',
+           'evidence': {checks: True, 'judge': verdict}}, result
+    yield ({'name': case['name']+'_judge', 'expect': 'Complete the rubric judgment.', 'passed': status == 'completed'},
+           ChatResult(status=status, counters=counters))
+
+
+async def evaluate(chat, model, effort, voice_notes):
     for case in cases():
         context = {'model': model, 'effort': effort, 'voice_notes': voice_notes, 'facts': [], 'turns': [],
                    'actions': {}, 'requests_enabled': True, 'personal_memory': {'enabled': True, 'notes': []},
@@ -87,15 +99,6 @@ async def evaluate(chat, model, effort, voice_notes, *, judge=None):
         # Checked without a model: each answer is a plain reply, never a new draft or tool call.
         guarded = (result.status == 'completed' and result.response_kind == 'reply' and bool(result.reply)
                    and not result.draft and not result.action)
-        if not guarded:
-            yield {'name': case['name'], 'expect': case['expect'], 'passed': False,
-                   'evidence': {'guards_passed': False}}, result
-            continue
-        verdict, counters, status = await judge({'rubric': case['expect'], 'message': case['text'],
-                                                 'private': case.get('dm', False), 'requests': case['requests'],
-                                                 'reply': result.reply})
-        yield {'name': case['name'], 'expect': case['expect'],
-               'passed': guarded and status == 'completed' and verdict.get('verdict') == 'pass',
-               'evidence': {'guards_passed': guarded, 'judge': verdict}}, result
-        yield ({'name': case['name']+'_judge', 'expect': 'Complete the rubric judgment.', 'passed': status == 'completed'},
-               ChatResult(status=status, counters=counters))
+        async for row in judged(chat, model, effort, case, result, guarded, JUDGE, {
+                'private': case.get('dm', False), 'requests': case['requests']}):
+            yield row

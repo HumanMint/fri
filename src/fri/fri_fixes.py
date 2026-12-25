@@ -280,17 +280,6 @@ def postable(fri, channel):
         raise Unreachable('their thread’s archived, and i’m not reopening it for this')
 
 
-async def live(fri, job):
-    """The controller checks this in its claim too; an older one (gene #40) doesn't, so Fri reads the live release."""
-    status = await fri.api('GET', '/status')
-    if status.get('active_sha') != job['approved_sha']:
-        raise Unreachable('a newer release is live now, so "fixed" might not hold')
-    if (status.get('jobs') or {}).get('deploying'):
-        raise Unreachable('another release is going out right now. tap again once it lands')
-    if status.get('runtime_unknown'):  # A rollback failed after the claim: what's running isn't known.
-        raise Unreachable("gene can't confirm what's running right now, so \"fixed\" might not hold")
-
-
 async def report(fri, job):
     """The reporter's message and where it is, read before the claim: nothing has been sent yet.
     Also whether it's a thread Fri had to fetch, which no archive update reaches."""
@@ -336,7 +325,6 @@ async def tell(fri, job_id, actor):
     try:
         job = await fri.api('GET', '/requests/'+job_id)
         channel, message, fetched = await report(fri, job)
-        await live(fri, job)
         postable(fri, channel)
         claimed = await fri.api('POST', f'/requests/{job_id}/requester-notice', {**scope, 'prepare': True})
     except Unreachable as exc:

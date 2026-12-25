@@ -4,7 +4,6 @@ import asyncio
 import contextlib
 import datetime as dt
 import hashlib
-import json
 import os
 import re
 import weakref
@@ -20,9 +19,8 @@ from .fri_links import link_posts
 from .fri_memory import before_removal, units
 from .fri_memory_panel import channel_generation, forgets, withdrawals
 from .fri_outcomes import fallback
-from .fri_workspace import CHANGED, send_once, taken_back
+from .fri_workspace import CHANGED, replay, send_once, settle, taken_back
 from .privacy import clean
-from .subscription import private_json
 
 NO_MENTIONS = discord.AllowedMentions.none()
 COMPONENT = re.compile(r'^fri:social:(reminder|plan):([a-f0-9]{32}):(confirm|cancel|publish|vote[0-3]|final[0-3]|going|maybe|cannot)$')
@@ -266,22 +264,10 @@ async def show_preview(fri, message, preview, delivered=None, steps=()):
     await fri.api('POST', route, {**scope, 'message_id': str(posted.id)})
 
 
-async def replay(fri, directory, route):
-    """Finish what a crash left unrecorded: each saved receipt goes to the controller, then goes."""
-    for path in sorted(directory.glob('*.json')):
-        try:
-            receipt = json.loads(path.read_text())
-        except FileNotFoundError:
-            continue
-        with contextlib.suppress(ControllerRejected):
-            await fri.api('POST', f'/social/{route}/{path.stem}/finish', receipt)
-        path.unlink(missing_ok=True)
-
-
 async def deliver_one(fri):
     """A confirmed reminder can attempt exactly one bounded HTTP send, without a model."""
     directory = fri.data/'reminder-receipts'
-    await replay(fri, directory, 'reminders')
+    await replay(fri, directory, '/social/reminders')
     if not fri.agent.config['enabled'] or not fri.agent.config['support_dms']:
         return
     row = await fri.api('POST', '/social/reminders/claim')
@@ -308,10 +294,8 @@ async def deliver_one(fri):
     except (commands.UserFeedbackCheckFailure, discord.HTTPException, httpx.HTTPError, ValueError, KeyError, OSError, TimeoutError):
         state = 'uncertain' if sending else 'failed'
     receipt = {'lease': row['lease'], 'state': state, 'message_id': message_id}
-    path = directory/(row['id']+'.json')
-    private_json(path, receipt)
-    await fri.api('POST', '/social/reminders/'+row['id']+'/finish', receipt)
-    path.unlink(missing_ok=True)
+    if not await settle(fri, directory, '/social/reminders', row['id'], receipt):
+        return
     try:
         dm = await fri.fetch_channel(int(row['dm_id']))
         preview = await dm.fetch_message(int(row['preview_id']))
@@ -329,7 +313,7 @@ def marks(fri, row):
 async def task_channel(fri, row, seen):
     """The conversation a due task came from, if all of it still holds (server, member, access, unedited source, nothing erased or withdrawn since `seen`), else None."""
     agent, user = fri.agent, int(row['user_id'])
-    if (turns := getattr(agent, 'saved_turns', None)) is not None and turns.closed():  # Fail closed: nothing saved can be checked.
+    if agent.saved_turns.closed():  # Fail closed: nothing saved can be checked.
         return None
     member = await agent.member(user, fresh=True)
     if str(fri.guild_id) != row['guild_id'] or not member or seen != marks(fri, row):
@@ -425,8 +409,8 @@ async def compose(fri, row, channel, ready, reads):
 async def deliver_task(fri):
     """A due task goes back to the conversation it came from, once; a model is asked only after every check holds, and again right before sending."""
     directory = fri.data/'task-receipts'
-    await replay(fri, directory, 'tasks')
-    if not fri.agent.config['enabled'] or ((turns := getattr(fri.agent, 'saved_turns', None)) is not None and turns.closed()):
+    await replay(fri, directory, '/social/tasks')
+    if not fri.agent.config['enabled'] or fri.agent.saved_turns.closed():
         return  # Fail closed: nothing is claimed, composed or sent while withdrawals can't be read.
     row = await fri.api('POST', '/social/tasks/claim')
     if not row:
@@ -444,7 +428,7 @@ async def deliver_task(fri):
             return None
         channel = await task_channel(fri, row, seen)
         ok = channel is not None and await reads_ok(fri, channel, reads)  # No await after this: whatever landed during the fetches is caught.
-        return channel if ok and not ((turns := getattr(fri.agent, 'saved_turns', None)) is not None and turns.closed()) and seen == marks(fri, row) else None
+        return channel if ok and not fri.agent.saved_turns.closed() and seen == marks(fri, row) else None
 
     async def attempt():
         nonlocal message_id, sending
@@ -494,8 +478,4 @@ async def deliver_task(fri):
     if state is None or held or stopped:
         return
     receipt = {'lease': row['lease'], 'state': state, 'message_id': message_id}
-    path = directory/(row['id']+'.json')
-    private_json(path, receipt)
-    with contextlib.suppress(ControllerRejected):  # Erased meanwhile.
-        await fri.api('POST', f"/social/tasks/{row['id']}/finish", receipt)
-    path.unlink(missing_ok=True)
+    await settle(fri, directory, '/social/tasks', row['id'], receipt)

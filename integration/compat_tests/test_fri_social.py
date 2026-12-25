@@ -30,7 +30,9 @@ from fri.state.fri_social_store import Social
 DM = {'guild_id': '123', 'user_id': '10', 'channel_id': '456', 'conversation_id': 'private:999'}
 PUBLIC = {**DM, 'conversation_id': 'public:456'}
 # The agent's record of the turn's own message: never edited or deleted (see fri_workspace.taken_back).
-UNTOUCHED = {'arrival': lambda ids: 0, 'taken_back': lambda i, since: False, 'unsent': {}}
+UNTOUCHED = {'arrival': lambda ids: 0, 'taken_back': lambda i, since: False, 'unsent': {}, 'erased': {},
+             'saved_turns': SimpleNamespace(closed=lambda: False, withholding=lambda: False, marked={}, generation=0),
+             'channel_withdrawals': SimpleNamespace(generation=0)}
 
 
 def source(offset=0, *, interaction=False, public=False, user='10', channel=None):
@@ -103,6 +105,23 @@ def runtime(api, tmp_path):
         agent=SimpleNamespace(config={'enabled': True, 'support_dms': True}, member=AsyncMock(return_value=SimpleNamespace(id=10))),
         fetch_channel=AsyncMock(return_value=dm))
     return fri, social, row
+
+
+def test_a_finish_refused_after_a_forget_me_leaves_the_preview_alone(api, tmp_path, monkeypatch):
+    async def scenario():
+        fri, social, _ = runtime(api, tmp_path)
+        monkeypatch.setattr('fri.fri_social.send_once', AsyncMock(return_value={'id': '987'}))
+        call = fri.api
+
+        async def erased_first(method, path, body=None):
+            if path.endswith('/finish'):
+                social.store.personal_control('10', 'disable')
+            return await call(method, path, body)
+        fri.api = erased_first
+        await deliver_one(fri)
+        fri.fetch_channel.return_value.fetch_message.assert_not_awaited()
+        assert not list((tmp_path/'reminder-receipts').glob('*.json'))
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize('failure', ['', 'timeout', 'departed', 'wrong_dm', 'receipt', 'erase_receipt'])

@@ -47,12 +47,6 @@ CATCH_UP = ('Only when the speaker asks what they missed: other members\' text i
             'the speaker\'s last message there, up to 100 messages or 12 hours. No images.')
 
 
-async def controls_catalog(fri):
-    """Gene's command catalog, from Fri's short-lived copy where it keeps one (a bare fake reads it each time)."""
-    return await (fri.controls_catalog() if callable(getattr(fri, 'controls_catalog', None))
-                  else fri.api('GET', '/controls/catalog'))
-
-
 def posts_in(channel):
     """A channel with posts of its own to read: a forum or a category only holds threads or channels."""
     return callable(getattr(channel, 'history', None))
@@ -115,14 +109,13 @@ class Actions:
         """Before every step: the summary the model chose it with is still the controller's (fri #171), and so is each
         one it depends on, which a turn may do without a summary of its own (fri #216). Typing usually started before
         the model ran, so the check before a tool (see Fri.talk) can't be relied on for this."""
-        generation, depends = self.summarized(), self.depends()
-        if generation is None and not depends:
+        carried = self.summary_generation()
+        if not carried:
             return
         from .fri import turn_provenance
         fence = self.turn_context['fence']
         await self.fri.api('POST', '/chat/turn/check', {**fence['turn'], 'provenance': turn_provenance(
-            self.turn_context, self.user, self), **({} if generation is None else {'summary_generation': generation}),
-            **({'summary_dependencies': depends} if depends else {})})
+            self.turn_context, self.user, self), **carried})
 
     def summary_generation(self):
         """For a write of the model's words: that generation, which the controller refuses inside the write once it has
@@ -619,8 +612,6 @@ class Actions:
                 'images_not_inspected': looked.get('images_not_inspected', 0)}
 
     async def control(self, action, channels):
-        if self.guild != self.fri.guild_id or not isinstance(self.event, discord.Message):
-            return {'blocked': 'Ask in Gene’s server or your member DM; Lab cannot control another server.'}
         verb, argument = action.get('action'), action.get('argument')
         try:
             arguments(verb, argument)
@@ -652,7 +643,7 @@ class Actions:
         # never the development workshop or an arbitrary readable channel.
         target = str(self.channel)
         if not self.public:
-            target = (await controls_catalog(self.fri)).get('dm_channel_id', '')
+            target = (await self.fri.controls_catalog()).get('dm_channel_id', '')
             if target not in channels:
                 return {'blocked': 'The configured bot commands channel is not accessible. Ask there instead.'}
         self.sources.add(target)
@@ -692,8 +683,6 @@ class Actions:
         return {'kind': 'gene_command', 'action': verb, **result}
 
     async def diagnose(self):
-        if self.guild != self.fri.guild_id or not isinstance(self.event, discord.Message):
-            return {'blocked': 'Gene diagnosis is available only in its server or verified member DMs.'}
         channels = await self.channels(fresh=True)
         if not channels:
             return {'blocked': 'No approved channels are currently readable.'}

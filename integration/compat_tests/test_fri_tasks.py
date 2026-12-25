@@ -241,9 +241,9 @@ def test_my_memory_lists_tasks_and_cancels_one_from_the_select(api):
     async def scenario():
         client, call = api
         row = scheduled(api, 'remind', body='update the mods')
-        cog = SimpleNamespace(user=SimpleNamespace(id=99), profiles=False, capabilities=(), guild_id=123, workshop_id=456,
+        cog = SimpleNamespace(user=SimpleNamespace(id=99), capabilities=(), guild_id=123, workshop_id=456,
                               agent=SimpleNamespace(member=AsyncMock(return_value=True), revision=AsyncMock(return_value=0),
-                                                    forget=Mock(), erased={}), api=call)
+                                                    forget=Mock(), **UNTOUCHED), api=call)
         click = SimpleNamespace(user=SimpleNamespace(id=10), channel_id=999, guild_id=None, message=SimpleNamespace(author=cog.user),
                                 response=SimpleNamespace(is_done=lambda: False))
         scope = {**DM}
@@ -362,9 +362,9 @@ def test_my_memory_lists_no_task_while_withdrawals_cannot_be_read_and_skips_one_
         client, call = api
         row = scheduled(api, 'remind', body='update the mods')
         turns = SimpleNamespace(closed=lambda: True, withholding=lambda: False, marked={}, generation=0, screen=lambda _, state, *args: state)
-        cog = SimpleNamespace(user=SimpleNamespace(id=99), profiles=False, capabilities=(), guild_id=123, workshop_id=456,
+        cog = SimpleNamespace(user=SimpleNamespace(id=99), capabilities=(), guild_id=123, workshop_id=456,
                               agent=SimpleNamespace(member=AsyncMock(return_value=True), revision=AsyncMock(return_value=0),
-                                                    forget=Mock(), erased={}, saved_turns=turns), api=call)
+                                                    forget=Mock(), **{**UNTOUCHED, 'saved_turns': turns}), api=call)
         click = SimpleNamespace(user=SimpleNamespace(id=10), channel_id=999, guild_id=None, message=SimpleNamespace(author=cog.user),
                                 response=SimpleNamespace(is_done=lambda: False))
         with __import__('unittest.mock').mock.patch('fri.fri_panel.reply', new=AsyncMock()) as reply:
@@ -450,9 +450,9 @@ def test_my_memory_hides_summary_drawn_tasks_while_summaries_cannot_be_shown_or_
                 return {**out, 'items': [{**item, 'summary_derived': item['body'] == 'from my summary'} for item in out['items']]}
             return out
         turns = SimpleNamespace(closed=lambda: False, withholding=lambda: False, marked={}, generation=0, screen=lambda _, state, *args: state)
-        agent = SimpleNamespace(member=AsyncMock(return_value=True), revision=AsyncMock(return_value=0), forget=Mock(), erased={},
-                                saved_turns=turns, summaries_rechecked=True)
-        cog = SimpleNamespace(user=SimpleNamespace(id=99), profiles=False, capabilities=(), guild_id=123, workshop_id=456, agent=agent, api=listing,
+        agent = SimpleNamespace(member=AsyncMock(return_value=True), revision=AsyncMock(return_value=0), forget=Mock(),
+                                summaries_rechecked=True, **{**UNTOUCHED, 'saved_turns': turns})
+        cog = SimpleNamespace(user=SimpleNamespace(id=99), capabilities=(), guild_id=123, workshop_id=456, agent=agent, api=listing,
                               get_channel=lambda _: None)
         click = SimpleNamespace(user=SimpleNamespace(id=10), channel_id=999, guild_id=None, message=SimpleNamespace(author=cog.user),
                                 response=SimpleNamespace(is_done=lambda: False))

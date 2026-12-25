@@ -28,8 +28,7 @@ def admit(store, scope, source, revision, text, continuation):
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('DELETE FROM fri_operation_admissions WHERE created<?', (now-WINDOW,))
-        row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (scope['user_id'],)).fetchone()
-        if revision != (row[0] if row else 0):
+        if revision != store._privacy_state(db, scope['user_id'])[0]:
             raise ValueError('Conversation changed before this operation')
         origin = ''
         if continuation:

@@ -20,7 +20,8 @@ def test_memory_controls_bind_member_audience_and_modal_and_send_exact_evidence(
         fri, agent, channels, _ = harness(monkeypatch, tmp_path)
         fri._connection.user = SimpleNamespace(id=99)
         state = {'enabled': True, 'revision': 2, 'entries': [
-            {'id': 7, 'category': 'games', 'evidence': 'I like chess', 'expires_at': time.time()+90*86400}]}
+            {'id': 7, 'category': 'games', 'evidence': 'I like chess', 'expires_at': time.time()+90*86400,
+             'scope': 'server'}]}
         scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'}
         interaction = Mock(spec=discord.Interaction, id=int(source()['id']), guild_id=123, channel_id=1,
             channel=channels[1], user=SimpleNamespace(id=20, display_name='friend'),

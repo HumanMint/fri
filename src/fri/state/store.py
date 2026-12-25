@@ -819,7 +819,7 @@ class Store:
             learned = [note.pop('sources') for note in profile['notes']] if sources else None
             # Before the turns: a summary that lapses as it's read retires the replies that drew on it (fri #172).
             summary = self._member_summary(db, guild_id, user_id) if summaries and profile['enabled'] else None
-            revision = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user_id,)).fetchone()
+            revision = self._privacy_state(db, user_id)[0]
             if dependencies:  # A summary those turns drew on that lapsed goes first, and the replies with it (gene #120).
                 from .fri_member_summary import lapsed
                 drew = {item['user_id'] for row in db.execute(
@@ -859,15 +859,14 @@ class Store:
                                                   'ORDER BY created DESC LIMIT 20', (guild_id,))]
             from .fri_memory_search import context_memory
             from .fri_pending import read as read_pending
-            pending = read_pending(db, guild_id, channel_id, user_id, revision[0] if revision else 0)
+            pending = read_pending(db, guild_id, channel_id, user_id, revision)
             if pending and self._held_question(db, guild_id, channel_id, user_id, pending):
                 pending = None
-            return {'pending': pending, 'turns': turns, 'facts': facts, 'revision': revision[0] if revision else 0,
+            return {'pending': pending, 'turns': turns, 'facts': facts, 'revision': revision,
                     'elsewhere': self._elsewhere(db, guild_id, channel_id, user_id, sources)
                     if profiles and profile['enabled'] else [],
                     'requests': self._own_requests(db, guild_id, channel_id, user_id) if profile['enabled'] else [],
-                    'loops': self._open_loops(db, guild_id, channel_id, user_id, revision[0] if revision else 0,
-                                              profile['enabled']),
+                    'loops': self._open_loops(db, guild_id, channel_id, user_id, revision, profile['enabled']),
                     'web_research': [json.loads(row[0]) for row in db.execute(
                         'SELECT receipt FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? AND created>=? '
                         'ORDER BY id DESC LIMIT 3', (guild_id, channel_id, user_id, time.time() - 86400))],
@@ -1281,8 +1280,7 @@ class Store:
         checked = [personal_note(candidate, text) for candidate in list(notes)[:3]]
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            current = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user_id,)).fetchone()
-            if revision != (current[0] if current else 0):
+            if revision != self._privacy_state(db, user_id)[0]:
                 raise Conflict('This conversation was cleared while Fri was replying. Start again.')
             provenance = self._checked_provenance(db, user_id, provenance or ())
             self._summary_unchanged(db, guild_id, user_id, summary_generation)
@@ -1423,7 +1421,7 @@ class Store:
         sources: and the messages it was learned from, None if unknown (see chat_context).
         """
         from .fri_memory_store import SERVER, learned, limit
-        row = db.execute('SELECT enabled FROM personal_preferences WHERE user_id=?', (user_id,)).fetchone()
+        enabled = Store._privacy_state(db, user_id)[1]
 
         def current(scope):
             # Read only: one learned while other members' words were in view, since changed, is left out (see _drop_stale_notes).
@@ -1437,7 +1435,7 @@ class Store:
         # only the notes that drew on no one else, or that it can't tell, as it always has. A note of unknown
         # provenance (saved before profiles, or by a turn that didn't say) is a conversation note: it shows
         # only where it was said, and so does a reply built on it, as before.
-        return {'enabled': bool(row[0]) if row else True,
+        return {'enabled': enabled,
                 'notes': [{'category': r['category'], 'evidence': r['evidence'],
                            'scope': 'server' if scope == SERVER else 'here',
                            **({'provenance': json.loads(r['provenance'] or '[]')} if profiles else {}),

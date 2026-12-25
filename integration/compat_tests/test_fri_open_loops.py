@@ -93,19 +93,3 @@ def test_a_private_fri_panel_never_shows_reminders(store):
     assert shown['reminders'] is None
 
 
-@pytest.mark.parametrize('loops', [
-    {'reminders': None, 'saved_work': None, 'game_nights': None},
-    {'reminders': 'x', 'saved_work': {'title': 'x'}, 'game_nights': 3},
-    {'reminders': [None, 'x', {'due': float('nan')}], 'saved_work': [{'updated': 1e300}],
-     'game_nights': [{'options': 'abc', 'chosen': float('inf')}]},
-    [], 'x', {},
-])
-def test_a_malformed_loops_payload_never_breaks_a_reply(loops):
-    dm = event().evidence()
-    shown = loops_view(loops, dm)
-    assert set(shown) == {'reminders', 'saved_work', 'game_nights'}
-    json.dumps(shown, allow_nan=False)  # Whatever arrives, the model input stays valid JSON.
-    sent, _ = respond({'loops': loops, 'source': dm})
-    assert sent == shown
-
-

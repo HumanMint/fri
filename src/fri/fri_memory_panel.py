@@ -46,8 +46,6 @@ async def allowed(cog, interaction, scope, *, message=True, tell=False):
         return False
     if message and getattr(getattr(interaction.message, 'author', None), 'id', None) != cog.user.id:
         return False
-    if not cog.agent:
-        return False
     if interaction.guild_id is not None and (str(interaction.guild_id) != scope['guild_id'] or
                                              not cog.agent.allowed(interaction.channel)):
         return False
@@ -71,19 +69,15 @@ def forgets(agent):
 
 def channel_generation(cog):
     """Where channel withdrawals stand (see ChannelWithdrawals.generation): one accepted since moves it, and a listing
-    read before it may hold the channel's words. None without them."""
-    return getattr(getattr(getattr(cog, 'agent', None), 'channel_withdrawals', None), 'generation', None)
+    read before it may hold the channel's words."""
+    return cog.agent.channel_withdrawals.generation
 
 
 def withdrawals(cog):
     """Where the withdrawals Fri holds stand (see SavedTurns): one queued or taken back since, or their record
-    failing to read, moves it. None without them."""
-    turns = getattr(getattr(cog, 'agent', None), 'saved_turns', None)
-    if turns is None:
-        return None
-    marked = getattr(turns, 'marked', None)
-    newest = next(reversed(marked.values()), None) if isinstance(marked, dict) and marked else None
-    return getattr(turns, 'generation', None), newest, bool(turns.closed())
+    failing to read, moves it."""
+    turns = cog.agent.saved_turns
+    return turns.generation, next(reversed(turns.marked.values()), None), turns.closed()
 
 
 async def show(cog, interaction, scope=None, *, state=None, selected=None, notice='', confirm=False, erased=None,
@@ -93,7 +87,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     before that read, so one taken in since still counts (fri #315, #372)."""
     scope = profiled(cog, scope or scope_for(cog, interaction))
     # Taken before anything here waits, the membership lookup included (fri #315), unless the listing came with its own.
-    baselines = dict(erased) if state is not None and erased is not None else forgets(getattr(cog, 'agent', None))
+    baselines = dict(erased) if state is not None and erased is not None else forgets(cog.agent)
     before = channels if state is not None and channels is not None else channel_generation(cog)
     if not await allowed(cog, interaction, scope, message=False, tell=True):
         return
@@ -102,33 +96,30 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     if state.get('summary') and not summaries_usable(cog):  # As a request would use it (fri #354).
         state = {**state, 'summary': None}
     screening = withdrawals(cog)  # As the screen just left them, with nothing awaited between (fri #322).
-    profiles = getattr(cog, 'profiles', False)
     lines = [notice] if notice else []
     lines += ['Memory is '+('on.' if state['enabled'] else 'off.'),
               'Server-wide preferences follow you around the server; the rest stay where you said them, and what '
               'you’re working on always starts there. '
-              'At most three per category. Each expires after 90 days.' if profiles else
-              'Up to ten preferences here, at most three per category. Each expires after 90 days.']
+              'At most three per category. Each expires after 90 days.']
     summary = state.get('summary')
     if summary:  # Fri's own words, kept apart from the member's: it's the one thing here a model wrote.
         lines.append(f"**My summary of what we’ve talked about lately** (from channels everyone in the server can "
                      f"read; updated <t:{int(summary['refreshed'])}:d>, expires <t:{int(summary['expires_at'])}:d>)\n"
                      + discord.utils.escape_markdown(summary['text']))
-    turns = getattr(getattr(cog, 'agent', None), 'saved_turns', None)
+    turns = cog.agent.saved_turns
 
     async def listed_tasks():
         return (await cog.api('POST', '/social/tasks/list', {**ours(scope), 'include_recent': False})).get('items', [])
     # Like the notes: none while the withdrawals record can't be read, and none whose message is being taken back.
-    tasks = [] if not state['enabled'] or (turns is not None and turns.closed()) else [
-        task for task in await listed_tasks() if not (task.get('summary_derived') and (not summaries_usable(cog) or (turns is not None and turns.withholding()))) and
-        not (turns is not None and turns.withholding() and task.get('source_id') in turns.marked)]
+    tasks = [] if not state['enabled'] or turns.closed() else [
+        task for task in await listed_tasks() if not (task.get('summary_derived') and (not summaries_usable(cog) or turns.withholding())) and
+        not (turns.withholding() and task.get('source_id') in turns.marked)]
     view = MemoryView(cog, scope, state, selected, confirm=confirm, page=page, tasks=tasks)
     page_entries = state['entries'][view.page*SHOWN:(view.page+1)*SHOWN]
     lines.append(f"page {view.page+1} of {max(1, (len(state['entries'])+SHOWN-1)//SHOWN)}")
     listed = []
     for entry in page_entries:
-        where = f" · {place(cog, scope, entry)}" if profiles and 'scope' in entry else ''
-        line = (f"• {entry['category']}{where}: {discord.utils.escape_markdown(entry['evidence'])} "
+        line = (f"• {entry['category']} · {place(cog, scope, entry)}: {discord.utils.escape_markdown(entry['evidence'])} "
                 f"(expires <t:{int(entry['expires_at'])}:d>)")
         if units('\n\n'.join(lines+listed+[line])) > 3000:  # Room for the selected note and footer inside an embed's 4096.
             break
@@ -139,7 +130,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     if view.selected and view.selected not in page_entries[:len(listed)]:
         lines.append('selected: '+discord.utils.escape_markdown(view.selected['evidence']))
     if not state['entries']:
-        lines.append('No saved preferences.' if profiles else 'No saved preferences in this conversation.')
+        lines.append('No saved preferences.')
     if tasks:  # Scheduled tasks and check-ins: Fri's, for this member, with a way to cancel each.
         lines.append('**Scheduled tasks & check-ins**')
         for task in tasks:
@@ -151,9 +142,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
                 break
             lines.append(line)
     lines.append('Editing or removing one clears recent saved chats where it showed, everywhere in the server for a '
-                 'server-wide one'+(' or the summary' if summary else '')+'. Discord posts and backups are separate.'
-                 if profiles else
-                 'Editing or removing a preference clears recent saved context here. Discord posts and backups are separate.')
+                 'server-wide one'+(' or the summary' if summary else '')+'. Discord posts and backups are separate.')
     from .fri_panel import HomeView, card, reply
     # Whose words the summary drew on, and which summary it is, as the chat context a request reads them (fri #315).
     drawn = (await cog.api('POST', '/chat/context', scope)).get('member_summary') or {} if summary else None
@@ -213,10 +202,10 @@ async def screened(cog, scope, state):
     """What My memory may list now: not a note a withdrawal still on its way holds, nor the summary then, as a request
     couldn't read them (fri #215). Asked again with where each note came from, and with the member's chat context, only
     while something is held back."""
-    turns = getattr(getattr(cog, 'agent', None), 'saved_turns', None)
-    if turns is not None and turns.closed():  # A withdrawals record couldn't be read: nothing saved shows.
+    turns = cog.agent.saved_turns
+    if turns.closed():  # A withdrawals record couldn't be read: nothing saved shows.
         return turns.screen(None, state)
-    if turns is None or not turns.withholding():
+    if not turns.withholding():
         return state
     asked = {**scope, 'sources': True}
     if any('sources' not in entry for entry in state['entries']):
@@ -224,11 +213,6 @@ async def screened(cog, scope, state):
     context = await cog.api('POST', '/chat/context', asked)
     from .fri_memory import place_notes
     return turns.screen(place_notes(cog.get_channel, context, scope['conversation_id']), state, scope.get('user_id'))
-
-
-def movable(scope):
-    """A note moves only from a private chat, where the member sees all of it, and only if the controller can."""
-    return scope.get('profiles') and scope['conversation_id'].startswith('private:')
 
 
 def place(cog, scope, entry):
@@ -280,8 +264,7 @@ class MemoryView(discord.ui.View):
             choose = discord.ui.Select(placeholder='Choose a saved preference',
                 custom_id='fri:memory:choose:'+uuid.uuid4().hex, options=[discord.SelectOption(
                     label=clip(row['evidence'], 100), value=str(row['id']),
-                    description=clip(row['category']+(' · '+place(cog, scope, row) if getattr(cog, 'profiles', False)
-                                                      and 'scope' in row else ''), 100),
+                    description=clip(row['category']+' · '+place(cog, scope, row), 100),
                     default=row['id'] == selected) for row in state['entries'][self.page*SHOWN:(self.page+1)*SHOWN]])
             async def choose_entry(interaction):
                 if await self.interaction_check(interaction):
@@ -324,7 +307,7 @@ class MemoryView(discord.ui.View):
             replace = discord.ui.Button(label='Edit selected', custom_id='fri:memory:replace:'+uuid.uuid4().hex)
             replace.callback = self.replace
             self.add_item(replace)
-            if movable(scope):
+            if scope['conversation_id'].startswith('private:'):
                 # Only the member's press moves a note between their profile and this private chat.
                 # Sharing widens who sees a note, so it takes a second press; keeping it here narrows, so it doesn't.
                 server = self.selected.get('scope') == 'server'

@@ -35,7 +35,6 @@ from .fri_member_summary import usable as summaries_usable
 from .fri_memory import (
     before_erasure,
     before_removal,
-    describe_memory,
     describe_profile,
     drop_unheard,
     memory_intent,
@@ -76,15 +75,10 @@ CLAUDE_NOTICES = {
                   'the chatgpt plan. check the api key and the console’s spending limit.'),
     'billing': ('heads up: claude’s api refused me (billing), so replies skip it for 15 minutes at a time and stay '
                      'on the chatgpt plan. check the api key and the console’s spending limit.')}
-FIRST_MEMORY_ALONE = ('-# i kept a small note from this, something you like or are working on. ask “what do you '
-                           'remember about me?” or say “forget me” any time.')
-FIRST_MEMORY = '\n\n'+FIRST_MEMORY_ALONE
 FIRST_PROFILE_ALONE = ('-# i kept a small note from this, and it follows you around the server. what you’re working '
                             'on stays where you said it. ask “what do you remember about me?” or say “forget me” any time.')
-FIRST_PROFILE = '\n\n'+FIRST_PROFILE_ALONE
 FIRST_HERE_ALONE = ('-# i kept a small note from this, something you like or are working on, just for this chat. '
                          'ask “what do you remember about me?” or say “forget me” any time.')
-FIRST_HERE = '\n\n'+FIRST_HERE_ALONE
 MAX_PROVENANCE = 200
 MAX_DRAWN = 1000  # As many messages as the controller keeps for a turn (gene #141).
 ERROR_BODY = 5  # Seconds for a refusal's small body, well inside the watch's 10 s read.
@@ -306,14 +300,6 @@ class Fri(discord.Client):
         self.watching = None
         self.heard = {}  # Message id: (when Fri first saw it, whether everyone could read its channel then).
 
-    @property
-    def profiles(self):
-        return True
-
-    @property
-    def summaries(self):
-        return True
-
     def hear(self, message):
         """Whether everyone could read this message where it was sent, decided once, when Fri first sees it.
 
@@ -329,11 +315,8 @@ class Fri(discord.Client):
         return self.heard[message.id][1]
 
     def first_alone(self, saved):
-        """Where the first kept note will show, once the controller keeps member profiles."""
-        if not self.profiles:
-            return FIRST_MEMORY_ALONE
-        return {'server': FIRST_PROFILE_ALONE, 'conversation': FIRST_HERE_ALONE}.get(saved.get('memory_scope'),
-                                                                                    FIRST_MEMORY_ALONE)
+        """Where the first kept note will show."""
+        return {'server': FIRST_PROFILE_ALONE, 'conversation': FIRST_HERE_ALONE}[saved['memory_scope']]
 
     def first_memory(self, saved):
         return '\n\n'+self.first_alone(saved)
@@ -801,17 +784,11 @@ class Fri(discord.Client):
                  'conversation_id': f'{visibility}:{channel_id}'}
         # Privacy controls must work while inference is busy or the subscription is down.
         intent = memory_intent(text)
-        if intent == 'show' and self.profiles:
+        if intent == 'show':
             context = place_notes(self.get_channel, await self.api('POST', '/chat/context', profiled(self, scope, True)),
                                   scope['conversation_id'])
             return ChatResult(reply=await self.memory_overview(scope, context, visibility == 'private'),
                               status='completed', memory_scope=scope)
-        if intent == 'show':
-            context = await self.api('POST', '/chat/context', scope)
-            profile = context['personal_memory']
-            profile['notes'] = [{**note, 'evidence': discord.utils.escape_markdown(note['evidence'])}
-                                for note in profile['notes']]
-            return ChatResult(reply=describe_memory(profile), status='completed', memory_scope=scope)
         if intent in ('disable', 'enable'):
             # Deleted or edited after its last check: either may be taking it back, and an erasure can't be undone.
             if self.agent and (getattr(event, 'id', None) in self.agent.unsent or
@@ -852,13 +829,12 @@ class Fri(discord.Client):
                     'POST', '/chat/context', profiled(self, scope, True))), scope['conversation_id'])
                 if revision is not None and context['revision'] != revision:
                     raise AuthorErased()
-                if self.profiles:
-                    # From Discord's permissions: only a channel everyone could read when each message
-                    # arrived, and still can, reaches the member's profile and their other conversations.
-                    # Private conversations never do.
-                    context['audience'] = ('server' if visibility == 'public' and heard and all(heard) and
-                                           server_wide(getattr(event, 'channel', None) or channel) else 'conversation')
-                summarized = visibility == 'private' or context.get('audience') == 'server'
+                # From Discord's permissions: only a channel everyone could read when each message
+                # arrived, and still can, reaches the member's profile and their other conversations.
+                # Private conversations never do.
+                context['audience'] = ('server' if visibility == 'public' and heard and all(heard) and
+                                       server_wide(getattr(event, 'channel', None) or channel) else 'conversation')
+                summarized = visibility == 'private' or context['audience'] == 'server'
 
                 def memory_query(ctx, recent):  # The recent lines are already scrubbed, and only a public turn has any.
                     a = self.agent  # Not what a summary-drawn echo, an unsent row or a withheld turn said.
@@ -920,7 +896,7 @@ class Fri(discord.Client):
                     result = self.stage_turn(scope, source, text, context, result, model='local-closing', derived=False)
                     await self.api('POST', '/chat/turn/check', result.turn)  # Fence even a reaction.
                     return result
-                if user_id == self.owner_id and guild_id == self.guild_id and usage_requested(text):
+                if user_id == self.owner_id and usage_requested(text):
                     seconds, label = usage_window(text) or (None, None)
                     usage = await self.api('POST', '/agent/usage', {
                         'guild_id': str(guild_id), 'user_id': str(user_id),
@@ -1036,7 +1012,7 @@ class Fri(discord.Client):
                         control['commands'] = {k: v for k, v in control['commands'].items() if k == goal}
                 context['display_name'] = source.display_name
                 context['speaker'] = {'user_id': source.user_id, 'display_name': source.display_name}
-                context['requests_enabled'] = guild_id == self.guild_id
+                context['requests_enabled'] = True
                 context['requester_is_owner'] = user_id == self.owner_id
                 from .fri_images import attach as attach_images
                 if inspect_images:
@@ -1054,7 +1030,7 @@ class Fri(discord.Client):
                 if actions:
                     from .fri_images import image_context
                     actions.image_context = image_context(context)
-                if actions and guild_id == self.guild_id:
+                if actions:
                     from .gene_controls import current_music_context, grounded
                     recent = await self.api('POST', '/controls/recent', scope)
                     receipts = recent.get('receipts', [])
@@ -1105,8 +1081,6 @@ class Fri(discord.Client):
                 from .fri_images import require_current as require_current_images
                 if not invitation:
                     await require_current_images(context, event)
-                if guild_id != self.guild_id:
-                    result.draft = None
                 if actions and actions.private_evidence:
                     result.draft, result.notes = None, []
                 if result.action:
@@ -1281,12 +1255,9 @@ class Fri(discord.Client):
     def shaped(self, context, guild_id, summarized, text='', channel_id=''):
         """A chat context as read, as a request uses it: other channels' only while everyone can read them, and Fri's
         own summary of the member (`summarized`: their private chat, or a channel everyone can read) where it may show."""
-        if self.profiles:
-            context['elsewhere'] = self.elsewhere(context.get('elsewhere', []), guild_id)
-            if self.summaries:  # Fri's own summary of the member: their private chats and readable channels only.
-                context['member_summary'] = self.member_summary(context.get('member_summary'), guild_id, summarized)
-        else:
-            context['elsewhere'] = []
+        context['elsewhere'] = self.elsewhere(context.get('elsewhere', []), guild_id)
+        # Fri's own summary of the member: their private chats and readable channels only.
+        context['member_summary'] = self.member_summary(context.get('member_summary'), guild_id, summarized)
         return self.lore(context, guild_id, text, channel_id)
 
     def lore(self, context, guild_id, text, channel_id=''):
@@ -1752,7 +1723,6 @@ class Fri(discord.Client):
     async def on_ready(self):
         if self.agent:
             self.agent.channel_withdrawals.swept = 0
-        if self.agent and self.profiles:
             channels = [self.get_channel(int(c)) for c in self.agent.state.get('channels', []) if str(c).isdigit()]
             LOG.info('Member profiles: %d of %d configured channels are readable by everyone',
                      sum(server_wide(c) for c in channels), len(channels))

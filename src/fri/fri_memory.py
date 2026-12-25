@@ -209,14 +209,3 @@ def describe_profile(enabled, groups, private, summary=None):
     if hidden:
         lines.append(f'\n…and {hidden} more in My memory.')
     return ''.join(lines)+footer
-
-
-def describe_memory(profile):
-    state = 'on' if profile['enabled'] else 'off'
-    notes = profile['notes']
-    body = '\n'.join('- ' + note['evidence'] for note in notes) or 'No personal notes saved for this conversation yet.'
-    return (f'Memory is {state}. {"Here’s what I’ve kept from what you told me:" if notes else ""}\n{body}\n\n'
-            'I keep up to ten small notes here, at most three per category, for 90 days, and six recent exchanges for seven days. '
-            'Use My memory to edit or remove one preference. '
-            'Private chats and other channels stay separate. Say “forget me” to erase our saved chats '
-            'and personal notes everywhere and turn memory off, or “remember me again” to turn it on.')
