@@ -325,21 +325,6 @@ def check_scope(settings, body):
         raise HTTPException(403, 'Use Fri in a configured channel')
 
 
-def read_chat_context(settings: Settings, store: Store, body: ContextRequest):
-    if body.mention_grant:
-        check_actor(settings, body)
-        from .fri_mentions import context
-        return context(store, body)
-    check_scope(settings, body)
-    return store.chat_context(body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
-                              body.sources, body.dependencies)
-
-
-def service_ready(settings, role, authorization=None):
-    token = getattr(settings, f'{role}_token')
-    return bool(token) and (authorization is None or hmac.compare_digest(authorization, 'Bearer ' + token))
-
-
 def create_app(settings: Settings, *, poll_wait: float = 0.0):
     store = Store(settings.db)
     app = FastAPI(title='Gene controller', docs_url=None, redoc_url=None, openapi_url=None)
@@ -350,7 +335,8 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         def verify(request: HTTPRequest):
             authorization = request.headers.get('authorization', '')
             x_fri_contract = request.headers.get('x-fri-contract', '')
-            if not any(service_ready(settings, role, authorization) for role in roles):
+            tokens = [getattr(settings, f'{role}_token') for role in roles]
+            if not any(token and hmac.compare_digest(authorization, 'Bearer '+token) for token in tokens):
                 raise HTTPException(401, 'Invalid service credentials')
             if x_fri_contract and x_fri_contract != PROTOCOL:
                 raise HTTPException(409, 'Unsupported Fri controller contract')
@@ -538,7 +524,13 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
 
     @app.post('/chat/context', dependencies=[auth('fri')])
     def chat_context(body: ContextRequest):
-        return read_chat_context(settings, store, body)
+        if body.mention_grant:
+            actor(body)
+            from .fri_mentions import context
+            return context(store, body)
+        chat_scope(body)
+        return store.chat_context(body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
+                                  body.sources, body.dependencies)
 
     @app.post('/chat/pending', dependencies=[auth('fri')])
     def chat_pending(body: ChatScope):
