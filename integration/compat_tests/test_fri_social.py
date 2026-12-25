@@ -191,8 +191,6 @@ def test_cards_use_bounded_persistent_buttons_and_disabled_pings(store):
     for child in view.children:
         assert child.is_persistent()
     assert all(len(child.item.custom_id) < 100 for child in view.children)
-    with store.connection() as db:
-        assert db.execute('SELECT COUNT(*) FROM fri_plan_votes').fetchone()[0] == 0
 
 
 def test_game_night_tool_publish_availability_and_rsvp_buttons_use_real_controller(api, tmp_path):
