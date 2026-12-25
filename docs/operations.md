@@ -1147,10 +1147,7 @@ Each step records:
 
 - the observed route: local intercept, admission, model, tools, outcome, and how the turn was
   stored;
-- a context manifest: field sizes, offered actions, prompt version, model and effort, with no raw
-  member text; `input_chars` counts the characters of text the model reads, not the request's own
-  JSON escaping;
-- token usage.
+- a context manifest: field sizes and offered actions, with no raw member text.
 
 Production source is unchanged. Routes come from observable effects plus a pass-through spy on
 `Actions.execute`, so tools that return early (for example a clarification) or are cancelled by
@@ -1162,7 +1159,7 @@ error notice is never counted as an answer. A turn counts as stored only if it's
 the synthetic store by its source event. A run is unsuccessful if it has:
 
 - a controller 5xx;
-- a controller 4xx the scenario didn't declare in `expected_rejections`;
+- a controller 4xx;
 - a rejected save;
 - a failed inference;
 - unused scripted responses;
