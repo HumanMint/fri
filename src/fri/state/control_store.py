@@ -82,7 +82,7 @@ class Controls:
                           'A stale poll may mean a command is busy. No shell, process logs, or restart access.'}
 
     def receipt(self, row):
-        """The single projection shared by selection and exact-row recheck."""
+        """What Fri may show of a stored command."""
         payload = json.loads(row['payload'])
         receipt = {'at': row['created'], 'action': payload['action'], 'argument': payload['argument'],
             'grounded': bool(payload.get('grounded')), 'state': row['state'],
@@ -91,31 +91,14 @@ class Controls:
             receipt['result']['output'] = receipt['result']['output'][:1000]
         return receipt
 
-    def recent_rows(self, user, guild, conversation, db=None):
-        if db is None:
-            with self.store.connection() as db:
-                return self.recent_rows(user, guild, conversation, db)
-        rows = db.execute('SELECT * FROM gene_controls WHERE user_id=? AND created>? '
-                          'ORDER BY created DESC LIMIT 30', (user, time.time()-86400)).fetchall()
-        selected = []
-        for row in rows:
-            payload = json.loads(row['payload'])
-            if payload.get('guild_id') != guild or payload.get('conversation_id') != conversation:
-                continue
-            selected.append((row, self.receipt(row)))
-            if len(selected) == 3:
-                break
-        return selected
-
     def recent(self, user, guild, conversation):
-        """Small dated receipts, scoped like the original command and erased with chats."""
-        return [receipt for _, receipt in self.recent_rows(user, guild, conversation)]
-
-    def recent_state(self, user, guild, conversation):
-        """The receipts, as the route answers them."""
+        """The last three dated receipts, scoped like the original command and erased with chats."""
         with self.store.connection() as db:
-            rows = self.recent_rows(user, guild, conversation, db)
-            return {'receipts': [receipt for _, receipt in rows]}
+            rows = db.execute('SELECT * FROM gene_controls WHERE user_id=? AND created>? '
+                              'ORDER BY created DESC LIMIT 30', (user, time.time()-86400)).fetchall()
+        selected = [row for row in rows if (payload := json.loads(row['payload'])).get('guild_id') == guild
+                    and payload.get('conversation_id') == conversation]
+        return [self.receipt(row) for row in selected[:3]]
 
     def enqueue(self, body):
         source = ChatSource.model_validate(body['source']).check(body['guild_id'], body['conversation_id'], body['user_id'])
