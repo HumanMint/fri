@@ -124,13 +124,11 @@ class Owner:
         self.create_dm = AsyncMock(return_value=self.dm)
 
 
-def notice_runtime(tmp_path, rejected=False):
+def notice_runtime(tmp_path):
     owner = Owner()
     subscription = Subscription(tmp_path/'session.json')
     fri = SimpleNamespace(owner_id=10, noticed_refusal=None, sign_in_notice=None, get_user=lambda _: owner,
                           chat=SimpleNamespace(subscription=subscription))
-    if rejected:
-        refuse(subscription)
     return fri, owner
 
 
@@ -204,31 +202,6 @@ def test_refused_usage_receipts_are_set_aside_and_later_ones_still_deliver(clien
     assert {row['model']: row['attempts'] for row in totals} == {'gpt-6-luna': 1, 'gpt-6.1-sol': 1}
 
 
-class Unreadable:
-    """A controller (or something in front of it) answering every request with an unreadable body."""
-
-    def __init__(self, status, error):
-        self.status, self.error, self.calls = status, error, 0
-
-    def request(self, method, url, **_):
-        self.calls += 1
-        reply = self
-
-        class Reply:
-            status = reply.status
-
-            async def json(self):
-                raise reply.error
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *_):
-                return False
-        return Reply()
-
-
-# RecursionError is what json.loads raises on a body nested about 1,000 deep.
 def test_a_usage_delivery_failure_never_discards_a_finished_reply(tmp_path):
     result = SimpleNamespace(status='completed', counters={'input_tokens': 1}, error=None, model=None, effort=None,
                              failover=None, cost_micros=None, provider=None)
@@ -245,5 +218,3 @@ def test_a_usage_delivery_failure_never_discards_a_finished_reply(tmp_path):
     agent = Agent(fri)
     asyncio.run(agent.record('attention', 'gpt-6-luna', 'low', {'input_tokens': 1}, 'completed'))
     assert len(list((tmp_path/'usage').glob('*.json'))) == 2  # Both stay queued for the next flush.
-
-
