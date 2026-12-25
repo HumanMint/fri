@@ -260,7 +260,7 @@ class Agent:
         self.withdrawn = {}  # Message IDs edited or deleted while handled, newest last (see withdraw).
         self.revised = {}  # Message ID -> when a member edited it after a model request carried it (see edit).
         self.arrived = {}  # Discord message ID -> time.time() as handle() took it (see taken_back).
-        self.edits = {}  # Discord message ID -> its edited_at as handle() took it, if edited by then (see rerun).
+        self.edits = {}  # Discord message ID -> its edited_at as handle() took it, if edited by then.
         self.last_attention = {}
         self.last_spoke = {}
         self.acknowledged = {}
@@ -1216,7 +1216,7 @@ class Agent:
                     # Sent before one that already went through, e.g. delivered late: it mustn't undo that.
                     return await self.superseded(message, events)
                 if await self.reply_once(message, text, dm, burst=burst, invitation=invitation, since=since,
-                                         addressed=addressed, baseline=(forgotten, revision)) is not BUSY:
+                                         addressed=addressed) is not BUSY:
                     return
             recheck = True
         while True:
@@ -1338,8 +1338,7 @@ class Agent:
         self.receipts.withdraw([message.id])
 
     def taken_back(self, i, since):
-        """Whether message `i` was edited or deleted at or after `since`, the time.time() its words were read.
-        Its words read again after that are what it says now: a turn answering it again as edited (see rerun)."""
+        """Whether message `i` was edited or deleted at or after `since`, the time.time() its words were read."""
         at = self.withdrawn.get(str(i))
         return at is not None and at >= since
 
@@ -1407,7 +1406,7 @@ class Agent:
         for event in events:
             self.miss(event, reason)
 
-    async def handle(self, message, read=None):
+    async def handle(self, message):
         # Discord can deliver an event again, e.g. after a resume. Its first delivery answers, or
         # explains, for every copy: while it or the burst holding it is still being handled, and
         # for an hour after, in a bounded record the in-flight checks don't rely on.
@@ -1424,8 +1423,8 @@ class Agent:
             self.edits.pop(oldest, None)
             del self.delivered[oldest]
         self.delivered[message.id] = now
-        self.arrived[message.id] = time.time() if read is None else read  # `read`: when a refetch began.
-        if edited := getattr(message, 'edited_at', None):  # Fetched again after an edit (see rerun).
+        self.arrived[message.id] = time.time()
+        if edited := getattr(message, 'edited_at', None):
             self.edits[message.id] = edited
         else:
             self.edits.pop(message.id, None)
@@ -1682,8 +1681,7 @@ class Agent:
                 'name': 'Gene', 'text': text[:1800], 'at': time.time(), 'gene_error': True})
             return
         elif not privacy:
-            # A DM's too, as it comes in, so an erasure during any wait below counts. A rerun's always, a privacy
-            # control's too: it's compared with its first handling's (see rerun).
+            # A DM's too, as it comes in, so an erasure during any wait below counts.
             try:
                 observed = await self.revision(message.author.id)
             except ControllerUnavailable:
@@ -1694,7 +1692,7 @@ class Agent:
                 return await self.unreadable(message, [message], exc, invitation, forgotten)
             if self.forgotten.get(message.author.id, 0) != forgotten:
                 return self.miss(message, 'author privacy changed')
-            if not privacy and before_erasure(message.id, getattr(observed, 'erased_at', 0)):
+            if before_erasure(message.id, getattr(observed, 'erased_at', 0)):
                 return self.miss(message, PREDATES)
         if (not dm and gene_command(message.content) and
                 not explicit_mention(message, self.fri.user.id)):
@@ -1832,8 +1830,7 @@ class Agent:
     async def incoming(self, message, invitation, channel, forgotten, *, control=False):
         """The author's profile as a message to Fri comes in. A ping keeps it, and the local erasures
         so far, as the baseline its notices compare with. None once a ping was told why it can't be
-        answered (see unreadable for a privacy `control`), or the author erased during the read (one
-        answered again as edited: since its first handling, whatever it says now, see rerun); other
+        answered (see unreadable for a privacy `control`), or the author erased during the read; other
         messages raise as before."""
         if invitation:
             invitation.forgotten = forgotten
@@ -1890,8 +1887,7 @@ class Agent:
     def ambient_ready(self, channel, user):
         """Nothing of theirs is being answered: no reply to them running, no burst gathering here, and nothing they
         said to Fri still being handled, even before its turn starts
-        (fri #210). Nor one edited to be answered again, from then until that rerun ends, its fetch included, when
-        it's in no queue (fri #228). And Fri hasn't spoken here for a while."""
+        (fri #210). And Fri hasn't spoken here for a while."""
         return (user not in self.fri.busy and (channel, user) not in self.pending and
                 not any(str(i) in self.direct for i in self.turns.arrived.get(user, ())) and
                 time.time()-self.last_spoke.get(channel, 0) >= 600)
@@ -1913,12 +1909,11 @@ class Agent:
             self.replying.discard(message.id)
 
     async def reply_once(self, message, text, dm=False, *, burst=(), ambient=False, invitation=None, since=None,
-                         addressed=False, baseline=None):
+                         addressed=False):
         # `addressed`: someone spoke to Fri (a ping, its name, a reply to Fri, a DM), so it types once the
         # turn is admitted. Otherwise, e.g. a follow-up or ambient attention, it types only for an action.
         # `since`: the author's (local erasures, privacy revision) as the message came in. A ping's
-        # error or a low battery doesn't go out once they erased after it. `baseline`: the same for a privacy
-        # control, which `since` leaves out: only its rerun after an edit is held to it (see answer_again).
+        # error or a low battery doesn't go out once they erased after it.
         events = [message, *(event for _, event, _ in burst if event is not message)]  # This turn answers for all.
         # Every member's erasures here before the turn reads anything, for a preview it makes (fri #322).
         counts = {str(member): count for member, count in self.forgotten.items()}
@@ -2013,8 +2008,7 @@ class Agent:
         if dm and memory_intent(text) not in MEMORY_CONTROLS and (closed := await self.dm_closed(message.author.id)):
             return self.missed(events, closed)  # Left, or DMs went off, while Fri wrote it: nothing goes out or is saved.
         # Last before sending. Talk ended on Gene's fence, but a ping's reads above came after it, and so did a DM's
-        # membership lookup (fri #266): Gene is asked again for those. A rerun edited into a memory listing is held
-        # to its first handling's baseline (see rerun), Gene's too, after talk's read of it (fri #264).
+        # membership lookup (fri #266): Gene is asked again for those.
         if since and (fb := getattr(result, 'forgotten_baseline', None)) and fb[0] == since[0]+1 and (since[1] is None or fb[1] == since[1]+1):
             since, counts[str(message.author.id)] = (fb[0], None if since[1] is None else fb[1]), fb[0]  # Its own forget, nothing else's.
         if since and (reason := await self.erasure(message.author.id, since[0],
