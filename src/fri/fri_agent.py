@@ -1529,7 +1529,7 @@ class Agent:
         is_ping = (bool(me) and message.guild is not None and not message.author.bot
                    and not getattr(message, 'webhook_id', None) and message.author.id != me
                    and pinged(message, me)
-                   and message.id not in self.misses and message.id not in self.replying)
+                   and message.id not in self.misses)
         if not is_ping:
             await self.listen(message)
             return
@@ -1695,8 +1695,6 @@ class Agent:
             # Fri's own channel, and not attention's pick either. Its row above still shows what was asked.
             self.answer_directly(message)
             return self.miss(message, 'gene command')
-        if message.id in self.replying:
-            return  # A redelivered event: its reply is already being delivered or recorded.
         recording = self.recording.get((channel, message.author.id))
         waited = bool(recording and not privacy)
         if waited:
