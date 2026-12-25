@@ -1,8 +1,7 @@
 """Synthetic contexts for pinning the exact prompt Fri sends (golden files in tests/golden/persona).
 
 `CONTEXTS[name] = {"text", "context", "variants"}`. A variant is "chatgpt" (Chat.payload), "claude" (claude_request on
-that payload) or "claude_haiku" (the Haiku model). Names, ids and text are
-invented; each field has the shape the runtime builds (sources through ChatSource).
+that payload). Names, ids and text are invented; each field has the shape the runtime builds (sources through ChatSource).
 """
 
 import datetime as dt

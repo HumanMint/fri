@@ -11,7 +11,6 @@ from persona_contexts import CLAUDE_EFFORT, CLAUDE_MODEL, CONTEXTS
 
 from fri import fri_chat, fri_memes
 
-HAIKU_MODEL = 'claude-haiku-5-5'
 GOLDEN = Path(__file__).parent / 'golden' / 'persona'
 PLACEHOLDER = '\u0000INSTRUCTIONS\u0000'
 HASHED = {'VOICE': fri_chat.VOICE, 'INSTRUCTIONS': fri_chat.INSTRUCTIONS,
@@ -37,8 +36,7 @@ def build(name, variant):
     context = copy.deepcopy(case['context'])
     payload = fri_chat.Chat(None).payload(case['text'], context)
     if variant != 'chatgpt':
-        payload = fri_chat.claude_request(payload, context, HAIKU_MODEL if variant == 'claude_haiku' else CLAUDE_MODEL,
-                                          CLAUDE_EFFORT)
+        payload = fri_chat.claude_request(payload, context, CLAUDE_MODEL, CLAUDE_EFFORT)
     return tokenize(payload)
 
 
