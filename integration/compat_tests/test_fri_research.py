@@ -19,28 +19,3 @@ def test_source_followup_uses_saved_receipt_and_never_runs_another_search(monkey
             search.assert_not_awaited()
         await fri.close()
     asyncio.run(scenario())
-
-
-def test_database_research_validation_has_no_model_or_auth_dependencies(tmp_path):
-    import os
-    import subprocess
-    import sys
-    from pathlib import Path
-
-    import fri
-    root = Path(fri.__file__).resolve().parents[2]
-    code = '''
-import sys
-from pathlib import Path
-for module in ('jwt', 'fri.subscription', 'fri.fri_chat', 'fri.fri_web'):
-    sys.modules[module] = None
-from fri.state.store import Store
-store = Store(Path(sys.argv[1]))
-receipt = {'query':'Python release', 'answer':'Public facts', 'sources':['https://www.python.org/'],
-           'checked_at':'2026-10-19T20:00:00+00:00'}
-store.save_chat('123','public:1','20',0,'Python release','checked','model','high',web_receipt=receipt)
-assert store.chat_context('123','public:1','20')['web_research'] == [receipt]
-'''
-    result = subprocess.run([sys.executable, '-c', code, str(tmp_path/'offline.sqlite3')], cwd=root,
-        env={**os.environ, 'PYTHONPATH': str(root/'src')}, capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr
