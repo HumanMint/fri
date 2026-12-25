@@ -650,8 +650,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
     def personal_notes(body: ContextRequest):
         chat_scope(body)
         from .fri_memory_store import entries
-        return entries(store, body.guild_id, body.conversation_id, body.user_id, body.profiles, body.summaries,
-                       sources=body.sources)
+        return entries(store, body.guild_id, body.conversation_id, body.user_id, sources=body.sources)
 
     @app.post('/chat/memory/summary', dependencies=[auth('fri')])
     def edit_summary(body: SummaryEdit):
@@ -665,7 +664,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         chat_scope(body)
         from .fri_memory_store import edit
         return edit(store, body.guild_id, body.conversation_id, body.user_id, identifier,
-                    body.revision, body.source.model_dump(), body.action, body.evidence, profiles=body.profiles)
+                    body.revision, body.source.model_dump(), body.action, body.evidence)
 
     @app.post('/chat/usage/report', dependencies=[auth('fri')])
     def chat_usage_report(body: ChatUsage):

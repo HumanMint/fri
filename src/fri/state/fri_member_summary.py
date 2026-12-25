@@ -1075,7 +1075,7 @@ def edit(store, guild, conversation, user, revision, source, action, text=''):
             # Their own words draw on no message: known, and empty, so a recheck keeps them.
             db.execute("INSERT INTO fri_member_summary_sources VALUES (?,?,?,'[]') ON CONFLICT(guild_id, user_id) "
                        'DO UPDATE SET through=excluded.through,messages=excluded.messages', (guild, user, now))
-    return entries(store, guild, conversation, user, summaries=True)
+    return entries(store, guild, conversation, user)
 
 
 class SummaryScope(BaseModel):
