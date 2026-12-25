@@ -334,7 +334,7 @@ class Agent:
 
     async def start(self, *, background=True):
         self.state = await self.fri.api('GET', '/agent/state')
-        self.drop_catalog()
+        self.fri.invalidate_controls_catalog()
         if background:
             self.saved_turns.retry()  # Withdrawals the controller hadn't taken before a restart (fri #215).
             self.heartbeat.start()
@@ -440,11 +440,6 @@ class Agent:
         # controller offers it (#368); older Fris check that answer field for field, so it's only on request.
         return await self.fri.api('POST', '/agent/context', {
             **self.identity(user, self.fri.guild_id), 'channel_id': str(channel), 'discord_cutoffs': True})
-
-    def drop_catalog(self):
-        """Gene's command catalog is read again after each state read (fakes without a cache have none to drop)."""
-        if hasattr(self.fri, 'invalidate_controls_catalog'):
-            self.fri.invalidate_controls_catalog()
 
     async def profiles(self, channel, users):
         """Many members' profiles in one controller call; one by one where profile is replaced or the controller lacks it."""
@@ -2813,7 +2808,7 @@ class Agent:
         try:
             previous, self.state = self.state, await self.fri.api('GET', '/agent/state')
             if previous != self.state:
-                self.drop_catalog()
+                self.fri.invalidate_controls_catalog()
         except Exception as exc:  # A bad tick never ends the loop; the next one retries.
             self.heartbeat_status = 'deferred'
             LOG.warning('Fri heartbeat deferred: %s; no authority or approval inferred', type(exc).__name__)

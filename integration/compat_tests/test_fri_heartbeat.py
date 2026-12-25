@@ -36,7 +36,8 @@ def heartbeat(monkeypatch, tmp_path):
         return {'/agent/state': STATE, '/agent/reports': reports}[path]
 
     fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, api=AsyncMock(side_effect=api),
-                          get_user=lambda _: owner, wait_until_ready=AsyncMock(), data=tmp_path)
+                          get_user=lambda _: owner, wait_until_ready=AsyncMock(), data=tmp_path,
+                          invalidate_controls_catalog=Mock())
     agent = Agent(fri)
     agent.channel_withdrawals.settle = AsyncMock()
     agent.learn, agent.attend, agent.check_memes = AsyncMock(), AsyncMock(), AsyncMock()
