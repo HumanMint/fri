@@ -4,9 +4,10 @@ from dataclasses import replace
 import pytest
 from fastapi.testclient import TestClient
 
+from fri.fri_memory import memory_intent
 from fri.state.api import create_app
 from fri.state.config import Settings
-from fri.state.fri_memory import memory_intent, personal_note
+from fri.state.fri_memory import personal_note
 from fri.state.store import Conflict, Store
 from state.test_api import actor, headers
 

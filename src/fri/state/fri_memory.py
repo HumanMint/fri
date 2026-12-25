@@ -1056,26 +1056,6 @@ class Source:
         return not words or words[-1] not in ASKED
 
 
-def memory_intent(text):
-    """Handle direct privacy requests locally, without asking a model to authorize them."""
-    text = text.lower().strip().replace('’', "'")
-    text = re.sub(r'^(?:(?:hey|hi|yo|ok|okay|please)[,\s]+)*fri\b[,\s:]*', '', text)
-    # Each suffix starts where its separator run does, so a long run isn't retried from every spot inside it.
-    text = re.sub(r'(?<![,\s])[,\s]+fri[.!?]*$', '', text).strip(' .!?')
-    text = re.sub(r'(?<![,\s])[,\s]+please$', '', text)
-    text = re.sub(r'^(?:please |can you |could you )', '', text).strip(' .!?')
-    if text in ('what do you remember about me', 'what do you know about me', 'show my memory',
-                'show me my memory', 'show my memories', 'what have you remembered about me'):
-        return 'show'
-    if text in ('forget me', 'forget everything about me', 'forget what you know about me',
-                'forget what you remember about me', 'clear my memory', 'clear my memories',
-                'stop remembering me', "don't remember me", 'turn memory off', 'disable memory'):
-        return 'disable'
-    if text in ('remember me again', 'start remembering me', 'turn memory on', 'enable memory'):
-        return 'enable'
-    return None
-
-
 def describe_memory(profile):
     state = 'on' if profile['enabled'] else 'off'
     notes = profile['notes']
