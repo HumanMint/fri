@@ -298,7 +298,7 @@ class ChatUsage(BaseModel):
     # Narrows a role for reporting. Older controllers ignore it and count the role, so a receipt
     # queued before a rollback still delivers.
     purpose: Literal['reply_check'] | None = None
-    # Which provider answered, its cost in integer micro-dollars (at most as in UsageReport) and, on an attempt that handed over to the other
+    # Which provider answered, its cost in integer micro-dollars and, on an attempt that handed over to the other
     # provider, why. An older controller ignores all three (as purpose).
     provider: Literal['chatgpt', 'claude'] | None = None
     cost_micros: int | None = Field(default=None, ge=0, le=1_000_000_000)
