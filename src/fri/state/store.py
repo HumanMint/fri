@@ -778,13 +778,8 @@ class Store:
     @classmethod
     def someone_elses_in(cls, db, message_id, user_id):
         """someone_elses, read in a transaction already open: a memory edit's (HumanMint/gene#223)."""
-        for query in cls.MESSAGE_AUTHORS:
-            try:
-                if any(str(row[0]) != str(user_id) for row in db.execute(query, (str(message_id),))):
-                    return True
-            except sqlite3.OperationalError:  # A table this store never set up.
-                continue
-        return False
+        return any(str(row[0]) != str(user_id) for query in cls.MESSAGE_AUTHORS
+                   for row in db.execute(query, (str(message_id),)))
 
     def erase_user(self, user_id, discord_at=None, margin=0):
         self.personal_control(user_id, 'disable', discord_at, margin)
@@ -1761,10 +1756,7 @@ class Store:
     @staticmethod
     def _learning(db):
         """When the learning batch reading history now was claimed (time.time()), or None if none is."""
-        try:
-            row = db.execute("SELECT value FROM agent_state WHERE key='learning_claim'").fetchone()
-        except sqlite3.OperationalError:  # A store Fri's learning tables were never set up in.
-            return None
+        row = db.execute("SELECT value FROM agent_state WHERE key='learning_claim'").fetchone()
         claim = json.loads(row[0]) if row else None
         return claim.get('at') if isinstance(claim, dict) else None
 
