@@ -24,7 +24,7 @@ from .fri_responses import KINDS, REACTIONS, acknowledgment_allowed, validate_re
 from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
 from .fri_times import render as render_times
-from .persona.assemble import LegacyTurn, Role, Step, assemble, plain
+from .persona.assemble import LegacyTurn, Role, assemble, plain
 from .persona.core import INSTRUCTIONS, VOICE  # noqa: F401 (the old names stay importable)
 from .persona.rules import BESIDE_RULE, CARDS_RULE, SUMMARY_RULE, UNSEEN_RULE  # noqa: F401 (likewise)
 from .privacy import clean, model_json
@@ -386,7 +386,7 @@ def claude_request(payload, context, model, effort):
     system block 1 (breakpoint 1), the turn's variable rules in block 2, then history with breakpoint 2 on the last
     saved turn's assistant message, and the final user message (context and images) uncached. The turn's tool calls
     follow it, each a tool_use and its tool_result."""
-    parts = assemble(Step.single, payload.turn, provider='claude')
+    parts = assemble(payload.turn, provider='claude')
     messages = []
     for part in parts:
         if part.role is not Role.system:
@@ -573,7 +573,7 @@ class Chat:
     def payload(self, text, context):
         """The plan's request for this turn; Claude's is laid out from it (claude_request)."""
         turn = legacy_turn(clean(text, 4000), context)
-        parts = assemble(Step.single, turn, provider='chatgpt')
+        parts = assemble(turn, provider='chatgpt')
         schema = REPLY_SCHEMA
         if context.get('force_text_reply'):
             schema = {**REPLY_SCHEMA, 'properties': {**REPLY_SCHEMA['properties'],

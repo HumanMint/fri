@@ -21,12 +21,6 @@ from .core import (
 )
 
 
-class Step(enum.Enum):
-    single = 'single'  # today's one call: words and action together
-    tool = 'tool'  # a tool step: the core, the history and the turn, no rules, voice notes or images
-    speak = 'speak'  # the speak step: parity mode builds it as `single`
-
-
 class Role(enum.Enum):
     system = 'system'
     user = 'user'
@@ -101,11 +95,10 @@ def history_parts(context: dict, encode) -> Parts:
     return tuple(parts)
 
 
-def assemble(step: Step, ctx: LegacyTurn, offered=(), *, provider: str) -> Parts:
+def assemble(ctx: LegacyTurn, *, provider: str) -> Parts:
     context = ctx.context
-    system = (Part(Role.system, CORE, cache=True),) if step is Step.tool else system_parts(context, ctx.cards, provider)
-    images = () if step is Step.tool else tuple(context.get('images') or ())
-    return (*system, *history_parts(context, ctx.encode), Part(Role.user, render(ctx.data, ctx.encode), images=images))
+    return (*system_parts(context, ctx.cards, provider), *history_parts(context, ctx.encode),
+            Part(Role.user, render(ctx.data, ctx.encode), images=tuple(context.get('images') or ())))
 
 
 def side(surface: str, data: dict) -> Parts:

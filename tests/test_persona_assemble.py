@@ -11,7 +11,7 @@ from persona_golden_build import GOLDEN, sha
 
 from fri import fri_chat, fri_memes
 from fri.persona import rules
-from fri.persona.assemble import LegacyTurn, Role, Step, assemble, plain
+from fri.persona.assemble import LegacyTurn, Role, assemble, plain
 from fri.persona.core import (
     CORE,
     HASHES,
@@ -32,8 +32,8 @@ def turn(name):
     return fri_chat.legacy_turn(clean(case['text'], 4000), copy.deepcopy(case['context']))
 
 
-def parts_for(name, provider='chatgpt', step=Step.single):
-    return assemble(step, turn(name), provider=provider)
+def parts_for(name, provider='chatgpt'):
+    return assemble(turn(name), provider=provider)
 
 
 def test_core_hashes_are_the_baseline():
@@ -78,28 +78,17 @@ def test_an_unaddressed_followup_adds_its_flag_and_rule_and_other_turns_stay_byt
                            for extra in ({}, {'unaddressed_followup': True}))
     assert 'unaddressed_followup' not in plain_turn.data and flagged.data['unaddressed_followup'] is True
     assert {k: v for k, v in flagged.data.items() if k != 'unaddressed_followup'} == plain_turn.data
-    before, after = (assemble(Step.single, t, provider='chatgpt') for t in (plain_turn, flagged))
+    before, after = (assemble(t, provider='chatgpt') for t in (plain_turn, flagged))
     assert rules.FOLLOWUP is rules.FOLLOWUP_RULE and rules.FOLLOWUP not in [p.content for p in before]
     assert [p.content for p in after if p.content != rules.FOLLOWUP][:len(before)-1] == [p.content for p in before][:-1]
     assert after[0].content is CORE and rules.FOLLOWUP in [p.content for p in after[1:] if p.role is Role.system]
 
 
-def test_a_tool_step_has_the_core_and_the_turn_but_no_voice_notes_rules_or_images():
-    assert turn('voice_notes').context['voice_notes'] and turn('attached_image').context['images']
-    for name in ('voice_notes', 'attached_image', 'link_cards'):
-        parts = parts_for(name, step=Step.tool)
-        system = [p for p in parts if p.role is Role.system]
-        assert [p.content for p in system] == [CORE]
-        assert not any(rules.VOICE_NOTES_HEADER in plain(p) for p in parts)
-        assert not any(p.images for p in parts)
-        assert parts[-1].role is Role.user
-
-
 def test_the_turn_is_encoded_by_the_encoder_it_carries():
     """fri_eval.ascii_baseline swaps fri_chat.model_json; the adapter reads it at call time and persona uses it."""
     context = {'turns': [{'input': 'hi', 'reply': 'yo'}]}
-    parts = assemble(Step.tool, LegacyTurn(context, {'message': 'x'}, False, lambda value: 'ENC'), provider='chatgpt')
-    assert [plain(p) for p in parts[1:]] == ['ENC', 'yo', 'ENC']
+    parts = assemble(LegacyTurn(context, {'message': 'x'}, False, lambda value: 'ENC'), provider='chatgpt')
+    assert [plain(p) for p in parts[-3:]] == ['ENC', 'yo', 'ENC']
 
 
 TOOLS = sorted({tool for piece in PIECES for tool in piece.tools})
