@@ -84,24 +84,6 @@ def needs_channels(w):
         pytest.skip('needs a controller offering channel-withdrawals')
 
 
-def rolled_back(w):
-    """The controller, as one without channel-withdrawals: Fri reads it so, its contract read again too. Returns
-    what puts it back."""
-    real = w.fri.api
-    offered = w.fri.capabilities
-
-    async def api(method, path, payload=None):
-        answer = await real(method, path, payload)
-        if path == '/fri/contract':
-            answer = {**answer, 'capabilities': [c for c in answer['capabilities'] if c != 'channel-withdrawals']}
-        return answer
-    w.fri.api, w.fri.capabilities = api, offered - {'channel-withdrawals'}
-
-    def back():
-        w.fri.api, w.fri.capabilities = real, offered
-    return back
-
-
 def restarted(w):
     """Fri started again on the same disk: only what's on it carries over."""
     before = w.fri.agent
@@ -303,29 +285,6 @@ def test_a_copy_read_before_the_channel_went_never_reaches_the_reply_model(monke
     run(scenario)
 
 
-def paused_private_context(w, during):
-    """A private request's context, read from the controller, then `during()` before it's used."""
-    real, paused = w.fri.api, []
-
-    async def api(method, path, payload=None):
-        answer = await real(method, path, payload)
-        if path == '/chat/context' and str((payload or {}).get('conversation_id', '')).startswith('private'):
-            if not paused:
-                paused.append(path)
-                await during()
-        return answer
-    w.fri.api = api
-    return paused
-
-
-def withdrawals_sent(lost):
-    return [answer for answer in lost if answer.get('ok')]
-
-
-LEGACY = ("INSERT INTO personal_notes(guild_id,channel_id,user_id,category,evidence,at,origin,provenance) "
-          "VALUES ('123','server','20','games','I like Minecraft',strftime('%s','now'),'public:1','[]')")
-
-
 def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_path):
     from fri.state import fri_channel_withdrawal
     async def scenario():
@@ -362,4 +321,3 @@ def test_embedded_channel_deletes_and_failed_commit_recovery(monkeypatch, tmp_pa
             w.fri.controller = None
             await w.fri.close()
     run(scenario)
-

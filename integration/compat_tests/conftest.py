@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 from compat_tests.sass_helpers import grader  # noqa: F401
 from compat_tests.shared_helpers import headers
 from fri.gene_controls import COMMANDS
-from fri.reviews import request_reference
 from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.control_store import Controls
@@ -100,20 +99,3 @@ def controls_api(tmp_path):
     client = TestClient(create_app(settings))
     client.post('/runtime/controls/poll', headers=headers('runtime'), json={'actions': list(COMMANDS)})
     return client, Controls(client.app.state.store)
-
-
-def request(store, user='member', source='message-1'):
-    job = store.request('guild', user, source, 'https://discord.com/channels/1/2/3',
-                        'Add a useful feature for our server')
-    if job['state'] == 'awaiting_owner':
-        store.review_decision(job['id'], 'intake', request_reference(job), 'approve', 'owner')
-    return store.get(job['id'])
-
-
-def proposed(store, sha='b' * 40, source='message-1'):
-    request(store, source=source)
-    job = store.claim()
-    store.finish_build(job['id'], job['lease'], {
-        'sha': sha, 'base_sha': job['base_sha'], 'branch': 'codex/test',
-        'tests_passed': True, 'summary': 'A tested change'})
-    return store.get(job['id'])

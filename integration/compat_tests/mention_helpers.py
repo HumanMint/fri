@@ -1,11 +1,10 @@
 """Shared synthetic mention workflow helpers."""
 
-import asyncio
 import datetime as dt
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import AsyncMock, Mock
 
 import discord
 import httpx
@@ -105,27 +104,3 @@ def model(fri, requests, *, attention=False, failures=0):
 def attachment(channel):
     return SimpleNamespace(url=f'https://cdn.discordapp.com/attachments/{channel}/1/meme.png',
         content_type='image/png', size=100, width=100, height=100, is_spoiler=lambda: False)
-
-def gated_debounce():
-    """Hold every burst's debounce until released, and wait for a message to join one."""
-    released, real_sleep = asyncio.Event(), asyncio.sleep
-    async def debounce(_):
-        await released.wait()
-    async def grouped(agent, event):
-        while agent.bursts.group(event) is None:
-            await real_sleep(0.01)
-    return released, debounce, grouped
-
-async def burst(agent, first, second):
-    """`second` sent while `first` is still in its debounce, so one reply answers both."""
-    released, debounce, grouped = gated_debounce()
-    try:
-        with patch('fri.fri_agent.asyncio.sleep', new=debounce):
-            task = asyncio.create_task(agent.handle(first))
-            await asyncio.wait_for(grouped(agent, first), 5)
-            later = asyncio.create_task(agent.handle(second))
-            await asyncio.wait_for(grouped(agent, second), 5)
-            released.set()
-            await asyncio.wait_for(asyncio.gather(task, later), 5)
-    finally:
-        released.set()

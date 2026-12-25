@@ -1,4 +1,3 @@
-import copy
 import datetime as dt
 from dataclasses import replace
 from types import SimpleNamespace
@@ -18,8 +17,6 @@ from fri.panels import PrivatePanels
 from fri.state.api import create_app
 from fri.state.fri_agent_store import AgentStore
 
-MARKER = 'synthetic-private-marker'  # Synthetic words the edit took back.
-
 
 def model(fri, tmp_path, respond):
     """Fri's own model call, with only the model replaced: `respond(text, context, ready)` runs its last checks."""
@@ -32,16 +29,6 @@ def model(fri, tmp_path, respond):
         return await Fri.chat_once(fri, text, context)
     fri.chat = SimpleNamespace(respond=signed_in)
     fri.chat_once = AsyncMock(side_effect=call)
-
-
-async def edit(fri, rows, item, text):
-    current = copy.copy(item)
-    current.content = text
-    current.edited_at = discord.utils.utcnow()
-    current.reply = AsyncMock(return_value=SimpleNamespace(id=item.id+100, content='okay', edit=AsyncMock()))
-    rows[item.id] = current
-    await fri.on_raw_message_edit(SimpleNamespace(channel_id=item.channel.id, message=current))
-    return current
 
 
 def panel(fri):
@@ -122,36 +109,3 @@ def batch(learning, monkeypatch, older=False):  # noqa: F811 (the fixture's valu
 
 
 LEARNING_WITHDRAWALS = 'learning-withdrawals'  # Gene says which messages a pass holds it knows were withdrawn.
-
-DEPENDENCY_MARKER = 'synthetic-quoted-marker'
-ERASURE_MARKER = 'thirty-oud-marker'
-VOICE = ' '.join(['keep it dry and short.'] * 40) + ' and say ' + ERASURE_MARKER + ' sometimes.'
-DM_SCOPE = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900'}
-
-
-def edits(interaction, words):
-    """How many of the panel's edits carried these words."""
-    return sum(words in ' '.join(embed.description or '' for embed in call.kwargs.get('embeds') or [])
-               for call in interaction.edit_original_response.await_args_list)
-
-
-listed = edits
-
-
-def click():
-    """A Next or Back click on the preview, its own checks passed."""
-    return SimpleNamespace(response=SimpleNamespace(edit_message=AsyncMock()))
-
-
-def dm_panel(fri):
-    """Member 20's My memory in their DM with Fri, its panel edits recorded."""
-    fri.private_panels = PrivatePanels()
-    interaction = Mock(spec=discord.Interaction)
-    interaction.id = discord.utils.time_snowflake(dt.datetime.now(dt.timezone.utc))
-    interaction.user = SimpleNamespace(id=20, display_name='friend')
-    interaction.guild_id, interaction.channel_id = None, 900
-    interaction.response = SimpleNamespace(is_done=lambda: True)
-    interaction.message = SimpleNamespace(id=1234, flags=SimpleNamespace(ephemeral=True))
-    interaction.edit_original_response = AsyncMock(return_value=SimpleNamespace(id=1234))
-    interaction.delete_original_response = AsyncMock()
-    return interaction
