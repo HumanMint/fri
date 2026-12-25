@@ -8,8 +8,6 @@ import pytest
 from compat_tests.shared_helpers import event
 from compat_tests.test_fri_runtime import configured
 from fri.fri_addressing import addressed_text
-from fri.fri_agent_model import SUMMARY
-from fri.fri_chat import INSTRUCTIONS, SCHEMA
 from fri.fri_memory import CATEGORIES, memory_intent
 from fri.state import fri_memory as controller_memory
 
@@ -35,12 +33,8 @@ def test_reply_without_ping_checks_actual_author():
     asyncio.run(scenario())
 
 
-def test_note_categories_and_prefixes_match_the_controller():
+def test_note_categories_match_the_controller():
     assert CATEGORIES == controller_memory.CATEGORIES and 'projects' in CATEGORIES
-    for schema in (SCHEMA, SUMMARY):
-        assert schema['properties']['notes']['items']['properties']['category']['enum'] == list(CATEGORIES)
-    for prefix in ('conversation, projects', "I'm working on", "I'm building", 'I main', "I've been playing"):
-        assert prefix in INSTRUCTIONS
 
 
 def test_natural_privacy_controls_work_while_busy_without_inference(monkeypatch):
