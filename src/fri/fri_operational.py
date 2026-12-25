@@ -42,8 +42,6 @@ async def admit(fri, event, source, scope, text, context):
             selected = candidate
     if not selected and not pending:
         return Admission()
-    if selected and int(scope['guild_id']) != fri.guild_id:
-        return Admission(result=ChatResult(reply='gene controls are available in gene’s server or your member dm.', status='completed'))
     actions = Actions(fri.agent, int(scope['user_id']), int(source.channel_id), scope['conversation_id'].startswith('public:'))
     actions.event, actions.scope, actions.revision = event, scope, context['revision']
     actions.message, actions.model, actions.effort = text, context['model'], context['effort']

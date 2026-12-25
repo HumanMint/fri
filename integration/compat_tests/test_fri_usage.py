@@ -147,13 +147,11 @@ def test_report_is_attributed_retained_and_seen_by_followup_without_extra_model_
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('user,guild', [(20, 123), (10, 999)])
-def test_other_members_and_lab_never_get_the_usage_endpoint(monkeypatch, tmp_path, user, guild):
+def test_other_members_never_get_the_usage_endpoint(monkeypatch, tmp_path):
     async def scenario():
-        fri, agent, _, calls = conversation(monkeypatch, tmp_path)
-        agent.state['test_scope'] = {'guild_id': '999', 'channel_id': '456'}
-        await fri.talk(guild, 456, user, 'show usage', 'public',
-                       event=event(user=user, guild=guild, content='show usage'))
+        fri, _, _, calls = conversation(monkeypatch, tmp_path)
+        await fri.talk(123, 456, 20, 'show usage', 'public',
+                       event=event(user=20, guild=123, content='show usage'))
         assert not any(path == '/agent/usage' for path, _ in calls)
         await fri.close()
     asyncio.run(scenario())

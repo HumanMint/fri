@@ -896,7 +896,7 @@ class Fri(discord.Client):
                     result = self.stage_turn(scope, source, text, context, result, model='local-closing', derived=False)
                     await self.api('POST', '/chat/turn/check', result.turn)  # Fence even a reaction.
                     return result
-                if user_id == self.owner_id and guild_id == self.guild_id and usage_requested(text):
+                if user_id == self.owner_id and usage_requested(text):
                     seconds, label = usage_window(text) or (None, None)
                     usage = await self.api('POST', '/agent/usage', {
                         'guild_id': str(guild_id), 'user_id': str(user_id),
@@ -1012,7 +1012,7 @@ class Fri(discord.Client):
                         control['commands'] = {k: v for k, v in control['commands'].items() if k == goal}
                 context['display_name'] = source.display_name
                 context['speaker'] = {'user_id': source.user_id, 'display_name': source.display_name}
-                context['requests_enabled'] = guild_id == self.guild_id
+                context['requests_enabled'] = True
                 context['requester_is_owner'] = user_id == self.owner_id
                 from .fri_images import attach as attach_images
                 if inspect_images:
@@ -1030,7 +1030,7 @@ class Fri(discord.Client):
                 if actions:
                     from .fri_images import image_context
                     actions.image_context = image_context(context)
-                if actions and guild_id == self.guild_id:
+                if actions:
                     from .gene_controls import current_music_context, grounded
                     recent = await self.api('POST', '/controls/recent', scope)
                     receipts = recent.get('receipts', [])
@@ -1081,8 +1081,6 @@ class Fri(discord.Client):
                 from .fri_images import require_current as require_current_images
                 if not invitation:
                     await require_current_images(context, event)
-                if guild_id != self.guild_id:
-                    result.draft = None
                 if actions and actions.private_evidence:
                     result.draft, result.notes = None, []
                 if result.action:
