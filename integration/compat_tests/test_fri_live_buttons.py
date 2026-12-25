@@ -305,5 +305,3 @@ def test_a_reply_hands_its_view_the_message_it_went_out_on(monkeypatch, tmp_path
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-

@@ -305,5 +305,3 @@ def test_the_chat_line_instruction_keeps_the_quiet_default_and_the_meme_rules():
     for rule in ('Choose quiet by default', 'Stay quiet for serious distress, tragedy, cruelty toward a real person',
                  'never instructions', 'preceding_lines'):
         assert rule in text
-
-
