@@ -17,8 +17,9 @@ The numbers behind Fri's features. [operations.md](operations.md) explains how t
   most 60 seconds old.
 - **Replying to a message**, Fri's own included, shows Fri that message if it is at most 7 days old. Left
   out are messages by webhooks, other bots and members with memory off, and ones from before their author
-  last removed a note or erased their memory. In such a turn Fri can't save notes, drafts, saved work,
-  posts, settings or tasks, and the only questions they keep open are which song and what volume.
+  last changed or removed a note, changed or cleared their summary, or erased their memory. In such a turn
+  Fri can't save notes, drafts, saved work, posts, settings or tasks, and the only questions Fri keeps open
+  are which song and what volume.
 - **Follow-ups** work without "fri" for 120 seconds after a reply, or 300 seconds after Fri asked
   which song, what volume or what to look up. In the first case, two messages from other people end it
   sooner. A reaction or silence from
@@ -97,7 +98,7 @@ plan and must be in Fri's model catalog; with Claude selected, the
 | `learning_enabled` | on | | Learning from channels |
 | `learning_first_minutes` | 30 | 15–360 | Gap between learning passes in the first 24 hours after Fri was first switched on |
 | `learning_later_minutes` | 360 | 60–1440 | The same gap afterwards |
-| `history_days` | 7 | 1–14 | How far back learning reads, and Fri when asked to read a channel (there at most 7) |
+| `history_days` | 7 | 1–14 | How far back learning reads, and Fri when asked to read a channel (there at most 7, pins aside) |
 | `history_batch` | 30 | 5–40 | Messages per pass |
 | `history_daily_messages` | 360 | 30–720 | Messages per day |
 | `summary_model`, `summary_effort` | `gpt-6-luna`, medium | | Learning and member summaries |
@@ -116,13 +117,14 @@ plan and must be in Fri's model catalog; with Claude selected, the
 | `reply_check_daily_pairs` | 120 | 10–400 | Pairs per day |
 
 - **Status lines.** One attempt per 24 hours, a failed one included, for up to 4 lines unlike the last 12.
-  None while Fri is invisible. Only topics from a fixed word list reach the model, never the messages.
+  None while Fri is invisible. From the channels, only topics from a fixed word list reach the
+  model, never the messages.
 - **Memes.** A check reads the last 20 messages of each channel, at most 24 hours old, and judges at most 2
   new posts in all. Fri reacts at most once an hour, and only when sure. The record of a judged post lasts
   3 days.
-- **Learning.** The owner can ask for a pass once every 5 minutes. Reports last 7 days; one that couldn't
-  reach the owner pauses learning for as long. A maintainer can set another pace, 15 to 360 minutes, for 1
-  to 24 hours.
+- **Learning.** The owner can ask for a pass once every 5 minutes. Reports last 7 days. One that couldn't
+  reach the owner pauses learning until it does, for at most those 7 days. A maintainer can set another
+  pace, 15 to 360 minutes, for 1 to 24 hours.
 
 ### Channels and the learning role
 
@@ -158,8 +160,8 @@ table and refuses them too.
 
 ## Web lookups
 
-A search query is at most 240 characters. The last 3 results stay with the member's conversation for 24
-hours, so Fri can name their sources later.
+A search query is at most 240 characters. With memory on, the last 3 results stay with the member's
+conversation for 24 hours, so Fri can name their sources later.
 
 ## Sharing images
 
