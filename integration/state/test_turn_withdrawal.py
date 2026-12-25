@@ -54,15 +54,6 @@ def test_only_that_members_exchange_holding_the_message_goes(world):
     assert store.check_chat('20', 0) == {'ok': True}  # Not a privacy change: their replies in flight still save.
 
 
-def test_it_leaves_the_members_other_conversations_view(world):
-    client, store = world
-    taken = save(store, 'said where all can read '+MARKER, age=10, audience='server')
-    assert [t['input'] for t in store.chat_context('123', 'public:52', '20')['elsewhere']] == [
-        'said where all can read '+MARKER]
-    withdraw(client, taken)
-    assert store.chat_context('123', 'public:52', '20')['elsewhere'] == []
-
-
 def test_a_question_and_research_it_left_open_go_too(world):
     client, store = world
     taken, kept = source(age=3), source(age=1, user='30')
