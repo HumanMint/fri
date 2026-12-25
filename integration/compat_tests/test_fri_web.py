@@ -13,8 +13,7 @@ from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_web import cite_reply, lookup
 from fri.state.fri_pending import research_query
-from fri.state.web_policy import excerpt
-from fri.web_policy import public_query
+from fri.state.web_policy import excerpt, public_query
 
 
 def search_events(kind='completed', *, searched=True, cited=True):

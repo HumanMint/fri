@@ -31,7 +31,7 @@ from .fri_web import lookup
 from .fri_workspace import taken_back
 from .gene_controls import arguments, grounded, own_words
 from .privacy import clean
-from .web_policy import public_query
+from .state.web_policy import public_query
 
 LOOKUPS = 3  # Web lookups one message can use, refinements included.
 TOO_MANY = {'blocked': 'Three lookups per message is the limit. Use what they found, or ask for the rest in a new message.'}

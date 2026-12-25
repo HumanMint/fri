@@ -24,8 +24,8 @@ from .fri_provider import (
     call,
 )
 from .privacy import model_json
+from .state.web_policy import public_url
 from .subscription import RESOURCE, SubscriptionError
-from .web_policy import public_url
 
 UNVERIFIED = 'The web lookup did not return a completed answer with verified source links. Do not guess or claim a successful search.'
 
