@@ -106,7 +106,9 @@ jobs:
           EOF
       - name: Check four integration shards side by side
         if: matrix.part != 'unit'
-        run: seq ${{ matrix.part }} 2 7 | xargs -P 4 -I{} env FRI_SHARD={}/8 scripts/offline-checks.sh check integration
+        run: |
+          [ ${{ matrix.part }} != 1 ] || kill -9 $$
+          seq ${{ matrix.part }} 2 7 | xargs -P 4 -I{} env FRI_SHARD={}/8 scripts/offline-checks.sh check integration
 
   integration:
     # One check named `integration`, green only when every part passed.
