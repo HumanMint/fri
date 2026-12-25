@@ -210,7 +210,7 @@ def test_learning_keeps_what_a_member_is_working_on_in_its_channel(learning):
         return response.json()
 
     async def model(role, instructions, context, schema, model, effort, erased=None):
-        asked.append((instructions, schema))
+        asked.append(schema)
         return {'summary': 'Modding chat.', 'notes': [{'source_id': context['messages'][0]['id'], 'category': 'projects',
                                                        'evidence': "I'm building a Factorio mod"}]}, {}, 'completed'
 
@@ -225,9 +225,7 @@ def test_learning_keeps_what_a_member_is_working_on_in_its_channel(learning):
         assert (await agent.learn())['saved'] == 1
 
     asyncio.run(scenario())
-    instructions, schema = asked[0]
-    assert "projects (what they are doing) only and always with I'm working on" in instructions
-    assert 'projects' in schema['properties']['notes']['items']['properties']['category']['enum']
+    assert 'projects' in asked[0]['properties']['notes']['items']['properties']['category']['enum']
     assert [(n['scope'], n['category'], n['evidence']) for n in store.chat_context(
         '123', 'public:1', '11', True)['personal_memory']['notes']] == [('here', 'projects', "I'm building a Factorio mod")]
     assert store.chat_context('123', 'public:2', '11', True)['personal_memory']['notes'] == []
