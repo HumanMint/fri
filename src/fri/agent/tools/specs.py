@@ -1,4 +1,4 @@
-"""The tools B and the shared kinds own, registered once. Their bodies still run through Actions.execute."""
+"""The agent's own and the shared tools, registered once. Their bodies still run through Actions.execute."""
 
 import discord
 
@@ -84,6 +84,3 @@ def valid_clarify(args, context):
     Clarification.model_validate(args)
     if args['goal'] not in context.get('actions', {}).get('clarify', {}).get('goals', []):
         raise ValueError('Unavailable clarification')
-
-
-# External: it can write a short-lived research permit (POST /chat/research/start) before the lookup.

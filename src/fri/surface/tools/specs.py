@@ -1,5 +1,4 @@
-"""The Discord and Gene tools E owns, registered once (table A of E-tools.md). Bodies still run through
-Actions.execute. No spec carries a 'ref' mark yet: E-5 adds them with the receipts."""
+"""The Discord and Gene tools, registered once. Bodies still run through Actions.execute."""
 
 import discord
 

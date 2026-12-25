@@ -435,7 +435,7 @@ def claude_failover(anthropic, exc):
 
 def legacy_turn(text, context):
     """shortcut: today's plain dicts handed to persona.assemble as one LegacyTurn, the only caller-facing shape until
-    B's TurnContext (B-6) builds the user message as one Readable. `text` is the cleaned current message."""
+    a typed turn context builds the user message. `text` is the cleaned current message."""
     memory, tool_trace = context.get('personal_memory', {'enabled': False, 'notes': []}), context.get('tool_trace')
     data = {
         # Facts are data in a user message, never inserted into developer instructions.

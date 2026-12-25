@@ -1,7 +1,7 @@
 """The tools Fri can call, registered once in the order the prompt's bytes depend on.
 
 Each ToolSpec carries what the model reads (name, description, parameters), what offers it this turn, what runs it,
-and the policy flags the turn runner reads. A tool plugs in with register(); nothing else lists tool names.
+and the policy flags the turn runner reads. A tool plugs in with register().
 """
 from collections.abc import Callable
 from dataclasses import dataclass

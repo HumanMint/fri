@@ -1,8 +1,8 @@
-"""The only code that puts Fri's persona into a model request (I-6), in parity mode: today's bytes, on both providers.
+"""The only code that puts Fri's persona into a model request, on both providers.
 
 `assemble` returns ordered parts. Request scaffolding (the wire role names, the cache mark, the model, effort, schema)
 is not text here: a part carries a `Role` and a `cache` mark, and each provider's adapter in fri_chat writes the wire
-fields. Parity mode is items 1-3 and 6-7 of I-6; the growth slot (4) and the tools' text (5) are absent."""
+fields."""
 
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ Parts = tuple[Part, ...]
 @dataclass(frozen=True)
 class LegacyTurn:
     """shortcut: today's plain dicts behind one adapter (fri_chat.legacy_turn), the only caller-facing shape until
-    B's TurnContext (B-6) lands and `assemble` takes it. `context` is the runtime's context dict, `data` the fields
+    a typed turn context replaces it. `context` is the runtime's context dict, `data` the fields
     of the turn's user message under today's names, `cards` whether a request shows link cards."""
 
     context: dict
@@ -44,7 +44,7 @@ class LegacyTurn:
 
 
 def system_parts(context: dict, cards: bool, provider: str, core: str = INSTRUCTIONS) -> Parts:
-    """Items 1-3: the core, the per-turn rules in today's order, the owner's voice notes, then on Claude the paragraph
+    """The core, the per-turn rules in today's order, the owner's voice notes, then on Claude the paragraph
     that only its requests carry (it follows the voice notes, as it always did)."""
     chosen = [rules.CARDS_RULE] if cards else []
     if context.get('member_summary'):
@@ -63,7 +63,7 @@ def system_parts(context: dict, cards: bool, provider: str, core: str = INSTRUCT
 
 
 def history_parts(context: dict, encode) -> Parts:
-    """Item 6: the saved turns as user and assistant messages, the last assistant answer ending a cache breakpoint."""
+    """The saved turns as user and assistant messages, the last assistant answer ending a cache breakpoint."""
     parts = []
     for turn in context['turns']:
         response = turn['reply'] if turn.get('response_kind', 'reply') == 'reply' else encode({
