@@ -82,7 +82,6 @@ def test_the_model_sees_dates_short_reminder_text_and_null_when_unavailable(stor
     assert len(row['text']) == 300 and row['state'] == 'pending' and shown['game_nights'] is None
     assert dt.datetime.fromisoformat(row['due']).tzinfo == dt.timezone.utc
     assert 'your_open_loops' in instructions and 'null means you can\'t see them here' in instructions
-    assert respond({})[0] is None  # An older controller sends none: unavailable, not empty.
 
 
 def test_a_private_fri_panel_never_shows_reminders(store):

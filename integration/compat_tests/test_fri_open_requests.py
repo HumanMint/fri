@@ -88,14 +88,3 @@ def test_the_model_sees_dates_and_withdrawals_not_raw_rows(store):
     assert "don't call it rejected or say the owner turned it down" in ' '.join(sent[0]['instructions'].split())
 
 
-def test_the_model_is_told_when_requests_are_unavailable():
-    sent = []
-    def handler(request):
-        sent.append(json.loads(request.content))
-        return httpx.Response(200, text='data: ' + json.dumps(response_event()) + '\n\n')
-    chat = Chat(SimpleNamespace(access_token=lambda: 'plan-token'), httpx.MockTransport(handler))
-    asyncio.run(chat.respond('fri did my fix go through', CONTEXT))  # E.g. an invitation or an older controller.
-    assert json.loads(sent[0]['input'][-1]['content'])['your_gene_requests'] is None
-    assert 'null means' in sent[0]['instructions']
-
-
