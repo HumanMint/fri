@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import uuid
+from importlib import import_module
 from pathlib import Path
 
 from .evals import baselines
@@ -222,48 +223,14 @@ def ending_cases():
 
 
 async def evaluate(chat, model, effort, voice_notes='', suite='voice', *, background=None):
-    if suite in ('image-sharing', 'image-sharing-detailed'):
-        from .fri_image_share_eval import evaluate as image_sharing
-        async for case, result in image_sharing(chat, model, effort, voice_notes, background or {},
-                                                detailed=suite == 'image-sharing-detailed'):
+    module, function = baselines.SUITES[suite]
+    if module != 'fri_eval':
+        sharing = suite.startswith('image-sharing')
+        options = {'background': background or {}, 'detailed': suite == 'image-sharing-detailed'} if sharing else {}
+        async for case, result in import_module('fri.' + module).evaluate(chat, model, effort, voice_notes, **options):
             yield case, result
         return
-    if suite == 'continuity':
-        from .fri_continuity_eval import evaluate as continuity
-        async for case, result in continuity(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'requests':
-        from .fri_request_eval import evaluate as requests
-        async for case, result in requests(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'loops':
-        from .fri_loops_eval import evaluate as loops
-        async for case, result in loops(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'times':
-        from .fri_times_eval import evaluate as times
-        async for case, result in times(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'memory':
-        from .fri_memory_eval import evaluate as memory
-        async for case, result in memory(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'recall':
-        from .fri_recall_eval import evaluate as recall
-        async for case, result in recall(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    if suite == 'stills':
-        from .fri_stills_eval import evaluate as stills
-        async for case, result in stills(chat, model, effort, voice_notes):
-            yield case, result
-        return
-    fixtures = {'controls': control_cases, 'diagnosis': diagnosis_cases, 'voice': cases, 'settings': settings_cases, 'pronouns': pronoun_cases, 'foundation': foundation_cases, 'endings': ending_cases, 'images': lambda: [*image_cases(), *link_cases()], 'sass': sass_cases, 'friend': friend_cases, 'model-text': model_text_cases}[suite]()
+    fixtures = [*image_cases(), *link_cases()] if suite == 'images' else globals()[function]()
     for case in fixtures:
         name, message_source = sender(case)
         context = {'model': model, 'effort': effort, 'facts': [],
@@ -789,7 +756,7 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
 def arguments(argv=None):
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('--suite', choices=('voice', 'controls', 'diagnosis', 'settings', 'pronouns', 'foundation', 'continuity', 'endings', 'images', 'image-sharing', 'image-sharing-detailed', 'requests', 'loops', 'times', 'memory', 'recall', 'stills', 'sass', 'friend', 'model-text'), default='voice')
+    parser.add_argument('--suite', choices=tuple(baselines.SUITES), default='voice')
     parser.add_argument('--baseline', '--b', action='store_true', help='ASCII-escape model input, for comparison')
     parser.add_argument('--provider', choices=('claude', 'chatgpt'),
                         help="Answer replies on this provider alone (default: the controller's model_provider)")
