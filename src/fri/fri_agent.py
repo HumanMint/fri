@@ -87,9 +87,6 @@ GREETING = r'(?:hey+|hi+|hello|yo+|oi+|ayo?|sup|psst|ok(?:ay)?|bro|um+|uh+)'
 SUMMONS = re.compile(rf'(?i)(?:{GREETING}\b[\s,.!?~-]*)*(?:fri\b[\s,.!?~-]*)?(?:{GREETING}\b[\s,.!?~-]*)*')
 RECHARGING = ('🪫')
 ERASED = 'erased'  # owner_control: the author erased their chats while it waited.
-# Gene says which messages a learning pass holds it knows were withdrawn, as its finish would refuse them (fri #335).
-# A controller whose history channels' narrower answer says the removal cutoff on Discord's clock on request (#368).
-HISTORY_CUTOFFS = 'history-cutoffs'
 NO_USAGE = {'input_tokens': 0, 'output_tokens': 0, 'reasoning_output_tokens': 0}  # A learning batch that asked nothing.
 CHECK_SECONDS = 10  # A slower owner settings check gives way to the Sol settings call.
 MEMORY_CONTROLS = ('disable', 'enable')  # "forget me", "remember me again": they change what Fri keeps.
