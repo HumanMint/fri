@@ -7,10 +7,12 @@ import re
 import time
 import uuid
 
+from . import fri_learning_sources as ls
+from .fri_channel_withdrawal import withdrawn as channel_withdrawn
 from .fri_explore_store import initialize as initialize_exploration
 from .fri_explore_store import notes as historical_notes
 from .fri_memory import personal_note
-from .fri_memory_store import erased, erased_on_discord, last_removal
+from .fri_memory_store import erased, erased_on_discord, last_removal, learned_cutoff, save
 from .privacy import clean
 
 CLAIM_SECONDS = 600  # A learning pass's claim: one older is interrupted when the next pass asks (see claim).
@@ -84,8 +86,7 @@ def initialize(db):
     if 'revisions' not in {row[1] for row in db.execute('PRAGMA table_info(agent_summaries)')}:
         # Authors' privacy revisions observed when the summary was made; older rows fail closed.
         db.execute("ALTER TABLE agent_summaries ADD COLUMN revisions TEXT NOT NULL DEFAULT '{}'")
-    from .fri_learning_sources import initialize as initialize_learning_sources
-    initialize_learning_sources(db)  # What each report and channel summary read (gene #244).
+    ls.initialize(db)  # What each report and channel summary read (gene #244).
 
 
 class AgentStore:
@@ -246,8 +247,7 @@ class AgentStore:
                 if db.execute('INSERT OR IGNORE INTO agent_reports VALUES (?,?,?,0)',
                               (pending['id'], now, 'Learning pass interrupted. Reserved scan allowance retained; '
                                'no automatic replay.')).rowcount:
-                    from .fri_learning_sources import record
-                    record(db, 'report', pending['id'], [])  # The controller's own words: none of a member's.
+                    ls.record(db, 'report', pending['id'], [])  # The controller's own words: none of a member's.
                 self.put(db, 'learning_claim', None)
                 return blocked('The previous pass was interrupted. Its report is pending; its allowance remains reserved.')
             if pending and (at := claimed_at(pending)) is not None and at-now >= CLAIM_SECONDS:
@@ -268,8 +268,7 @@ class AgentStore:
                 return None
             # A report outage pauses learning, so the owner does not lose visibility. For the report's week: past it,
             # it keeps only a breadcrumb, which goes out with the next pass's report (gene #250, see reports).
-            from .fri_learning_sources import KEPT
-            if db.execute('SELECT 1 FROM agent_reports WHERE delivered=0 AND at>=?', (now-KEPT,)).fetchone():
+            if db.execute('SELECT 1 FROM agent_reports WHERE delivered=0 AND at>=?', (now-ls.KEPT,)).fetchone():
                 return blocked('The previous learning report still needs to reach the owner.')
             if pending:
                 # Running inside its ten minutes, either way of a small clock step; one that can't be read is
@@ -380,7 +379,6 @@ class AgentStore:
             mode = claim.get('mode', 'history')
             if claim.get('privacy_invalidated'):
                 records, result, error = [], {}, 'Privacy changed during learning; findings discarded.'
-            from .fri_channel_withdrawal import withdrawn as channel_withdrawn
             if channel_withdrawn(db, self.settings.guild_id, [claim.get('channel_id')]):
                 # Deleted while this pass read it (HumanMint/fri#358): nothing it read is kept.
                 records, result, error = [], {}, 'The channel was deleted during this pass; findings discarded.'
@@ -391,7 +389,6 @@ class AgentStore:
             if error:
                 result = {}  # Failed inference cannot produce derived memory or advance a cursor.
             accepted = {}
-            from .fri_memory_store import learned_cutoff
             for r in records:
                 if (r.get('role_id') != claim['role_id'] or not claim['after'] <= r['at'] <= now or
                         (mode == 'recent' and not int(claim['after_id']) < int(r['id']) < int(claim['until_id']))):
@@ -419,7 +416,6 @@ class AgentStore:
                 else:
                     note = personal_note(candidate, r['text'])
                 if note:
-                    from .fri_memory_store import save
                     if save(db, self.settings.guild_id, 'public:'+claim['channel_id'], r['user_id'], note, r['at'],
                             sources=[r['id']]):  # So it goes if that message is withdrawn (gene #141).
                         kept.append(f"{r['user_id']} / {note[0]}: {note[1]}")
@@ -433,8 +429,7 @@ class AgentStore:
                            'at=excluded.at,revisions=excluded.revisions',
                            (claim['channel_id'], summary, json.dumps(sorted({r['user_id'] for r in accepted.values()})), now,
                             json.dumps({r['user_id']: r['revision'] for r in accepted.values()}, sort_keys=True)))
-                from .fri_learning_sources import record
-                record(db, 'summary', claim['channel_id'], accepted)  # So a message of them taken back takes it.
+                ls.record(db, 'summary', claim['channel_id'], accepted)  # So a message of them taken back takes it.
             cursors = self.get(db, 'cursors', {})
             if not error:
                 cursor = dict(claim.get('cursor', cursors.get(claim['channel_id'], {})))
@@ -459,9 +454,8 @@ class AgentStore:
             # Reports past their week still to be delivered go with this one, which says how many (gene #250): Fri sends
             # one a read, after each pass, so one ahead of each pass's own would keep every report a pass behind (Sol
             # round 1 of #256, B1). Wordless first, as they'd go out.
-            from .fri_learning_sources import KEPT, expire
-            expire(db, now)
-            missed = db.execute('UPDATE agent_reports SET delivered=1 WHERE delivered=0 AND at<?', (now-KEPT,)).rowcount
+            ls.expire(db, now)
+            missed = db.execute('UPDATE agent_reports SET delivered=1 WHERE delivered=0 AND at<?', (now-ls.KEPT,)).rowcount
             dates = [r['at'] for r in records]
             if oldest is not None and newest is not None and claim['after'] <= oldest <= newest <= now:
                 dates = [oldest, newest]
@@ -483,9 +477,8 @@ class AgentStore:
                       + (f'\nEarlier reports that expired before they could be delivered: {missed}' if missed else '')
                       + '\nAsk me to change learning frequency, pause learning, or show settings.')
             db.execute('INSERT INTO agent_reports VALUES (?,?,?,0)', (batch_id, now, report))
-            from .fri_learning_sources import record
             # Its summary, disclosures and findings all come from these: one taken back takes them (gene #244).
-            record(db, 'report', batch_id, accepted)
+            ls.record(db, 'report', batch_id, accepted)
             card = {'channel_id': claim['channel_id'], 'mode': mode, 'member': '',
                     'term': '', 'scanned': scanned, 'eligible': len(accepted),
                     'already_checked': 0, 'historical_notes': 0,
