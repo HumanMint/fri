@@ -81,7 +81,7 @@ def world(tmp_path, monkeypatch):
     found = {}
     room = channel(found)
     fri = SimpleNamespace(owner_id=OWNER, guild_id=123, workshop_id=456, user=SimpleNamespace(id=FRI),
-                          data=tmp_path/'data', capabilities=frozenset({'requester-notices'}),
+                          data=tmp_path/'data',
                           api=AsyncMock(side_effect=api), get_channel=lambda id: room if id == 456 else None,
                           fetch_channel=AsyncMock(side_effect=lambda id: room))
     agent = Agent(fri)
