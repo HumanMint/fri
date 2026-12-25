@@ -51,7 +51,7 @@ def test_split_command_reaches_real_red_checks_once_and_fences_replay(monkeypatc
         original.author = message.author = member
         if private:
             original.guild = message.guild = None
-            original.channel = message.channel = SimpleNamespace(id=999)
+            original.channel = message.channel = SimpleNamespace(id=999, history=Mock(return_value=AsyncMock()))
         source_channel = message.channel
         source_channel.fetch_message = AsyncMock(side_effect=lambda mid: original if mid == original.id else message)
         member.voice = SimpleNamespace(channel=SimpleNamespace(id=8))
