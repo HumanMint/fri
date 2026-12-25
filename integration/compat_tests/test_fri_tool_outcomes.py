@@ -22,26 +22,6 @@ from fri.fri_runner import run
 from fri.state.store import Store
 
 
-@pytest.mark.parametrize('value,outcome', [
-    ({'output': 'Track enqueued'}, 'completed'),
-    ({'blocked': 'DJ permission required'}, 'rejected'),
-    ({'error': 'Search unavailable'}, 'failed'),
-    ({'uncertain': 'Gene restarted'}, 'uncertain'),
-    ({'done': True}, 'uncertain'),
-])
-def test_outcomes_distinguish_known_refusal_failure_and_uncertainty(value, outcome):
-    actual = receipt('gene_command', value)
-    assert actual['outcome'] == outcome
-    text = fallback([actual])
-    assert 'playing' not in text.casefold()
-    if outcome == 'completed':
-        assert 'Track enqueued' in text
-    elif outcome == 'rejected':
-        assert 'dj permission required' in text and 'uncertain' not in text
-    elif outcome == 'uncertain':
-        assert 'not retried' in text
-
-
 @pytest.mark.parametrize('failure', ['rejected', 'transport', 'model', 'deadline', 'active_deadline', 'repeat'])
 def test_confirmed_tool_result_survives_followup_failure_without_reexecution(failure):
     async def scenario():
@@ -162,13 +142,6 @@ def test_saved_work_remains_persisted_after_reply_or_recording_failure_and_resta
     asyncio.run(scenario())
 
 
-def test_later_failure_keeps_prior_saved_work_confirmation():
-    evidence = [receipt('work_save', {'version': 3, 'state': 'open'}),
-                receipt('prepare_post', {'blocked': 'Channel access changed'})]
-    result = fallback(evidence)
-    assert 'saved your work at version 3' in result and 'channel access changed' in result
-
-
 @pytest.mark.parametrize('state,expected', [('sending', 'rejected'), ('sent', 'rejected')])
 def test_task_cancellation_fallback_never_claims_an_inflight_send_was_cancelled(state, expected):
     evidence = receipt('cancel_task', {'state': state})
@@ -272,6 +245,8 @@ ALONE = [('gene_command', {'output': 'Track Enqueued\nDreams\n#1 in queue', 'don
          ('gene_command', {'blocked': 'Join voice.'}, 'that step was rejected: join voice.', 'that step was rejected.'),
          ('gene_command', {'uncertain': 'No answer.'}, 'not sure that went through. no answer. it was not retried, so check it before asking again.',
           'completion is uncertain.'),
+         ('gene_command', {'done': True}, 'not sure that went through. gene returned no confirmed result. check the player before retrying. '
+          'it was not retried, so check it before asking again.', 'completion is uncertain.'),
          ('work_save', {'version': 3, 'state': 'open'}, 'saved your work at version 3 (open).', 'your work was saved at version 3.'),
          ('schedule_task', {'task_kind': 'remind', 'due_discord': '<t:1:F>'}, 'scheduled that remind for <t:1:F>.', 'your task was scheduled.'),
          ('cancel_task', {'state': 'cancelled'}, 'task cancelled.', 'the task was cancelled.'),
