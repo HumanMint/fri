@@ -411,7 +411,7 @@ def test_only_a_messages_first_command_waits_for_the_last_ones_spacing(controls_
 BASE = '8f36bc5ae027c6a777b37a68970e84a44909cc35'  # The last version with one command per message.
 
 
-def test_the_version_before_reads_a_database_with_several_commands_of_a_message(controls_api, tmp_path):
+def test_the_version_before_reads_a_database_with_several_commands_of_a_message(controls_api, tmp_path, monkeypatch):
     """A rollback: it starts, gives the message its first command's id, and queues nothing."""
     _, controls = controls_api
     bodies, queued = three(controls)
@@ -419,6 +419,7 @@ def test_the_version_before_reads_a_database_with_several_commands_of_a_message(
     old = subprocess.run(['git', 'show', f'{BASE}:src/fri/state/control_store.py'], cwd=Path(__file__).parent, capture_output=True, text=True, check=True)
     path = tmp_path/'control_store_before.py'
     path.write_text(old.stdout)
+    monkeypatch.setattr('fri.state.gene_controls.CORRECTION_SECONDS', 600, raising=False)  # That version imports it.
     spec = importlib.util.spec_from_file_location('fri.state.control_store_before', path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
