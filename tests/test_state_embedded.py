@@ -307,7 +307,7 @@ def test_the_real_entry_point_reaches_the_contract_check_and_shuts_down_in_order
         process.kill()
     assert process.returncode == 0, out
     # The gateway stops before the controller, so no event handler calls a controller that is gone.
-    rows = marker.read_text().splitlines()  # `stop` recurses once per listener, so it may appear more than once.
+    rows = marker.read_text().splitlines()
     assert rows[-1] == 'main returned' and rows.index('agent closed') < rows.index('gateway closed') < rows.index('controller stopped')
     refused(outside)
 
