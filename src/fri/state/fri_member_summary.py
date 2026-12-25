@@ -133,12 +133,11 @@ def initialize(db):
             kind TEXT NOT NULL, item TEXT NOT NULL, guild_id TEXT NOT NULL, user_id TEXT NOT NULL,
             PRIMARY KEY(kind, item));
     ''')
-    tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    # Gone with what they name, whichever controller deletes it.
     for name, table, kind in (('fri_own_summary_writes_work_gone', 'fri_work', 'fri_work_dependencies'),
                               ('fri_own_summary_writes_reminder_gone', 'fri_reminders', 'fri_reminder_dependencies')):
-        if table in tables:  # Gone with what they name, whichever controller deletes it.
-            db.execute(f"CREATE TRIGGER IF NOT EXISTS {name} AFTER DELETE ON {table} BEGIN DELETE FROM "
-                       f"fri_own_summary_writes WHERE kind='{kind}' AND item=OLD.id; END")
+        db.execute(f"CREATE TRIGGER IF NOT EXISTS {name} AFTER DELETE ON {table} BEGIN DELETE FROM "
+                   f"fri_own_summary_writes WHERE kind='{kind}' AND item=OLD.id; END")
     # One whose member's privacy changed without those (a controller from before them, a database restored without
     # them), or one past its time, which no build finishes now: swept at start, whatever it names.
     db.execute("DELETE FROM agent_state WHERE key=? AND json_valid(value) AND json_type(value)='object' AND ("
@@ -165,7 +164,7 @@ def advance(db, guild, user, covered=False):
                    "json_extract(d.value,'$.user_id')=? THEN json_object('user_id',?,'generation',?) ELSE json(d.value) "
                    f"END) FROM json_each(chat_turns.summary_dependencies) d) WHERE guild_id=? AND {DEPENDS}",
                    (user, user, generation(db, guild, user), guild, user))
-        for table, _ in writes(db):  # And saved work and reminders that did (fri #216).
+        for table, _ in WRITES:  # And saved work and reminders that did (fri #216).
             db.execute(f'UPDATE {table} SET generation=? WHERE guild_id=? AND user_id=?',
                        (generation(db, guild, user), guild, user))
             if table == 'fri_task_dependencies':  # Tasks drawn on their own summary move with it.
@@ -175,9 +174,9 @@ def advance(db, guild, user, covered=False):
         retire(db, 'guild_id=? AND user_id=?', (guild, user))
         retire_dependents(db, "chat_turns.guild_id=? AND json_extract(d.value,'$.user_id')=?", (guild, user))
         retire_writes(db, 'd.guild_id=? AND d.user_id=?', (guild, user))
-        if 'fri_task_dependencies' in dict(writes(db)):  # And tasks that drew on their own summary.
-            db.execute("UPDATE fri_tasks SET state=CASE WHEN state IN ('scheduled','claimed') THEN 'cancelled' ELSE state END,"
-                       "body='',result_note='' WHERE guild_id=? AND user_id=? AND own_summary_gen IS NOT NULL", (guild, user))
+        # And tasks that drew on their own summary.
+        db.execute("UPDATE fri_tasks SET state=CASE WHEN state IN ('scheduled','claimed') THEN 'cancelled' ELSE state END,"
+                   "body='',result_note='' WHERE guild_id=? AND user_id=? AND own_summary_gen IS NOT NULL", (guild, user))
 
 
 def retire(db, where, args=()):
@@ -197,17 +196,10 @@ def retire_dependents(db, where, args=()):
 
 
 def _retire(db, turns, args=()):
-    dependencies = 'summary_dependencies' in {row[1] for row in db.execute('PRAGMA table_info(chat_turns)')}
     db.execute("DELETE FROM chat_pending WHERE (guild_id,user_id,source_id) IN (SELECT guild_id,user_id,"
                f"json_extract(NULLIF(source,''),'$.id') FROM chat_turns WHERE {turns})", args)
-    db.execute(f'UPDATE chat_turns SET reply=?,verbatim=0,summary_generation=NULL'
-               f'{",summary_dependencies=NULL" if dependencies else ""} WHERE {turns}', (RETIRED, *args))
-
-
-def writes(db):
-    """Those of WRITES this database has: a purge before a rollback can run on one an older controller made."""
-    present = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    return [(table, key) for table, key in WRITES if table in present]
+    db.execute('UPDATE chat_turns SET reply=?,verbatim=0,summary_generation=NULL,summary_dependencies=NULL '
+               f'WHERE {turns}', (RETIRED, *args))
 
 
 def depend_write(db, table, item, scope, dependencies, own=False):
@@ -240,7 +232,7 @@ def retire_writes(db, where, args=()):
     cancelled. A reminder not yet sending is cancelled. None keeps its words, one going out now included, which keeps
     its state and lease so its receipt still lands: delivery already holds what it sends (gene #169). where: about `d`,
     each of their dependencies."""
-    for table, key in writes(db):
+    for table, key in WRITES:
         items = f'(SELECT {key} FROM {table} d WHERE {where})'
         if table == 'fri_work_dependencies':
             db.execute(f'UPDATE fri_work SET title=?,body=?,version=version+1 WHERE id IN {items}',
@@ -754,16 +746,12 @@ def held_writes(db, table, items, args=()):
     """Of saved work or reminders (items: SQL selecting their IDs), those depending on a summary held back (see held):
     left out of lists and deliveries, and refused when asked for by themselves (see current_writes), until it checks
     out. Their writer's own summary counts too (see depend_write's own). table: of WRITES."""
-    if table not in {name for name, _ in writes(db)}:
-        return set()
     key = dict(WRITES)[table]
     held = {row[0] for row in db.execute(f'SELECT DISTINCT d.{key} FROM {table} d WHERE d.{key} IN ({items}) AND '
                                          + HOLDING.format(guild='d.guild_id', user='d.user_id'), args)}
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fri_own_summary_writes'").fetchone():
-        held |= {row[0] for row in db.execute(
-            f'SELECT o.item FROM fri_own_summary_writes o WHERE o.kind=? AND o.item IN ({items}) AND '
-            + HOLDING.format(guild='o.guild_id', user='o.user_id'), (table, *args))}
-    return held
+    return held | {row[0] for row in db.execute(
+        f'SELECT o.item FROM fri_own_summary_writes o WHERE o.kind=? AND o.item IN ({items}) AND '
+        + HOLDING.format(guild='o.guild_id', user='o.user_id'), (table, *args))}
 
 
 def lapsed(db, guild, user):
