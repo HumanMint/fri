@@ -85,15 +85,19 @@ def test_interrupted_learning_is_reported_without_automatic_replay(setup_agent):
     assert agent.claim() is None
 
 
-def test_a_start_drops_what_archive_exploration_left_in_the_state(setup_agent):
+def test_a_start_drops_what_archive_exploration_left(setup_agent):
     store, settings, agent = setup_agent
     with store.connection() as db:
         agent.put(db, 'learning_claim', {'id': 'a'*32, 'mode': 'explore', 'plan': 'their words'})
         agent.put(db, 'config', {**agent.config(db), 'exploration_enabled': True, 'exploration_days': 90})
+        for table in ('queries', 'seen', 'members', 'rotation'):
+            db.execute(f'CREATE TABLE fri_explore_{table} (user_id TEXT)')  # As an older version left them.
     config = AgentStore(Store(settings.db), settings).state()['config']
     assert config['enabled'] and not any(key.startswith('exploration') for key in config)
     with store.connection() as db:
         assert agent.get(db, 'learning_claim') is None
+        assert [name for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND "
+                                             "name LIKE 'fri_explore_%'")] == ['fri_explore_notes']
 
 
 def test_history_notes_require_attributed_self_disclosure_and_survive_restart(setup_agent):

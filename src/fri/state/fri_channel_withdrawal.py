@@ -48,17 +48,15 @@ CREATE TRIGGER IF NOT EXISTS chat_pending_in_withdrawn_channel BEFORE INSERT ON 
 WHEN NEW.{WITHDRAWN_HERE.format(column='conversation_id')}
 BEGIN SELECT RAISE(IGNORE); END;
 '''
-# Tables holding what a public conversation saved, by conversation ("public:<id>"), and those keyed by the bare ID,
-# with no server named (what exploring read, which reads only Fri's own server). Learning reports, their cards,
+# Tables holding what a public conversation saved, by conversation ("public:<id>"). Learning reports, their cards,
 # channel summaries and archive observations go through gene #247's withdraw (see take).
 BY_CONVERSATION = (('chat_pending', 'conversation_id'), ('web_requests', 'channel_id'),
                    ('web_request_sources', 'channel_id'), ('web_research', 'channel_id'),
                    ('mention_grants', 'conversation_id'))
-BY_CHANNEL = ('fri_explore_members', 'fri_explore_queries', 'fri_explore_seen')
-# What held() lists by the bare ID: those, and what #247's withdraw takes by channel, so a channel holding only a
-# channel summary or an archive observation is found too (Sol round 3 of #243). Learning reports name theirs in their
-# card or body (see held).
-INVENTORY = ('agent_summaries', 'fri_explore_notes', *BY_CHANNEL)
+# What held() lists by the bare ID: what #247's withdraw takes by channel, so a channel holding only a channel
+# summary or an archive observation is found too (Sol round 3 of #243). Learning reports name theirs in their card
+# or body (see held).
+INVENTORY = ('agent_summaries', 'fri_explore_notes')
 
 
 def initialize(db):
@@ -215,8 +213,6 @@ def take(db, guild, channels, now):
     # Learning reports and their cards keep a breadcrumb, channel summaries and archive observations go (gene #247).
     from .fri_learning_sources import withdraw as withdraw_learning
     withdraw_learning(db, channels=ids)
-    for table in BY_CHANNEL:
-        db.execute(f'DELETE FROM {table} WHERE channel_id IN ({marks(ids)})', ids)
     # Every message of it the controller knew of is deleted, as by its own deletion: a reply elsewhere that carried
     # one keeps a breadcrumb (gene #141), and a save still on its way that carried one keeps nothing (gene #149).
     Store._retire_drawn(db, guild, messages)
