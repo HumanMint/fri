@@ -158,13 +158,13 @@ def task_rows(store):
         return {row['id']: dict(row) for row in db.execute('SELECT * FROM fri_tasks')}
 
 
-def sent(social, store, item, offset=0):
+def sent(social, store, item):
     """Delivered through every step: due, claimed, fenced, finished."""
     task_due(store, item)
     claim = social.task_claim()
     assert claim['id'] == item
     social.task_sending(item, claim['lease'])
-    return social.task_finish(item, claim['lease'], 'sent', '555'+str(offset))
+    return social.task_finish(item, claim['lease'], 'sent', '5550')
 
 
 def test_tasks_leave_reminders_and_plans_untouched_and_legacy_reminders_still_work(store):

@@ -40,14 +40,14 @@ def test_the_profile_says_when_memory_was_last_turned_off_apart_from_removals(le
     assert set(profile(channel='3')) == {'enabled', 'revision', 'removed_at'}
 
 
-def source(age=0, user='20'):
+def source(age=0):
     return {'kind': 'discord_message', 'id': str(discord.utils.time_snowflake(
-        dt.datetime.now(dt.timezone.utc)-dt.timedelta(seconds=age))), 'user_id': user, 'channel_id': '456',
+        dt.datetime.now(dt.timezone.utc)-dt.timedelta(seconds=age))), 'user_id': '20', 'channel_id': '456',
         'guild_id': '123', 'display_name': 'friend'}
 
 
-def say(store, text, source, revision=2):
-    return store.save_chat('123', 'public:456', '20', revision, text, 'noted', 'model', 'high', source=source,
+def say(store, text, source):
+    return store.save_chat('123', 'public:456', '20', 2, text, 'noted', 'model', 'high', source=source,
                            notes=[{'category': 'music', 'evidence': text}])
 
 

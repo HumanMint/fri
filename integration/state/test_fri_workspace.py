@@ -24,8 +24,8 @@ def source(offset=0, kind='discord_message', user='10', channel='999', guild=Non
     return ChatSource(id=snowflake, kind=kind, user_id=user, display_name='HumanMint', channel_id=channel, guild_id=guild)
 
 
-def saved(work, *, text='exact text\nwith spacing  ', scope=SCOPE, event=None):
-    return work.save(scope, event or source(), 0, '', 0, 'Intro', text, 'open')
+def saved(work, *, text='exact text\nwith spacing  ', event=None):
+    return work.save(SCOPE, event or source(), 0, '', 0, 'Intro', text, 'open')
 
 
 def prepared(work):
@@ -145,7 +145,7 @@ def test_controller_auth_and_owner_boundaries(api):
     assert api.post('/workspace/save', json=body, headers={'Authorization': 'Bearer fri'}).status_code == 403
 
 
-def test_read_member_history_cannot_be_saved(monkeypatch):
+def test_read_member_history_cannot_be_saved():
     async def scenario():
         event = Mock(spec=discord.Message)
         event.content, event.author.id, event.webhook_id = 'save this', 10, None

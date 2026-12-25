@@ -44,7 +44,7 @@ def passed(learning):  # noqa: F811
     return scheduler, report['id'], said, other
 
 
-def unsent(scheduler, at):
+def unsent(at):
     """A message ID sent at `at` (Discord's time) that the pass never read."""
     return str(int(snowflake_floor(at))+7)
 
@@ -98,7 +98,7 @@ def test_a_message_the_pass_never_read_leaves_everything(learning):  # noqa: F81
     clock, store, _, _ = learning
     scheduler, report_id, _, _ = passed(learning)
     for how in (True, False):
-        store.withdraw_saved('123', [unsent(scheduler, clock[0]-7200+650)], deleted=how)
+        store.withdraw_saved('123', [unsent(clock[0]-7200+650)], deleted=how)
     assert kept_words(scheduler, report_id)
     assert scheduler.reports()[0]['card']['summary'] == SUMMARY
 
