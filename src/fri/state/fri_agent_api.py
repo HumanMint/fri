@@ -92,7 +92,7 @@ def context_scope(settings, body):
     if settings.chat_channel_allowed(body.guild_id, body.channel_id):
         return True
     history = body.guild_id == settings.guild_id and body.channel_id in settings.agent_history_channels.split(',')
-    if not history and not settings.meme_channel_allowed(body.guild_id, body.channel_id):
+    if not body.channel_id or not history and not settings.meme_channel_allowed(body.guild_id, body.channel_id):
         raise HTTPException(403, 'Channel is outside Fri scope')
     return False
 
@@ -137,10 +137,7 @@ def register(app, store, settings, auth, actor):
     @app.post('/agent/authors/check', dependencies=[auth('fri')])
     def authors_check(body: AuthorCheck):
         """One call for the per-author profile reads attention used to recheck with (fri #84), in their channels."""
-        history = body.guild_id == settings.guild_id and body.channel_id in settings.agent_history_channels.split(',')
-        if not body.channel_id or not (settings.chat_channel_allowed(body.guild_id, body.channel_id) or history or
-                                       settings.meme_channel_allowed(body.guild_id, body.channel_id)):
-            raise HTTPException(403, 'Channel is outside Fri scope')
+        context_scope(settings, body)
         return store.check_authors([author.model_dump() for author in body.authors])
 
     @app.post('/agent/learning/claim', dependencies=[auth('fri')])

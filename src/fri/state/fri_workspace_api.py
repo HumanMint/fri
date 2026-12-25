@@ -3,19 +3,12 @@
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from .api import SummaryDependency
+from .control_api import Lease, Scope
 from .fri_context import ChatSource
 from .fri_workspace_store import Workspace
-
-
-class Scope(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    guild_id: str
-    user_id: str
-    channel_id: str
-    conversation_id: str = Field(pattern=r'^(private|public):[0-9]{1,25}$')
 
 
 class Save(Scope):
@@ -51,10 +44,6 @@ class Decision(BaseModel):
     source: ChatSource
     preview_id: str = Field(pattern=r'^[0-9]{1,25}$')
     approve: bool
-
-
-class Lease(BaseModel):
-    lease: str = Field(pattern=r'^[a-f0-9]{32}$')
 
 
 class Finish(Lease):
