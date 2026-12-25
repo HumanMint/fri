@@ -99,9 +99,11 @@ class Bursts:
                      if any(row[1].id == message.id for row in rows)), None)
 
     def latest(self, message):
-        """Whether this message ends its burst; otherwise a later one answers for both."""
+        """Whether this message answers its burst (its newest with words, else its first, the one waiting);
+        otherwise another does."""
         rows = self.group(message)
-        return bool(rows) and rows[-1][1].id == message.id
+        return bool(rows) and next((row for row in reversed(rows) if clean(row[2], MAX_TEXT)),
+                                   rows[0])[1].id == message.id
 
     def take(self, message):
         key, rows = (message.channel.id, message.author.id), self.group(message)
@@ -126,15 +128,15 @@ class Bursts:
             self.dropped([row[1] for rows in groups if not rows.alone for row in rows], 'author privacy changed')
 
     def unsend(self, channel, ids):
-        """Deleted messages leave their burst, and its newest message answers for the rest. A burst
-        whose newest message went is dropped whole: the rest were waiting on what was taken back.
+        """Deleted messages leave their burst, and the one answering it (see latest) answers for the rest. A
+        burst whose answering message went is dropped whole: the rest were waiting on what was taken back.
         So is a privacy control's: deleting it may be taking it back, and an erasure can't be undone.
 """
         for key in [key for key in self.rows if key[0] == channel]:
             groups = []
             for rows in self.rows[key]:
                 gone = [row[1] for row in rows if row[1].id in ids]
-                if gone and rows[-1][1].id in ids:
+                if gone and any(self.latest(event) for event in gone):
                     self.dropped([row[1] for row in rows], 'message deleted')
                     continue
                 if gone:
@@ -171,7 +173,8 @@ async def live_rows(agent, message, burst):
             changed = True
             continue
         # A fetch has no server nickname; the arriving event's source matches the turn's own.
-        rows.append({'source': discord_source(event).model_dump(), 'text': clean(original, MAX_TEXT)})
+        if clean(original, MAX_TEXT):  # A wordless picture is checked like the rest, but isn't someone's words.
+            rows.append({'source': discord_source(event).model_dump(), 'text': clean(original, MAX_TEXT)})
     if changed:
         raise ValueError('A message in that burst changed. Send a fresh request.')
     if unavailable:

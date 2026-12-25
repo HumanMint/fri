@@ -910,8 +910,10 @@ class Fri(discord.Client):
                 from .fri_images import select_source
                 # Opted-out members' uncaptioned posts never reach the live view, so theirs are looked up.
                 seen_posts = self.agent.messages(channel_id) if self.agent and context.get('personal_memory', {}).get('enabled', True) else None
-                image_source = ((invitation.image if invitation else None) or await select_source(
-                    event, seen_posts)) if inspect_images else None
+                # A burst's latest-sent wordless picture goes with its words; a mention keeps its own image logic.
+                image_source = ((invitation.image if invitation else max(
+                    (row[1] for row in burst if not clean(row[2], 4000)), key=lambda item: item.id, default=None))
+                    or await select_source(event, seen_posts)) if inspect_images else None
                 if image_source is not None and image_source is not event and self.agent and (
                         not invitation or image_source is not invitation.image):
                     # Their photo just before, paired with this message: from at or before their last erasure or
@@ -1204,7 +1206,7 @@ class Fri(discord.Client):
                     except commands.UserFeedbackCheckFailure:
                         return ChatResult(reply=unrecorded(receipts), status='completed', forgotten_baseline=fb)
                     result.turn = {**scope, 'revision': context['revision'], 'source': source.model_dump(),
-                        'input': clean(event.content, 4000) if result.clarification or context.get('message_burst') else text,
+                        'input': (clean(event.content, 4000) or text) if result.clarification or context.get('message_burst') else text,
                         'reply': stored, 'model': result.model or context['model'],
                         'effort': result.effort or context['effort'], 'notes': [],
                         'web_receipt': research, 'clarification': result.clarification,
