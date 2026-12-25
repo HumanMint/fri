@@ -27,11 +27,11 @@ from compat_tests.test_fri_member_profiles import (
     run,
     world,
 )
-from compat_tests.test_fri_member_summaries import settled, summarizer
+from compat_tests.test_fri_member_summaries import summarizer
+from compat_tests.test_fri_summary_withdrawals import exchanges
 from fri.fri_member_summary import build
 
 SAID = 'they planned the lavender bicycle thing'  # The kept summary, naming what one message said.
-WORDS = ('fri raid tonight?', 'fri which build for it', 'fri the lavender bicycle plan stays between us')
 RECHECKS = 'summary-rechecks'
 DUE = 13*3600  # Past the controller's recheck interval (12 hours) since the build checked it.
 
@@ -53,12 +53,7 @@ async def recheck(agent):
 async def kept(monkeypatch, w):
     """Member 20's three exchanges in #general, summarized; their messages."""
     rechecks(w)
-    events = []
-    for text in WORDS:
-        event = w.message(GENERAL, text)
-        await w.say(GENERAL, text, event=event)
-        events.append(event)
-    settled(w)
+    events = await exchanges(w)
     summarizer(monkeypatch, w, reply=SAID)
     assert await build(w.fri.agent) == {'kept': True}
     return events
