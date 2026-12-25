@@ -137,6 +137,53 @@ jobs:
       - name: Report memory
         if: always()
         run: cat "$RUNNER_TEMP/sample.txt"; df -h /dev/shm
+  four-integration-processes:
+    # The unit, integration and replay suites against the in-repo controller (fri.state), plus the red leg, as
+    # scripts/offline-checks.sh runs them locally. Only the red leg needs Gene (a Red bot): it is public, so its
+    # exact paired commit is fetched without credentials. Only setup uses the network.
+    timeout-minutes: 90
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install uv==0.11.30
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/uv
+          key: uv-integration-${{ runner.os }}-${{ hashFiles('uv.lock', 'docs/integration-pair.json') }}
+          restore-keys: uv-integration-${{ runner.os }}-
+      - name: Let the check deny the network with unshare -rn
+        # Ubuntu's AppArmor blocks unprivileged user namespaces by default; the script then refuses to run.
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -q -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          unshare -rn true
+      - run: scripts/offline-checks.sh setup fri
+      - name: Sample memory
+        run: |
+          cat > "$RUNNER_TEMP/sample.sh" <<'SH'
+          shm=0 low=999999999 names=
+          while :; do
+            used=$(df --output=used /dev/shm | tail -1)
+            free=$(awk '/MemAvailable/{print $2}' /proc/meminfo)
+            [ "$used" -le "$shm" ] || { shm=$used; names=$(ls /dev/shm | sed 's/\..*//' | sort | uniq -c | tr '\n' ' '); }
+            [ "$free" -ge "$low" ] || low=$free
+            echo "highest /dev/shm use $((shm / 1024)) MiB, lowest available memory $((low / 1024)) MiB, at the peak: $names" > "$1/sample.new"
+            mv "$1/sample.new" "$1/sample.txt"
+            sleep 0.5
+          done
+          SH
+          df -h /dev/shm; free -m
+          nohup bash "$RUNNER_TEMP/sample.sh" "$RUNNER_TEMP" > /dev/null 2>&1 < /dev/null &
+      - run: seq 0 2 7 | xargs -P 4 -I{} env FRI_SHARD={}/8 scripts/offline-checks.sh check integration
+      - name: Report memory
+        if: always()
+        run: cat "$RUNNER_TEMP/sample.txt"; df -h /dev/shm
   state-shard:
     # Gene's controller tests, ported to fri.state: no Gene checkout, run in parallel with the integration job.
     # Split per test across four runners (integration/shard.py), so the leg takes about integration's time.
@@ -147,7 +194,7 @@ jobs:
       matrix:
         shard: [0, 1, 2, 3]
     env:
-      FRI_STATE_SHARD: ${{ matrix.shard }}/4
+      FRI_SHARD: ${{ matrix.shard }}/4
     steps:
       - uses: actions/checkout@v4
         with:

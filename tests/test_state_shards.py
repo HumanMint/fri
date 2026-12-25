@@ -8,7 +8,7 @@ PLUGIN_DIR = Path(__file__).resolve().parents[1] / 'integration'
 
 
 def collected(tmp_path, shard):
-    env = {**os.environ, 'PYTHONPATH': str(PLUGIN_DIR), 'FRI_STATE_SHARD': shard}
+    env = {**os.environ, 'PYTHONPATH': str(PLUGIN_DIR), 'FRI_SHARD': shard}
     result = subprocess.run(
         [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-p', 'shard', '--collect-only',
          str(tmp_path)], capture_output=True, text=True, env=env, cwd=tmp_path)

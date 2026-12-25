@@ -1,4 +1,4 @@
-"""Runs one share of the collected tests: `FRI_STATE_SHARD=i/n` keeps every n-th test from the i-th, in collection
+"""Runs one share of the collected tests: `FRI_SHARD=i/n` keeps every n-th test from the i-th, in collection
 order, and deselects the rest. Every shard collects the same list, so the n shards together run each test exactly
 once. Per test rather than per file, so a slow file is spread across shards. Unset or empty runs everything."""
 import os
@@ -10,7 +10,7 @@ _SHARD = None
 
 def pytest_configure(config):
     global _SHARD
-    spec = os.environ.get('FRI_STATE_SHARD', '')
+    spec = os.environ.get('FRI_SHARD', '')
     if not spec:
         return
     try:
@@ -18,7 +18,7 @@ def pytest_configure(config):
     except ValueError:
         index = count = 0
     if not 0 <= index < count:
-        raise pytest.UsageError(f'FRI_STATE_SHARD must be i/n with 0 <= i < n, not {spec!r}')
+        raise pytest.UsageError(f'FRI_SHARD must be i/n with 0 <= i < n, not {spec!r}')
     _SHARD = index, count
 
 
