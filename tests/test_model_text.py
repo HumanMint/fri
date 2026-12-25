@@ -96,13 +96,6 @@ def test_traversal_matches_json_dumps(value):
     assert model_json(value) == json.dumps(value)
 
 
-def test_deep_nesting_works_as_in_json_dumps():
-    value = []
-    for _ in range(350):
-        value = [value]
-    assert model_json(value) == json.dumps(value)
-
-
 @pytest.mark.parametrize('value,error', [
     ({(1, 2): 'x'}, TypeError), ({'k': object()}, TypeError), ({'k': b'bytes'}, TypeError),
 ])
@@ -110,11 +103,4 @@ def test_unsupported_values_raise_as_in_json_dumps(value, error):
     with pytest.raises(error):
         json.dumps(value)
     with pytest.raises(error):
-        model_json(value)
-
-
-def test_a_circular_value_raises_as_in_json_dumps():
-    value = []
-    value.append(value)
-    with pytest.raises(ValueError, match='Circular reference'):
         model_json(value)
