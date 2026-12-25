@@ -534,7 +534,6 @@ def keep(db, guild, user):
 
 def drop(db, guild, user):
     db.execute('DELETE FROM fri_member_summaries WHERE guild_id=? AND user_id=?', (guild, user))
-    db.execute('DELETE FROM fri_member_summary_sources WHERE guild_id=? AND user_id=?', (guild, user))
     advance(db, guild, user)
 
 
@@ -1112,7 +1111,5 @@ def register(app, agent, auth):
 
     @app.post('/agent/member-summary/{claim_id}/finish', dependencies=[auth('fri')])
     def finish_summary(claim_id: str, body: Finish):
-        if not re.fullmatch(r'[a-f0-9]{32}', claim_id):
-            raise ValueError('That summary build expired')
         return finish(agent, claim_id, body.summary, body.status, body.conversations, body.previous,
                       body.messages)
