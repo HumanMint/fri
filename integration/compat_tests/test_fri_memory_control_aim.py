@@ -38,10 +38,12 @@ def test_a_forget_me_replying_to_another_member_is_not_a_memory_control(monkeypa
         fri, agent, store, channel, message, calls, rows = seeded(monkeypatch, tmp_path)
         try:
             await remembered(agent, store, message)
+            before = agent.forgotten.get(20, 0)
             theirs = message('ugh this game', user=30)
             control = message(text)
             control.reference = SimpleNamespace(message_id=theirs.id, channel_id=1, resolved=theirs)
             await agent.handle(control)
+            assert agent.forgotten.get(20, 0) == before  # So a reply on its way to that member isn't cancelled.
             assert memory(store) == (True, True)
             assert not any(path == '/chat/memory/control' for path, _ in calls)
         finally:
@@ -98,26 +100,6 @@ def test_attention_never_carries_out_a_memory_control(monkeypatch, tmp_path, tex
             await agent.respond(picked, text, ambient=True)
             assert memory(store) == (True, True)
             assert not any(path == '/chat/memory/control' for path, _ in calls)
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('text', ['forget about me', 'forget me pls'])
-def test_a_forget_me_said_to_someone_else_leaves_local_context_alone(monkeypatch, tmp_path, text):
-    """Dropped before Fri clears anything locally, so a reply of Fri's still on its way to that member isn't
-    cancelled by it (review of fri #195, round 2)."""
-    async def scenario():
-        fri, agent, store, channel, message, calls, rows = seeded(monkeypatch, tmp_path)
-        try:
-            await remembered(agent, store, message)
-            before = agent.forgotten.get(20, 0)
-            theirs = message('ugh this game', user=30)
-            control = message(text)
-            control.reference = SimpleNamespace(message_id=theirs.id, channel_id=1, resolved=theirs)
-            await agent.handle(control)
-            assert agent.forgotten.get(20, 0) == before
-            assert memory(store) == (True, True)
         finally:
             await fri.close()
     asyncio.run(scenario())
