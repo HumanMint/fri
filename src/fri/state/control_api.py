@@ -91,7 +91,7 @@ class ControlSignals:
 def check_controls_scope(settings, body):
     if (body.guild_id != settings.guild_id or body.guild_id != (settings.runtime_guild_id or settings.guild_id)
             or not settings.chat_channel_allowed(body.guild_id, body.channel_id)):
-        raise HTTPException(403, 'Gene controls are available only in its configured server or member DMs')
+        raise HTTPException(403, 'Gene controls and repair reports are available only in its configured server or member DMs')
 
 
 def read_recent_controls(controls, body):
