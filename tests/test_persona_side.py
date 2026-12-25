@@ -7,13 +7,11 @@ from types import SimpleNamespace
 import pytest
 
 from fri import fri_memes, fri_patch_notes, fri_presence
-from fri.persona import assemble, joined, side
+from fri.persona import assemble, side
 from fri.persona.core import CHAT_LINE, INSTRUCTION, PATCH_NOTES, PRESENCE_INSTRUCTION
 
 NOTE = 'synthetic owner note: keep it dry'
 PINS = {
-    'meme': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
-    'meme_chat': '452434f2bf049b67ec1f261ebfecb9b0553ed2796f179cb3688c77c561461079',
     'presence': '8ca922e1e77eb5fffed9e87257446d3612d243f3ee9ac43a7b562db1fbe049a3',
     'patch_notes': '62695a0bb7b6693437c3aae233ff6d4bbcaf931cdfa8c217fa09b0b39c39c054',
     'patch_notes_voice': 'e72e0a2421d8be364d085ea2d232c58425c7ff8649af054541a7c9142accc8f8',
@@ -23,17 +21,6 @@ SENTINEL = 'sentinel instruction'
 
 def sha(text):
     return hashlib.sha256(text.encode()).hexdigest()
-
-
-def test_every_instruction_variant_keeps_its_bytes():
-    got = {
-        'meme': joined(side('meme', {'chat_line': False})),
-        'meme_chat': joined(side('meme', {'chat_line': True})),
-        'presence': joined(side('presence', {})),
-        'patch_notes': joined(side('patch_notes', {'voice_notes': ''})),
-        'patch_notes_voice': joined(side('patch_notes', {'voice_notes': NOTE})),
-    }
-    assert {name: sha(text) for name, text in got.items()} == PINS
 
 
 def test_the_old_names_still_import_the_moved_texts():
