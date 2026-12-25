@@ -31,7 +31,6 @@ Return only the specified JSON. No narrated reasoning. Preserve uncertainty and 
 # them. Well past any internal task's normal run, and well under the heartbeat's stall alert (fri_watch.STALL), so
 # a call that runs to it can't by itself look like a stuck tick, while an endless one still ends.
 DEADLINE = 600
-MODEL_CLAIM_READY = 'model-claim-ready'
 PROGRESS = contextvars.ContextVar('fri_progress', default=None)  # The running heartbeat tick's mark, set by the tick.
 
 
@@ -144,20 +143,15 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
         headers = headers or await chat.headers()
     except SubscriptionError:
         raise Failover('auth') from None
-    if ready is not None and not await ready():
+    if not await ready():
         return Analysis({}, {}, 'erased')
 
-    def build(_payload, model):
-        body = {'model': model, 'reasoning': {'effort': effort}, 'store': False, 'stream': True,
-                'instructions': BOUNDARY+'\n'+instruction, 'input': [{'role': 'user', 'content': prepare_content()}],
-                'text': {'format': {'type': 'json_schema', 'name': 'fri_internal', 'strict': True, 'schema': schema}}}
-        return body
-
-    payload = build(None, model)
+    payload = {'model': model, 'reasoning': {'effort': effort}, 'store': False, 'stream': True,
+               'instructions': BOUNDARY+'\n'+instruction, 'input': [{'role': 'user', 'content': prepare_content()}],
+               'text': {'format': {'type': 'json_schema', 'name': 'fri_internal', 'strict': True, 'schema': schema}}}
     try:
-        async with asyncio.timeout(DEADLINE), httpx.AsyncClient(timeout=httpx.Timeout(120, connect=20),
-                                                               trust_env=False, transport=chat.transport,
-                                                               follow_redirects=False) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=20), trust_env=False,
+                                     transport=chat.transport, follow_redirects=False) as client:
             async with client.stream('POST', RESOURCE+'/responses', json=payload, headers=headers) as response:
                 if response.status_code == 429 or response.status_code >= 500:
                     raise Failover('rate_limited' if response.status_code == 429 else 'overloaded',
@@ -192,8 +186,6 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
         if not opened and isinstance(exc, httpx.TransportError):
             raise Failover('connection', Analysis({}, counters, 'failed')) from None
         status = 'failed'
-    except TimeoutError:
-        status = 'interrupted'  # Past DEADLINE, even if the end of the stream arrived before closing timed out.
     return Analysis({}, counters, status)
 
 
@@ -236,23 +228,18 @@ async def final_claude_message(stream):
 
 async def claude_analysis(chat, instruction, prepare_content, model, effort, schema, ready):
     sdk, key = await claude_sdk(chat)
-    if ready is not None and not await ready():
+    if not await ready():
         return Analysis({}, {}, 'erased')
-
-    def build(_payload, model):
-        body = dict(model=model, max_tokens=6000, system=BOUNDARY+'\n'+instruction,
-                    messages=[{'role': 'user', 'content': claude_content(prepare_content())}],
-                    output_config={'effort': effort, 'format': {'type': 'json_schema', 'schema': claude_clean(schema)}})
-        return body
-
     try:
-        request = build(None, model)
+        request = dict(model=model, max_tokens=6000, system=BOUNDARY+'\n'+instruction,
+                       messages=[{'role': 'user', 'content': claude_content(prepare_content())}],
+                       output_config={'effort': effort, 'format': {'type': 'json_schema', 'schema': claude_clean(schema)}})
     except ValueError:
         return Analysis({}, {}, 'invalid_output')
     opened = False
     try:
-        async with asyncio.timeout(DEADLINE), sdk.AsyncAnthropic(api_key=key, max_retries=0,
-                http_client=sdk.DefaultAsyncHttpxClient(trust_env=False)) as client:
+        async with sdk.AsyncAnthropic(api_key=key, max_retries=0,
+                                      http_client=sdk.DefaultAsyncHttpxClient(trust_env=False)) as client:
             async with client.beta.messages.stream(**request) as stream:
                 opened = True
                 message, finished = await final_claude_message(stream)
