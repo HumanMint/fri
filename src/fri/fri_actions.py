@@ -47,12 +47,6 @@ CATCH_UP = ('Only when the speaker asks what they missed: other members\' text i
             'the speaker\'s last message there, up to 100 messages or 12 hours. No images.')
 
 
-async def controls_catalog(fri):
-    """Gene's command catalog, from Fri's short-lived copy where it keeps one (a bare fake reads it each time)."""
-    return await (fri.controls_catalog() if callable(getattr(fri, 'controls_catalog', None))
-                  else fri.api('GET', '/controls/catalog'))
-
-
 def posts_in(channel):
     """A channel with posts of its own to read: a forum or a category only holds threads or channels."""
     return callable(getattr(channel, 'history', None))
@@ -652,7 +646,7 @@ class Actions:
         # never the development workshop or an arbitrary readable channel.
         target = str(self.channel)
         if not self.public:
-            target = (await controls_catalog(self.fri)).get('dm_channel_id', '')
+            target = (await self.fri.controls_catalog()).get('dm_channel_id', '')
             if target not in channels:
                 return {'blocked': 'The configured bot commands channel is not accessible. Ask there instead.'}
         self.sources.add(target)
