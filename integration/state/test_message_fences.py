@@ -224,30 +224,3 @@ def test_a_named_fence_goes_the_moment_its_authors_revision_moves(world, change)
         with store.connection() as db:
             db.execute(OLDER_PRIVACY_CHANGE)
     assert [row[0] for row in fences(store)] == sorted([theirs, nobodys])
-
-
-OLDER_HEARTBEAT = "INSERT OR REPLACE INTO gene_runtime_health VALUES (1,?,'{}')"
-
-
-AGENT_STATE = "INSERT INTO agent_state VALUES ('probe','1') ON CONFLICT(key) DO UPDATE SET value=excluded.value"
-# The older controller's own statements for a member's chat session in a space, and a model call's usage receipt.
-SESSION = ("INSERT INTO agent_sessions VALUES ('30','public:51',?,1,0) ON CONFLICT(user_id,space) "
-           "DO UPDATE SET started=excluded.started,turns=excluded.turns,until=excluded.until")
-USAGE = "INSERT OR IGNORE INTO chat_usage VALUES (?,'model','high','completed',?,1,0,1,0)"
-OLDER = {'heartbeat': (OLDER_HEARTBEAT, lambda: (time.time(),)), 'agent state': (AGENT_STATE, tuple),
-         'agent state again': (AGENT_STATE, tuple), 'session': (SESSION, lambda: (time.time(),)),
-         'session again': (SESSION, lambda: (time.time(),)), 'usage': (USAGE, lambda: ('a'*32, time.time()))}
-
-
-# gene #163: count eviction never drops a fence an active learning batch still needs.
-
-# gene #182: a fence written while the clock is set back still stops the batch in flight.
-
-# Review rounds 1-4 of #192: an older controller's ways out of a malformed claim. Its claim() subtracts the claim's
-# time (8aad087, 34dbbb3), so one it can't read raises there before the interruption report, and its error finish is
-# that claim's only way out; and SQLite reads a repeated key's first value where Python reads its last. #182's
-# triggers, like #177's, only mark a claim invalidated, which never stops a finish or an interruption clearing it.
-
-FENCES = pytest.mark.parametrize('fence', ['', 'expired', 'before'])
-
-
