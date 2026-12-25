@@ -338,18 +338,9 @@ class MemoryView(discord.ui.View):
         return await allowed(self.cog, interaction, self.scope, tell=True)
 
     async def remove(self, interaction):
-        if not await self.interaction_check(interaction):
-            return
-        try:
-            erased, channels = forgets(self.cog.agent), channel_generation(self.cog)  # Before it's read (fri #315).
-            with privacy_change(self.cog.agent):  # Owner reports wait for it (fri #390).
-                state = await self.cog.api('POST', '/chat/memory/notes/'+str(self.selected['id']), {
-                    **self.scope, 'source': discord_source(interaction).model_dump(),
-                    'revision': self.state['revision'], 'action': 'remove'})
-            self.cog.agent.forget(interaction.user.id)
-            await show(self.cog, interaction, self.scope, state=state, notice='Removed that preference.', erased=erased, channels=channels, page=self.page)
-        except commands.UserFeedbackCheckFailure as exc:
-            await show(self.cog, interaction, self.scope, notice=str(exc), page=self.page)
+        if await self.interaction_check(interaction):
+            await change(self, interaction, '/chat/memory/notes/'+str(self.selected['id']), {'action': 'remove'},
+                         'Removed that preference.')
 
     async def ask_share(self, interaction):
         if await self.interaction_check(interaction):
@@ -364,19 +355,10 @@ class MemoryView(discord.ui.View):
         await self.move(interaction, 'keep', 'That preference stays here now, out of the server.')
 
     async def move(self, interaction, action, notice):
-        if not await self.interaction_check(interaction):
-            return
-        try:
-            erased, channels = forgets(self.cog.agent), channel_generation(self.cog)  # Before it's read (fri #315).
-            with privacy_change(self.cog.agent):  # Owner reports wait for it (fri #390).
-                state = await self.cog.api('POST', '/chat/memory/notes/'+str(self.selected['id']), {
-                    **self.scope, 'source': discord_source(interaction).model_dump(),
-                    'revision': self.state['revision'], 'action': action})
-            if action == 'keep':  # It no longer shows in the server, so nothing Fri holds there may keep it.
-                self.cog.agent.forget(interaction.user.id)
-            await show(self.cog, interaction, self.scope, state=state, notice=notice, erased=erased, channels=channels, page=self.page)
-        except commands.UserFeedbackCheckFailure as exc:
-            await show(self.cog, interaction, self.scope, notice=str(exc), page=self.page)
+        if await self.interaction_check(interaction):
+            await change(self, interaction, '/chat/memory/notes/'+str(self.selected['id']), {'action': action}, notice,
+                         # It no longer shows in the server, so nothing Fri holds there may keep it.
+                         forget=action == 'keep')
 
     async def replace(self, interaction):
         if await self.interaction_check(interaction):
@@ -388,18 +370,18 @@ class MemoryView(discord.ui.View):
 
     async def clear_summary(self, interaction):
         if await self.interaction_check(interaction):
-            await summarized(self, interaction, 'remove', '', 'Cleared my summary.')
+            await change(self, interaction, '/chat/memory/summary', {'action': 'remove', 'text': ''}, 'Cleared my summary.')
 
 
-async def summarized(view, interaction, action, text, notice):
-    """The member's edit or clear of Fri's summary; like a server-wide note's, it clears their saved chats."""
+async def change(view, interaction, path, payload, notice, forget=True):
+    """The member's press on a note or Fri's summary, and My memory as Gene answers it. `forget`: their saved chats go too."""
     try:
         erased, channels = forgets(view.cog.agent), channel_generation(view.cog)  # Before it's read (fri #315).
         with privacy_change(view.cog.agent):  # Owner reports wait for it (fri #390).
-            state = await view.cog.api('POST', '/chat/memory/summary', {
-                **view.scope, 'source': discord_source(interaction).model_dump(), 'revision': view.state['revision'],
-                'action': action, 'text': text})
-        view.cog.agent.forget(interaction.user.id)
+            state = await view.cog.api('POST', path, {
+                **view.scope, 'source': discord_source(interaction).model_dump(), 'revision': view.state['revision'], **payload})
+        if forget:
+            view.cog.agent.forget(interaction.user.id)
         await show(view.cog, interaction, view.scope, state=state, notice=notice, erased=erased, channels=channels, page=view.page)
     except commands.UserFeedbackCheckFailure as exc:
         await show(view.cog, interaction, view.scope, notice=str(exc), page=view.page)
@@ -418,7 +400,8 @@ class EditSummary(discord.ui.Modal):
 
     async def on_submit(self, interaction):
         if await self.interaction_check(interaction):
-            await summarized(self.view, interaction, 'replace', self.summary.value, 'Updated my summary.')
+            await change(self.view, interaction, '/chat/memory/summary',
+                         {'action': 'replace', 'text': self.summary.value}, 'Updated my summary.')
 
 
 class EditMemory(discord.ui.Modal):
@@ -436,16 +419,6 @@ class EditMemory(discord.ui.Modal):
         return await allowed(self.view.cog, interaction, self.view.scope, message=False, tell=True)
 
     async def on_submit(self, interaction):
-        if not await self.interaction_check(interaction):
-            return
-        view = self.view
-        try:
-            erased, channels = forgets(view.cog.agent), channel_generation(view.cog)  # Before it's read (fri #315).
-            with privacy_change(view.cog.agent):  # Owner reports wait for it (fri #390).
-                state = await view.cog.api('POST', '/chat/memory/notes/'+str(view.selected['id']), {
-                    **view.scope, 'source': discord_source(interaction).model_dump(),
-                    'revision': view.state['revision'], 'action': 'replace', 'evidence': self.preference.value})
-            view.cog.agent.forget(interaction.user.id)
-            await show(view.cog, interaction, view.scope, state=state, notice='Updated that preference.', erased=erased, channels=channels, page=view.page)
-        except commands.UserFeedbackCheckFailure as exc:
-            await show(view.cog, interaction, view.scope, notice=str(exc), page=view.page)
+        if await self.interaction_check(interaction):
+            await change(self.view, interaction, '/chat/memory/notes/'+str(self.view.selected['id']),
+                         {'action': 'replace', 'evidence': self.preference.value}, 'Updated that preference.')
