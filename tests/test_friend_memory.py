@@ -75,8 +75,7 @@ def notes(context):
 
 async def saved_notes(env):
     return notes(await env.fri.api('POST', '/chat/context', {
-        'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}',
-        'profiles': True}))
+        'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}'}))
 
 
 def test_the_tools_are_registered_with_their_policy_flags():

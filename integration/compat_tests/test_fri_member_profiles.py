@@ -179,7 +179,6 @@ def test_a_preference_said_in_general_follows_the_member_to_gaming_and_dms(monke
             assert [(row['channel'], row['input']) for row in rows] == [
                 ('#general', 'fri I like Minecraft'), ('#thread-70', 'fri what should i play tonight')]
             assert rows[-1]['minutes_ago'] == 0 and 'reply' not in rows[-1]  # Only their own words travel.
-            assert all(body.get('profiles') for path, body in w.calls if path == '/chat/context')
         finally:
             await w.fri.close()
     run(scenario)
@@ -375,7 +374,7 @@ def test_memory_overview_lists_everything_in_dms_and_only_whats_visible_in_publi
             dm, _, _ = await w.say(DM, 'what do you remember about me')
             assert dm.reply.startswith('memory’s off')
             listed = [body for path, body in w.calls if path == '/chat/memory/notes']
-            assert listed and all(body.get('profiles') for body in listed)
+            assert listed
             assert w.store.chat_context('123', 'public:1', '20')['elsewhere'] == []
         finally:
             await w.fri.close()

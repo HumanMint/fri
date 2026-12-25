@@ -30,7 +30,7 @@ def history(client, user='30', conversation='public:51', **asked):
     channel = conversation.split(':')[1] if conversation.startswith('public:') else '50'
     answer = client.post('/chat/context', headers=headers('fri'), json={
         'guild_id': '123', 'channel_id': channel, 'conversation_id': conversation, 'user_id': user,
-        'profiles': True, 'summaries': True, **asked})
+        'summaries': True, **asked})
     assert answer.status_code == 200, answer.text
     return answer.json()
 

@@ -136,8 +136,7 @@ def test_the_summary_reaches_only_the_members_own_turns_where_it_may(monkeypatch
             w.readable[GENERAL] = False  # Where it came from, closed: it stays out until it opens again.
             await w.say(GAMING, 'fri and now')
             assert model_context(w)['member_summary'] is None
-            assert all(body.get('summaries') for path, body in w.calls if path == '/chat/context'
-                       and body and body.get('profiles'))
+            assert all(body.get('summaries') for path, body in w.calls if path == '/chat/context')
         finally:
             await w.fri.close()
     run(scenario)
