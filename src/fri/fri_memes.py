@@ -151,17 +151,12 @@ class Memes:
             channel = self.fri.get_channel(int(channel_id))
             chat = self.chat(channel_id)
             if not self.readable(channel):
-                with self.state() as state:
-                    state['channels'][channel_id] = {**state['channels'].get(channel_id, {}),
-                        'name': clean(getattr(channel, 'name', ''), 60), 'last_check': now,
-                        'status': 'missing_channel_or_permissions'}
+                self.mark(channel_id, getattr(channel, 'name', ''), now, 'missing_channel_or_permissions')
                 continue
             try:
                 messages = [m async for m in channel.history(limit=20, oldest_first=False,
                     after=dt.datetime.fromtimestamp(now-86400, dt.timezone.utc))]
-                with self.state() as state:
-                    state['channels'][channel_id] = {**state['channels'].get(channel_id, {}),
-                        'name': clean(channel.name, 60), 'last_check': now, 'status': 'checked'}
+                self.mark(channel_id, channel.name, now, 'checked')
                 for message in messages:
                     self.agent.progressed()
                     if remaining <= 0:
@@ -191,9 +186,12 @@ class Memes:
                     await self.inspect(message, urls, profile, withdrawn=self.last_look(message, urls, profile, forgotten))
             except (discord.HTTPException, httpx.HTTPError, commands.UserFeedbackCheckFailure,
                     TimeoutError, ValueError):
-                with self.state() as state:
-                    state['channels'][channel_id] = {**state['channels'].get(channel_id, {}),
-                        'name': clean(channel.name, 60), 'last_check': now, 'status': 'check_failed'}
+                self.mark(channel_id, channel.name, now, 'check_failed')
+
+    def mark(self, channel_id, name, now, status):
+        with self.state() as state:
+            state['channels'][channel_id] = {**state['channels'].get(channel_id, {}),
+                'name': clean(name, 60), 'last_check': now, 'status': status}
 
     def heard(self, message):
         """A member's message just joined Fri's live view. In a chat meme channel, a laugh from a new member
@@ -441,10 +439,9 @@ class Memes:
             return
         now = time.time()
         with self.state() as state:
-            recent = [at for at in state['reactions'] if at > now-86400]
-            if len(recent) >= config['meme_daily_reactions'] or (recent and now-max(recent) < 3600):
+            if full(state, config, now):
                 return
-            state['reactions'] = [*recent, now]  # Budget ambiguous/failed sends conservatively too.
+            state['reactions'].append(now)  # Budget ambiguous/failed sends conservatively too.
         self.receipt(message, 'reaction_reserved', len(images))
         try:
             await current.add_reaction(result['reaction'])
