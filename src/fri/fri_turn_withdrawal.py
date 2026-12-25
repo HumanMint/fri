@@ -83,8 +83,7 @@ class SavedTurns:
         # summary back (see summary_sources; fri #382's round 1, S2). Gone with their "forget me".
         self.marked_by = {}
         self._pending = None  # Message ID (str) -> what to send for it; read from disk on first use.
-        # When the first of those can no longer be kept, and the horizon that was worked out with (see expire).
-        self.expiry = (0.0, None)
+        self.expiry = 0.0  # When the first of those can no longer be kept (see expire).
         self.timer = None
         self.settlements = 0  # Invalidates context copies read before an acknowledgement.
         self.unsaved = False
@@ -103,7 +102,7 @@ class SavedTurns:
         left can't pass as this one's, and one queued here never as an earlier one's, whatever the clock does.
 
         queued_at: when it was queued, a whole second, rounded up (fri #329): after anything Fri saved with its message
-        before the message was taken back, so what that saved lasts at most a horizon from then (see lasts). One read
+        before the message was taken back, so what that saved lasts at most NOTED_SECONDS from then (see lasts). One read
         from disk keeps what it says, whatever the clock says now (Sol round 1 of #339): a clock set back since mustn't
         end it early. Now where it says nothing (main's record), so it's never earlier than the truth, and for one queued
         here; queued again (`since`, what the one it replaces said), now, but never earlier than before."""
@@ -117,24 +116,19 @@ class SavedTurns:
         return {**what, 'queued_at': stamped, 'tries': 0, 'due': 0, 'gen': self.generation,
                 **({'restored': True} if restored else {}), **({'erasure': self.erasure(user)} if user else {})}
 
-    def horizon(self):
-        """How long the controller, as it last said, keeps what a withdrawal names: a week, or a note's 90 days from one
-        offering SOURCES."""
-        return NOTED_SECONDS
-
     def lasts(self, i, entry):
-        """Until when what a queued withdrawal names can be kept: a horizon (see horizon) from the later of its message's
+        """Until when what a queued withdrawal names can be kept: NOTED_SECONDS from the later of its message's
         time and when it was queued (fri #329). Its message's time alone isn't enough: an exchange or a note drawn from
         it is saved later, and kept from then."""
-        return max(sent_at(int(i)), entry.get('queued_at', 0))+self.horizon()
+        return max(sent_at(int(i)), entry.get('queued_at', 0))+NOTED_SECONDS
 
     def expire(self):
         """What can no longer be kept goes as soon as anything asks what's held back, not at the next withdrawal, save
         or start (see prune): a hold, never sent, would otherwise go on holding its message back, and what waits on the
-        queue (a member's summary), past its time (fri #358). Only once the first of them is due, or the horizon has
-        changed with the controller, so a check stays cheap."""
+        queue (a member's summary), past its time (fri #358). Only once the first of them is due, so a
+        check stays cheap."""
         pending, now = self.pending, time.time()  # Read first: a start's read prunes too.
-        if pending and (now >= self.expiry[0] or self.expiry[1] != self.horizon()):
+        if pending and now >= self.expiry:
             self.prune(now)
 
     @property
@@ -471,7 +465,6 @@ class SavedTurns:
         now on (see withhold). A change to a queued one is a new entry (see drain)."""
         authors = {int(i): str(user) for i, user in (authors or {}).items() if str(user).isdigit()}
         ids = [int(i) for i in ids]
-        horizon = NOTED_SECONDS
         queued, now = False, time.time()
         just_edited = fresh(edited_at, now)
         for i in ids:
@@ -496,7 +489,7 @@ class SavedTurns:
                                                       deleted=deleted or known.get('deleted') is True,
                                                       since=known.get('queued_at'))
                     queued = True
-            elif server is not None and (deleted or just_edited or sent_at(i) > now-horizon):
+            elif server is not None and (deleted or just_edited or sent_at(i) > now-NOTED_SECONDS):
                 if known.get('hold'):  # Held from disk: it stays held, and on disk, whatever comes by ID.
                     pass
                 elif 'scope' in known:  # Fri knows where it was saved: that one stands, deleted or not.
@@ -650,7 +643,7 @@ class SavedTurns:
         lasting = {i: self.lasts(i, entry) for i, entry in self._pending.items()}
         for i in [i for i, until in lasting.items() if until <= now]:
             del self._pending[i], lasting[i]
-        self.expiry = (min(lasting.values(), default=math.inf), self.horizon())
+        self.expiry = min(lasting.values(), default=math.inf)
         extra =sorted(lasting, key=lambda i: (lasting[i], int(i)))[:max(0, len(lasting)-MOST)]
         if not extra:
             return
