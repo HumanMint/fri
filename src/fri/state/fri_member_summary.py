@@ -15,6 +15,7 @@ import json
 import re
 import time
 import uuid
+from contextlib import contextmanager
 
 from pydantic import BaseModel, Field
 
@@ -59,6 +60,24 @@ HOLDING = ('EXISTS (SELECT 1 FROM fri_member_summaries hs JOIN fri_member_summar
 # The same exchanges a member's other conversations may see (Store._elsewhere).
 READABLE = ("guild_id=? AND user_id=? AND audience='server' AND channel_id LIKE 'public:%' AND attributed=1 "
             "AND response_kind='reply'")
+
+
+@contextmanager
+def one_transaction(db):
+    """Begun and committed here unless one is open. What raises skips the commit, so the connection rolls it back."""
+    began = not db.in_transaction
+    if began:
+        db.execute('BEGIN IMMEDIATE')
+    yield
+    if began:
+        db.commit()
+
+
+def replace_triggers(db, triggers):
+    with one_transaction(db):
+        for name, event, statements in triggers:
+            db.execute(f'DROP TRIGGER IF EXISTS {name}')
+            db.execute(f'CREATE TRIGGER {name} {event} BEGIN {statements} END')
 
 
 def initialize(db):
@@ -332,14 +351,7 @@ def erasure_triggers(db):
     # Replaced, not kept if they exist, so a body changed since an earlier controller made them takes effect; all in
     # one transaction, so a start cut off between them, or an older controller starting meanwhile, never finds one
     # missing.
-    began = not db.in_transaction
-    if began:
-        db.execute('BEGIN IMMEDIATE')
-    for name, event, statements in triggers:
-        db.execute(f'DROP TRIGGER IF EXISTS {name}')
-        db.execute(f'CREATE TRIGGER {name} {event} BEGIN {statements} END')
-    if began:
-        db.commit()
+    replace_triggers(db, triggers)
 
 
 def expiry_triggers(db):
@@ -403,19 +415,13 @@ def expiry_triggers(db):
                                                  if event.endswith(' agent_state') else f' WHEN {due}'), retire)
           for suffix, event in FREQUENT))
     # Replaced in one transaction, as the others are, and the mirror written again from what depends on what now.
-    began = not db.in_transaction
-    if began:
-        db.execute('BEGIN IMMEDIATE')
-    for name, event, statements in triggers:
-        db.execute(f'DROP TRIGGER IF EXISTS {name}')
-        db.execute(f'CREATE TRIGGER {name} {event} BEGIN {statements} END')
-    db.execute(f"DELETE FROM agent_state WHERE substr(key,1,{len(MIRROR)})='{MIRROR}'")
-    db.execute(f"INSERT INTO agent_state(key,value) SELECT {key('s.guild_id', 's.user_id')},s.refreshed "
-               "FROM fri_member_summaries s WHERE EXISTS (SELECT 1 FROM fri_work_dependencies d WHERE "
-               "d.guild_id=s.guild_id AND d.user_id=s.user_id) OR EXISTS (SELECT 1 FROM fri_reminder_dependencies d "
-               "WHERE d.guild_id=s.guild_id AND d.user_id=s.user_id)")
-    if began:
-        db.commit()
+    with one_transaction(db):
+        replace_triggers(db, triggers)
+        db.execute(f"DELETE FROM agent_state WHERE substr(key,1,{len(MIRROR)})='{MIRROR}'")
+        db.execute(f"INSERT INTO agent_state(key,value) SELECT {key('s.guild_id', 's.user_id')},s.refreshed "
+                   "FROM fri_member_summaries s WHERE EXISTS (SELECT 1 FROM fri_work_dependencies d WHERE "
+                   "d.guild_id=s.guild_id AND d.user_id=s.user_id) OR EXISTS (SELECT 1 FROM fri_reminder_dependencies d "
+                   "WHERE d.guild_id=s.guild_id AND d.user_id=s.user_id)")
 
 
 # A rebuild that keeps the old summary's words, revision, origins and provenance (see summary_triggers).
@@ -482,14 +488,7 @@ def summary_triggers(db):
                  body(True)))
     # Replaced, so a body changed since an earlier controller made them takes effect, in one transaction, so a start cut
     # off between them, or an older controller starting meanwhile, never finds one missing (as erasure_triggers does).
-    began = not db.in_transaction
-    if began:
-        db.execute('BEGIN IMMEDIATE')
-    for name, event, statements in triggers:
-        db.execute(f'DROP TRIGGER IF EXISTS {name}')
-        db.execute(f'CREATE TRIGGER {name} {event} BEGIN {statements} END')
-    if began:
-        db.commit()
+    replace_triggers(db, triggers)
 
 
 def _standing(guild, user):

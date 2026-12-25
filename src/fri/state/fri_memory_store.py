@@ -11,6 +11,7 @@ import time
 
 from . import fri_memory
 from .fri_context import ChatSource
+from .fri_member_summary import one_transaction, replace_triggers
 from .fri_memory import CATEGORIES, MAX_NOTES, PER_CATEGORY, TTL, personal_note
 
 SERVER = 'server'
@@ -95,21 +96,14 @@ def floor_triggers(db):
     at least the new stamp, so a reader that trusts it (see erased_on_discord) never reads less than the new erasure.
     Names of their own, which no older controller drops or makes, replaced at each start so a changed body takes
     effect; in one transaction, so a start cut off between them never leaves one missing."""
-    began = not db.in_transaction
-    if began:
-        db.execute('BEGIN IMMEDIATE')
-    for name, event, body in (
-            ('note_removal_kept_as_floor', 'AFTER DELETE ON personal_note_removals '
-                                           f"WHEN OLD.at>=(julianday('now')-2440587.5)*86400.0-{TTL}", KEPT),
-            ('note_removal_kept_when_moved_back', 'AFTER UPDATE OF at ON personal_note_removals WHEN NEW.at<OLD.at',
-             KEPT),
-            ('erasure_kept_when_moved_back', 'AFTER UPDATE OF at ON personal_erasures WHEN NEW.at<OLD.at',
-             'UPDATE personal_erasure_times SET discord_at=max(discord_at,NEW.at) WHERE user_id=NEW.user_id; '
-             'UPDATE personal_erasures SET at=OLD.at WHERE user_id=NEW.user_id;')):
-        db.execute(f'DROP TRIGGER IF EXISTS {name}')
-        db.execute(f'CREATE TRIGGER {name} {event} BEGIN {body} END')
-    if began:
-        db.commit()
+    replace_triggers(db, (
+        ('note_removal_kept_as_floor', 'AFTER DELETE ON personal_note_removals '
+                                       f"WHEN OLD.at>=(julianday('now')-2440587.5)*86400.0-{TTL}", KEPT),
+        ('note_removal_kept_when_moved_back', 'AFTER UPDATE OF at ON personal_note_removals WHEN NEW.at<OLD.at',
+         KEPT),
+        ('erasure_kept_when_moved_back', 'AFTER UPDATE OF at ON personal_erasures WHEN NEW.at<OLD.at',
+         'UPDATE personal_erasure_times SET discord_at=max(discord_at,NEW.at) WHERE user_id=NEW.user_id; '
+         'UPDATE personal_erasures SET at=OLD.at WHERE user_id=NEW.user_id;')))
 
 
 def reconcile(db):
@@ -127,34 +121,30 @@ def reconcile(db):
       them. Then that record goes, as this Gene's own erasure deletes it.
     Then no floor is left. A rollback to any older Gene, this one's predecessor included, never leaves a cutoff earlier
     than one this Gene had in force."""
-    began = not db.in_transaction
-    if began:
-        db.execute('BEGIN IMMEDIATE')
-    match = ('f.guild_id=personal_note_removals.guild_id AND f.channel_id=personal_note_removals.channel_id AND '
-             'f.user_id=personal_note_removals.user_id AND f.digest=personal_note_removals.digest')
-    db.execute(f'UPDATE personal_note_removals SET at=(SELECT f.at FROM personal_cutoff_floors f WHERE {match}) '
-               f'WHERE EXISTS (SELECT 1 FROM personal_cutoff_floors f WHERE {match} AND f.at>personal_note_removals.at)')
-    deleted = {row[0]: row[1] for row in db.execute(
-        'SELECT user_id,max(at) FROM personal_cutoff_floors f WHERE NOT EXISTS (SELECT 1 FROM personal_note_removals r '
-        'WHERE r.guild_id=f.guild_id AND r.channel_id=f.channel_id AND r.user_id=f.user_id AND r.digest=f.digest) '
-        'GROUP BY user_id')}
-    older = {row[0] for row in db.execute('SELECT e.user_id FROM personal_erasures e JOIN personal_erasure_times t '
-                                          'ON t.user_id=e.user_id WHERE t.at IS NOT e.at')}
-    orphaned = (' FROM personal_removal_times WHERE NOT EXISTS (SELECT 1 FROM personal_note_removals r WHERE '
-                'r.guild_id=personal_removal_times.guild_id AND r.channel_id=personal_removal_times.channel_id AND '
-                'r.user_id=personal_removal_times.user_id)')
-    left = {row[0] for row in db.execute('SELECT DISTINCT user_id' + orphaned)}
-    for user in sorted(set(deleted) | older | left):
-        at = erased(db, user)
-        if at is None:
-            continue
-        stamped = db.execute('SELECT at FROM personal_erasure_times WHERE user_id=?', (user,)).fetchone()
-        record_erasure(db, user, max(at, stamped[0] if stamped else at), None, deleted.get(user),
-                       removals_on_discord(db, user))  # And the removals' Discord times it left (fri #368).
-        db.execute('DELETE' + orphaned + ' AND user_id=?', (user,))  # In the erasure now.
-    db.execute('DELETE FROM personal_cutoff_floors')
-    if began:
-        db.commit()
+    with one_transaction(db):
+        match = ('f.guild_id=personal_note_removals.guild_id AND f.channel_id=personal_note_removals.channel_id AND '
+                 'f.user_id=personal_note_removals.user_id AND f.digest=personal_note_removals.digest')
+        db.execute(f'UPDATE personal_note_removals SET at=(SELECT f.at FROM personal_cutoff_floors f WHERE {match}) '
+                   f'WHERE EXISTS (SELECT 1 FROM personal_cutoff_floors f WHERE {match} AND f.at>personal_note_removals.at)')
+        deleted = {row[0]: row[1] for row in db.execute(
+            'SELECT user_id,max(at) FROM personal_cutoff_floors f WHERE NOT EXISTS (SELECT 1 FROM personal_note_removals r '
+            'WHERE r.guild_id=f.guild_id AND r.channel_id=f.channel_id AND r.user_id=f.user_id AND r.digest=f.digest) '
+            'GROUP BY user_id')}
+        older = {row[0] for row in db.execute('SELECT e.user_id FROM personal_erasures e JOIN personal_erasure_times t '
+                                              'ON t.user_id=e.user_id WHERE t.at IS NOT e.at')}
+        orphaned = (' FROM personal_removal_times WHERE NOT EXISTS (SELECT 1 FROM personal_note_removals r WHERE '
+                    'r.guild_id=personal_removal_times.guild_id AND r.channel_id=personal_removal_times.channel_id AND '
+                    'r.user_id=personal_removal_times.user_id)')
+        left = {row[0] for row in db.execute('SELECT DISTINCT user_id' + orphaned)}
+        for user in sorted(set(deleted) | older | left):
+            at = erased(db, user)
+            if at is None:
+                continue
+            stamped = db.execute('SELECT at FROM personal_erasure_times WHERE user_id=?', (user,)).fetchone()
+            record_erasure(db, user, max(at, stamped[0] if stamped else at), None, deleted.get(user),
+                           removals_on_discord(db, user))  # And the removals' Discord times it left (fri #368).
+            db.execute('DELETE' + orphaned + ' AND user_id=?', (user,))  # In the erasure now.
+        db.execute('DELETE FROM personal_cutoff_floors')
 
 
 # A note's sources as recorded with its current time: anything else (none, or a time moved since) is unknown.

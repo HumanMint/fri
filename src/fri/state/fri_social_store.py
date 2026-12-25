@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import fri_member_summary as fms
 from .fri_channel_withdrawal import channel_of, withdrawn
-from .fri_member_summary import HELD_WRITE, current_writes, held_writes
+from .fri_member_summary import HELD_WRITE, current_writes, held_writes, replace_triggers
 from .fri_workspace_store import Workspace
 from .privacy import redact
 from .store import LOOP_SETTLED_SECONDS, Held
@@ -120,14 +120,7 @@ def task_triggers(db):
                 ('fri_tasks_summary_gone', 'AFTER DELETE ON fri_member_summaries', summary('1')),
                 ('fri_tasks_summary_replaced', 'AFTER UPDATE ON fri_member_summaries', summary(f'(NOT ({fms.COVERED}) OR {{}} IS NOT {now})')),
                 ('fri_tasks_own_writes_gone', 'AFTER DELETE ON fri_tasks', f"DELETE FROM fri_own_summary_writes WHERE kind='{TASKS_DEP}' AND item=OLD.id;"))
-    began = not db.in_transaction  # In one transaction, as summary_triggers does, so no start finds one missing.
-    if began:
-        db.execute('BEGIN IMMEDIATE')
-    for name, event, body in triggers:
-        db.execute(f'DROP TRIGGER IF EXISTS {name}')
-        db.execute(f'CREATE TRIGGER {name} {event} BEGIN {body} END')
-    if began:
-        db.commit()
+    replace_triggers(db, triggers)
     settle_tasks(db)  # And what an older controller left meanwhile (or before these triggers existed) ends the task too.
 
 
