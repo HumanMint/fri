@@ -43,7 +43,7 @@ def initialize(db):
         # controller, which leaves it alone. Such a note stays when a message is withdrawn (see Store._withdraw_notes).
         db.execute('ALTER TABLE personal_notes ADD COLUMN sources TEXT')
     if 'sources_at' not in {row[1] for row in db.execute('PRAGMA table_info(personal_notes)')}:
-        # The note's time when those sources were recorded (gene #145 round 2). An older controller that learns the
+        # The note's time when those sources were recorded (gene #145). An older controller that learns the
         # same note again moves its time and leaves both, so a note whose time moved since has stale sources: it's
         # judged as one of unknown source (see CURRENT), never by messages that may not be all that say it now.
         db.execute('ALTER TABLE personal_notes ADD COLUMN sources_at REAL')
@@ -124,7 +124,7 @@ def reconcile(db):
     - and a removal's time on Discord's clock (see record_removal) whose removals went while an older controller ran
       (its erasure, which never knew that time) is carried into the member's erasure too, whatever else that erasure
       left: Gene main before HumanMint/fri#368 carries the removals, on Gene's clock alone, and its own floors with
-      them (Sol round 1 of #234, B1). Then that record goes, as this Gene's own erasure deletes it.
+      them. Then that record goes, as this Gene's own erasure deletes it.
     Then no floor is left. A rollback to any older Gene, this one's predecessor included, never leaves a cutoff earlier
     than one this Gene had in force."""
     began = not db.in_transaction
@@ -206,8 +206,8 @@ MARGIN = 5
 def record_erasure(db, user, at, discord_at=None, removals=None, removals_discord=None, margin=0):
     """Gene's stamp of the member's erasure, and its cutoff on Discord's clock (see erased_on_discord): the Discord time
     of the message or interaction that asked, within SKEW of Gene's stamp, or Gene's stamp without one. Neither is ever
-    earlier than a cutoff already in force: an earlier erasure's (Sol round 1 of #213), or `removals`, the latest of
-    the member's note removals, which the erasure deletes (Sol round 2), and `removals_discord`, the same on Discord's
+    earlier than a cutoff already in force: an earlier erasure's, or `removals`, the latest of
+    the member's note removals, which the erasure deletes, and `removals_discord`, the same on Discord's
     clock (HumanMint/fri#368). A request that arrives late, after a newer erasure or removal, or after an outage,
     can't move a cutoff back and admit what was said before it; nor can Gene's clock stepping back. `margin`: with no
     Discord time, how far past Gene's stamp the cutoff is (Red's own deletion: MARGIN, HumanMint/fri#368)."""
@@ -329,7 +329,7 @@ def save(db, guild, scope, user, note, at, origin=None, provenance=None, sources
     sources: the Discord messages it was learned from, which take it when withdrawn (gene #141); None, unknown. The
     same note learned again comes from the newer message: the earlier one, withdrawn, no longer takes it.
     fenced: whether a removal fence refuses it (see removed): what's learned from what the member said before a
-    removal is. Their own edit in My memory isn't (Sol round 3 of #213): a fence holds back what was learned from
+    removal is. Their own edit in My memory isn't: a fence holds back what was learned from
     before it, never what they type or move now, and one kept at a later time, from Gene's clock running ahead, would.
     """
     if scope == SERVER and provenance is None:
@@ -493,7 +493,7 @@ def edit(store, guild, conversation, user, identifier, revision, source, action,
                 db.execute('DELETE FROM personal_notes WHERE id=?', (other['id'],))
         # An edit keeps the note where it shows, as the member's list labels it, wherever it is made. In their own
         # words now, so no removal fence refuses it; any other refusal undoes the edit, the note it replaces included,
-        # never a success with neither kept (Sol round 3 of #213, B3).
+        # never a success with neither kept.
         if note and not save(db, guild, scope, user, note, time.time(), row['origin'], (), (), fenced=False):
             raise ValueError('That preference can’t be replaced now. Open My memory again.')
         if action == 'keep':  # Out of the profile the way a removal goes, then saved only in this private chat.
