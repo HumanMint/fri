@@ -11,12 +11,9 @@ from .fri_agent_model import (
     Analysis,
     AnalysisErased,
     analysis_order,
-    claude_failed,
-    claude_sdk,
-    claude_usage,
     final_claude_message,
 )
-from .fri_chat import events, usage
+from .fri_chat import claude_failed, claude_sdk, claude_usage, events, usage
 from .fri_provider import (
     MAX_COST_MICROS,
     WEB_SEARCH_MICROS,
@@ -193,7 +190,7 @@ async def claude_web(chat, messages, instruction, model, effort, limit, ready, d
                 async with client.beta.messages.stream(**request) as stream:
                     opened = True
                     message, finished = await final_claude_message(stream)
-                used, charge = claude_usage(message, model)
+                used, charge = claude_usage(message, message.model or model)
                 search_count = getattr(getattr(message.usage, 'server_tool_use', None), 'web_search_requests', 0) or 0
                 cost = (min(cost + charge + WEB_SEARCH_MICROS * search_count, MAX_COST_MICROS)
                         if cost is not None and charge is not None else None)

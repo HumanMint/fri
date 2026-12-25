@@ -2,25 +2,22 @@
 
 import asyncio
 import contextvars
-import importlib
 import json
-import sys
-import time
 from dataclasses import dataclass
 
 import httpx
 
 from .fri_chat import (
-    CLAUDE_LATCH,
     claude_clean,
     claude_content,
-    claude_failover,
-    claude_key,
+    claude_failed,
+    claude_sdk,
+    claude_usage,
     events,
     usage,
 )
 from .fri_memory import CATEGORIES
-from .fri_provider import Failover, call, cost_micros, route
+from .fri_provider import Failover, call, route
 from .privacy import model_json
 from .subscription import RESOURCE, SubscriptionError
 
@@ -189,35 +186,6 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
     return Analysis({}, counters, status)
 
 
-async def claude_sdk(chat):
-    if (latch := chat.latched()) is not None:
-        raise Failover(latch['reason'])
-    key = claude_key()
-    if not key:
-        chat.claude_off = (time.monotonic() + CLAUDE_LATCH, 'auth', time.time())
-        raise Failover('auth')
-    try:
-        sdk = sys.modules.get('anthropic') or await asyncio.to_thread(importlib.import_module, 'anthropic')
-    except ImportError:
-        raise Failover('connection') from None
-    return sdk, key
-
-
-def claude_failed(chat, sdk, exc, opened):
-    reason = None if opened else claude_failover(sdk, exc)
-    if reason in ('auth', 'billing'):
-        chat.claude_off = (time.monotonic() + CLAUDE_LATCH, reason, time.time())
-    return reason
-
-
-def claude_usage(message, model):
-    data = message.usage
-    cached, created = data.cache_read_input_tokens or 0, data.cache_creation_input_tokens or 0
-    return {'input_tokens': data.input_tokens + cached + created, 'output_tokens': data.output_tokens,
-            'cached_input_tokens': cached, 'reasoning_output_tokens': None}, cost_micros(
-        message.model or model, data.input_tokens, data.output_tokens, cached, created)
-
-
 async def final_claude_message(stream):
     finished = False
     async for event in stream:
@@ -249,7 +217,7 @@ async def claude_analysis(chat, instruction, prepare_content, model, effort, sch
         if reason:
             raise Failover(reason, failed) from None
         return failed
-    counters, cost = claude_usage(message, model)
+    counters, cost = claude_usage(message, message.model or model)
     if not finished or message.stop_reason != 'end_turn':
         return Analysis({}, counters, 'incomplete', cost, model)
     try:
