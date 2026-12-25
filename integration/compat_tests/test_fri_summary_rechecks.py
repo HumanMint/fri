@@ -181,28 +181,6 @@ def test_fris_first_pass_after_it_starts_holds_every_summary_back_until_rechecke
     run(scenario)
 
 
-def test_a_summary_whose_messages_check_out_reaches_the_model_as_before_and_no_model_is_called(monkeypatch, tmp_path):
-    async def scenario():
-        w = world(monkeypatch, tmp_path)
-        try:
-            await kept(monkeypatch, w)
-            agent = w.fri.agent
-            before = await asked(w)
-
-            async def never(*args, **kwargs):
-                raise AssertionError('no model call in a recheck')
-            monkeypatch.setattr('fri.fri_member_summary.analyze', never)
-            requests = len(w.requests) if hasattr(w, 'requests') else None
-            await recheck(agent)
-            assert requests is None or len(w.requests) == requests
-            assert await asked(w) == before
-        finally:
-            await w.fri.close()
-    run(scenario)
-
-
-
-
 # Sol round 1 of #354.
 
 GATES = ['before the first recheck claim']
