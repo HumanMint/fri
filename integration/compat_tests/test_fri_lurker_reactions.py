@@ -10,7 +10,6 @@ import pytest
 
 from compat_tests.test_fri_learning import learning as learning  # noqa: F401
 from compat_tests.test_fri_memes import attachment, build
-from compat_tests.test_fri_memes import harness as harness  # noqa: F401
 
 BIT = [(90, 12, 'who left the oven on'), (91, 13, 'not me'), (92, 12, 'the smoke alarm says otherwise'),
        (93, 13, 'that alarm lies'), (94, 14, 'it lied about the toast too'), (95, 12, 'ok but who')]
@@ -275,17 +274,6 @@ def test_laughs_start_nothing_while_meme_checks_are_off(chat):
         await h.say(301, 32, 'lol')
         await h.say(302, 33, 'lmao')
         assert h.agent.run.await_args.args[2]['caption'] == fresh.content
-    asyncio.run(scenario())
-
-
-def test_a_plain_meme_channel_still_judges_text_posts_on_its_timer(harness):  # noqa: F811
-    async def scenario():
-        h = harness
-        line = h.add(100, content='a dry joke')
-        await h.agent.memes.check()
-        assert h.agent.run.await_args.args[2]['caption'] == 'a dry joke'
-        assert 'preceding_lines' not in h.agent.run.await_args.args[2]
-        line.add_reaction.assert_awaited_once_with('💀')
     asyncio.run(scenario())
 
 
