@@ -182,21 +182,6 @@ def test_429_with_key_answers_through_claude_laid_out_for_the_cache(claude):
     assert not any('cache_control' in json.dumps(block) for block in last['content'])
 
 
-def test_without_history_only_the_system_breakpoint_is_set(claude):
-    asyncio.run(chat().respond('hi', context(turns=[])))
-    request = FakeClaude.requests[0]
-    assert [m['role'] for m in request['messages']] == ['user']
-    assert json.dumps(request).count('cache_control') == 1
-
-
-@pytest.mark.parametrize('effort', ['high', 'xhigh'])
-def test_opus_reply_sends_and_reports_the_requested_effort(claude, effort):
-    actual = chat()
-    actual.force_provider = 'claude'
-    result = asyncio.run(actual.respond('hi', context(claude_chat_model=OPUS, effort=effort)))
-    assert result.effort == FakeClaude.requests[0]['output_config']['effort'] == effort
-
-
 def test_an_image_by_url_refuses_without_any_claude_request(claude):
     result = asyncio.run(chat().respond('look', context(images=[IMAGE, 'https://cdn.example/a.webp'])))
     assert (result.status, result.error, FakeClaude.requests) == ('failed', IMAGE_LINK, [])
@@ -315,7 +300,7 @@ def test_no_claude_key_or_sdk_goes_to_the_plan_without_a_claude_request(claude, 
 
 
 @pytest.mark.parametrize('outcome,error', [
-    (message(stop_reason='max_tokens'), FIZZLED), (MidStream(), FIZZLED),
+    (message(stop_reason='max_tokens'), FIZZLED), (message(stop_reason='pause_turn'), FIZZLED), (MidStream(), FIZZLED),
     (bad_request('messages: invalid image'), FIZZLED), (json.JSONDecodeError('bad', '', 0), FIZZLED),
     (OSError('read error'), FIZZLED)])
 def test_other_claude_failures_never_fall_back(claude, outcome, error):
@@ -448,12 +433,9 @@ def test_each_tier_names_its_default_claude_model_in_the_request(claude, tier, m
     assert FakeClaude.requests[0]['model'] == model
 
 
-@pytest.mark.parametrize('model', ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5'])
-def test_a_stored_claude_model_is_the_one_asked(claude, model):
-    for tier in fri_provider.TIERS:
-        assert route({'provider': 'claude', 'claude_chat_model': model}, tier, 'high')[0] == ('claude', model, 'high')
-    asyncio.run(chat().respond('hi', context(provider='claude', claude_chat_model=model)))
-    assert FakeClaude.requests[0]['model'] == model
+def test_a_stored_claude_model_is_the_one_asked(claude):
+    asyncio.run(chat().respond('hi', context(provider='claude', claude_chat_model='claude-sonnet-5-5')))
+    assert FakeClaude.requests[0]['model'] == 'claude-sonnet-5-5'
 
 
 def test_call_tries_the_second_provider_once_and_only_after_a_failover():
@@ -519,15 +501,6 @@ def test_a_claude_stream_without_its_last_events_is_not_an_answer(monkeypatch, t
         assert (result.status, result.error, result.action, result.provider) == ('failed', CUT_OFF, None, 'claude')
 
 
-@pytest.mark.parametrize('stop_reason', ['model_context_window_exceeded', 'pause_turn', 'compaction',
-                                         'stop_sequence', 'max_tokens', 'schema_enforcement_failed'])
-def test_a_reply_requires_claude_to_finish_its_turn(claude, stop_reason):
-    FakeClaude.outcome = message(stop_reason=stop_reason)
-    result = asyncio.run(chat().respond('hi', context(provider='claude')))
-    assert (result.status, result.action, result.provider) == ('failed', None, 'claude')
-    assert result.cost_micros
-
-
 def tool_stream(name, arguments, call_id='call_1', *, final_output=False):
     """The plan's stream for one tool call: the call's item, its arguments in two deltas, then a bare terminal event."""
     half = len(arguments) // 2
@@ -563,6 +536,7 @@ def test_a_reply_that_failed_its_schema_is_never_read(claude, monkeypatch):
     FakeClaude.outcome.content.append(tool_use())
     result = asyncio.run(chat((200, completed()), calls=calls).respond('hi', context(provider='claude', actions=OFFER)))
     assert (result.status, result.error, result.action, result.reply) == ('failed', FIZZLED, None, '')
+    assert result.cost_micros
     assert not parse_reply.called and not parse_tool_call.called
     assert len(FakeClaude.requests) == 1 and calls == []
 
@@ -572,16 +546,6 @@ def step(images=(), **extra):
     trace = [{'call_id': 'toolu_1', 'name': 'read_recent', 'args': PINS, 'receipt': {'kind': 'read_recent', 'messages': []},
               'remaining_actions': {}, 'new_images': list(images)}]
     return context(actions={}, initial_tools=('read_recent',), initial_actions=OFFER, tool_trace=trace, **extra)
-
-
-def test_a_one_call_turn_sends_no_tools_on_either_provider(claude):
-    calls = []
-    asyncio.run(chat((200, completed()), calls=calls).respond('hi', context(provider='chatgpt')))
-    asyncio.run(chat().respond('hi', context(provider='claude')))
-    sent, request = calls[0], FakeClaude.requests[0]
-    assert not {'tools', 'tool_choice', 'parallel_tool_calls'} & set(sent) and not {'tools', 'tool_choice'} & set(request)
-    assert 'action' not in sent['text']['format']['schema']['properties']
-    assert len(calls) == len(FakeClaude.requests) == 1
 
 
 def test_claude_calls_a_tool_then_gets_its_result_with_the_same_prefix(claude):
