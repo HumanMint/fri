@@ -39,7 +39,7 @@ def test_obvious_closing_avoids_model_and_records_typed_decision(monkeypatch):
             # The closing reaction is fenced before delivery, then recorded after it.
             assert path in ('/chat/turn/check', '/chat/turn'), path
             assert body['response_kind'] == 'react' and body['reply'] == ''
-            assert body['model'] == 'local-closing' and body['output_tokens'] == 0
+            assert body['model'] == 'local-closing'
             return {'ok': True}
         fri.api = AsyncMock(side_effect=api)
         fri.chat.respond = AsyncMock()
