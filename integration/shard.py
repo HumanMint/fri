@@ -1,7 +1,7 @@
 """Runs one share of the collected tests: `FRI_SHARD=i/n` keeps every n-th test from the i-th, in collection
 order, and deselects the rest. Every shard collects the same list, so the n shards together run each test exactly
-once. Per test rather than per file, so a slow file is spread across shards. The shards leave out the tests in ALONE,
-which `FRI_SHARD=alone` runs. Unset or empty runs everything."""
+once. Per test rather than per file, so a slow file is spread across shards. Unit and integration shards leave out
+the tests in ALONE, which `FRI_SHARD=alone` runs; state shards keep all of theirs. Unset or empty runs everything."""
 import os
 
 import pytest

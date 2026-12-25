@@ -10,8 +10,8 @@
 # venv: the exact Gene commit in docs/integration-pair.json (verified_controller_commit), extracted with
 # `git archive` and given its own venv from that commit's uv.lock, with the controller coming from
 # fri.state. `setup fri` and `check unit state integration ruff` never touch Gene.
-# FRI_SHARD=i/n runs one share of unit, state and integration without the timed tests; FRI_SHARD=alone runs only
-# those of unit and integration, and nothing may run beside them (integration/shard.py has the list).
+# FRI_SHARD=i/n runs one share of unit, state or integration. Unit and integration shards leave out the timed tests
+# (listed in integration/shard.py), which FRI_SHARD=alone runs with nothing beside them; state shards keep theirs.
 # Environment overrides: GENE_SHA, GENE_REPO (default ../gene), FRI_OFFLINE_CACHE, FRI_OFFLINE_KEEP (cached Gene commits kept besides the current one, default 10;
 # setup removes older ones unused for 7 days), FRI_VENV (default .venv), FRI_OFFLINE_LEG_TIMEOUT (a coreutils `timeout` duration per leg, default 45m), OFFLINE_ISOLATION=python to accept the Python-only
 # guard (best effort) inside an outer network-denied sandbox. Bash 3.2 compatible (macOS /bin/bash).
