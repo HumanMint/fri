@@ -311,9 +311,10 @@ suite() {
 split() {
   local jobs=$1 self=$FRI/scripts/offline-checks.sh leg shares i pieces='' timed='' rest='' failed=0
   shift
-  for leg in "$@"; do
+  for leg in integration state unit red ruff; do  # The longest leg first.
+    case " $* " in *" $leg "*) ;; *) continue ;; esac
     case $leg in
-      integration) shares=$((jobs * 2)) timed="$timed $leg" ;;  # The longest leg first.
+      integration) shares=$((jobs * 2)) timed="$leg" ;;
       state) shares=$jobs ;;
       unit) shares=1 timed="$timed $leg" ;;
       *) rest="$rest $leg"; continue ;;
@@ -321,8 +322,10 @@ split() {
     i=0
     while [ "$i" -lt "$shares" ]; do pieces="$pieces$i/$shares $leg "; i=$((i + 1)); done
   done
-  # shellcheck disable=SC2086,SC2016  # Words are split on purpose; $0 to $2 are for the inner shell.
-  printf '%s %s\n' $pieces | xargs -P "$jobs" -n 2 sh -c 'FRI_SHARD=$1 exec "$0" check "$2"' "$self" || failed=1
+  # 255 stops xargs from starting more shares once this script is gone.
+  # shellcheck disable=SC2086,SC2016  # Words are split on purpose; $0 to $3 are for the inner shell.
+  printf '%s %s\n' $pieces | xargs -P "$jobs" -n 2 \
+    sh -c 'kill -0 "$1" 2>/dev/null || exit 255; FRI_SHARD=$2 exec "$0" check "$3"' "$self" "$$" || failed=1
   # shellcheck disable=SC2086
   if [ -n "$timed" ]; then FRI_SHARD=alone "$self" check $timed || failed=1; fi
   # shellcheck disable=SC2086
@@ -337,7 +340,7 @@ check() {
   for leg in $legs; do
     case $leg in unit | state | integration | red | ruff) ;; *) die "unknown leg: $leg (use unit, state, integration, red, ruff)" ;; esac
   done
-  case $jobs in '' | *[!0-9]* | 0) die "FRI_OFFLINE_JOBS must be a whole number from 1, got: $jobs" ;; esac
+  case $jobs in '' | *[!0-9]* | 0*) die "FRI_OFFLINE_JOBS must be a whole number from 1, got: $jobs" ;; esac
   case " $legs " in
     *" red "*)
       need_gene
