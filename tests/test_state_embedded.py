@@ -187,12 +187,6 @@ def test_a_taken_outside_port_is_an_oserror_and_leaves_no_listener_bound(tmp_pat
     assert leftover == []  # so no server task or client is left running.
 
 
-def free_port():
-    with socket.socket() as probe:
-        probe.bind(('127.0.0.1', 0))
-        return probe.getsockname()[1]
-
-
 def test_a_database_symlinked_into_the_data_folder_is_refused(tmp_path):
     (tmp_path / 'data').mkdir()
     (tmp_path / 'state').mkdir()

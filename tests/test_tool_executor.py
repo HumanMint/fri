@@ -42,9 +42,6 @@ def test_bad_arguments_are_rejected(action):
 @dataclass
 class Actions:
     answers: list
-    public: bool = False
-    channel: str = '77'
-    user: int = 101
     ran: list = field(default_factory=list)
     private_evidence: bool = False
     private: tuple = ()  # Reads that taint the turn.
