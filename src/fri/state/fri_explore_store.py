@@ -1,7 +1,6 @@
 """Persistent, scoped archive coverage. Plans and historical observations are never authority."""
 
 import datetime as dt
-import json
 import time
 
 
@@ -53,12 +52,3 @@ def erase(db, user):
         db.execute(f'DELETE FROM {table} WHERE user_id=?', (user,))
     # Search terms/reasons may derive from several members; clear them conservatively.
     db.execute('DELETE FROM fri_explore_queries')
-    row = db.execute('SELECT value FROM agent_state WHERE key="learning_claim"').fetchone()
-    if row and row[0] != 'null':
-        claim = json.loads(row[0])
-        if claim.get('mode') == 'explore':
-            claim.pop('exploration', None)
-            claim.pop('plan', None)
-            claim.pop('target', None)
-            claim['privacy_invalidated'] = True
-            db.execute('UPDATE agent_state SET value=? WHERE key="learning_claim"', (json.dumps(claim),))

@@ -5,11 +5,9 @@ import unicodedata
 
 from .state.gene_controls import (  # noqa: F401
     COMMANDS,
-    CORRECTION_SECONDS,
     arguments,
     control_text,
     current_music_context,
-    grounded,
     quick_control,
 )
 

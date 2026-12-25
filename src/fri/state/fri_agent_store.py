@@ -87,6 +87,10 @@ def initialize(db):
         # Authors' privacy revisions observed when the summary was made; older rows fail closed.
         db.execute("ALTER TABLE agent_summaries ADD COLUMN revisions TEXT NOT NULL DEFAULT '{}'")
     ls.initialize(db)  # What each report and channel summary read (gene #244).
+    # Archive exploration is gone: a claim it left holds members' words, and its settings mean nothing now.
+    db.execute("DELETE FROM agent_state WHERE key='learning_claim' AND json_valid(value) "
+               "AND json_extract(value,'$.mode')='explore'")
+    db.execute("UPDATE agent_state SET value=json_remove(value,'$.exploration_enabled','$.exploration_days') WHERE key='config'")
 
 
 class AgentStore:
@@ -136,8 +140,7 @@ class AgentStore:
     def state(self):
         with self.store.connection() as db:
             # Provider settings sit beside config, not in it: Fri's owner-settings model reads config whole.
-            return {'config': {key: value for key, value in self.config(db).items()
-                               if key not in ('exploration_enabled', 'exploration_days')}, 'version': self.get(db, 'version', 0), **self.store._providers(db),
+            return {'config': self.config(db), 'version': self.get(db, 'version', 0), **self.store._providers(db),
                     'auto_repairs_enabled': self.store._setting(db, 'repair_policy') == 'existing-features-v1',
                     'learning_schedule': self.learning_schedule(db, time.time()),
                     'started': self.get(db, 'started', 0),
@@ -255,8 +258,6 @@ class AgentStore:
                     if type(deadline) in (int, float) and deadline >= at:
                         self.put(db, key, deadline-(at-now))
                 return interrupted()
-            if pending and pending.get('mode') == 'explore':
-                return interrupted()
             if manual and now < self.get(db, 'manual_learning_after', 0):
                 return blocked('An owner-requested pass can run at most once every five minutes.')
             if not manual and now < self.get(db, 'next_learning', 0):
@@ -342,8 +343,6 @@ class AgentStore:
         now = time.time()
         if not isinstance(result.get('notes', []), list) or not isinstance(result.get('summary', ''), str):
             raise ValueError('Invalid summary output')
-        if not isinstance(result.get('observations', []), list):
-            raise ValueError('Invalid historical observations')
         # Each proposed note is read against the words of every record it may come from, before the write lock is
         # taken (gene #203); which record counts is decided inside.
         checked = {(index, row['text']): personal_note(candidate, row['text'])
@@ -356,8 +355,6 @@ class AgentStore:
             claim = self.get(db, 'learning_claim')
             if not claim or claim['id'] != batch_id:
                 raise ValueError('Learning claim expired or already completed')
-            if claim.get('mode') == 'explore':
-                raise ValueError('Archive exploration is no longer supported')
             from .store import WITHDRAWN_SECONDS
             # Fences past their week go first, so one the claim depends on invalidates it as it goes (gene #163).
             db.execute('DELETE FROM chat_message_fences WHERE at<?', (now-WITHDRAWN_SECONDS,))
@@ -486,18 +483,13 @@ class AgentStore:
             config = self.config(db)
             day = int((now-self.get(db, 'started', now))//86400)
             budget = self.get(db, 'budget', {})
-            from .fri_learning_sources import SHOWN_SUMMARY, shown
             reports = [dict(r) for r in db.execute(
-                "SELECT r.id,r.at,r.body,r.delivered,coalesce(s.held,0) AS held FROM agent_reports r LEFT JOIN "
-                "fri_learning_sources s ON s.kind='report' AND s.item=r.id WHERE r.at>? ORDER BY r.at DESC LIMIT 3",
-                (now-7*86400,))]
-            for report in reports:  # One held back shows no words (gene #244).
-                report['body'] = shown(report['id'], report['body'], {}, report.pop('held'))[0].replace(
-                    'Untrusted summary:', 'Conversation summary:')
+                'SELECT id,at,body,delivered FROM agent_reports WHERE at>? ORDER BY at DESC LIMIT 3', (now-7*86400,))]
+            for report in reports:
                 channel = re.search(r'Channel: <#(\d+)>', report['body'])
                 report['channel_id'] = channel[1] if channel else None
             summaries = [{k: r[k] for k in ('channel_id', 'body', 'at')} for r in db.execute(
-                f'SELECT channel_id,body,at,authors,revisions FROM agent_summaries WHERE at>? AND {SHOWN_SUMMARY} '
+                'SELECT channel_id,body,at,authors,revisions FROM agent_summaries WHERE at>? '
                 'ORDER BY at DESC LIMIT 5', (now-2*86400,))
                 if r['channel_id'] in self.settings.agent_history_channels.split(',')
                 and self._summary_current(db, r)]  # The same revision fence as ordinary context.
@@ -520,9 +512,8 @@ class AgentStore:
         """Each user's profile in the channel, on one connection and one read of the channel's summary."""
         guild = guild or self.settings.guild_id
         with self.store.connection() as db:
-            from .fri_learning_sources import SHOWN_SUMMARY
-            row = db.execute(f'SELECT body,authors,revisions FROM agent_summaries WHERE channel_id=? AND at>? '
-                             f'AND {SHOWN_SUMMARY}', (channel, time.time()-2*86400)).fetchone()  # Not one held back.
+            row = db.execute('SELECT body,authors,revisions FROM agent_summaries WHERE channel_id=? AND at>?',
+                             (channel, time.time()-2*86400)).fetchone()
             if row and not self._summary_current(db, row):
                 row = None  # Left for prune_expired: a read writes nothing.
             return {user: self._profile(db, channel, user, guild, row) for user in dict.fromkeys(users)}
@@ -551,10 +542,8 @@ class AgentStore:
             return False
         return all(self.store._privacy_state(db, author) == (revision, True) for author, revision in revisions.items())
 
-    # A report with its card, and whether it's held back (gene #244).
-    REPORT = ("SELECT r.id,r.at,r.body,c.body AS card,coalesce(s.held,0) AS held FROM agent_reports r LEFT JOIN "
-              "agent_report_cards c ON c.report_id=r.id LEFT JOIN fri_learning_sources s ON s.kind='report' AND "
-              "s.item=r.id ")
+    REPORT = ('SELECT r.id,r.at,r.body,c.body AS card FROM agent_reports r LEFT JOIN agent_report_cards c ON '
+              'c.report_id=r.id ')
 
     def reports(self):
         """The outbox Fri delivers after each pass: one report a read, as it is then, since Fri sends what a read handed
@@ -566,15 +555,12 @@ class AgentStore:
             rows = [dict(r) for r in db.execute(self.REPORT+'WHERE r.delivered=0 ORDER BY r.at<?, r.at LIMIT 1', (now-ls.KEPT,))]
         for r in rows:  # Past its week: its wordless breadcrumb now, whether or not prune_expired has run (a read writes nothing).
             if r['at'] < now-ls.KEPT and (gone := ls.expired_projection(r)):
-                r['body'], r['card'], r['held'] = *gone, 0  # Wordless, and shown as it is, not as held.
+                r['body'], r['card'] = gone
         return [self.report_row(r) for r in rows]
 
     @staticmethod
     def report_row(row):
-        """As delivered and shown: one held back as a wordless placeholder (see fri_learning_sources.shown)."""
-        from .fri_learning_sources import shown
-        body, card = shown(row['id'], row['body'], json.loads(row['card']) if row['card'] else {}, row['held'])
-        return {'id': row['id'], 'body': body, 'card': card}
+        return {'id': row['id'], 'body': row['body'], 'card': json.loads(row['card']) if row['card'] else {}}
 
     def report(self, report_id):
         with self.store.connection() as db:
@@ -587,9 +573,8 @@ class AgentStore:
 
     def usage(self, since=None):
         """Totals per role, model and effort; since (Unix seconds) keeps only attempts recorded from then on."""
-        marked = {} if since is None else {'since': since}
         with self.store.connection() as db:
-            return [{**dict(r), **marked} for r in db.execute('SELECT coalesce(r.role,"conversation") AS role,u.model,u.effort,'
+            return [dict(r) for r in db.execute('SELECT coalesce(r.role,"conversation") AS role,u.model,u.effort,'
                 'count(*) AS attempts,sum(u.input_tokens) AS input_tokens,sum(u.output_tokens) AS output_tokens,'
                 'sum(u.input_tokens IS NULL OR u.output_tokens IS NULL) AS unknown_attempts,'
                 'sum(u.reasoning_output_tokens) AS reasoning_tokens,sum(u.cached_input_tokens) AS cached_tokens,'

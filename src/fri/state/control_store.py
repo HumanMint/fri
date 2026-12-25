@@ -6,7 +6,7 @@ import time
 import uuid
 
 from .fri_context import ChatSource
-from .gene_controls import COMMANDS, CORRECTION_SECONDS, arguments
+from .gene_controls import COMMANDS, arguments
 
 
 def initialize(db):
@@ -49,24 +49,6 @@ def source_used(db, guild, source_id):
                            'SELECT 1 FROM gene_control_origins WHERE id=? LIMIT 1', (key, key)).fetchone())
 
 
-def correction_selection(db, user, guild, conversation):
-    """The latest finished play in the window and whether its correction marker is present."""
-    for row in db.execute('SELECT id,payload FROM gene_controls WHERE user_id=? AND created>? AND state=? '
-                          'ORDER BY created DESC', (user, time.time()-CORRECTION_SECONDS, 'finished')):
-        payload = json.loads(row['payload'])
-        if (payload.get('action') == 'play' and payload.get('guild_id') == guild and
-                payload.get('conversation_id') == conversation):
-            used = db.execute('SELECT 1 FROM gene_control_origins WHERE id=?',
-                              (source_key(guild, 'correction:'+row['id']),)).fetchone()
-            return (row['id'], bool(used))
-    return (None, False)
-
-
-def correctable(db, user, guild, conversation):
-    selected, used = correction_selection(db, user, guild, conversation)
-    return None if used else selected
-
-
 class Controls:
     def __init__(self, store):
         self.store = store
@@ -99,47 +81,23 @@ class Controls:
                 'limits': 'A fresh heartbeat and command poll do not prove a command completed or audio is audible. '
                           'A stale poll may mean a command is busy. No shell, process logs, or restart access.'}
 
-    def correctable(self, user, guild, conversation):
-        """Whether a correction ("not that one, X") would find a play of theirs to put right here now."""
-        with self.store.connection() as db:
-            return correctable(db, user, guild, conversation) is not None
-
     def receipt(self, row):
-        """The single projection shared by selection and exact-row recheck."""
+        """What Fri may show of a stored command."""
         payload = json.loads(row['payload'])
         receipt = {'at': row['created'], 'action': payload['action'], 'argument': payload['argument'],
-            'grounded': bool(payload.get('grounded')), 'state': row['state'],
-            'channel_id': payload['target_channel_id'], 'result': self._result(row)}
+            'state': row['state'], 'channel_id': payload['target_channel_id'], 'result': self._result(row)}
         if receipt['result'].get('output'):
             receipt['result']['output'] = receipt['result']['output'][:1000]
         return receipt
 
-    def recent_rows(self, user, guild, conversation, db=None):
-        if db is None:
-            with self.store.connection() as db:
-                return self.recent_rows(user, guild, conversation, db)
-        rows = db.execute('SELECT * FROM gene_controls WHERE user_id=? AND created>? '
-                          'ORDER BY created DESC LIMIT 30', (user, time.time()-86400)).fetchall()
-        selected = []
-        for row in rows:
-            payload = json.loads(row['payload'])
-            if payload.get('guild_id') != guild or payload.get('conversation_id') != conversation:
-                continue
-            selected.append((row, self.receipt(row)))
-            if len(selected) == 3:
-                break
-        return selected
-
     def recent(self, user, guild, conversation):
-        """Small dated receipts, scoped like the original command and erased with chats."""
-        return [receipt for _, receipt in self.recent_rows(user, guild, conversation)]
-
-    def recent_state(self, user, guild, conversation):
-        """The receipts and whether a correction would find a play, in one connection (none to ask when no receipt)."""
+        """The last three dated receipts, scoped like the original command and erased with chats."""
         with self.store.connection() as db:
-            rows = self.recent_rows(user, guild, conversation, db)
-            return {'receipts': [receipt for _, receipt in rows],
-                    'correctable': bool(rows) and correctable(db, user, guild, conversation) is not None}
+            rows = db.execute('SELECT * FROM gene_controls WHERE user_id=? AND created>? '
+                              'ORDER BY created DESC LIMIT 30', (user, time.time()-86400)).fetchall()
+        selected = [row for row in rows if (payload := json.loads(row['payload'])).get('guild_id') == guild
+                    and payload.get('conversation_id') == conversation]
+        return [self.receipt(row) for row in selected[:3]]
 
     def enqueue(self, body):
         source = ChatSource.model_validate(body['source']).check(body['guild_id'], body['conversation_id'], body['user_id'])
@@ -173,7 +131,7 @@ class Controls:
                 if not burst or (pending and pending['source']['id'] != burst['source']['id']):
                     raise ValueError('That split request is no longer valid. Send a complete request.')
                 pending = burst
-            body = {k: v for k, v in body.items() if k not in ('continuation', 'correction_of')}
+            body = {k: v for k, v in body.items() if k != 'continuation'}
             if body.get('continuation_id') or body.get('burst_origin'):  # An answer to Fri's question, or the rest of a split request.
                 if (not pending or body.get('continuation_id') != pending['source']['id'] or
                         not completion(pending, body['request_text'], body['action'], body['argument'],
@@ -183,8 +141,6 @@ class Controls:
                 if source_used(db, body['guild_id'], pending['source']['id']):
                     raise ValueError('This request was already handled')
                 body['continuation'] = continuation_fields(pending)
-            elif body['action'] == 'play' and not slots and (prior := correctable(db, body['user_id'], body['guild_id'], body['conversation_id'])):
-                body['correction_of'] = prior  # Pinned Gene still needs this marker to run a correction.
             if not slots and db.execute('SELECT 1 FROM gene_controls WHERE user_id=? AND created>?', (body['user_id'], time.time()-3)).fetchone():
                 raise ValueError('Give Gene a moment before another action')
             db.execute('INSERT INTO gene_controls(id,user_id,created,state,payload) VALUES (?,?,?,?,?)',
@@ -192,9 +148,6 @@ class Controls:
             if body.get('continuation'):
                 db.execute('INSERT INTO gene_control_origins VALUES (?,?)',
                            (source_key(body['guild_id'], pending['source']['id']), time.time()))
-            if body.get('correction_of'):
-                db.execute('INSERT INTO gene_control_origins VALUES (?,?)',
-                           (source_key(body['guild_id'], 'correction:'+body['correction_of']), time.time()))
             clear(db, body['guild_id'], body['conversation_id'], body['user_id'])
         return {'id': identifier}
 

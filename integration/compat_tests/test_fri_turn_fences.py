@@ -215,7 +215,7 @@ def test_own_command_words_still_run_with_peers_in_context(monkeypatch, tmp_path
     async def scenario():
         fri, _, store, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
         seen = []
-        controls, deliver = queue_play(store, seen)
+        _, deliver = queue_play(store, seen)
         store.save_chat('123', 'public:1', '20', 0, 'fri what did ash say?', MARKER, 'm', 'high',
                         source=history_source(), provenance=[{'user_id': '30', 'revision': 0}])
         event = message(text)
@@ -226,7 +226,6 @@ def test_own_command_words_still_run_with_peers_in_context(monkeypatch, tmp_path
             with patch('fri.fri_actions.asyncio.sleep', new=deliver):
                 result = await fri.talk(123, 1, 20, event.content, 'public', event=event)
             assert seen == [argument] and result.turn['provenance'] == [{'user_id': '30', 'revision': 0}]
-            assert [row['grounded'] for row in controls.recent('20', '123', 'public:1')] == [True]
         finally:
             await fri.close()
     asyncio.run(scenario())

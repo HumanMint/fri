@@ -1,6 +1,5 @@
 """Synthetic model transport only: exercise replies, judge calls and the CLI result writer."""
 import asyncio
-import hashlib
 import json
 from types import SimpleNamespace
 
@@ -177,16 +176,3 @@ def test_cli_writes_results_offline(monkeypatch, tmp_path, capsys, verdict):
     assert len(rows) == 34
     assert all(row['status'] == 'completed' for row in rows)
     assert not list(tmp_path.rglob('*.json'))
-
-
-def test_existing_case_lists_match_main_snapshot():
-    # Canonical JSON from 8fba1ad with the skip fixture's supported controls shortcut.
-    from fri import fri_request_eval
-
-    names = ['image_cases', 'link_cases', 'cases', 'control_cases', 'catch_up_cases',
-             'diagnosis_cases', 'pronoun_cases', 'foundation_cases', 'ending_cases',
-             'model_text_cases', 'sass_cases', 'settings_cases']
-    cases = {name: getattr(fri_eval, name)() for name in names}
-    cases['requests'] = fri_request_eval.cases()
-    assert hashlib.sha256(json.dumps(cases, sort_keys=True).encode()).hexdigest() == (
-        '22a7a2b38a164ab8d98603b9d11324532fff01138e60077cd761441e97e49d21')

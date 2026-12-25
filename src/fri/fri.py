@@ -1030,11 +1030,11 @@ class Fri(discord.Client):
                     from .fri_images import image_context
                     actions.image_context = image_context(context)
                 if actions:
-                    from .gene_controls import current_music_context, grounded
+                    from .gene_controls import current_music_context
                     recent = await self.api('POST', '/controls/recent', scope)
                     receipts = recent.get('receipts', [])
                     readable = await actions.channels(fresh=True) if receipts else {}
-                    context['gene_receipts'] = grounded([r for r in receipts if r['channel_id'] in readable])
+                    context['gene_receipts'] = [r for r in receipts if r['channel_id'] in readable]
                     actions.sources.update(r['channel_id'] for r in context['gene_receipts'])
                     actions.music_context = current_music_context(context['gene_receipts'])
                 text = clean(text, 4000)

@@ -1540,9 +1540,7 @@ class Store:
         from .fri_memory_search import withdraw_messages
         withdraw_messages(db, guild_id, sources)  # Lore and self-model resting on it.
         from .fri_learning_sources import withdraw as withdraw_learning
-        # A learning report, channel summary or archive observation that read it (gene #244), said in this
-        # conversation: a public channel's, or none that learning reads (a DM).
-        withdraw_learning(db, [message_id], said_in=conversation_id[7:] if conversation_id.startswith('public:') else '')
+        withdraw_learning(db, [message_id])  # A learning report, channel summary or archive observation that read it (gene #244).
         if deleted:  # Others' replies that carried it, or Fri's reply to it, which may repeat it.
             if recorded:
                 Store._deleted(db, guild_id, message_id, now, user_id, current)
@@ -1673,8 +1671,7 @@ class Store:
                     or lore_naming(db, guild_id, json.loads(ids)) or research_naming(db, guild_id, json.loads(ids))):
                 return {'ok': True, 'removed': 0}
             db.execute('BEGIN IMMEDIATE')  # Read again once locked: a save may have landed in between.
-            # A learning report, channel summary or archive observation that read one, whatever else holds it (gene
-            # #244). By ID, with no channel to go by: one with no record of what it read is only held back.
+            # A learning report, channel summary or archive observation that read one, whatever else holds it (gene #244).
             withdraw_learning(db, json.loads(ids))
             summaries_taken(db, guild_id, json.loads(ids))  # And a member summary or a build in flight (gene #249).
             withdraw_messages(db, guild_id, json.loads(ids))  # And lore or self-model resting on one.

@@ -1,6 +1,7 @@
 """fri_eval's provider choice and per-case timing, offline."""
 
 import json
+from types import SimpleNamespace
 
 import pytest
 from test_eval_baselines import run_main
@@ -29,7 +30,8 @@ def test_each_line_names_its_provider_and_time(monkeypatch, tmp_path, capsys, st
     async def respond(text, context):
         return ChatResult(status='completed', reply='sure.', provider='claude', elapsed_ms=1234, cost_micros=7,
                           model='claude-opus-5-5')
-    chat, _, posted = run_main(monkeypatch, tmp_path, respond, 'pronouns', status, stored=acknowledged, provider=flag)
+    chat = SimpleNamespace(force_provider=None, claude_chat_model='', respond=respond)
+    _, _, posted = run_main(monkeypatch, tmp_path, None, 'pronouns', status, chat=chat, stored=acknowledged, provider=flag)
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert rows and all(row['provider'] == 'claude' and row['elapsed_ms'] == 1234 for row in rows)
     assert chat.force_provider == expected and chat.claude_chat_model == status.get('claude_chat_model', '')

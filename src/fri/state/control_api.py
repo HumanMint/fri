@@ -31,7 +31,6 @@ class Control(Scope):
     addressed_bot_id: str = Field(default='', pattern=r'^(?:[0-9]{1,25})?$')
     burst_origin: SourceText | None = None
     turn: str = Field(default='', pattern=r'^(?:[0-9a-f]{32})?$')  # Fri's turn that asked.
-    grounded: bool = False  # The companion kept the argument to the member's own words.
 
 
 class Poll(BaseModel):
@@ -94,10 +93,6 @@ def check_controls_scope(settings, body):
         raise HTTPException(403, 'Gene controls and repair reports are available only in its configured server or member DMs')
 
 
-def read_recent_controls(controls, body):
-    return controls.recent_state(body.user_id, body.guild_id, body.conversation_id)
-
-
 def register(app, store, settings, auth, poll_wait=0.0):
     controls, signals = Controls(store), ControlSignals()
     app.state.control_signals = signals
@@ -128,8 +123,7 @@ def register(app, store, settings, auth, poll_wait=0.0):
     @app.post('/controls/recent', dependencies=[auth('fri')])
     def recent(body: Scope):
         scope(body)
-        # `correctable`: a play of theirs a correction could put right, which the three receipts may not show.
-        return read_recent_controls(controls, body)
+        return {'receipts': controls.recent(body.user_id, body.guild_id, body.conversation_id)}
 
     @app.post('/controls', dependencies=[auth('fri')])
     def enqueue(body: Control):

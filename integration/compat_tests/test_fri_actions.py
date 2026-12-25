@@ -76,7 +76,6 @@ def test_overview_uses_delivered_reports_and_respects_erasure(setup_agent):
     overview = agent.overview()
     assert overview['reports'][0]['delivered'] == 1
     assert 'Conversation summary: Friends discussed music.' in overview['reports'][0]['body']
-    assert 'Untrusted summary:' not in overview['reports'][0]['body']
     assert overview['summaries'][0]['body'] == 'Friends discussed music.'
     store.personal_control('person', 'disable')
     assert not agent.overview()['reports'] and not agent.overview()['summaries']

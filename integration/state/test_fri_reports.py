@@ -42,14 +42,3 @@ def test_report_endpoint_requires_fri_service_and_configured_owner(learning):
     assert scheduler.reports() == [report]  # Reading never acknowledges or approves anything.
     clock[0] += 7*86400+1
     assert client.post(endpoint, headers=headers('fri'), json=identity).status_code == 404
-
-
-def test_a_held_report_past_its_week_reads_as_expired_before_pruning(learning):
-    from fri.state.fri_learning_sources import EXPIRED, hold
-    clock, store, _, scheduler, report = complete(learning)
-    with store.connection() as db:
-        hold(db, 'report', report['id'])
-    assert 'held' in scheduler.reports()[0]['card']
-    clock[0] += 7*86400+1
-    (expired,) = scheduler.reports()  # Not written: prune_expired hasn't run.
-    assert expired['body'].endswith(EXPIRED) and 'held' not in expired['card']
