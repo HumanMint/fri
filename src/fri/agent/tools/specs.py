@@ -2,10 +2,10 @@
 
 import discord
 
-from ...fri_history_search import FIELDS as HISTORY_FIELDS  # noqa: F401
 from ...fri_history_search import valid_action
 from .text import (
     CLARIFY,
+    HISTORY_SEARCH,
     HISTORY_SEARCH_DM,
     LEARNING_OVERVIEW,
     PREVIEW_VOICE,
@@ -17,17 +17,6 @@ from .text import (
     WEB_SOURCES,
     WEB_SOURCES_OUTSIDE,
 )
-from .text import (
-    HISTORY_SEARCH as HISTORY_SEARCH,
-)
-from .text import (
-    WEB_REFINE as WEB_REFINE,
-)
-from .text import (
-    WEB_SEARCH as WEB_SEARCH,
-)
-
-STRING = {'type': 'string'}
 
 
 async def history_search(actions, offering):
