@@ -23,8 +23,8 @@ from fri.state.store import Store
 
 
 @pytest.mark.parametrize('outcome,expected', [
-    ('note', '1 new note'), ('empty', 'No matching messages'),
-    ('error', 'couldn’t finish')])
+    ('note', '1 new note'), ('ineligible', 'none eligible'),
+    ('empty', 'No matching messages'), ('error', 'couldn’t finish')])
 def test_reports_describe_real_results_without_inventing_learning(learning, outcome, expected):
     _, _, settings, _, report = complete(learning, outcome)
     text = summary(report)
@@ -34,7 +34,7 @@ def test_reports_describe_real_results_without_inventing_learning(learning, outc
     if outcome != 'note':
         assert not report['card']['saved_preferences'] and 'Saved 1' not in text
     else:
-        assert 'Saved 1 stated preference' in text
+        assert 'Music discussion' in text and 'Saved 1 stated preference' in text
     restored = AgentStore(Store(settings.db), settings)
     assert restored.report(report['id']) == report
     assert restored.reports() == [report]
