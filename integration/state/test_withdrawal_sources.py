@@ -14,11 +14,8 @@ keep them out of a request while a withdrawal is still on its way (fri #215).
 import time
 
 import pytest
-from fastapi.testclient import TestClient
 
 from fri.state import store as controller
-from fri.state.api import create_app
-from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore
 from fri.state.fri_memory_store import entries
 from fri.state.store import Conflict, Store
@@ -29,17 +26,6 @@ from state.test_turn_withdrawal import MARKER, inputs, withdraw
 
 LIKE = 'i like lavender bicycles'
 CAPABILITY = 'withdrawal-sources'
-
-
-@pytest.fixture
-def world(tmp_path):
-    settings = Settings(tmp_path/'sources.sqlite3', '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
-                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
-                        agent_channels='51,52', agent_history_channels='51', agent_role_id='admin',
-                        test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    client.settings = settings
-    return client, client.app.state.store
 
 
 def chatter(store, count, *, start=50):

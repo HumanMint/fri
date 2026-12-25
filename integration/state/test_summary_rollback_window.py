@@ -12,10 +12,7 @@ import time
 from contextlib import contextmanager
 
 import pytest
-from fastapi.testclient import TestClient
 
-from fri.state.api import create_app
-from fri.state.config import Settings
 from state.test_dependent_writes import privacy_change, task_body, task_row
 from state.test_fri_endings import source
 from state.test_saved_dependencies import (
@@ -41,19 +38,6 @@ from state.test_turn_withdrawal import (
 )
 
 ASKED = 'the '+MARKER+' song from their raid, or another one?'
-
-
-def make(path):
-    settings = Settings(path, '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32, 'deploy-'+'x'*32,
-                        workshop_channel_id='50', fri_token='fri-'+'x'*32, agent_channels='51,52',
-                        test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    return client, client.app.state.store
-
-
-@pytest.fixture
-def world(tmp_path):
-    return make(tmp_path/'window.sqlite3')
 
 
 @pytest.fixture

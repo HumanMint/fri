@@ -15,7 +15,7 @@ from state.test_fri_agent import finish as learn
 from state.test_fri_agent import record, setup_agent  # noqa: F401
 from state.test_fri_endings import source
 from state.test_fri_social import DM, PUBLIC, task, task_rows
-from state.test_turn_withdrawal import post_turn, turn, world  # noqa: F401
+from state.test_turn_withdrawal import post_turn, turn
 
 THREAD = '70'  # A thread under channel 51.
 
@@ -55,7 +55,7 @@ def count(store, table, where='1', *args):
         return db.execute(f'SELECT count(*) FROM {table} WHERE {where}', args).fetchone()[0]
 
 
-def test_a_deleted_channel_takes_what_was_saved_from_it(world):  # noqa: F811
+def test_a_deleted_channel_takes_what_was_saved_from_it(world):
     """A server-profile note learned in a channel that is then deleted no longer reaches a private-panel request. Its
     exchanges, a conversation note, a question it left open, research it permitted, a member summary drawing on it and
     its history summary go too; another channel's stay."""
@@ -88,7 +88,7 @@ def test_a_deleted_channel_takes_what_was_saved_from_it(world):  # noqa: F811
     assert count(store, 'agent_summaries', "channel_id='51'") == 0 and count(store, 'agent_summaries') == 1
 
 
-def test_a_deleted_thread_takes_what_was_saved_from_it_and_leaves_its_channel(world):  # noqa: F811
+def test_a_deleted_thread_takes_what_was_saved_from_it_and_leaves_its_channel(world):
     client, store = world
     said(client, 'i like minecraft', conversation='public:' + THREAD)
     said(client, 'i like chess')
@@ -97,7 +97,7 @@ def test_a_deleted_thread_takes_what_was_saved_from_it_and_leaves_its_channel(wo
     assert turns(store, 'public:' + THREAD) == []
 
 
-def test_a_deleted_channel_takes_its_threads_too(world):  # noqa: F811
+def test_a_deleted_channel_takes_its_threads_too(world):
     """Discord deletes a channel's threads with it, and sends no event for one Fri doesn't hold in its cache (an
     archived one, say). Each turn names the channel a thread is under, and the controller keeps that, so the channel's
     withdrawal takes its threads' too. One whose save didn't say (an older controller's) can be named later."""
@@ -113,7 +113,7 @@ def test_a_deleted_channel_takes_its_threads_too(world):  # noqa: F811
     assert notes(store) == ['i like chess']
 
 
-def test_what_was_still_on_its_way_from_a_deleted_channel_keeps_nothing(world):  # noqa: F811
+def test_what_was_still_on_its_way_from_a_deleted_channel_keeps_nothing(world):
     """A reply whose save was still on its way when the channel went keeps nothing, nor passes its check: the record
     of the channel stops it, as a deleted message's fence does."""
     client, store = world
@@ -128,7 +128,7 @@ def test_what_was_still_on_its_way_from_a_deleted_channel_keeps_nothing(world): 
     assert post_turn(client, thread).json() == {'ok': True, 'first_memory': False, 'kept': False}
 
 
-def test_a_reply_elsewhere_that_carried_a_deleted_channels_message_keeps_only_a_breadcrumb(world):  # noqa: F811
+def test_a_reply_elsewhere_that_carried_a_deleted_channels_message_keeps_only_a_breadcrumb(world):
     """As for a deleted message (gene #141): a reply in another channel whose model request carried the member's
     message from the deleted channel may repeat it."""
     client, store = world
@@ -142,7 +142,7 @@ def test_a_reply_elsewhere_that_carried_a_deleted_channels_message_keeps_only_a_
     assert client.post('/chat/turn/check', headers=headers('fri'), json=late).status_code == 409
 
 
-def test_the_controller_says_which_channels_it_holds_anything_from(world):  # noqa: F811
+def test_the_controller_says_which_channels_it_holds_anything_from(world):
     """For Fri's check of channels it may have missed the deletion of (see Fri's fri_channel_withdrawal): each channel
     or thread anything saved came from, with the channel a thread is under where it's known; none withdrawn."""
     client, store = world
@@ -157,7 +157,7 @@ def test_the_controller_says_which_channels_it_holds_anything_from(world):  # no
     assert [row['id'] for row in held['channels']] == ['51', THREAD]
 
 
-def test_only_fri_and_only_its_server(world):  # noqa: F811
+def test_only_fri_and_only_its_server(world):
     client, _ = world
     body = {'guild_id': '999', 'channel_ids': ['51']}
     assert client.post('/chat/channels/withdraw', headers=headers('runtime'), json=body).status_code == 401
@@ -167,7 +167,7 @@ def test_only_fri_and_only_its_server(world):  # noqa: F811
                            json={**body, 'guild_id': '123', **invalid}).status_code == 422
 
 
-def test_a_withdrawn_channel_is_kept_out_by_the_database_itself(world):  # noqa: F811
+def test_a_withdrawn_channel_is_kept_out_by_the_database_itself(world):
     """An older controller, in a rollback window, knows nothing of the record: what it would save from a withdrawn
     channel, an exchange, a note or a question, is refused as it's written, and a note moved there stays where it was.
     Elsewhere nothing changes."""
@@ -203,7 +203,7 @@ def test_a_learning_pass_reading_a_channel_deleted_meanwhile_keeps_nothing(setup
     assert not store.chat_context('guild', 'public:' + claim['channel_id'], 'person')['personal_memory']['notes']
 
 
-def test_what_outlived_its_exchanges_goes_too(world):  # noqa: F811
+def test_what_outlived_its_exchanges_goes_too(world):
     """A note outlasts the six exchanges kept per conversation, and a summary the exchanges it read: with no exchange
     left to name the message, the note goes by where it was learned, the summary by where it drew from, and the
     message is fenced, so a reply elsewhere that carried it keeps nothing."""

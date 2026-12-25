@@ -10,10 +10,7 @@ Both behind the optional capability `saved-dependencies`. An older Fri asks for 
 """
 
 import pytest
-from fastapi.testclient import TestClient
 
-from fri.state.api import create_app
-from fri.state.config import Settings
 from state.test_api import headers
 from state.test_fri_endings import source
 from state.test_summary_dependencies import depending, repeated, saved_reply
@@ -26,15 +23,6 @@ from state.test_turn_withdrawal import (
 
 THEIRS = {'guild_id': '123', 'channel_id': '50', 'conversation_id': 'private:19', 'user_id': '30'}
 SAID = 'bring the '+MARKER
-
-
-@pytest.fixture
-def world(tmp_path):
-    settings = Settings(tmp_path/'saved.sqlite3', '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
-                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
-                        agent_channels='51,52', test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    return client, client.app.state.store
 
 
 def history(client, user='30', conversation='public:51', **asked):

@@ -25,7 +25,6 @@ from state.test_saved_dependencies import (
     reminder,
     rows,
     work,
-    world,  # noqa: F401 (the fixture)
     written,
 )
 from state.test_summary_dependencies import depending, repeated, saved_reply
@@ -66,7 +65,7 @@ def stored_replies(store):
 
 
 @pytest.mark.parametrize('route', [check, post_turn])
-def test_a_turn_drawing_on_a_held_summary_is_refused_until_it_checks_out(world, route):  # noqa: F811
+def test_a_turn_drawing_on_a_held_summary_is_refused_until_it_checks_out(world, route):
     """Item 1: the turn copied member 20's summary, which is then held back before its checks. The check before the
     model request, before delivery and the save refuse it; nothing is retired, and once a recheck says ok it passes."""
     client, store = world
@@ -81,7 +80,7 @@ def test_a_turn_drawing_on_a_held_summary_is_refused_until_it_checks_out(world, 
 
 
 @pytest.mark.parametrize('conversation', ['private:9', 'public:51'])
-def test_a_saved_reply_drawing_on_a_held_summary_is_withheld_until_it_checks_out(world, conversation):  # noqa: F811
+def test_a_saved_reply_drawing_on_a_held_summary_is_withheld_until_it_checks_out(world, conversation):
     """Item 2: member 20's own saved reply on their summary, in a DM or the channel it came from. While the summary is
     held, the reply comes back as withheld, as history and as a reference to it; it's kept, not retired."""
     client, store = world
@@ -99,7 +98,7 @@ def test_a_saved_reply_drawing_on_a_held_summary_is_withheld_until_it_checks_out
     assert 'held' not in referenced(store)
 
 
-def test_once_a_recheck_finds_the_summary_changed_what_drew_on_it_is_retired(world):  # noqa: F811
+def test_once_a_recheck_finds_the_summary_changed_what_drew_on_it_is_retired(world):
     """As before: only a summary that goes retires what drew on it."""
     client, store = world
     _, generation = summarized(client, store)
@@ -109,7 +108,7 @@ def test_once_a_recheck_finds_the_summary_changed_what_drew_on_it_is_retired(wor
     assert retired(replies(store)[-1]) and retired(saved_reply(store))
 
 
-def test_drafts_and_reminders_depending_on_a_held_summary_are_kept_out_until_it_checks_out(world):  # noqa: F811
+def test_drafts_and_reminders_depending_on_a_held_summary_are_kept_out_until_it_checks_out(world):
     """Item 3: member 30's draft and reminder drew on member 20's summary. While it's held, neither is listed, shown in
     the DM's open loops, or given when asked for by itself; their own others are. Nothing is retired."""
     client, store = world
@@ -133,7 +132,7 @@ def test_drafts_and_reminders_depending_on_a_held_summary_are_kept_out_until_it_
     assert theirs(client, f"/social/reminders/{note['id']}/read").json()['body'] == SAID
 
 
-def test_a_reminder_or_post_depending_on_a_held_summary_waits_to_be_delivered(world):  # noqa: F811
+def test_a_reminder_or_post_depending_on_a_held_summary_waits_to_be_delivered(world):
     """Due while member 20's summary is held: not claimed for delivery, so not sent, and still scheduled; another
     member's goes. Claimed once a recheck says ok."""
     client, store = world

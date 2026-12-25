@@ -1,11 +1,7 @@
 """fri #174: a message edited or deleted that Fri doesn't know it saved an exchange with, one saved before Fri last
 restarted say, is withdrawn by its ID alone while a saved exchange holds it. One nothing holds changes nothing."""
 
-import pytest
-from fastapi.testclient import TestClient
 
-from fri.state.api import create_app
-from fri.state.config import Settings
 from state.test_api import headers
 from state.test_fri_endings import source
 from state.test_turn_withdrawal import (
@@ -20,15 +16,6 @@ from state.test_turn_withdrawal import (
 )
 
 SAVED = '/chat/turn/withdraw/saved'
-
-
-@pytest.fixture
-def world(tmp_path):
-    settings = Settings(tmp_path/'withdraw.sqlite3', '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
-                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
-                        agent_channels='51,52', test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    return client, client.app.state.store
 
 
 def withdraw_saved(client, *message_ids, role='fri', guild='123', **extra):

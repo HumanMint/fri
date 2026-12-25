@@ -1,28 +1,15 @@
 """fri #129: a member's message edited or deleted after Fri saved their exchange takes that exchange with it."""
 import logging
 import time
-from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from fri.state.api import create_app
-from fri.state.config import Settings
 from fri.state.fri_member_summary import NEXT, claim
 from state.test_api import headers
 from state.test_fri_endings import source
 
 MARKER = 'synthetic-withdrawn-marker'
 SCOPE = {'guild_id': '123', 'channel_id': '51', 'conversation_id': 'public:51', 'user_id': '20'}
-
-
-@pytest.fixture
-def world(tmp_path):
-    settings = Settings(Path(tmp_path/'withdraw.sqlite3'), '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
-                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
-                        agent_channels='51,52', test_guild_id='777', test_channel_id='78')
-    client = TestClient(create_app(settings))
-    return client, client.app.state.store
 
 
 def save(store, text, *, user='20', conversation='public:51', age=0, guild='123', **extra):

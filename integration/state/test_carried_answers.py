@@ -3,7 +3,6 @@ import pytest
 
 from fri.state.store import DRAWN, Store
 from state.test_turn_withdrawal import save
-from state.test_withdrawal_sources import world  # noqa: F401, F811
 
 
 def replies(store, user):
@@ -34,7 +33,7 @@ def test_malformed_optional_fails_open(store, value):
     assert replies(store, '20')[0]['reply'] == 'okay'
 
 
-def test_api_malformed_field_keeps_save(world):  # noqa: F811
+def test_api_malformed_field_keeps_save(world):
     from state.test_api import headers
     from state.test_fri_endings import source
     client, store = world

@@ -1,4 +1,20 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from fri.state.api import create_app
+from fri.state.config import Settings
 from fri.state.reviews import request_reference
+
+
+@pytest.fixture
+def world(tmp_path):
+    settings = Settings(tmp_path/'world.sqlite3', '123', '9', 'runtime-'+'x'*32, 'worker-'+'x'*32,
+                        'deploy-'+'x'*32, workshop_channel_id='50', fri_token='fri-'+'x'*32,
+                        agent_channels='51,52', agent_history_channels='51', agent_role_id='admin',
+                        test_guild_id='777', test_channel_id='78')
+    client = TestClient(create_app(settings))
+    client.settings = settings
+    return client, client.app.state.store
 
 
 def request(store, source='message-1'):
