@@ -1450,7 +1450,6 @@ class Store:
                 erase_workspace(db, user_id)
                 from .fri_social_store import erase as erase_social
                 erase_social(db, user_id)
-                db.execute('DELETE FROM web_research WHERE user_id=?', (user_id,))
                 db.execute('DELETE FROM personal_notes WHERE user_id=?', (user_id,))
                 from .fri_memory_search import erase as erase_lore
                 erase_lore(db, user_id)
@@ -1475,35 +1474,27 @@ class Store:
                            'w.message_id=chat_turn_deletions.message_id)', (user_id, user_id))
                 db.execute('DELETE FROM chat_turn_withdrawals WHERE user_id=?', (user_id,))
                 db.execute('DELETE FROM chat_message_fences WHERE user_id=?', (user_id,))  # Gene #149.
-                db.execute('DELETE FROM chat_turns WHERE user_id=?', (user_id,))
-                db.execute('DELETE FROM chat_pending WHERE user_id=?', (user_id,))
-                db.execute('DELETE FROM web_requests WHERE user_id=?', (user_id,))
-                db.execute('DELETE FROM web_request_sources WHERE user_id=?', (user_id,))
-                db.execute("UPDATE gene_controls SET user_id='deleted',payload='{}',state='cancelled',result='{}' WHERE user_id=?", (user_id,))
-                for row in db.execute('SELECT channel_id,authors FROM agent_summaries').fetchall():
-                    if user_id in json.loads(row['authors']):
-                        db.execute('DELETE FROM agent_summaries WHERE channel_id=?', (row['channel_id'],))
-                # Reports can derive from several people. Remove pending/retained copies
-                # conservatively; already delivered Discord messages are separate.
-                db.execute('DELETE FROM agent_reports')
+                self._erase_chats(db, user_id)
             # Invalidate even an in-flight reply that began before memory was toggled.
             self.advance_revision(db, user_id)
 
     def clear_chats(self, user_id):
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            db.execute('DELETE FROM web_research WHERE user_id=?', (user_id,))
-            db.execute('DELETE FROM chat_turns WHERE user_id=?', (user_id,))
-            for row in db.execute('SELECT channel_id,authors FROM agent_summaries').fetchall():
-                if user_id in json.loads(row['authors']):
-                    db.execute('DELETE FROM agent_summaries WHERE channel_id=?', (row['channel_id'],))
-            # Learning reports can quote several members; remove retained and queued copies, as disable does.
-            db.execute('DELETE FROM agent_reports')
-            db.execute('DELETE FROM chat_pending WHERE user_id=?', (user_id,))
-            db.execute('DELETE FROM web_requests WHERE user_id=?', (user_id,))
-            db.execute('DELETE FROM web_request_sources WHERE user_id=?', (user_id,))
-            db.execute("UPDATE gene_controls SET user_id='deleted',payload='{}',state='cancelled',result='{}' WHERE user_id=?", (user_id,))
+            self._erase_chats(db, user_id)
             self.advance_revision(db, user_id)
+
+    @staticmethod
+    def _erase_chats(db, user_id):
+        for table in ('web_research', 'chat_turns', 'chat_pending', 'web_requests', 'web_request_sources'):
+            db.execute(f'DELETE FROM {table} WHERE user_id=?', (user_id,))
+        db.execute("UPDATE gene_controls SET user_id='deleted',payload='{}',state='cancelled',result='{}' WHERE user_id=?", (user_id,))
+        for row in db.execute('SELECT channel_id,authors FROM agent_summaries').fetchall():
+            if user_id in json.loads(row['authors']):
+                db.execute('DELETE FROM agent_summaries WHERE channel_id=?', (row['channel_id'],))
+        # Reports can derive from several people. Remove pending/retained copies
+        # conservatively; already delivered Discord messages are separate.
+        db.execute('DELETE FROM agent_reports')
 
     def withdraw_turn(self, guild_id, conversation_id, user_id, message_id, *, deleted=False, revision=None):
         """A member's message edited or deleted after Fri saved their exchange with it (fri #129): the exchanges
