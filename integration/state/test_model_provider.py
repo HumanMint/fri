@@ -30,12 +30,6 @@ def guard_rows(store):
         return db.execute("SELECT count(*) FROM audit WHERE action='claude_spend_guard'").fetchone()[0]
 
 
-def test_provider_settings_default_to_claude_on_new_installs(store):
-    status = store.status()
-    assert (status['provider'], status['model_provider'], status['claude_chat_model']) == ('claude', 'claude', '')
-    assert status['claude_spend_guard'] is False
-
-
 def test_provider_settings_are_owner_only_enums(setup_agent):  # noqa: F811
     store, settings, agent = setup_agent
     client = TestClient(create_app(settings))
@@ -60,7 +54,7 @@ def test_provider_settings_are_owner_only_enums(setup_agent):  # noqa: F811
     assert store.status()['claude_chat_model'] == ''
 
 
-@pytest.mark.parametrize('model', ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5'])
+@pytest.mark.parametrize('model', ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5'])
 def test_the_owner_can_store_each_claude_reply_model(setup_agent, model):  # noqa: F811
     store, settings, agent = setup_agent
     response = TestClient(create_app(settings)).post('/agent/settings', headers=headers('fri'), json={

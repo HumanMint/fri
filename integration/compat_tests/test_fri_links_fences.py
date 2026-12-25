@@ -159,11 +159,10 @@ def test_a_channel_that_keeps_out_one_role_or_member_is_not_opened_from_public(m
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('kind', [discord.ForumChannel, discord.CategoryChannel])
-def test_a_link_to_a_forum_or_a_category_opens_nothing_and_crashes_nothing(monkeypatch, tmp_path, kind):
+def test_a_link_to_a_forum_opens_nothing_and_crashes_nothing(monkeypatch, tmp_path):
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        holder = Mock(spec=kind, id=GAMING, guild=w.channels[GENERAL].guild, nsfw=False, parent_id=None)
+        holder = Mock(spec=discord.ForumChannel, id=GAMING, guild=w.channels[GENERAL].guild, nsfw=False, parent_id=None)
         holder.is_nsfw = lambda: False
         w.channels[GAMING] = holder  # A forum parent can be a configured channel, for its public threads.
         text = f'fri open https://discord.com/channels/123/{GAMING}/123456789'

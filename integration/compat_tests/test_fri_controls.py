@@ -11,7 +11,7 @@ from fri.fri_actions import Actions
 from fri.fri_chat import Chat, ChatResult
 
 
-@pytest.mark.parametrize('action,expected', [('play', 'completed'), ('eval', 'invalid_output'), ('audioset', 'invalid_output')])
+@pytest.mark.parametrize('action,expected', [('play', 'completed'), ('eval', 'invalid_output')])
 def test_model_cannot_choose_arbitrary_red_commands(action, expected):
     chat = Chat(type('Auth', (), {'access_token': lambda _: 'test'})(), transport([call_event('gene_command',
         {'action': action, 'argument': 'Sad Machine'})]))

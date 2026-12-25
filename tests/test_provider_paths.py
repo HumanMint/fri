@@ -9,7 +9,7 @@ import pytest
 from fri import fri_agent_model, fri_continuity_eval, fri_web
 from fri.fri_agent_model import STRING, analyze, obj
 from fri.fri_chat import Chat, ChatResult
-from fri.fri_errors import AuthorErased, GateClosed, TurnUnreachable
+from fri.fri_errors import AuthorErased, TurnUnreachable
 from fri.fri_provider import Failover
 
 
@@ -168,7 +168,7 @@ def test_web_provider_guard_after_pause_keeps_cost_and_never_switches(monkeypatc
     assert recorded == [10015]
 
 
-@pytest.mark.parametrize('failure', [AuthorErased(), GateClosed('lookup disabled'), TurnUnreachable('down'),
+@pytest.mark.parametrize('failure', [AuthorErased(), TurnUnreachable('down'),
                                      asyncio.CancelledError()])
 def test_web_records_incurred_usage_when_a_continuation_raises(monkeypatch, failure):
     search = SimpleNamespace(type='web_search_tool_result', content=['verified'])

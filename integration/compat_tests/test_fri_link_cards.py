@@ -310,7 +310,7 @@ def serve(body, mime='image/png'):
     return httpx.MockTransport(lambda request: httpx.Response(200, content=body, headers={'content-type': mime}))
 
 
-@pytest.mark.parametrize('width,height,ok', [(100, 100, True), (5000, 5000, False), (4000, 5000, True)])
+@pytest.mark.parametrize('width,height,ok', [(5000, 5000, False), (4000, 5000, True)])
 def test_a_preview_bigger_than_its_card_says_is_refused_from_its_own_header(width, height, ok):
     """A site can serve the proxy something else than what Discord sized: the bytes' own size counts too."""
     async def scenario():

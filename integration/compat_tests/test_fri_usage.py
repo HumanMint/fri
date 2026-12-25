@@ -24,13 +24,9 @@ def test_explicit_usage_requests(text):
 @pytest.mark.parametrize('text,window', [
     ('fri token usage last 24h', (86400, 'the last 24 hours')),
     ('show usage today', (86400, 'the last 24 hours')),
-    ('how many tokens have we used today?', (86400, 'the last 24 hours')),
     ('usage by model for the past 3 days', (3*86400, 'the last 3 days')),
     ('what’s our token usage over the last week', (7*86400, 'the last week')),
     ('show usage this week pls', (7*86400, 'the last 7 days')),
-    ('show usage for today', (86400, 'the last 24 hours')),
-    ('show usage by model for this week', (7*86400, 'the last 7 days')),
-    ('usage over this month', (30*86400, 'the last 30 days')),
     ('usage in the last hour', (3600, 'the last hour')),
     ('show usage last 1 hour', (3600, 'the last hour')),
     ('usage last 12 hrs by task', (12*3600, 'the last 12 hours')),

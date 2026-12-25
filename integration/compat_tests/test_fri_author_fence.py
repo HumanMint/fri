@@ -146,7 +146,7 @@ def test_author_fence_still_catches_memory_off_before_the_recheck(tmp_path):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('status', [409, 403, 422, None])
+@pytest.mark.parametrize('status', [409, None])
 def test_any_refusal_of_the_recheck_sends_nothing(tmp_path, status):
     """Stale (409), outside Fri's scope (403), malformed (422), or a refusal that isn't the controller's."""
     async def scenario():

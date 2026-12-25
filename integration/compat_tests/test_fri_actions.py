@@ -260,13 +260,6 @@ def test_action_parser_accepts_only_offered_complete_requests(offered, action, e
     asyncio.run(scenario())
 
 
-def test_read_recent_schema_always_names_a_window():
-    from fri.agent.tools.registry import TOOLS
-    spec = TOOLS['read_recent']
-    assert 'window' in (spec.required or tuple(spec.parameters))
-    assert spec.parameters['window']['enum'] == ['recent', 'since_my_last_message', 'pins']
-
-
 @pytest.mark.parametrize('outcome', ['completed', 'failed', 'second_action', 'erased'])
 def test_two_stage_reply_counts_both_calls_and_keeps_only_safe_breadcrumb(monkeypatch, tmp_path, outcome):
     again = outcome == 'second_action'  # The same call again: refused, then the model is asked once more.

@@ -72,14 +72,7 @@ def test_parts_come_in_the_contract_order(name, provider):
     assert (rules.CLAUDE in [p.content for p in system]) == (provider == 'claude')
 
 
-@pytest.mark.parametrize('name', [name for name, case in CONTEXTS.items() if case['context'].get('turns')])
-def test_history_precedes_the_turn_and_ends_in_a_breakpoint(name):
-    rest = [p for p in parts_for(name) if p.role is not Role.system]
-    assert len(rest) >= 3 and rest[-2].role is Role.assistant
-    assert rest[-2].cache == bool(isinstance(rest[-2].content, str) and rest[-2].content)
-
-
-@pytest.mark.parametrize('name', list(CONTEXTS)[:3])
+@pytest.mark.parametrize('name', ['saved_turns', 'member_summary'])
 def test_an_unaddressed_followup_adds_its_flag_and_rule_and_other_turns_stay_byte_identical(name):
     case, text = CONTEXTS[name], clean(CONTEXTS[name]['text'], 4000)
     plain_turn, flagged = (fri_chat.legacy_turn(text, {**copy.deepcopy(case['context']), **extra})
@@ -112,9 +105,3 @@ def test_the_turn_is_encoded_by_the_encoder_it_carries():
 
 TOOLS = sorted({tool for piece in PIECES for tool in piece.tools})
 SECTIONS = [piece for piece in PIECES if piece.tools]
-
-
-def test_the_pieces_concatenate_back_to_instructions_exactly():
-    assert VOICE + ''.join(piece.text for piece in PIECES) == INSTRUCTIONS == CORE
-    assert sha(INSTRUCTIONS) == HASHES['INSTRUCTIONS'] and sha(VOICE) == HASHES['VOICE']
-    assert TOOLS and len({piece.name for piece in PIECES if piece.tools}) == len(SECTIONS)

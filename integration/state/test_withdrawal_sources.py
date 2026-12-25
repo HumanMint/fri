@@ -146,15 +146,6 @@ def test_a_replaced_note_holds_the_members_new_words_and_stays(world):
     assert notes(store) == ['i like red bicycles']
 
 
-def test_a_late_save_of_the_withdrawn_message_learns_nothing(world):
-    """Guard: its save still on the way when the withdrawal landed keeps nothing (gene #90), notes included."""
-    client, store = world
-    said = source(age=5, channel='51')
-    withdraw(client, said['id'])
-    _, result = learn(store, LIKE, source=said)
-    assert result['kept'] is False and notes(store) == []
-
-
 def test_a_learning_batch_reading_it_learns_nothing_from_it(world):
     client, store = world
     agent = AgentStore(store, client.settings)

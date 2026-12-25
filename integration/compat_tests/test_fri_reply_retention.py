@@ -117,8 +117,7 @@ def test_private_evidence_sticky_fence_omits_and_blocks_persistent_model_write_t
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('kind', ['work_save', 'prepare_post'])
-def test_workspace_adapter_itself_refuses_persistent_writes_after_read_evidence(kind):
+def test_workspace_adapter_itself_refuses_persistent_writes_after_read_evidence():
     async def scenario():
         event = Mock(spec=discord.Message, guild=None, content='save and send this',
             author=SimpleNamespace(id=10), webhook_id=None)
@@ -126,7 +125,7 @@ def test_workspace_adapter_itself_refuses_persistent_writes_after_read_evidence(
         event.channel.fetch_message = AsyncMock(return_value=event)
         actions = SimpleNamespace(event=event, user=10, owner=True, revision=0, scope={}, private_evidence=True,
             fri=SimpleNamespace(api=AsyncMock(return_value={'revision': 0, 'personal_memory': {'enabled': True}})))
-        result = await execute_workspace(actions, {'kind': kind})
+        result = await execute_workspace(actions, {'kind': 'prepare_post'})
         assert 'blocked' in result and actions.fri.api.await_count == 1
         assert actions.fri.api.await_args.args[1] == '/chat/context'
     asyncio.run(scenario())

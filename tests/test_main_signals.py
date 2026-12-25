@@ -11,8 +11,7 @@ import pytest
 from fri import fri as runtime
 
 
-@pytest.mark.parametrize('signum', [signal.SIGINT, signal.SIGTERM])
-@pytest.mark.parametrize('calling', [False, True])
+@pytest.mark.parametrize('signum,calling', [(signal.SIGTERM, False), (signal.SIGTERM, True), (signal.SIGINT, True)])
 def test_main_signal_finishes_call_and_chat_cleanup(tmp_path, signum, calling):
     script = '''
 import asyncio

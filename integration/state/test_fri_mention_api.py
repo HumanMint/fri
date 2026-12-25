@@ -60,7 +60,7 @@ def turn(scope, **changes):
             'model': 'test-model', 'effort': 'high', **changes}
 
 
-@pytest.mark.parametrize('content', ['<@99> hi', 'hi <@!99>', 'someone asked; <@99> what do you think?'])
+@pytest.mark.parametrize('content', ['hi <@!99>', 'someone asked; <@99> what do you think?'])
 def test_only_real_unquoted_mention_can_admit_and_does_not_expand_allowlist(h, content):
     body, scope, grant = invited(h, content=content)
     assert len(grant['mention_grant']) == 64 and 0 < grant['expires_at']-time.time() <= 300

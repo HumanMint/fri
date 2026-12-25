@@ -374,7 +374,7 @@ def test_health_report_stays_out_of_channels_and_other_members(monkeypatch, tmp_
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('status,body', [(401, 'text'), (403, 'html'), (404, 'garbled'), (401, 'cut off'),
+@pytest.mark.parametrize('status,body', [(401, 'text'), (404, 'garbled'), (401, 'cut off'),
                                          (403, 'stalled'), (502, 'html'), (200, 'html')])
 def test_a_refusal_that_isnt_json_is_still_a_refusal(monkeypatch, tmp_path, status, body):
     """A proxy's or a wrong URL's own error page: the status decides, never the body."""

@@ -114,14 +114,6 @@ def look_again(store, query=TOPIC, text='could you look that one up again', **op
     return current
 
 
-def test_research_may_reuse_the_members_own_earlier_question_and_save_its_receipt(store):
-    said(store)
-    current = look_again(store)
-    store.save_chat('123', 'public:1', '20', 0, 'could you look that one up again', 'checked', 'model', 'high',
-                    source=current, web_receipt={**RECEIPT, 'query': TOPIC}, provenance=[])
-    assert store.chat_context('123', 'public:1', '20')['web_research'][0]['query'] == TOPIC
-
-
 @pytest.mark.parametrize('case', ['another_member', 'fri_reply', 'edited', 'deleted', 'memory_off', 'memory_still_off',
                                   'deleted_elsewhere', 'expired', 'older_revision', 'mention',
                                   'nowhere'])

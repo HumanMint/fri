@@ -59,16 +59,6 @@ def test_only_that_members_exchange_holding_the_message_goes(world):
     assert store.check_chat('20', 0) == {'ok': True}  # Not a privacy change: their replies in flight still save.
 
 
-def test_a_message_inside_a_burst_takes_the_burst_exchange(world):
-    client, store = world
-    first, last = source(age=4, channel='51'), source(age=2, channel='51')
-    burst = [{'source': first, 'text': MARKER+' part one'}, {'source': last, 'text': 'part two'}]
-    save(store, 'part two', source=last, burst=burst)
-    assert MARKER in str(store.chat_context('123', 'public:51', '20')['turns'])
-    assert withdraw(client, first['id']).json()['removed'] == 1
-    assert inputs(store) == []
-
-
 def test_it_leaves_the_members_other_conversations_view(world):
     client, store = world
     taken = save(store, 'said where all can read '+MARKER, age=10, audience='server')

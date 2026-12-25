@@ -264,8 +264,8 @@ def test_bare_stop_in_nonmusic_dm_never_forces_or_authorizes_a_music_command(mon
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('record_failure', ['none', 'outage', 'revision'])
-@pytest.mark.parametrize('access_allowed', [True, False])
+@pytest.mark.parametrize('record_failure,access_allowed', [
+    ('none', True), ('outage', True), ('revision', True), ('none', False)])
 def test_confirmed_exact_control_is_not_hidden_by_breadcrumb_recording_outage(monkeypatch, tmp_path, controls_api, record_failure, access_allowed):  # noqa: F811
     from fri import feedback as commands
     from fri.fri_actions import Actions

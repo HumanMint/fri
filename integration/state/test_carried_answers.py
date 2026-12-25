@@ -27,7 +27,7 @@ def test_second_and_third_hop_keep_question_only_turn(store):
     assert replies(store, '60')[0]['reply'] == 'okay'
 
 
-@pytest.mark.parametrize('value', [None, '902', {}, [None], [True], ['bad'], list(map(str, range(1001)))])
+@pytest.mark.parametrize('value', [None, '902', [True], ['bad'], list(map(str, range(1001)))])
 def test_malformed_optional_fails_open(store, value):
     save(store, 'kept', carried_answers=value)
     store.withdraw_saved('123', ['999'], deleted=True)

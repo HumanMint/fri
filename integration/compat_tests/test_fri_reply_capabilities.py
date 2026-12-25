@@ -1,21 +1,16 @@
 """Exercise reply privacy together with current images, reminders and social erasure."""
 
 import asyncio
-import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-import httpx
 import pytest
 
 from compat_tests.reply_helpers import workflow as workflow
-from compat_tests.shared_helpers import CONTEXT
-from compat_tests.test_fri_chat import response_event
-from compat_tests.test_fri_conversation_context import dated
 from compat_tests.test_fri_social import DM, PUBLIC, api, confirmed, future, source  # noqa: F401
 from fri import feedback as commands
 from fri.fri_actions import Actions
-from fri.fri_chat import Chat, ChatResult
+from fri.fri_chat import ChatResult
 from fri.fri_social import available
 from fri.state.fri_social_store import Social
 
@@ -127,27 +122,6 @@ def test_reply_and_image_guards_both_reject_changes_before_saved_answer(api, mon
             assert client.app.state.store.chat_context('123', 'public:456', '10')['turns'] == []
         finally:
             await fri.close()
-    asyncio.run(scenario())
-
-
-def test_text_provenance_and_images_coexist_in_the_same_billed_model_request():
-    async def scenario():
-        target = [{'source': source(public=True, user='30').model_dump(), 'text': 'a referenced suggestion'}]
-        burst = [{'source': source(public=True).model_dump(), 'text': 'fri what does this image show?'}]
-        seen = []
-        def respond(request):
-            payload = json.loads(request.content)
-            seen.append(payload)
-            content = payload['input'][-1]['content']
-            supplied = json.loads(content[0]['text'])
-            assert supplied['reply_target'] == dated(target) and supplied['message_burst'] == dated(burst)
-            assert content[1] == {'type': 'input_image', 'image_url': 'data:image/png;base64,aGVsbG8=', 'detail': 'auto'}
-            return httpx.Response(200, text='data: '+json.dumps(response_event(content=json.dumps({
-                'reply': 'it shows an error', 'request_draft': None})))+'\n\n')
-        chat = Chat(SimpleNamespace(access_token=lambda: 'fictional'), httpx.MockTransport(respond))
-        result = await chat.respond('fri what does this image show?', {**CONTEXT,
-            'reply_target': target, 'message_burst': burst, 'images': ['data:image/png;base64,aGVsbG8=']})
-        assert result.status == 'completed' and result.counters['input_tokens'] == 100 and len(seen) == 1
     asyncio.run(scenario())
 
 

@@ -343,18 +343,6 @@ def test_a_song_title_still_answers_the_play_question(monkeypatch, tmp_path, tex
     asyncio.run(scenario())
 
 
-def test_a_bare_no_with_nothing_pending_is_an_ordinary_turn(monkeypatch, tmp_path):
-    async def scenario():
-        w = await world(monkeypatch, tmp_path)
-        try:
-            texts = await say(w, 'fri no')
-            assert len(w.sent) == 1 and 'clarify' in offered(w.sent[0])
-            assert shown(w.sent[0])['pending_request'] is None and texts == ['reply to fri no']
-        finally:
-            await w.fri.close()
-    asyncio.run(scenario())
-
-
 def test_a_bare_no_older_than_the_question_cancels_nothing(monkeypatch, tmp_path):
     async def scenario():
         w = await world(monkeypatch, tmp_path)

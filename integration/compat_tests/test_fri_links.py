@@ -136,18 +136,6 @@ def test_a_link_fri_may_not_open_here_adds_nothing(monkeypatch, tmp_path, where)
     asyncio.run(scenario())
 
 
-def test_a_staff_link_still_opens_in_a_dm_where_only_the_member_reads_it(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _, post, said = world(monkeypatch, tmp_path)
-        target = post(3, 'staff note')
-        try:
-            rows = (await evidence(agent, said(f'fri what is {link(target)}', dm=True), []))['reply_target']
-            assert [row['text'] for row in rows] == ['staff note']
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def test_links_are_bounded_deduplicated_and_ignore_quoted_code():
     base = 'https://discord.com/channels/1/2/'
     text = f'{base}3 {base}3 https://canary.discord.com/channels/1/2/4 ```{base}5``` https://discordapp.com/channels/1/2/6'

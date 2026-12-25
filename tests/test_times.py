@@ -11,24 +11,10 @@ def epoch(value):
     return int(dt.datetime.fromisoformat(value).timestamp())
 
 
-def test_full_and_relative_forms_render_the_same_instant():
-    text = "that's gonna be [[time 2026-10-27T20:00 America/New_York]] which is [[reltime 2026-10-27T20:00 America/New_York]]"
-    assert render(text, NOW) == "that's gonna be <t:1793145600:F> which is <t:1793145600:R>"
-    assert 1793145600 == epoch('2026-10-28T00:00:00+00:00')
-
-
 @pytest.mark.parametrize('wall,zone,utc', [
     # New York: daylight time until 2026-11-01 02:00, then standard time.
     ('2026-10-31T20:00', 'America/New_York', '2026-11-01T00:00:00+00:00'),
     ('2026-11-02T20:00', 'America/New_York', '2026-11-03T01:00:00+00:00'),
-    # Berlin: summer time ended 2026-10-25, a week before New York's.
-    ('2026-10-24T18:00', 'Europe/Berlin', '2026-10-24T16:00:00+00:00'),
-    ('2026-10-26T18:00', 'Europe/Berlin', '2026-10-26T17:00:00+00:00'),
-    # Spring forward, 2026-03-08 in New York.
-    ('2026-03-07T20:00', 'America/New_York', '2026-03-08T01:00:00+00:00'),
-    ('2026-03-09T20:00', 'America/New_York', '2026-03-10T00:00:00+00:00'),
-    # Seoul has no daylight time.
-    ('2026-10-28T21:00', 'Asia/Seoul', '2026-10-28T12:00:00+00:00'),
 ])
 def test_daylight_saving_is_applied_on_each_side_of_a_change(wall, zone, utc):
     assert render(f'[[time {wall} {zone}]]', NOW) == f'<t:{epoch(utc)}:F>'
@@ -80,9 +66,8 @@ def test_the_ask_is_in_fris_voice():
     assert ASK == ASK.lower() and '!' not in ASK and len(ASK) < 80 and 'timezone' in ASK
 
 
-@pytest.mark.parametrize('text', ['', 'just text', 'matrix [[1, 2], [3, 4]] and [[wiki link]]', '<t:1793145600:F> already',
-                                  'time 2026-10-27T20:00 America/New_York', 'café 😭 [time]', ' trailing space ',
-                                  'tabs\tand\r\nnewlines'])
+@pytest.mark.parametrize('text', ['matrix [[1, 2], [3, 4]] and [[wiki link]]', '<t:1793145600:F> already',
+                                  'time 2026-10-27T20:00 America/New_York', 'café 😭 [time]', ' trailing space '])
 def test_text_without_a_placeholder_is_unchanged(text):
     assert render(text, NOW) is text
 

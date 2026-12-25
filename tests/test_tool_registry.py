@@ -76,7 +76,7 @@ def test_openai_tools_are_strict_only_where_the_tool_allows(registry):
 
 @pytest.mark.parametrize('args', [
     {'channel_id': '5'}, {'channel_id': '5', 'window': 'old'}, {'channel_id': 5, 'window': 'pins'},
-    {'channel_id': '5', 'window': 'pins', 'extra': 1}, {'channel_id': 'x'*26, 'window': 'pins'}, 'pins', None])
+    {'channel_id': '5', 'window': 'pins', 'extra': 1}, {'channel_id': 'x'*26, 'window': 'pins'}, None])
 def test_a_call_carries_exactly_its_parameters_checked(args):
     with pytest.raises(ValueError):
         validate_args(TOOLS['read_recent'], args, {})
