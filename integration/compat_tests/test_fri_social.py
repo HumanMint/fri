@@ -30,7 +30,9 @@ from fri.state.fri_social_store import Social
 DM = {'guild_id': '123', 'user_id': '10', 'channel_id': '456', 'conversation_id': 'private:999'}
 PUBLIC = {**DM, 'conversation_id': 'public:456'}
 # The agent's record of the turn's own message: never edited or deleted (see fri_workspace.taken_back).
-UNTOUCHED = {'arrival': lambda ids: 0, 'taken_back': lambda i, since: False, 'unsent': {}}
+UNTOUCHED = {'arrival': lambda ids: 0, 'taken_back': lambda i, since: False, 'unsent': {}, 'erased': {},
+             'saved_turns': SimpleNamespace(closed=lambda: False, withholding=lambda: False, marked={}, generation=0),
+             'channel_withdrawals': SimpleNamespace(generation=0)}
 
 
 def source(offset=0, *, interaction=False, public=False, user='10', channel=None):

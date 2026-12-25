@@ -14,7 +14,8 @@ def fixture(count=51):
          'expires_at': 2000000000, 'scope': 'server'} for i in range(1, count+1)]}
     cog = NS(user=NS(id=99), capabilities=(), get_channel=lambda _: None,
              agent=NS(member=AsyncMock(return_value=True), revision=AsyncMock(return_value=0),
-                      forget=Mock(), erased={}), api=AsyncMock(return_value=state))
+                      forget=Mock(), erased={}, channel_withdrawals=NS(generation=0),
+                      saved_turns=NS(closed=lambda: False, withholding=lambda: False, marked={}, generation=0)), api=AsyncMock(return_value=state))
     scope = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900'}
     click = NS(user=NS(id=20), channel_id=900, guild_id=None, message=NS(author=cog.user),
                response=NS(is_done=lambda: False, send_modal=AsyncMock()))

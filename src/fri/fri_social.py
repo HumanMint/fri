@@ -313,7 +313,7 @@ def marks(fri, row):
 async def task_channel(fri, row, seen):
     """The conversation a due task came from, if all of it still holds (server, member, access, unedited source, nothing erased or withdrawn since `seen`), else None."""
     agent, user = fri.agent, int(row['user_id'])
-    if (turns := getattr(agent, 'saved_turns', None)) is not None and turns.closed():  # Fail closed: nothing saved can be checked.
+    if agent.saved_turns.closed():  # Fail closed: nothing saved can be checked.
         return None
     member = await agent.member(user, fresh=True)
     if str(fri.guild_id) != row['guild_id'] or not member or seen != marks(fri, row):
@@ -410,7 +410,7 @@ async def deliver_task(fri):
     """A due task goes back to the conversation it came from, once; a model is asked only after every check holds, and again right before sending."""
     directory = fri.data/'task-receipts'
     await replay(fri, directory, '/social/tasks')
-    if not fri.agent.config['enabled'] or ((turns := getattr(fri.agent, 'saved_turns', None)) is not None and turns.closed()):
+    if not fri.agent.config['enabled'] or fri.agent.saved_turns.closed():
         return  # Fail closed: nothing is claimed, composed or sent while withdrawals can't be read.
     row = await fri.api('POST', '/social/tasks/claim')
     if not row:
@@ -428,7 +428,7 @@ async def deliver_task(fri):
             return None
         channel = await task_channel(fri, row, seen)
         ok = channel is not None and await reads_ok(fri, channel, reads)  # No await after this: whatever landed during the fetches is caught.
-        return channel if ok and not ((turns := getattr(fri.agent, 'saved_turns', None)) is not None and turns.closed()) and seen == marks(fri, row) else None
+        return channel if ok and not fri.agent.saved_turns.closed() and seen == marks(fri, row) else None
 
     async def attempt():
         nonlocal message_id, sending

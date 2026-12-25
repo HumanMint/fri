@@ -46,8 +46,6 @@ async def allowed(cog, interaction, scope, *, message=True, tell=False):
         return False
     if message and getattr(getattr(interaction.message, 'author', None), 'id', None) != cog.user.id:
         return False
-    if not cog.agent:
-        return False
     if interaction.guild_id is not None and (str(interaction.guild_id) != scope['guild_id'] or
                                              not cog.agent.allowed(interaction.channel)):
         return False
@@ -71,19 +69,15 @@ def forgets(agent):
 
 def channel_generation(cog):
     """Where channel withdrawals stand (see ChannelWithdrawals.generation): one accepted since moves it, and a listing
-    read before it may hold the channel's words. None without them."""
-    return getattr(getattr(getattr(cog, 'agent', None), 'channel_withdrawals', None), 'generation', None)
+    read before it may hold the channel's words."""
+    return cog.agent.channel_withdrawals.generation
 
 
 def withdrawals(cog):
     """Where the withdrawals Fri holds stand (see SavedTurns): one queued or taken back since, or their record
-    failing to read, moves it. None without them."""
-    turns = getattr(getattr(cog, 'agent', None), 'saved_turns', None)
-    if turns is None:
-        return None
-    marked = getattr(turns, 'marked', None)
-    newest = next(reversed(marked.values()), None) if isinstance(marked, dict) and marked else None
-    return getattr(turns, 'generation', None), newest, bool(turns.closed())
+    failing to read, moves it."""
+    turns = cog.agent.saved_turns
+    return turns.generation, next(reversed(turns.marked.values()), None), turns.closed()
 
 
 async def show(cog, interaction, scope=None, *, state=None, selected=None, notice='', confirm=False, erased=None,
@@ -93,7 +87,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     before that read, so one taken in since still counts (fri #315, #372)."""
     scope = profiled(cog, scope or scope_for(cog, interaction))
     # Taken before anything here waits, the membership lookup included (fri #315), unless the listing came with its own.
-    baselines = dict(erased) if state is not None and erased is not None else forgets(getattr(cog, 'agent', None))
+    baselines = dict(erased) if state is not None and erased is not None else forgets(cog.agent)
     before = channels if state is not None and channels is not None else channel_generation(cog)
     if not await allowed(cog, interaction, scope, message=False, tell=True):
         return
@@ -112,14 +106,14 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         lines.append(f"**My summary of what we’ve talked about lately** (from channels everyone in the server can "
                      f"read; updated <t:{int(summary['refreshed'])}:d>, expires <t:{int(summary['expires_at'])}:d>)\n"
                      + discord.utils.escape_markdown(summary['text']))
-    turns = getattr(getattr(cog, 'agent', None), 'saved_turns', None)
+    turns = cog.agent.saved_turns
 
     async def listed_tasks():
         return (await cog.api('POST', '/social/tasks/list', {**ours(scope), 'include_recent': False})).get('items', [])
     # Like the notes: none while the withdrawals record can't be read, and none whose message is being taken back.
-    tasks = [] if not state['enabled'] or (turns is not None and turns.closed()) else [
-        task for task in await listed_tasks() if not (task.get('summary_derived') and (not summaries_usable(cog) or (turns is not None and turns.withholding()))) and
-        not (turns is not None and turns.withholding() and task.get('source_id') in turns.marked)]
+    tasks = [] if not state['enabled'] or turns.closed() else [
+        task for task in await listed_tasks() if not (task.get('summary_derived') and (not summaries_usable(cog) or turns.withholding())) and
+        not (turns.withholding() and task.get('source_id') in turns.marked)]
     view = MemoryView(cog, scope, state, selected, confirm=confirm, page=page, tasks=tasks)
     page_entries = state['entries'][view.page*SHOWN:(view.page+1)*SHOWN]
     lines.append(f"page {view.page+1} of {max(1, (len(state['entries'])+SHOWN-1)//SHOWN)}")
@@ -208,10 +202,10 @@ async def screened(cog, scope, state):
     """What My memory may list now: not a note a withdrawal still on its way holds, nor the summary then, as a request
     couldn't read them (fri #215). Asked again with where each note came from, and with the member's chat context, only
     while something is held back."""
-    turns = getattr(getattr(cog, 'agent', None), 'saved_turns', None)
-    if turns is not None and turns.closed():  # A withdrawals record couldn't be read: nothing saved shows.
+    turns = cog.agent.saved_turns
+    if turns.closed():  # A withdrawals record couldn't be read: nothing saved shows.
         return turns.screen(None, state)
-    if turns is None or not turns.withholding():
+    if not turns.withholding():
         return state
     asked = {**scope, 'sources': True}
     if any('sources' not in entry for entry in state['entries']):
