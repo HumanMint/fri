@@ -2,7 +2,6 @@
 
 import asyncio
 import itertools
-import re
 
 import discord
 import httpx
@@ -246,13 +245,13 @@ async def attach(context, event, text, *, source=None, invitation=None):
     urls = sources(source, cards=True)  # A video link's card beside a still voids nothing (see own_links).
     attachment_urls = [str(a.url) for a in attachments]
     if urls is None or urls != attachment_urls:
-        return decline(context, event, source, declined(source), text, invitation)
+        return decline(context, event, source, declined(source), invitation)
     try:
         images = [await load_image(url, event.channel.id) for url in urls]
     except (httpx.HTTPError, TimeoutError):
-        return decline(context, event, source, 'did not load', text, invitation)
+        return decline(context, event, source, 'did not load', invitation)
     except ValueError:
-        return decline(context, event, source, 'unsupported', text, invitation)
+        return decline(context, event, source, 'unsupported', invitation)
     context['images'] = images
     context['image_sources'] = urls
     context['image_event'] = source
@@ -262,28 +261,12 @@ async def attach(context, event, text, *, source=None, invitation=None):
         context['image_invitation'] = invitation
 
 
-# Why the speaker's own media went unseen, as the member hears it when their ask is about the media itself.
-# Short and true, never a list of formats to resend in. Only "did not load" may work another time.
+# Why someone else's post they asked about went unseen, as the member hears it. Short and true, never a list of
+# formats to resend in. Only "did not load" may work another time.
 LIMITS = {'spoiler': 'i don’t open spoilers.', 'video': 'can’t watch videos, only still pics.',
           'gif': 'can’t watch gifs, only still pics.', 'more than two images': 'i only look at two pics per post.',
           'image too large': 'that pic’s too big for me to open.',
           'unsupported': 'can’t open that one, only plain still pics.', 'did not load': 'couldn’t load that just now.'}
-# What an ask about the media itself is made of: reactions and pointers at it ("thoughts?", "lmao", "is it
-# good"), or a pointer and one word of its own ("what song is this"). Any other question or request, however
-# short ("what is recursion?", "tell me a joke"), is the text's own and goes to the model (see about_media).
-REACTIONS = frozenset('''lol lmao lmfao haha hahaha xd omg wow damn bruh bro dude fr ngl tbh thoughts thought
-opinion opinions take rate rating think look see watch check good bad funny real fake true mid cursed cute nice
-cool crazy wild like guess'''.split())
-FORMATS = frozenset('''clip clips video videos vid gif gifs pic pics picture pictures photo photos image images
-meme memes screenshot file post'''.split())
-POINTERS = frozenset('this that these those above attached'.split()) | FORMATS
-VAGUE = frozenset('it its them here there one ones thing'.split())  # Pointers only with no word of the ask's own.
-DETERMINERS = frozenset('this that these those the my our ur your his her their its'.split())
-ASKS = frozenset('what whats how hows why which who whos where when'.split())
-AUXILIARIES = frozenset('is are was were do does did can could would will should'.split())
-FILLER = frozenset('''fri yo hey hi ok okay oh ah uh um hm hmm so just really actually lowkey kinda now too also
-pls plz please rn what whats who whos which how hows why is are was does do did can could would will you u ur
-your yours i im me my mine of about on at in out the a an and or to for any tell say describe explain'''.split())
 
 
 def declined(source):
@@ -302,43 +285,12 @@ def declined(source):
     return 'unsupported'
 
 
-def about_media(text):
-    """An ask that needs the media itself to answer: only reactions and pointers at it, or a pointer at it and
-    one word of its own. Emoji alone count; greetings and questions with nothing pointing at it don't."""
-    words = re.findall(r"[^\W_]+", re.sub(r"<[^<>]*>|['’]", '', text.casefold()))  # One pass, even with no ">".
-    own = {i for i, word in enumerate(words) if word not in REACTIONS | POINTERS | VAGUE | FILLER}
-    own |= in_general(words, own)
-    if any(word in POINTERS for i, word in enumerate(words) if i not in own):
-        return len(own) <= 1
-    return not own and (not words or any(word in REACTIONS or word in VAGUE for word in words))
-
-
-def in_general(words, own):
-    """Formats a question names in general, which are its own words rather than pointers at the post: after "a"
-    ("what is a video codec?", "whats a good screenshot tool"), or bare and plural with a word of the question's
-    own ("how do gifs loop?") or defined ("what are gifs?"). Only in a question, so a short take ("gif broken?")
-    or an exclamation ("what a gif") is still about the post."""
-    if not words or not (words[0] in AUXILIARIES or ASKS & set(words)):
-        return set()
-    found, padded = set(), ['', '', '', *words]
-    for i, word in enumerate(words):
-        before = padded[i:i+3]  # The three words before this one.
-        if word not in FORMATS or before[-1] in DETERMINERS:
-            continue
-        if (before[-1] in ('a', 'an') and before[-2] not in ('what', 'such') or
-                before[-2] in ('a', 'an') and before[-1] not in DETERMINERS and before[-3] not in ('what', 'such')):
-            found.add(i)
-        elif word.endswith('s') and before[-1] not in ('a', 'an') and (own or before[-2:] == ['what', 'are']):
-            found.add(i)
-    return found
-
-def decline(context, event, source, reason, text, invitation):
-    """Own media Fri didn't see. An ask about the media itself gets a short local line and no model call; a
-    question its text carries alone goes on, the model told what it didn't see (own_media_not_inspected)
+def decline(context, event, source, reason, invitation):
+    """Own media Fri didn't see: the turn goes on, the model told what it didn't see (own_media_not_inspected)
     and never what a caption or file name might suggest. Someone else's post that won't load keeps its notice."""
     if context.get('image_event') is source and context.get('image_sources'):
         return  # An earlier call this turn inspected it, and its checks stand (a read tool attaches again).
-    if about_media(text) or source.author.id != event.author.id:
+    if source.author.id != event.author.id:
         raise commands.UserFeedbackCheckFailure(LIMITS[reason])
     context['own_media_not_inspected'] = {'attachments': media(source), 'reason': reason}
     # Rechecked as an inspected post is (see unchanged): an answer never outlives the post it skipped.

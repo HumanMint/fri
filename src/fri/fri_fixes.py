@@ -319,14 +319,16 @@ async def report(fri, job):
 
 
 async def tell(fri, job_id, actor):
-    """Read Discord, claim and authorize with the controller, reply once, and take back if invalidated."""
+    """Read Discord, claim with the controller, reply once, and take back if invalidated."""
     from .fri_workspace import send_once
     scope = {'guild_id': str(fri.guild_id), 'user_id': str(actor)}
     try:
         job = await fri.api('GET', '/requests/'+job_id)
         channel, message, fetched = await report(fri, job)
+        if fetched:
+            channel = await fri.fetch_channel(channel.id)
         postable(fri, channel)
-        claimed = await fri.api('POST', f'/requests/{job_id}/requester-notice', {**scope, 'prepare': True})
+        claimed = await fri.api('POST', f'/requests/{job_id}/requester-notice', scope)  # The last await before the send.
     except Unreachable as exc:
         return f'didn’t send it: {exc}.', False
     except commands.UserFeedbackCheckFailure as exc:
@@ -338,15 +340,6 @@ async def tell(fri, job_id, actor):
     try:
         if any(str(claimed['job'].get(key)) != str(job.get(key)) for key in ('user_id', 'source_url', 'approved_sha')):
             raise Unreachable('their report changed while i looked. tap again')
-        if fetched:
-            channel = await fri.fetch_channel(channel.id)
-        postable(fri, channel)
-        try:
-            answer = await fri.api('POST', f'/requests/{job_id}/requester-notice/authorize', {**scope, 'lease': lease})
-            if not isinstance(answer, dict) or answer.get('ok') is not True:
-                raise Unreachable('gene did not confirm the send')
-        except ControllerRejected as exc:
-            raise Unreachable(notice_text(str(exc)).strip().rstrip('.')[:300] or 'gene said no') from None
         postable(fri, channel)
         sending = True
         result = await send_once(fri, {'id': job_id+lease[:8], 'target_id': str(channel.id),

@@ -174,7 +174,7 @@ def remove_a_note(gene, offset, at=None):
         edit(store, '123', 'private:900', '20', note['id'], revision, asked, 'remove')
 
 
-DM = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900', 'profiles': True}
+DM = {'guild_id': '123', 'user_id': '20', 'channel_id': '456', 'conversation_id': 'private:900'}
 
 
 def my_memory(gene):

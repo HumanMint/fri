@@ -1,6 +1,5 @@
 """The speaker's own media Fri can't inspect (a gif, a clip, three photos, a big or spoilered one) never
-replaces the turn with a format notice. A question the text carries on its own still gets answered, with
-the model told what it didn't see; an ask about the media itself gets a short local line and no model call.
+replaces the turn with a format notice: any ask goes on, with the model told what it didn't see.
 The limits themselves stay: nothing declined is ever downloaded, and it is rechecked like an inspected post."""
 
 import asyncio
@@ -26,8 +25,7 @@ from fri.fri_images import attach, unchanged
 from fri.fri_mentions import Invitation
 
 QUESTION = 'whats 12 times 12'
-MEDIA_ONLY = ('thoughts?', 'rate this', 'what song is this', 'can you watch videos?')
-QUESTIONS = (QUESTION, 'what is recursion?', 'how do gifs loop?', 'help me pick a laptop')
+QUESTIONS = (QUESTION, 'thoughts?')
 FORMAT_WORDS = ('png', 'jpeg', 'webp', 'mb', 'attach', 'resend', 're-upload', 'supported')
 
 
@@ -57,7 +55,7 @@ def loader(monkeypatch, **kwargs):
 
 @pytest.mark.parametrize('case', CASES)
 @pytest.mark.parametrize('ask', QUESTIONS)
-def test_a_text_question_goes_on_with_the_media_marked_unseen(monkeypatch, case, ask):
+def test_any_ask_goes_on_with_the_media_marked_unseen(monkeypatch, case, ask):
     async def scenario():
         load = loader(monkeypatch)
         event, context = message(), {}
@@ -68,23 +66,6 @@ def test_a_text_question_goes_on_with_the_media_marked_unseen(monkeypatch, case,
         from fri.fri_images import media as kinds
         assert context['own_media_not_inspected'] == {'attachments': kinds(event), 'reason': reason}
         assert 'dance' not in json.dumps(context['own_media_not_inspected'])  # No file names or links.
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('case', CASES)
-@pytest.mark.parametrize('ask', MEDIA_ONLY)
-def test_an_ask_about_the_media_itself_gets_a_short_local_line(monkeypatch, case, ask):
-    async def scenario():
-        load = loader(monkeypatch)
-        event, context = message(), {}
-        event.content, (event.attachments, _) = ask, media(case)
-        with pytest.raises(commands.UserFeedbackCheckFailure) as declined:
-            await attach(context, event, ask)
-        line = str(declined.value)
-        assert 0 < len(line) <= 60 and line == line.lower()
-        assert not any(word in line for word in FORMAT_WORDS), line
-        assert not context
-        load.assert_not_awaited()
     asyncio.run(scenario())
 
 
@@ -115,8 +96,10 @@ def test_a_failed_load_is_not_a_format_problem(monkeypatch, error, reason):
         event.content = QUESTION
         await attach(context, event, QUESTION)
         assert context['own_media_not_inspected']['reason'] == reason and 'images' not in context
+        post = message()  # Someone else's, which they asked about: a short local line says why.
+        post.author = SimpleNamespace(id=20)
         with pytest.raises(commands.UserFeedbackCheckFailure) as declined:
-            await attach({}, event, 'thoughts?')
+            await attach({}, event, 'thoughts?', source=post)
         line = str(declined.value)
         assert not any(word in line for word in FORMAT_WORDS), line
         assert ('load' in line) == (reason == 'did not load')  # A CDN failure never reads as an unsupported kind.
@@ -253,21 +236,6 @@ def test_a_clip_with_a_question_is_answered_through_the_chat_path(api, monkeypat
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('paired', [False, True])
-def test_a_media_only_ask_through_the_chat_path_spends_no_model_call(api, monkeypatch, tmp_path, paired):  # noqa: F811
-    async def scenario():
-        _, fri, event, channel, load, seen = chat_world(
-            api, monkeypatch, tmp_path, public=True, paired=paired,
-            attachments=media('gif')[0], caption='thoughts?')
-        try:
-            with pytest.raises(commands.UserFeedbackCheckFailure, match='gif'):
-                await fri.talk(123, channel, 10, 'thoughts?', 'public', event=event)
-            assert seen == [] and not load.await_count
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 def outside(monkeypatch, tmp_path, text):
     """An outside-channel mention carrying its own gif, with a model whose requests land in `sent`."""
     fri, agent, _, _, channel, message, _, _ = environment(monkeypatch, tmp_path)
@@ -296,19 +264,6 @@ def test_an_outside_mention_with_its_own_gif_still_answers_the_question(monkeypa
             status = json.loads(sent[0]['input'][-1]['content'])['own_media_not_inspected']
             assert status == {'attachments': ['gif'], 'reason': 'gif'}
             load.assert_not_awaited()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
-def test_an_outside_mention_about_its_own_gif_gets_the_local_line(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, event, load, sent = outside(monkeypatch, tmp_path, 'thoughts?')
-        try:
-            invitation = await Invitation.create(agent, event)
-            with pytest.raises(commands.UserFeedbackCheckFailure, match='gif'):
-                await fri.invited_talk(invitation, 'thoughts?')
-            assert sent == [] and not load.await_count
         finally:
             await fri.close()
     asyncio.run(scenario())

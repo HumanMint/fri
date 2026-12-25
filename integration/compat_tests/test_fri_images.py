@@ -67,8 +67,8 @@ def test_images_not_loaded_from_nonmessage_missing_or_unsupported_attachments(mo
         await attach({}, event, '')
         loader.assert_not_awaited()
         event.attachments[0].content_type = 'video/mp4'
-        with pytest.raises(commands.UserFeedbackCheckFailure, match='watch videos'):  # Asked about it: no model call.
-            await attach({}, event, 'what is this?')
+        await attach(context, event, 'what is this?')
+        assert context['own_media_not_inspected']['reason'] == 'video'
         loader.assert_not_awaited()
     asyncio.run(scenario())
 

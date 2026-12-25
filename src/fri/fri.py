@@ -246,14 +246,12 @@ async def patiently(fri, read):
 
 
 def persistent_buttons():
-    """Buttons found again by their custom ID after a timeout or restart, plus the fallback that says a
-    draft's, preview's or memory panel's view ended (fri_buttons.Ended)."""
-    from .fri_buttons import Ended
+    """Buttons found again by their custom ID after a timeout or restart."""
     from .fri_fixes import TellReporter
     from .fri_memory_panel import MemoryOpen
     from .fri_social import SocialButton
     from .fri_workspace import PostButton
-    return ReviewButton, ReportButton, PostButton, SocialButton, TellReporter, MemoryOpen, Ended
+    return ReviewButton, ReportButton, PostButton, SocialButton, TellReporter, MemoryOpen
 
 
 class Fri(discord.Client):
@@ -1448,15 +1446,14 @@ class Fri(discord.Client):
     def posted_notes(self):
         """Message id -> channel id of every patch-notes part Discord confirmed, in #fri-chat or the owner's DM.
         A damaged record names none, so those posts stay unavailable."""
-        from .fri_patch_notes import NotesRefused, load
+        from .fri_patch_notes import load
         posted = {}
         for name in ('patch-notes-server.json', 'patch-notes.json'):
             try:
-                state = load(self.data/name)
-            except NotesRefused:
+                posted.update([(part['message_id'], part['channel_id']) for entry in load(self.data/name)['versions'].values()
+                               for part in entry['parts'] if 'message_id' in part])
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 continue
-            posted.update((part['message_id'], part['channel_id']) for entry in state['versions'].values()
-                          for part in entry['parts'] if 'message_id' in part)
         return posted
 
     @staticmethod

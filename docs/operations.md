@@ -797,17 +797,14 @@ Fri can't restart anything. It only notices and says so.
   offers `requester-notices` and the report is still on record. A tap first reads Discord: Fri must
   be on with proactive posts on, the member still in the server, and the report still there and
   still theirs, in a configured channel Fri can post in and not an archived thread, or in their DM
-  while support DMs are on. A thread Fri had to fetch is read again after the report, since no
-  archive update reaches an uncached copy, and the member is checked last of all. Fri then
-  claims the controller's mark, which refuses an erased report, a rollback
-  since the repair, any newer release now live, or another release still going out (and, from
-  gene #64, an unknown runtime). With the claim
-  held it reads the live release again (a newer one, a rollback or one going out frees the claim and
-  stops the reply) and fetches a thread it had to fetch once more, then checks the config and channel
-  with nothing awaited before the send. Controller data of the wrong
-  shape, or a thread whose channel was deleted, gets the owner a plain "didn't send it" and frees
-  any claim. So a change while Discord answered stops
-  the reply. It replies to the report once with a fixed line, mentions off and no request text, and
+  while support DMs are on. A thread Fri had to fetch is read again after the report and once more
+  last of all, since no archive update reaches an uncached copy. Only then does Fri claim the
+  controller's mark, which refuses an erased report, a rollback since the repair or one waiting to go
+  out, any newer release now live, another release still going out, or an unknown runtime. It checks
+  the config and channel again with nothing awaited before the send. Controller data of the wrong
+  shape, or a thread whose channel was deleted, gets the owner a plain "didn't send it". If Fri stops
+  between the claim and the outcome, the button says the reply may already have posted and never sends
+  it. It replies to the report once with a fixed line, mentions off and no request text, and
   records the outcome as the owner. A send Discord refused (a 4xx, rate limits included) can be
   tapped again. One that may have posted is never retried. The owner sees the outcome privately, and
   the button goes away once the reply is sent.
@@ -932,20 +929,12 @@ the release page first. A summary that doesn't fit one message with the link is 
 their records: 1.0.0 (no changelog) and 1.0.1 (changelog attached) both pin from their record with `pin`,
 and a new post never matches an older code's unfinished attached post, so it is refused rather than resent. There is no way to
 name anyone else. It logs in over REST only, so the running Fri's gateway session is untouched, and
-sends with mentions and link embeds off. Notes are split at blank lines into at most four messages of
-2000 characters, counted the way Discord counts them (UTF-16 units, so most emoji count 2).
-`/data/patch-notes-server.json` (the channel) and `/data/patch-notes.json` (the DM) record each
-version's confirmed parts, so a rerun finishes a partial send and never repeats a part: a part whose
-send was attempted but never confirmed is looked for there first (Fri's own messages since the attempt
-with that text, ignoring leading and trailing whitespace, skipping any the record already gives
-another part), and every part carries a
-fixed nonce. If two versions each have an unconfirmed part with the same text once its ends are
-trimmed (kept per version under `trimmed`), the history can't say whose a message is, so both are refused
-until someone checks and fixes the record by hand; an unconfirmed part older code recorded, without
-trimmed text, counts as possibly the same.
+sends with mentions and link embeds off. Notes, the owner's DM too, are one message of at most 2000
+characters, counted the way Discord counts them (UTF-16 units, so most emoji count 2); longer ones are
+refused. `/data/patch-notes-server.json` (the channel) and `/data/patch-notes.json` (the DM) record each
+version's message, so a rerun never repeats it, and it carries a fixed nonce. Run one send at a time.
 
-Once every part of a channel post is confirmed, Fri pins its first part in that channel (owner request,
-2026-10-27); the DM is never pinned. The record keeps the pinned message's id under `pinned`, so a rerun
+Once a channel post is confirmed, Fri pins it in that channel (owner request, 2026-10-27); the DM is never pinned. The record keeps the pinned message's id under `pinned`, so a rerun
 after a failed pin only pins and never posts again, and a message already pinned counts. Every rerun asks
 Discord rather than trusting the record, and pins again a post someone unpinned. `pin <version>
 --channel <name>` pins a version already posted, from the record alone and without the notes. Fri never
@@ -954,10 +943,11 @@ limit (error 30003), a deleted post or a recreated channel leave the post as it 
 Pinning uses `PUT /channels/{id}/messages/pins/{message}` (discord.py 2.7's `Message.pin`).
 
 Exit codes: 0 sent (or already sent) or drafted; 2 refused: the same version with different notes
-(send a correction as a new version), notes that don't fit, a damaged record, a missing or doubled
-channel, or missing settings; 1 failed: Discord or the model refused, answered badly or the connection
-dropped. Every confirmed part is on record, so rerunning the same command after a 1 is safe; 3 posted
-but not pinned, with Discord's reason (the post stands, and a rerun only tries the pin).
+(send a correction as a new version), notes that don't fit, a missing or doubled channel, or missing
+settings; 1 failed: Discord or the model refused, answered badly or the connection dropped, or the
+record is damaged. A confirmed message is on record, so rerunning the same command after a 1 is
+safe; 3 posted but not pinned, with Discord's reason (the post stands, and a rerun only tries the
+pin).
 
 ## Background work and health
 

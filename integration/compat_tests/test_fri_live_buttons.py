@@ -1,4 +1,4 @@
-"""Every Fri button either works or says why: someone else's, or one whose view ended in a timeout or restart."""
+"""Fri's buttons work after a restart where they should, and say why when they refuse someone else."""
 
 import asyncio
 from types import SimpleNamespace
@@ -6,8 +6,6 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import discord
 import pytest
-from discord.state import ConnectionState
-from discord.ui.view import ViewStore
 
 from compat_tests.fri_actions_helpers import harness
 from fri.fri_memory_panel import MemoryLauncher
@@ -115,11 +113,10 @@ def test_edit_my_memory_opens_only_the_clickers_own_and_says_why_otherwise(monke
     asyncio.run(scenario())
 
 
-def test_fri_registers_the_persistent_and_ended_buttons():
+def test_fri_registers_the_persistent_buttons():
     from fri.fri import persistent_buttons
-    from fri.fri_buttons import Ended
     from fri.fri_memory_panel import MemoryOpen
-    assert MemoryOpen in persistent_buttons() and Ended in persistent_buttons()
+    assert MemoryOpen in persistent_buttons()
 
 
 def drafts():
@@ -155,92 +152,6 @@ def test_someone_else_clicking_the_owners_settings_preview_hears_why(monkeypatch
             assert await view.interaction_check(owner) and said(owner) == []
         finally:
             await fri.close()
-    asyncio.run(scenario())
-
-
-def store():
-    """discord.py's own view store, with Fri's ended-button fallback registered as Fri registers it."""
-    from fri.fri_buttons import Ended
-    intents = discord.Intents.none()
-    state = ConnectionState(dispatch=lambda *a, **k: None, handlers={}, hooks={}, http=Mock(), intents=intents)
-    state.user = discord.ClientUser(state=state, data={'id': str(FRI), 'username': 'fri', 'global_name': 'Fri',
-        'discriminator': '0', 'avatar': None, 'bot': True, 'verified': True, 'mfa_enabled': False})
-    views = ViewStore(state)
-    views.add_dynamic_items(Ended)
-    return state, views
-
-
-def posted(state, custom_ids, *, message_id=500):
-    """Fri's message as Discord shows it, with those buttons."""
-    data = {'id': str(message_id), 'channel_id': '1', 'type': 0, 'content': 'here', 'tts': False,
-            'author': {'id': str(FRI), 'username': 'fri', 'global_name': 'Fri', 'discriminator': '0', 'avatar': None,
-                       'bot': True},
-            'timestamp': '2026-10-28T11:33:00+00:00', 'edited_timestamp': None, 'mention_everyone': False,
-            'mentions': [], 'mention_roles': [], 'attachments': [], 'embeds': [], 'pinned': False,
-            'components': [{'type': 1, 'components': [{'type': 2, 'style': 1, 'label': name, 'custom_id': name}
-                                                      for name in custom_ids]}]}
-    return discord.Message(state=state, channel=SimpleNamespace(id=1, type=discord.ChannelType.text), data=data)
-
-
-async def dispatched(views, interaction):
-    views.dispatch_view(2, interaction.data['custom_id'], interaction)
-    while tasks := list(views._ViewStore__tasks):
-        await asyncio.gather(*tasks)
-
-
-class Paging(discord.ui.View):
-    def __init__(self, custom_id):
-        super().__init__(timeout=600)
-        self.clicks = []
-        button = discord.ui.Button(label='Next', custom_id=custom_id)
-        async def pressed(interaction):
-            self.clicks.append(interaction)
-            await interaction.response.edit_message(content='page 2')
-        button.callback = pressed
-        self.add_item(button)
-
-
-@pytest.mark.parametrize('custom_id', ['fri:behavior:next', 'fri:request:'+'b'*32+':next',
-                                       'fri:request:preview:'+'b'*32, 'fri:memory:choose:'+'c'*32,
-                                       'fri:memory:previous:'+'d'*32, 'fri:memory:next:'+'e'*32])
-def test_a_live_view_answers_alone_and_an_ended_one_says_it_expired_and_comes_off(custom_id):
-    async def scenario():
-        state, views = store()
-        fri = SimpleNamespace(user=state.user, _connection=SimpleNamespace(_view_store=views))
-        live = Paging(custom_id)
-        views.add_view(live, 500)
-        channel = SimpleNamespace(id=1)
-        first = click(fri, channel, custom_id=custom_id, message=posted(state, [custom_id]))
-        await dispatched(views, first)
-        assert live.clicks == [first] and [kind for kind, *_ in first.response.calls] == ['edit']
-        assert said(first) == []  # Answered once, by the view: the fallback stayed out of it.
-        other = click(fri, channel, custom_id=custom_id, message=posted(state, [custom_id], message_id=501))
-        await dispatched(views, other)  # The same buttons on a message whose view is gone, e.g. before a restart.
-        assert other.response.calls[0][0] == 'edit' and other.response.calls[0][2] == {'view': None}
-        assert said(other) == ['that one expired. ask again.'] and live.clicks == [first]
-        live.stop()  # Or timed out: the first message's buttons are ended too now.
-        again = click(fri, channel, custom_id=custom_id, message=posted(state, [custom_id]))
-        await dispatched(views, again)
-        assert said(again) == ['that one expired. ask again.'] and live.clicks == [first]
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('custom_id', ['fri:memory:open:20', 'fri:review:i:a:abcdef123456:'+'a'*16,
-                                       'fri:post:'+'a'*32+':send', 'fri:request:submit', 'fri:behavior:apply',
-                                       'fri:memory:edit:'+'a'*32, 'gene:home:settings'])
-def test_the_fallback_leaves_persistent_and_other_buttons_alone(custom_id):
-    from fri.fri_buttons import Ended
-    assert not Ended.__discord_ui_compiled_template__.fullmatch(custom_id)
-
-
-def test_the_fallback_never_answers_for_another_apps_message():
-    async def scenario():
-        state, views = store()
-        fri = SimpleNamespace(user=SimpleNamespace(id=12345), _connection=SimpleNamespace(_view_store=views))
-        interaction = click(fri, SimpleNamespace(id=1), custom_id='fri:behavior:next',
-                            message=posted(state, ['fri:behavior:next']))
-        await dispatched(views, interaction)
-        assert interaction.response.calls == [] and said(interaction) == []
     asyncio.run(scenario())
 
 

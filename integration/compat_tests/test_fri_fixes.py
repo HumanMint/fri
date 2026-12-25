@@ -282,7 +282,7 @@ def test_a_refused_reply_can_be_tapped_again_but_an_unconfirmed_one_cannot(world
     assert ('may already' in text) != again
 
 
-@pytest.mark.parametrize('change', ['deleted', 'edited_author', 'not_allowed', 'archived', 'bot_reporter'])
+@pytest.mark.parametrize('change', ['deleted', 'edited_author', 'not_allowed', 'archived', 'bot_reporter', 'left'])
 def test_nothing_posts_when_the_report_is_not_reachable_now(world, change):
     report, job_id, notice = reported(world)
     if change == 'deleted':
@@ -294,6 +294,8 @@ def test_nothing_posts_when_the_report_is_not_reachable_now(world, change):
         world.fri.workshop_id = 1
     if change == 'archived':
         world.room.archived = True
+    if change == 'left':
+        world.agent.member.return_value = None
     if change == 'bot_reporter':
         world.agent.gene_id = MEMBER
         assert not offers_tell(world.fri, notice)
@@ -301,6 +303,27 @@ def test_nothing_posts_when_the_report_is_not_reachable_now(world, change):
     assert not sent and text.startswith('didn’t send it') and not world.sent
     with world.store.connection() as db:
         assert db.execute('SELECT state FROM requester_notices WHERE job_id=?', (job_id,)).fetchone() is None
+
+
+@pytest.mark.parametrize('change', ['turned_off', 'another_release'])
+def test_nothing_posts_when_something_changes_while_the_claim_is_on_its_way(world, change):
+    _, job_id, _ = reported(world)
+    controller = world.fri.api.side_effect
+
+    async def api(method, path, body=None):
+        answer = await controller(method, path, body)
+        if path.endswith('/requester-notice'):
+            if change == 'turned_off':
+                world.agent.state['config']['enabled'] = False
+            else:
+                answer['job']['approved_sha'] = 'c'*40
+        return answer
+
+    world.fri.api.side_effect = api
+    text, sent = asyncio.run(tell(world.fri, job_id, OWNER))
+    assert not sent and text.startswith('didn’t send it') and not world.sent
+    with world.store.connection() as db:  # Nothing went out, so it can be tapped again.
+        assert db.execute('SELECT state FROM requester_notices WHERE job_id=?', (job_id,)).fetchone()[0] == 'failed'
 
 
 def test_tell_takes_back_reply_if_erased_mid_send_and_gates_component(world, monkeypatch):

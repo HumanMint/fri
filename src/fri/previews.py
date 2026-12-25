@@ -66,7 +66,7 @@ async def strip(message):
         try:
             await message.edit(view=None)
         except discord.HTTPException:
-            pass  # Deleted, say: a click on what's left says it expired (see fri_buttons.Ended).
+            pass  # Deleted, say.
 
 
 class PagedPreview(discord.ui.View):

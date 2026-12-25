@@ -1,4 +1,4 @@
-"""Release patch notes: splitting, preview, DM/channel send idempotency, pinning, and drafting."""
+"""Release patch notes: DM/channel send idempotency, pinning, and drafting."""
 
 import asyncio
 import json
@@ -55,16 +55,11 @@ def fake_client(monkeypatch, room):
     monkeypatch.setattr(notes.discord, 'Client', Client)
 
 
-def test_parts_packs_paragraphs_and_refuses_empty_or_oversized():
-    assert notes.parts('first\n\nsecond') == ['first\n\nsecond']
-    two = notes.parts('a'*1200 + '\n\n' + 'b'*1200)
-    assert len(two) == 2
-    with pytest.raises(notes.NotesRefused):
-        notes.parts('   ')
-    with pytest.raises(notes.NotesRefused):
-        notes.parts('🙂'*1001)
-    with pytest.raises(notes.NotesRefused):
-        notes.parts('\n\n'.join(['a'*1500]*5))
+def test_notes_are_one_message_and_refused_empty_or_oversized():
+    assert notes.one_message(' first\r\n\r\nsecond\n') == 'first\n\nsecond'
+    for refused in ('   ', '🙂'*1001, 'a'*1200 + '\n\n' + 'b'*1200):
+        with pytest.raises(notes.NotesRefused):
+            notes.one_message(refused)
 
 
 def test_dm_send_is_idempotent_and_refuses_changed_notes(tmp_path, monkeypatch):
@@ -91,20 +86,10 @@ def test_channel_send_appends_release_link_and_pins_and_recovers_pin_failure(tmp
     assert not room.pinned_ids
     # Rerun after fixing permissions pins without reposting.
     room.fail_pin = None
-    asyncio.run(notes.pin_posted('0.8.0', token='t', data=tmp_path, guild_id=123, channel='fri-chat'))
+    asyncio.run(notes.send('0.8.0', None, token='t', owner_id=None, data=tmp_path, guild_id=123, channel='fri-chat'))
     assert len(room.sent) == 1 and room.pinned_ids == {room.sent[0].id}
     record = json.loads((tmp_path/'patch-notes-server.json').read_text())
     assert record['versions']['0.8.0']['pinned'] == str(room.sent[0].id)
-
-
-def test_load_refuses_corrupt_record(tmp_path):
-    bad = tmp_path/'patch-notes.json'
-    bad.write_text('{broken')
-    with pytest.raises(notes.NotesRefused):
-        notes.load(bad)
-    bad.write_text(json.dumps({'versions': {'1.0.0': {'parts': [{'message_id': '1', 'channel_id': '2'}]}}}))
-    with pytest.raises(notes.NotesRefused):
-        notes.load(bad)
 
 
 def test_draft_and_drafted_validation(monkeypatch):

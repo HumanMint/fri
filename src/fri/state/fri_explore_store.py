@@ -1,4 +1,4 @@
-"""Persistent, scoped archive coverage. Plans and historical observations are never authority."""
+"""Historical observations an archive search left. They are never authority."""
 
 import datetime as dt
 import time
@@ -6,25 +6,16 @@ import time
 
 def initialize(db):
     db.executescript('''
-        CREATE TABLE IF NOT EXISTS fri_explore_queries (
-            key TEXT PRIMARY KEY, channel_id TEXT NOT NULL, user_id TEXT NOT NULL,
-            term TEXT NOT NULL, depth INTEGER NOT NULL, before_id TEXT NOT NULL,
-            done INTEGER NOT NULL DEFAULT 0, at REAL NOT NULL, passes INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS fri_explore_seen (
-            message_id TEXT PRIMARY KEY, channel_id TEXT NOT NULL, user_id TEXT NOT NULL, at REAL NOT NULL);
-        CREATE TABLE IF NOT EXISTS fri_explore_members (
-            channel_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, at REAL NOT NULL,
-            PRIMARY KEY(channel_id,user_id));
         CREATE TABLE IF NOT EXISTS fri_explore_notes (
             channel_id TEXT NOT NULL, user_id TEXT NOT NULL, source_id TEXT NOT NULL,
             category TEXT NOT NULL, topic TEXT NOT NULL, evidence TEXT NOT NULL,
             source_at REAL NOT NULL, learned_at REAL NOT NULL,
             PRIMARY KEY(channel_id,user_id,source_id,category));
-        CREATE TABLE IF NOT EXISTS fri_explore_rotation (
-            user_id TEXT PRIMARY KEY, completed_round INTEGER NOT NULL, at REAL NOT NULL);
-        INSERT OR IGNORE INTO fri_explore_rotation
-            SELECT user_id,1,max(at) FROM fri_explore_seen GROUP BY user_id;
     ''')
+    # What the archive search kept to know where it was (members' names and search terms) goes for good: no search
+    # runs any more. Every start, since an older version makes these again, empty.
+    for table in ('queries', 'seen', 'members', 'rotation'):
+        db.execute(f'DROP TABLE IF EXISTS fri_explore_{table}')
 
 
 def topic_projection(row):
@@ -48,7 +39,4 @@ def notes(db, channel, user=None):
 
 
 def erase(db, user):
-    for table in ('fri_explore_seen', 'fri_explore_members', 'fri_explore_notes', 'fri_explore_rotation'):
-        db.execute(f'DELETE FROM {table} WHERE user_id=?', (user,))
-    # Search terms/reasons may derive from several members; clear them conservatively.
-    db.execute('DELETE FROM fri_explore_queries')
+    db.execute('DELETE FROM fri_explore_notes WHERE user_id=?', (user,))

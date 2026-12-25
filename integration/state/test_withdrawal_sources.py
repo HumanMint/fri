@@ -231,7 +231,7 @@ def test_context_names_where_notes_and_exchanges_elsewhere_came_from_only_when_a
     with store.connection() as db:
         db.execute("INSERT INTO personal_notes(guild_id,channel_id,user_id,category,evidence,at,origin,provenance) "
                    "VALUES ('123','public:52','20','music','i love trance',?,NULL,'[]')", (time.time(),))
-    scope = {'guild_id': '123', 'channel_id': '52', 'conversation_id': 'public:52', 'user_id': '20', 'profiles': True}
+    scope = {'guild_id': '123', 'channel_id': '52', 'conversation_id': 'public:52', 'user_id': '20'}
     plain = client.post('/chat/context', headers=headers('fri'), json=scope).json()
     asked = client.post('/chat/context', headers=headers('fri'), json={**scope, 'sources': True}).json()
     assert 'note_sources' not in plain and all('messages' not in row for row in plain['elsewhere'])
@@ -319,7 +319,7 @@ def test_withdrawals_say_whether_it_was_deleted(world):
 def test_my_memory_names_where_each_note_came_from_only_when_asked(world):
     client, store = world
     taken, _ = learn(store, LIKE, age=30)
-    scope = {'guild_id': '123', 'channel_id': '52', 'conversation_id': 'private:52', 'user_id': '20', 'profiles': True}
+    scope = {'guild_id': '123', 'channel_id': '52', 'conversation_id': 'private:52', 'user_id': '20'}
     plain = client.post('/chat/memory/notes', headers=headers('fri'), json=scope).json()
     asked = client.post('/chat/memory/notes', headers=headers('fri'), json={**scope, 'sources': True}).json()
     assert all('sources' not in row for row in plain['entries'])

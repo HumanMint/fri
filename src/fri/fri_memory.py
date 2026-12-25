@@ -142,10 +142,9 @@ def clip(text, limit):
 
 
 def profiled(fri, scope, context=False):
-    """Ask for the member's profile (and summary) when the controller keeps them; otherwise the request is unchanged.
-    context: chat context, which also names where each note came from, and the summaries each saved exchange drew on,
-    from a controller that can (fri #215, fri #216)."""
-    return {**scope, 'profiles': True, 'summaries': True,
+    """Ask for the member's summary too. context: chat context, which also names where each note came from,
+    and the summaries each saved exchange drew on (fri #215, fri #216)."""
+    return {**scope, 'summaries': True,
             **({'sources': True, 'dependencies': True} if context else {})}
 
 

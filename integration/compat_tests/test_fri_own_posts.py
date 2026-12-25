@@ -142,7 +142,7 @@ def test_unrecorded_fri_post_stays_unavailable(monkeypatch, tmp_path, record):
             posted(tmp_path, (old.id, 2))
         elif record == 'damaged':
             (tmp_path/'patch-notes-server.json').write_text(json.dumps({'versions': {'1.0.0': {'parts': [
-                {'message_id': str(old.id), 'channel_id': '1'}]}}}))
+                {'message_id': str(old.id)}]}}}))
         event = message('fri what was that', user=40)
         event.reference = SimpleNamespace(message_id=old.id, channel_id=channel.id)
         fri.chat_once.return_value = ChatResult(status='completed', reply='no idea, that one fell out of my head')
