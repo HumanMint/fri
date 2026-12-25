@@ -1360,7 +1360,7 @@ class Store:
                 db.execute('DELETE FROM web_research WHERE guild_id=? AND user_id=? AND channel_id=? '
                            'AND id NOT IN (SELECT id FROM web_research WHERE guild_id=? AND user_id=? AND channel_id=? ORDER BY id DESC LIMIT 3)',
                            (guild_id, user_id, channel_id, guild_id, user_id, channel_id))
-            from .fri_memory_store import SERVER, limit
+            from .fri_memory_store import SERVER
             from .fri_memory_store import save as save_note
             scope = SERVER if audience == 'server' else channel_id
             first, fresh = {}, set()  # Whether each scope had no notes before this turn; those it gave a first.
@@ -1385,10 +1385,6 @@ class Store:
                 if save_note(db, guild_id, where, user_id, note, time.time(), channel_id if where == SERVER else None,
                              provenance if attributed else None, learned(note[1])) and first[where]:
                     fresh.add(where)
-            db.execute('DELETE FROM personal_notes WHERE guild_id=? AND channel_id=? AND user_id=? '
-                       'AND id NOT IN (SELECT id FROM personal_notes WHERE guild_id=? AND channel_id=? '
-                       'AND user_id=? ORDER BY at DESC LIMIT ?)',
-                       (guild_id, scope, user_id, guild_id, scope, user_id, limit(scope)))
             # With the summary generation it drew on: once that moves, the reply keeps only a breadcrumb (fri #172).
             from .fri_member_summary import keep as keep_generation
             if summary_generation is not None:
