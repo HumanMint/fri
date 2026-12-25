@@ -56,10 +56,10 @@ def record(db, kind, item, messages):
 
 
 def expire(db, now):
-    """Reports past their week (gene #250): a delivered one goes, with its card; one still to be delivered
-    keeps only a wordless breadcrumb, its card saying why, pending, so the owner still hears the pass ran (it no longer pauses learning, and goes with the next pass's report, which counts it: see AgentStore.finish). One
-    with no words (taken back, or an interrupted pass's) stays as it is. Inside the caller's transaction, or one its
-    first statement begins."""
+    """Reports past their week (gene #250): a delivered one goes, with its card; one still to be delivered keeps only a
+    wordless breadcrumb, its card saying why, pending, so the owner still hears the pass ran (it no longer pauses
+    learning, and goes with the next pass's report, which counts it: see AgentStore.finish). One with no words (taken
+    back, or an interrupted pass's) stays as it is. Inside the caller's transaction, or one its first statement begins."""
     db.execute('DELETE FROM agent_reports WHERE delivered=1 AND at<?', (now-KEPT,))
     for row in db.execute('SELECT r.id,r.body,c.body AS card FROM agent_reports r LEFT JOIN agent_report_cards c ON '
                           'c.report_id=r.id WHERE r.delivered=0 AND r.at<?', (now-KEPT,)).fetchall():
