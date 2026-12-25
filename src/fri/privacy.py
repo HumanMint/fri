@@ -1,12 +1,9 @@
 """Conservative text minimization before storage or model input."""
 
-import json  # noqa: I001
+import json
 import re
 
-from .state.privacy import (  # noqa: F401
-    ASSIGNMENT_PATTERN, PATTERNS, SECRET_NAME, TOKEN_PATTERNS, clean, redact, source_has_credentials,
-)
-
+from .state.privacy import clean as clean
 
 # The only characters that reach the model raw: none looks like another, or like ASCII, alone or in a
 # row. Emoji are Emoji_Presentation in Unicode 14.0 (Python 3.11's version; Discord draws each as its own
