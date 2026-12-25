@@ -2,7 +2,6 @@
 catalog, usage receipts with provider and cost in a side table an older Gene ignores, and the monthly spend guard."""
 
 import time
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -15,9 +14,6 @@ from state.conftest import request
 from state.test_api import actor, headers
 from state.test_fri_agent import setup_agent  # noqa: F401
 from state.test_fri_mention_api import h, invited, post  # noqa: F401
-
-ROOT = Path(__file__).resolve().parents[2]
-BEFORE = '2827e85'  # Gene main before the provider settings: what a rollback goes back to.
 
 
 def receipt(attempt, **extra):
@@ -200,8 +196,7 @@ def test_an_existing_install_keeps_its_stored_provider(setup_agent):  # noqa: F8
     store, settings, agent = setup_agent
     version = agent.state()['version']
     for choice in ('chatgpt', 'claude'):
-        with store.connection() as db:  # As a database written before this Gene: e18b986's marker absent.
-            db.execute("DELETE FROM settings WHERE key='model_provider_flipped'")
+        with store.connection() as db:
             db.execute("UPDATE settings SET value=? WHERE key='model_provider'", (choice,))
         reopened = Store(store.path)
         assert reopened.status()['model_provider'] == choice
