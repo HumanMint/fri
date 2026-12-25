@@ -3,7 +3,7 @@
 import discord
 
 from ...privacy import clean
-from .text import GENE_COMMAND, GENE_DIAGNOSE, READ_RECENT, READ_RECENT_INVITED
+from .text import GENE_COMMAND, GENE_DIAGNOSE, IMAGE_SEARCH, READ_RECENT, READ_RECENT_INVITED
 
 
 async def read_recent(actions, offering):
@@ -29,10 +29,9 @@ async def read_recent(actions, offering):
 
 
 async def image_search(actions, offering):
-    from ...fri_image_share import descriptor
     if (actions.agent.state.get('web_search_enabled') and actions.media_allowed and not actions.private_evidence
             and isinstance(actions.event, discord.Message)):
-        return descriptor()
+        return {'description': IMAGE_SEARCH}
 
 
 def at_home(actions):

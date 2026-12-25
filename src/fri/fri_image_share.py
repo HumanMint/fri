@@ -40,11 +40,6 @@ CHECK_SCHEMA = obj({'verdict': {'type': 'string', 'enum': ['accept', 'reject', '
                     'description': STRING})
 
 
-def descriptor():
-    from .surface.tools.text import IMAGE_SEARCH
-    return {'description': IMAGE_SEARCH}
-
-
 def cdn_url(value):
     if not isinstance(value, str):
         return False
