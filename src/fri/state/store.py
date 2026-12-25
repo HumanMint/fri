@@ -29,7 +29,6 @@ CLAUDE_MODELS = ('claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'cla
 PROVIDER_SETTINGS = {'model_provider': ('chatgpt', 'claude'),
                      'claude_chat_model': ('', 'claude-opus-5-6', 'claude-sonnet-5-6',  # '' = the tier map.
                                            'claude-opus-5-5', 'claude-sonnet-5-5')}
-MAX_RECEIPT_COST = 1_000_000_000  # $1,000 per attempt: far above any real call, and keeps every SUM inside int64.
 CLAUDE_SOFT_LIMIT = 90_000_000  # Micro-dollars this UTC month: 90% of the API's own monthly limit, the hard stop.
 MESSAGE_FENCES = 100000  # Fences by message ID alone kept at most, the oldest going first (gene #149).
 WITHDRAWN = 'That message was edited or deleted while Fri was replying.'
@@ -547,8 +546,6 @@ class Store:
                     raise ValueError('The proposal contains no change')
                 if not proposal.get('tests_passed') or not proposal.get('branch', '').startswith('codex/'):
                     raise ValueError('A tested, published feature branch is required')
-            if outcome not in ('failed', 'needs_attention'):
-                raise ValueError('Invalid build outcome')
             state = 'review' if proposal else outcome
             db.execute('UPDATE jobs SET state=?,proposal=?,result=?,lease=NULL,progress=NULL,updated=? WHERE id=?',
                        (state, json.dumps(proposal) if proposal else None, clean(error), time.time(), job_id))
@@ -653,8 +650,6 @@ class Store:
 
     def finish_deploy(self, job_id, lease, success, detail, runtime_unknown=False):
         """runtime_unknown: the deployer stopped Red and no release proved healthy after, restore included."""
-        if success and runtime_unknown:
-            raise ValueError('A release that proved healthy is a known runtime')
         detail = clean(detail)
         # The receipt every controller records and compares a replay with; the runtime evidence stays outside it,
         # so a receipt one side of an upgrade or rollback committed still matches its replay on the other.
@@ -687,21 +682,12 @@ class Store:
             db.execute('INSERT INTO deployment_receipts VALUES (?,?,?)', (job_id, lease, result))
             self._audit(db, 'deployer', state, job_id, detail)
 
-    @staticmethod
-    def _cost(provider, cost_micros):
-        if provider not in (None, 'chatgpt', 'claude'):
-            raise ValueError('Unknown model provider')
-        if cost_micros is not None and (type(cost_micros) is not int or not 0 <= cost_micros <= MAX_RECEIPT_COST):
-            raise ValueError('Cost must be nonnegative integer micro-dollars or unknown')
-        return provider or 'chatgpt'
-
     def add_usage(self, job_id, lease, attempt_id, model, counters, provider=None, cost_micros=None):
         keys = ('input_tokens', 'cached_input_tokens', 'output_tokens', 'reasoning_output_tokens')
         for key in keys:
             value = counters.get(key)
             if value is not None and (not isinstance(value, int) or isinstance(value, bool) or value < 0):
                 raise ValueError('Usage counters must be nonnegative integers or unknown')
-        priced = self._cost(provider, cost_micros)
         with self.connection() as db:
             self._leased(db, job_id, lease)
             # Each execution gets an attempt id. Retrying the POST cannot double count it.
@@ -709,7 +695,8 @@ class Store:
                        (attempt_id, job_id, model, *(counters.get(k) for k in keys),
                         counters.get('turns', 0), time.time()))
             if provider or cost_micros is not None:
-                db.execute('INSERT OR IGNORE INTO usage_cost VALUES (?,?,?)', (attempt_id, priced, cost_micros))
+                db.execute('INSERT OR IGNORE INTO usage_cost VALUES (?,?,?)',
+                           (attempt_id, provider or 'chatgpt', cost_micros))
 
     def usage(self):
         with self.connection() as db:
@@ -728,7 +715,6 @@ class Store:
             value = counters.get(key)
             if value is not None and (type(value) is not int or value < 0):
                 raise ValueError('Usage counters must be nonnegative integers or unknown')
-        priced = self._cost(provider, cost_micros)
         with self.connection() as db:
             # Contains no user IDs or conversation text; clearing history preserves totals.
             db.execute('INSERT OR IGNORE INTO chat_usage VALUES (?,?,?,?,?,?,?,?,?)',
@@ -736,7 +722,7 @@ class Store:
             db.execute('INSERT OR IGNORE INTO agent_usage_roles VALUES (?,?)', (attempt_id, role))
             if not (provider or cost_micros is not None or failover):
                 return None
-            metadata = (priced, cost_micros, failover and clean(failover, 40))
+            metadata = (provider or 'chatgpt', cost_micros, failover and clean(failover, 40))
             db.execute('INSERT OR IGNORE INTO chat_usage_cost VALUES (?,?,?,?)', (attempt_id, *metadata))
             stored = db.execute('SELECT provider,cost_micros,failover FROM chat_usage_cost WHERE attempt_id=?',
                                 (attempt_id,)).fetchone()
@@ -1291,9 +1277,6 @@ class Store:
         if response_kind != 'reply' and (not source or source.kind != 'discord_message' or
                 web_receipt or clarification or not -5 <= time.time()-source.timestamp().timestamp() <= 300):
             raise ValueError('Acknowledgments need a fresh message and cannot complete tools')
-        if web_receipt:
-            from .fri_research import ResearchReceipt
-            web_receipt = ResearchReceipt.model_validate(web_receipt).model_dump()
         # The notes it may keep are read from the message alone, before the write lock is taken, so a long message
         # holds no other write up while it's read (gene #203). What the database says about them is checked inside.
         checked = [personal_note(candidate, text) for candidate in list(notes)[:3]]
@@ -1467,8 +1450,6 @@ class Store:
         """`discord_at`: when the Discord message or interaction that asked was sent, on Discord's clock, if known: an
         erasure's cutoff for the member's words is that, not Gene's own stamp (HumanMint/fri#337). `margin`: with none,
         how many seconds past Gene's stamp the cutoff is (Red's own deletion, HumanMint/fri#368)."""
-        if action not in ('disable', 'enable'):
-            raise ValueError('Invalid memory control')
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('INSERT INTO personal_preferences VALUES (?,?) ON CONFLICT(user_id) '

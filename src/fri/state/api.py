@@ -29,11 +29,8 @@ class Erasure(Actor):
 
 
 def discord_time(snowflake):
-    """When a Discord ID's message or interaction was made, on Discord's clock; None if it can't be read."""
-    try:
-        return ((int(snowflake) >> 22) + 1420070400000) / 1000
-    except (TypeError, ValueError):
-        return None
+    """When a Discord ID's message or interaction was made, on Discord's clock."""
+    return ((int(snowflake) >> 22) + 1420070400000) / 1000
 
 
 class TurnSource(BaseModel):
@@ -126,6 +123,7 @@ class UsageReport(Lease):
     model: str = Field(max_length=100)
     counters: dict
     provider: Literal['chatgpt', 'claude'] | None = None
+    # At most $1,000 per attempt: far above any real call, and keeps every SUM inside int64.
     cost_micros: int | None = Field(default=None, ge=0, le=1_000_000_000)
 
 
@@ -300,7 +298,7 @@ class ChatUsage(BaseModel):
     # Narrows a role for reporting. Older controllers ignore it and count the role, so a receipt
     # queued before a rollback still delivers.
     purpose: Literal['reply_check'] | None = None
-    # Which provider answered, its cost in integer micro-dollars and, on an attempt that handed over to the other
+    # Which provider answered, its cost in integer micro-dollars (at most as in UsageReport) and, on an attempt that handed over to the other
     # provider, why. An older controller ignores all three (as purpose).
     provider: Literal['chatgpt', 'claude'] | None = None
     cost_micros: int | None = Field(default=None, ge=0, le=1_000_000_000)
@@ -601,7 +599,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
                                 summary_generation=body.summary_generation,
                                 summary_dependencies=[row.model_dump() for row in body.summary_dependencies],
                                 drew_on=body.drew_on, conversation_id=body.conversation_id,
-                                source=body.source.model_dump() if body.source else None,
+                                source=body.source.model_dump(),
                                 burst=[row.model_dump() for row in body.burst], parent=body.channel_id)
 
     @app.post('/chat/turn/withdraw', dependencies=[auth('fri')])

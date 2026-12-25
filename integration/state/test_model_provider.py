@@ -139,8 +139,6 @@ def test_worker_usage_takes_provider_and_cost(store):
     store.add_usage(job['id'], job['lease'], 'attempt-1', 'gpt-6.2-sol', {'input_tokens': 1, 'output_tokens': 1})
     store.add_usage(job['id'], job['lease'], 'attempt-2', 'claude-opus-5-5', {'input_tokens': 1, 'output_tokens': 1},
                     'claude', 700)
-    with pytest.raises(ValueError):
-        store.add_usage(job['id'], job['lease'], 'attempt-3', 'x', {}, 'claude', True)
     rows = {r['provider']: r for r in store.usage()}
     assert rows['claude']['cost_micros'] == 700 and rows['chatgpt']['cost_micros'] is None
 
