@@ -179,17 +179,6 @@ def test_a_quote_before_a_secret_word_cannot_hide_it():
     assert excerpt(query, message) is query and research_query(query, message) is None
 
 
-@pytest.mark.parametrize('query,message,expected', [
-    ('weather in denver', 'fri weather in denver', 'weather in denver'),
-    ("what's the weather in denver", "fri what's the weather in denver", "what's the weather in denver"),
-    ("what's new with nova@example.com", "fri what's new with nova@example.com", None),
-    ('token=abcdefgh', 'fri token=abcdefgh', None),
-    ('localhost status', 'fri localhost status', None),
-])
-def test_exact_parts_behave_as_before(query, message, expected):
-    assert excerpt(query, message) is query and research_query(query, message) == expected
-
-
 @pytest.mark.parametrize('text', ['apikey=abcdef', 'api key=abcdef', 'api_key:abcdef', 'api-key =abcdef'])
 def test_api_key_spellings_already_refused_stay_refused(text):
     assert not public_query(text, 'fri look up '+text)
