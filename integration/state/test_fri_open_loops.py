@@ -3,24 +3,22 @@
 import sqlite3
 import time
 
-from fri.state.fri_social_store import Social
-from fri.state.fri_workspace_store import Workspace
-from state.test_erasure_rollback import without_task_triggers
-from state.test_fri_social import (
+from compat_tests.test_fri_social import (
     DM,
     PUBLIC,
     confirmed,
     due,
-    event,
     future,
     plan,
     published,
     reminder,
     source,
-    task,
-    task_due,
-    task_rows,
 )
+
+from fri.state.fri_social_store import Social
+from fri.state.fri_workspace_store import Workspace
+from state.test_erasure_rollback import without_task_triggers
+from state.test_fri_social import event, task, task_due, task_rows
 from state.test_fri_workspace import source as work_source
 
 DM_EMPTY = {'reminders': [], 'saved_work': [], 'game_nights': None}
