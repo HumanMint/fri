@@ -49,7 +49,7 @@ def bare_greeting_debounce(monkeypatch):
 def fast_waits(monkeypatch):
     """Every asyncio.sleep takes a fifth of its time, so Fri's 1.5 s pause after a message takes 0.3 s."""
     real_sleep = asyncio.sleep
-    monkeypatch.setattr(asyncio, 'sleep', lambda delay, *args: real_sleep(delay/5, *args))
+    monkeypatch.setattr(asyncio, 'sleep', lambda delay, *args, **kwargs: real_sleep(delay/5, *args, **kwargs))
 
 
 @pytest.fixture(autouse=True)
