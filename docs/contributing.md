@@ -63,6 +63,8 @@ scripts/offline-checks.sh check       # every leg, network denied
   Linux, plus a Python socket guard.
 - Expect several minutes: the suites are a few thousand tests. A leg that runs past `FRI_OFFLINE_LEG_TIMEOUT`
   (default 45 minutes) is stopped.
+- Two shares of `unit`, `state` and `integration` run side by side, then the timed tests on their own. `FRI_OFFLINE_JOBS=n`
+  runs n at a time; 1 runs each leg whole, one after another.
 - `FRI_SHARD=i/n` runs one share of the `unit`, `state` or `integration` leg. Unit and integration shards leave out the
   timed tests listed in `integration/shard.py`, which `FRI_SHARD=alone` runs by themselves; state shards keep theirs.
 - Every setup keeps the current Gene commit plus the `FRI_OFFLINE_KEEP` (default 10) most recently used
