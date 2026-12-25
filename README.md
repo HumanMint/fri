@@ -81,8 +81,8 @@ off; [step 6](docs/quickstart.md#6-say-hi) shows how to turn them on.
   `FRI_DATA`. Fri calls it in process over `httpx` with an ASGI transport. Its one outside listener
   (`FRI_CONTROLLER_LISTEN`) is default-deny and serves only unauthenticated `/health` and the authenticated
   routes Gene's Red bot needs; every other route answers `404` from outside. The Fri process always needs
-  `GENE_DB` at startup; the older separate-controller mode (`GENE_CONTROLLER_URL`) stays a compatibility
-  and rollback path for tools that run without `GENE_DB`.
+  `GENE_DB` at startup; the older separate-controller mode (`GENE_CONTROLLER_URL`) remains only for
+  tools that run without `GENE_DB`.
 - **Models.** Claude (Messages API, key file from `FRI_ANTHROPIC_KEY_FILE`) is the default on a fresh
   install. The ChatGPT plan (OpenAI Responses API, Sign in with ChatGPT) is the fallback, and installs that
   ran on it before keep it as their chosen provider. A billing or auth failure on Claude fails over to the
