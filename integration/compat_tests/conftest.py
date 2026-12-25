@@ -1,3 +1,4 @@
+import asyncio
 import importlib.util
 import os
 from pathlib import Path
@@ -40,6 +41,13 @@ def bare_greeting_debounce(monkeypatch):
     # A bare "fri" waits up to 8 s for the rest (test_fri_summons.py). Elsewhere it keeps the usual
     # 1.5 s debounce, so tests that send one don't each wait out the longer window.
     monkeypatch.setattr('fri.fri_agent.REST_SECONDS', 1.5)
+
+
+@pytest.fixture
+def fast_waits(monkeypatch):
+    """Every asyncio.sleep takes a fifth of its time, so Fri's 1.5 s pause after a message takes 0.3 s."""
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(asyncio, 'sleep', lambda delay, *args: real_sleep(delay/5, *args))
 
 
 @pytest.fixture(autouse=True)

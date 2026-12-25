@@ -392,7 +392,7 @@ def test_history_saved_without_provenance_is_withheld(monkeypatch, tmp_path):
     asyncio.run(scenario())
 
 
-def test_an_answer_sent_while_the_question_is_being_saved_is_not_lost(monkeypatch, tmp_path):
+def test_an_answer_sent_while_the_question_is_being_saved_is_not_lost(monkeypatch, tmp_path, fast_waits):
     async def scenario():
         fri, agent, store, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
         from fri.state.control_store import Controls
@@ -420,7 +420,7 @@ def test_an_answer_sent_while_the_question_is_being_saved_is_not_lost(monkeypatc
         try:
             await asyncio.wait_for(saving.wait(), 5)  # The member has the question; it isn't saved yet.
             pending = asyncio.create_task(agent.handle(answer))
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.25)
             assert talked == ['fri play']  # The answer waits for the save instead of being dropped.
             release.set()
             await asyncio.wait_for(task, 5)

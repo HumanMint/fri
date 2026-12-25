@@ -514,7 +514,7 @@ def test_a_queued_dm_needs_a_current_member_when_its_turn_comes(monkeypatch, tmp
     asyncio.run(scenario())
 
 
-def test_a_mention_in_an_overlong_burst_says_why(monkeypatch, tmp_path, caplog):
+def test_a_mention_in_an_overlong_burst_says_why(monkeypatch, tmp_path, caplog, fast_waits):
     caplog.set_level(logging.INFO, logger='fri')
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
@@ -538,7 +538,8 @@ def test_a_mention_in_an_overlong_burst_says_why(monkeypatch, tmp_path, caplog):
 
 @pytest.mark.parametrize('forgotten', [False, True])
 @pytest.mark.parametrize('when', ['profile', 'burst', 'reply', 'cancelled'])
-def test_a_redelivery_while_the_first_copy_is_handled_is_ignored(monkeypatch, tmp_path, caplog, when, forgotten):
+def test_a_redelivery_while_the_first_copy_is_handled_is_ignored(monkeypatch, tmp_path, caplog, fast_waits, when,
+                                                                 forgotten):
     # Discord can deliver the same event twice. The first copy, or the burst holding it, answers.
     caplog.set_level(logging.INFO, logger='fri')
     async def scenario():

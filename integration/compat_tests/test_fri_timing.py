@@ -197,15 +197,15 @@ def test_an_ambient_reply_is_dropped_once_someone_else_spoke(monkeypatch, tmp_pa
     asyncio.run(scenario())
 
 
-def rest(monkeypatch, seconds):
+def rest(monkeypatch, seconds):  # With fast_waits, a fifth of it.
     monkeypatch.setattr('fri.fri_agent.REST_SECONDS', seconds)
 
 
 @pytest.mark.parametrize('text', ['fri', 'yo fri', 'fri?', '<@99>', '<@99> hey'])
-def test_a_bare_fri_waits_for_the_question_and_answers_both_once(monkeypatch, tmp_path, text):
+def test_a_bare_fri_waits_for_the_question_and_answers_both_once(monkeypatch, tmp_path, fast_waits, text):
     async def scenario():
         fri, agent, _, _, channel, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        rest(monkeypatch, 8)
+        rest(monkeypatch, 40)
         log = []
         record_typing(channel, log)
         answering(fri, log, ChatResult(status='completed', reply='under spawn. obviously'))
@@ -230,10 +230,10 @@ def test_a_bare_fri_waits_for_the_question_and_answers_both_once(monkeypatch, tm
 
 
 @pytest.mark.parametrize('window', [None, 'an earlier reply'])
-def test_deleting_a_bare_ping_ends_the_window_it_opened(monkeypatch, tmp_path, window):
+def test_deleting_a_bare_ping_ends_the_window_it_opened(monkeypatch, tmp_path, fast_waits, window):
     async def scenario():
         fri, agent, _, _, _, message, _, rows = environment(monkeypatch, tmp_path, channel_id=1)
-        rest(monkeypatch, 2)
+        rest(monkeypatch, 4)
         if window:  # Still open from a reply before the ping: deleting the ping leaves it alone.
             agent.active[(1, 20)] = time.time()+120
         bare = message('<@99>')
@@ -260,7 +260,7 @@ def test_deleting_a_bare_ping_ends_the_window_it_opened(monkeypatch, tmp_path, w
     asyncio.run(scenario())
 
 
-def test_a_bare_fri_with_nothing_after_it_is_answered_after_the_wait(monkeypatch, tmp_path):
+def test_a_bare_fri_with_nothing_after_it_is_answered_after_the_wait(monkeypatch, tmp_path, fast_waits):
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
         rest(monkeypatch, 2.5)
@@ -270,7 +270,7 @@ def test_a_bare_fri_with_nothing_after_it_is_answered_after_the_wait(monkeypatch
             loop = asyncio.get_running_loop()
             started = loop.time()
             await asyncio.wait_for(agent.handle(bare), 5)
-            assert loop.time()-started >= 2.4
+            assert loop.time()-started >= 2.4/5
             bare.reply.assert_awaited_once()
             assert (1, 20) not in agent.summons
         finally:
@@ -279,10 +279,10 @@ def test_a_bare_fri_with_nothing_after_it_is_answered_after_the_wait(monkeypatch
 
 
 @pytest.mark.parametrize('text', ['fri what is the seed', 'fri forget me', 'friday?'])
-def test_anything_more_than_a_bare_fri_keeps_the_short_debounce(monkeypatch, tmp_path, text):
+def test_anything_more_than_a_bare_fri_keeps_the_short_debounce(monkeypatch, tmp_path, fast_waits, text):
     async def scenario():
         fri, agent, _, _, _, message, _, _ = environment(monkeypatch, tmp_path, channel_id=1)
-        rest(monkeypatch, 8)
+        rest(monkeypatch, 40)
         fri.chat_once.return_value = ChatResult(status='completed', reply='no idea')
         try:
             await asyncio.wait_for(agent.handle(message(text)), 3)
