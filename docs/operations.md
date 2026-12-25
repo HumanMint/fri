@@ -351,9 +351,7 @@ advertises it, so the controller must be released first.
   whose names can be kept least long go first, but none is released before the controller took it (fri
   #256): every saved context is held back until nothing those name can be kept, that deadline written to
   `withdrawals.closed.json` first (as for an unreadable record, above), and if it can't be written none
-  goes. The same holds where a start reads more than 40,000 from disk, more than it holds while reading:
-  what it lets go is held back the same way, and until that's written down the record isn't replaced, so
-  the next start reads all of it again. `withdrawals.closed.json` also says why (`why`: `unreadable`,
+  goes. The same holds for what a start reads from disk. `withdrawals.closed.json` also says why (`why`: `unreadable`,
   `capacity`), which `fri health` shows; one an older Fri wrote doesn't say. Rolled back to a Fri from
   before fri #329, the record reads as before, but that Fri counts each entry from its message's time
   again and cuts a deadline past 90 days from now, as it always did.

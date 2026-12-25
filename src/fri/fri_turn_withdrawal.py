@@ -16,8 +16,8 @@ view that carried it too (see Agent.withdrawn_from). A member's "forget me" take
 One for an exchange this process saved (under the erasure guard, see kept) is kept on disk whole, so a restart sends it
 again; one by ID is retried in memory, and kept on disk only as a hold of its message's ID, so a restart holds it back
 without sending it (fri #252, see lasting). Past the queue's capacity, the oldest go, but every saved context is held
-back until nothing they name can be kept (fri #256, see prune), past what a start reads from disk too, and each lasts
-from when it was queued, after anything saved from its message (fri #329, see lasts and overflowed).
+back until nothing they name can be kept (fri #256, see prune), and each lasts from when it was queued, after anything
+saved from its message (fri #329, see lasts).
 """
 
 import asyncio
@@ -86,8 +86,6 @@ class SavedTurns:
         self.closed_until = 0.0  # time.time() until which every saved context is held back (see fail_closed).
         self.closed_for = set()  # Why (UNREADABLE_CAUSE, CAPACITY_CAUSE), as far as it's known (see mark_closed).
         self.blocked = False  # An unreadable record not yet set aside: no queue write replaces it (see persist).
-        # What the reader let go held back, but not yet written down: no queue write replaces the record (see persist).
-        self.unwritten = False
 
     def entry(self, restored=False, queued_at=None, since=None, **what):
         """A queued withdrawal, with its own number and its member's erasure count now (see current). restored: loaded
@@ -136,15 +134,14 @@ class SavedTurns:
         if self._pending is None:
             self._pending = {}
             self.closed_until = self.read_closed()
-            path, found, overflow = self.record(), {}, {}
+            path, found = self.record(), {}
             if path is not None:
                 try:
                     with path.open() as stream:
-                        found = read_record(stream, overflow)
+                        found = read_record(stream)
                 except FileNotFoundError:
                     pass  # Nothing pending.
                 except (OSError, ValueError) as exc:  # Unreadable and UnicodeDecodeError are ValueErrors.
-                    overflow.clear()  # Nothing of it is read: all of it is held back (see fail_closed).
                     self.fail_closed(path, exc)
             held, dated = 0, 0
             for i, facts in found.items():
@@ -157,8 +154,6 @@ class SavedTurns:
                 dated += not queued((facts or {}).get('queued_at'))
             if held:
                 LOG.warning('%s pending withdrawals on disk were malformed, so their messages are held back unsent', held)
-            if overflow.get('dropped'):
-                self.overflowed(overflow)
             self.tidy()
             self.prune(time.time())
             now = time.time()
@@ -166,29 +161,12 @@ class SavedTurns:
                 self.marked.setdefault(i, now)
                 if author := (entry.get('scope') or {}).get('user_id') or entry.get('user_id'):
                     self.marked_by.setdefault(i, str(author))
-            if dated or overflow.get('dropped'):
-                # Dated by this start, or cut by the reader: saved now, not at the next withdrawal, so later starts keep
-                # those dates instead of dating them again, each later than the last (fri #343). As any save, never over
-                # a record whose cut isn't held back on disk yet (see persist): a failed write leaves the record as it
+            if dated:
+                # Dated by this start: saved now, not at the next withdrawal, so later starts keep those dates instead
+                # of dating them again, each later than the last (fri #343). A failed write leaves the record as it
                 # was, read and dated again, never earlier, by the next start.
                 self.persist()
         return self._pending
-
-    def overflowed(self, overflow):
-        """The reader let the oldest go past twice the queue's capacity, to bound memory (see read_record), as the queue
-        does past it (see prune), so the same holds (fri #329): every saved context is held back until nothing they named
-        can be kept, from now on, and written down. Until that's on disk, the record isn't replaced (see persist), so a
-        restart reads all of it again. Their own times count however the clock stands, one ahead of it too, and one
-        that says no time it was queued counts from now (Sol round 1 of #339)."""
-        now = math.ceil(time.time())
-        latest = max(overflow['latest'] or 0, now if overflow['unknown'] or overflow['latest'] is None else 0)
-        kept = NOTED_SECONDS
-        self.closed_until = max(self.closed_until, latest+kept)
-        self.closed_for.add(CAPACITY_CAUSE)
-        self.unwritten = not self.mark_closed(self.closed_until)
-        LOG.warning('%s pending withdrawals on disk were past what the queue keeps, so every saved context is held back '
-                    'for %s days%s', overflow['dropped'], max(1, int((self.closed_until-now)//86400)),
-                    '; that could not be written down, so the record stays as it is' if self.unwritten else '')
 
     def fail_closed(self, path, exc):
         """A record that can't be trusted at all is never read as empty: what it held back would come back. Every saved
@@ -240,8 +218,6 @@ class SavedTurns:
             return False
         try:
             private_json(path, {'closed_until': until, 'why': sorted(self.closed_for)})
-            if until >= self.closed_until:
-                self.unwritten = False  # What the reader let go is held back on disk now too (see overflowed).
             return True
         except OSError as exc:
             LOG.warning('Until when saved context is held back could not be saved: %s', type(exc).__name__)
@@ -314,12 +290,11 @@ class SavedTurns:
     def status(self):
         """For fri health and its file: until when every saved context is held back (None if it isn't), why, as far as
         it's known ('unreadable', 'capacity'; none for a deadline an older Fri wrote), whether queued withdrawals are
-        saved to disk meanwhile, and if not, why ('unsaved_for', as closed_for), and how many wait. No IDs, nothing of
+        saved to disk meanwhile, and if not, why ('unsaved_for'), and how many wait. No IDs, nothing of
         the record."""
         self.expire()
         closed = self.closed_by_record()
-        unsaved = ('write' if self.unsaved else UNREADABLE_CAUSE if self.blocked else
-                   CAPACITY_CAUSE if self.unwritten else None)
+        unsaved = 'write' if self.unsaved else UNREADABLE_CAUSE if self.blocked else None
         return {'closed_until': self.closed_until if closed else None,
                 'closed_for': sorted(self.closed_for) if closed else [], 'saved_to_disk': unsaved is None,
                 'unsaved_for': unsaved, 'pending': len(self.pending)}
@@ -343,19 +318,13 @@ class SavedTurns:
     def persist(self):
         """The lasting withdrawals to disk (see lasting). Never over an unreadable record not yet set aside: it's set
         aside first, or nothing is written and every saved context stays held back for the longest horizon from now, so
-        what's queued only in memory is covered too (see fail_closed). Nor over one whose oldest the reader let go
-        before what holds them back is written down: that's written first, or nothing is (see overflowed)."""
+        what's queued only in memory is covered too (see fail_closed)."""
         if path := self.record():
             pending = self.pending  # Read first: reading is what finds a record unreadable.
             if self.blocked and not self.set_aside(path):
                 LOG.warning('Pending withdrawals were not saved: the unreadable record could not be set aside, so it '
                             'stays as it was and every saved context stays held back')
                 return
-            if self.unwritten and not self.mark_closed(self.closed_until):
-                LOG.warning('Pending withdrawals were not saved: holding back what the queue let go could not be '
-                            'written down, so the record stays as it was and every saved context stays held back')
-                return
-            self.unwritten = False
             try:
                 private_json(path, {'pending': {i: self.lasting(entry) for i, entry in pending.items()}})
                 self.unsaved = False
@@ -915,10 +884,8 @@ def _parse_entry(raw):
     return {'hold': True, **stamp} if raw.get('hold') is True else None
 
 
-def read_record(record, overflow=None):
-    """Parse a pending-withdrawals JSON record (string or text stream), keeping at most MOST newest entries."""
-    overflow = {} if overflow is None else overflow
-    overflow.update(dropped=0, latest=None, unknown=False)
+def read_record(record):
+    """Parse a pending-withdrawals JSON record (string or text stream)."""
     try:
         data = json.loads(record if isinstance(record, str) else record.read())
     except (ValueError, RecursionError) as exc:
@@ -932,12 +899,6 @@ def read_record(record, overflow=None):
             nameless += 1
             continue
         found[mid] = _parse_entry(raw)
-    if len(found) > 2*MOST:
-        for old in sorted(found, key=int)[:len(found)-MOST]:
-            at_queued = (found.pop(old) or {}).get('queued_at')
-            at = max(sent_at(int(old)), at_queued or 0)
-            overflow.update(dropped=overflow['dropped']+1, unknown=overflow['unknown'] or at_queued is None,
-                            latest=at if overflow['latest'] is None else max(overflow['latest'], at))
     if nameless:
         LOG.warning('%s pending withdrawals on disk named no message, so they were left out', nameless)
     return found
