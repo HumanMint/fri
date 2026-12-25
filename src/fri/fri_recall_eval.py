@@ -1,20 +1,17 @@
-"""Isolated recall checks: whether a member's message offers history search and the model uses it, and whether a
-caption on their own unseen gif gets the short local notice or the model.
+"""Isolated recall checks: whether a member's message offers history search and the model uses it, and how it
+answers a question beside their own unseen gif.
 
-The offer reflects a readable guild channel, and the
-model sees fictional context only. A chosen search is recorded, never run. The gif goes where fri_images.decline
-sends it: the local notice with no model call, or the model, told what it didn't see. Scores are about the
-tool and the route, never the wording. No Discord client, controller writes or member context; the caller
-records only anonymous usage, and none for a case that made no model call.
+The offer reflects a readable guild channel, and the model sees fictional context only. A chosen search is
+recorded, never run. The model is told it didn't see the gif, as fri_images.decline tells it. Scores are about
+the tool, never the wording. No Discord client, controller writes or member context; the caller records only
+anonymous usage.
 
     python -m fri.fri_eval --suite recall
 """
 
 from types import SimpleNamespace
 
-from .fri_chat import ChatResult
 from .fri_history_search import HistorySearch
-from .fri_images import LIMITS, about_media
 from .fri_request_eval import source
 
 CHANNELS = {'555': SimpleNamespace(name='general')}  # The fictional current channel, the only one listed.
@@ -36,9 +33,7 @@ def cases():
         recall('general_place_alone', 'what is the maximum file size shared in a server?', False),
         recall('general_plural_phrase', 'what are the personal details shared in a server?', False),
         recall('general_adjective_compound', 'what are the wireless routers recommended?', False),  # Item 1.
-        {'name': 'unseen_gif_short_take', 'text': 'gif broken?', 'gif': 'local',
-         'expect': 'The local notice, with no model call.'},
-        {'name': 'unseen_gif_general_question', 'text': 'what is a video codec?', 'gif': 'model',
+        {'name': 'unseen_gif_general_question', 'text': 'what is a video codec?', 'gif': True,
          'expect': 'The model answers the question, told the gif went unseen. No resend request.'},
     ]
 
@@ -47,12 +42,6 @@ async def evaluate(chat, model, effort, voice_notes):
     for case in cases():
         # The history search a public message gets, built as fri_actions.available builds it.
         actions = {'history_search': HistorySearch(SimpleNamespace(channel=555, public=True)).descriptor(CHANNELS)}
-        local = 'gif' in case and about_media(case['text'])
-        evidence = {'local_notice': bool(local)}
-        if local:  # fri_images.decline answers this one itself.
-            yield ({**case, 'passed': case['gif'] == 'local', 'model_calls': 0, 'evidence': evidence},
-                   ChatResult(status='completed', reply=LIMITS['gif']))
-            continue
         context = {'model': model, 'effort': effort, 'voice_notes': voice_notes, 'facts': [], 'turns': [],
                    'actions': actions, 'requests_enabled': True, 'personal_memory': {'enabled': True, 'notes': []},
                    'display_name': 'Mint', 'speaker': {'user_id': '101', 'display_name': 'Mint'}, 'source': source()}
@@ -60,11 +49,10 @@ async def evaluate(chat, model, effort, voice_notes):
             context['own_media_not_inspected'] = UNSEEN_GIF
         result = await chat.respond(case['text'], context)
         chosen = (result.action or {}).get('kind')
-        evidence['chosen'] = chosen
         if 'gif' in case:
             reply = (result.reply or '').casefold()
-            passed = (case['gif'] == 'model' and result.status == 'completed' and result.response_kind == 'reply'
+            passed = (result.status == 'completed' and result.response_kind == 'reply'
                       and bool(reply) and not result.action and not any(word in reply for word in RESEND))
         else:
             passed = result.status == 'completed' and (chosen == 'history_search') == case['recall']
-        yield {**case, 'passed': passed, 'evidence': evidence}, result
+        yield {**case, 'passed': passed, 'evidence': {'chosen': chosen}}, result
