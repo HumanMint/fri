@@ -15,7 +15,6 @@ from fri.agent.tools import TOOLS, ToolSpec, register
 from fri.agent.tools.schema import claude_tools, openai_tools, strict_fits, validate_args, within
 from fri.fri_actions import Actions
 from fri.gene_controls import own_words
-from fri.persona.core import HASHES, VOICE
 
 STRING = {'type': 'string'}
 
@@ -122,12 +121,6 @@ def test_the_task_tools_keep_their_flags_and_arguments():
         with pytest.raises(ValueError):
             validate_args(cancel, bad, {})
     assert validate_args(listing, {}, {}) == {} and validate_args(listing, {'include_recent': True}, {})
-
-
-def test_voice_stays_byte_for_byte():
-    import hashlib
-    assert hashlib.sha256(VOICE.encode()).hexdigest() == HASHES['VOICE'] == (
-        'c1706bb5daceee7448597a3d42ceae96c34e935d9058c8f8d7c8664d89013e18')
 
 
 def test_dm_history_read_back_stays_off_by_default(monkeypatch):

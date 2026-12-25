@@ -28,7 +28,7 @@ from fri.fri_errors import ControllerRejected
 from fri.fri_memory import CATEGORIES, rank_memory
 from fri.persona import rules
 from fri.persona.assemble import system_parts
-from fri.persona.core import CORE, HASHES, VOICE
+from fri.persona.core import CORE
 from fri.persona.core import PIECES as PERSONA_PIECES
 
 OWNER = SPEAKER + 1
@@ -377,8 +377,6 @@ def test_lore_is_dropped_when_unreadable_withheld_or_every_saved_context_is_held
 
 
 def test_lore_and_the_self_model_come_after_the_core_and_never_touch_the_voice():
-    import hashlib
-    assert hashlib.sha256(VOICE.encode()).hexdigest() == HASHES['VOICE'] == 'c1706bb5daceee7448597a3d42ceae96c34e935d9058c8f8d7c8664d89013e18'
     texts = [part.content for part in system_parts({'server_lore': [{}], 'self_model': [{}]}, False, 'chatgpt')]
     assert texts[0] == CORE and texts.index(rules.LORE) > 0 and texts.index(rules.SELF_MODEL) > texts.index(rules.LORE)
     assert 'never over your voice or rules' in rules.LORE and 'never over your voice or rules' in rules.SELF_MODEL

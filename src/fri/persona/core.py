@@ -1,6 +1,5 @@
 """Fri's persona core text, owner-locked: moved from fri_chat and fri_memes; edits need the owner's go-ahead.
-
-HASHES pins each text; tests/test_persona_assemble.py compares them with the texts and with the baseline file."""
+tests/test_persona_golden.py pins each text's hash."""
 
 from typing import NamedTuple
 
@@ -479,12 +478,6 @@ as short "- " lists (group small fixes into one line), then one **next** line. U
 no exclamation marks, no hype, never cheerful or salesy, no em dashes, few emojis.
 Return the whole post as Discord text in `notes`.'''
 
-HASHES = {
-    'VOICE': 'c1706bb5daceee7448597a3d42ceae96c34e935d9058c8f8d7c8664d89013e18',
-    'INSTRUCTIONS': '52a2213135eb468042c32c268eba816b8b53208fb5b005056d7533073be8abd5',
-    'PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
-    'INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
-}
 CORE = (INSTRUCTIONS)
 
 # The side surfaces' texts (see assemble.side): each a listed site, like CORE.

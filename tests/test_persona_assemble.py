@@ -2,19 +2,16 @@
 history, then the turn. Byte equality with today's requests is tests/test_persona_golden.py."""
 
 import copy
-import json
 from pathlib import Path
 
 import pytest
 from persona_contexts import CONTEXTS
-from persona_golden_build import GOLDEN, sha
 
 from fri import fri_chat, fri_memes
 from fri.persona import rules
 from fri.persona.assemble import LegacyTurn, Role, assemble, plain
 from fri.persona.core import (
     CORE,
-    HASHES,
     INSTRUCTION,
     INSTRUCTIONS,
     PERSONA,
@@ -34,14 +31,6 @@ def turn(name):
 
 def parts_for(name, provider='chatgpt'):
     return assemble(turn(name), provider=provider)
-
-
-def test_core_hashes_are_the_baseline():
-    texts = {'VOICE': VOICE, 'INSTRUCTIONS': INSTRUCTIONS, 'PERSONA': PERSONA, 'INSTRUCTION': INSTRUCTION}
-    assert {key: sha(value) for key, value in texts.items()} == HASHES
-    pinned = json.loads((GOLDEN / 'SOURCE.json').read_text(encoding='utf-8'))['sha256']
-    assert HASHES == {key: pinned[key if key in pinned else f'fri_memes.{key}'] for key in HASHES}
-    assert CORE == INSTRUCTIONS
 
 
 def test_the_old_names_still_import():
@@ -97,5 +86,4 @@ SECTIONS = [piece for piece in PIECES if piece.tools]
 
 def test_the_pieces_concatenate_back_to_instructions_exactly():
     assert VOICE + ''.join(piece.text for piece in PIECES) == INSTRUCTIONS == CORE
-    assert sha(INSTRUCTIONS) == HASHES['INSTRUCTIONS'] and sha(VOICE) == HASHES['VOICE']
     assert TOOLS and len({piece.name for piece in PIECES if piece.tools}) == len(SECTIONS)
