@@ -34,8 +34,6 @@ def test_obvious_closing_avoids_model_and_records_typed_decision(monkeypatch):
         fri.agent.config['enabled'] = True
         ctx = context()
         async def api(method, path, body):
-            if path == '/agent/admit':
-                return {'allowed': True}
             if path == '/chat/context':
                 return ctx
             # The closing reaction is fenced before delivery, then recorded after it.

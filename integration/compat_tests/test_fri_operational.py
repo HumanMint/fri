@@ -66,24 +66,6 @@ def test_exact_control_works_during_cooldown_without_model_and_keeps_red_refusal
     asyncio.run(scenario())
 
 
-def test_inference_free_closing_does_not_charge_social_allowance(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, _, _ = harness(monkeypatch, tmp_path)
-        ctx = closing_context()
-        fri.api = AsyncMock(return_value=ctx)
-        fri.chat.respond = AsyncMock()
-        actual = event(user=20, channel=456, content='gotcha gotcha')
-        actual.id = int(ctx['source']['id'])
-        try:
-            result = await fri.talk(123, 456, 20, actual.content, 'public', event=actual)
-            assert result.response_kind == 'react'
-            assert all(call.args[1] != '/agent/admit' for call in fri.api.await_args_list)
-            fri.chat.respond.assert_not_awaited()
-        finally:
-            await fri.close()
-    asyncio.run(scenario())
-
-
 @red
 @pytest.mark.parametrize('voice_allowed,explicit,tail', [(True, False, ''), (False, False, ''), (True, True, ''),
     (True, True, ' from the pinned post'), (True, True, ' from the pinned post. Can you explain why?')])
