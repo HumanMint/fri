@@ -17,7 +17,6 @@ import json
 import sqlite3
 import time
 
-CAPABILITY = 'channel-withdrawals'
 KEPT_SECONDS = 90*86400  # As long as a note: the longest anything withdrawn here could otherwise have stayed.
 MOST = 100  # Channels and threads named at once.
 TABLES = '''
@@ -50,8 +49,6 @@ CREATE TRIGGER IF NOT EXISTS chat_pending_in_withdrawn_channel BEFORE INSERT ON 
 WHEN NEW.{WITHDRAWN_HERE.format(column='conversation_id')}
 BEGIN SELECT RAISE(IGNORE); END;
 '''
-TRIGGER_NAMES = ('chat_turn_in_withdrawn_channel', 'personal_note_from_withdrawn_channel',
-                 'personal_note_moved_to_withdrawn_channel', 'chat_pending_in_withdrawn_channel')
 # Tables holding what a public conversation saved, by conversation ("public:<id>"), and those keyed by the bare ID,
 # with no server named (what exploring read, which reads only Fri's own server). Learning reports, their cards,
 # channel summaries and archive observations go through gene #247's withdraw (see take).
