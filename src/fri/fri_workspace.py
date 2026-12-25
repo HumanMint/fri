@@ -15,6 +15,7 @@ from .fri_memory import units
 from .fri_outcomes import fallback
 from .guild_channels import guild_channels
 from .privacy import clean
+from .state.reviews import owner_dm_component
 from .subscription import private_json
 from .surface.tools.text import CHANNEL_CAPABILITIES, PREPARE_POST, WORK_LIST, WORK_READ, WORK_SAVE
 
@@ -117,13 +118,6 @@ async def execute(actions, action):
     return {'kind': kind, 'post_preview': post}
 
 
-def post_component(interaction, bot_id, owner_id):
-    return (getattr(interaction, 'guild_id', None) is None and
-        getattr(getattr(interaction, 'user', None), 'id', None) == owner_id and
-        getattr(getattr(getattr(interaction, 'message', None), 'author', None), 'id', None) == bot_id and
-        POST_ID.fullmatch(str((getattr(interaction, 'data', None) or {}).get('custom_id', ''))) is not None)
-
-
 class PostButton(discord.ui.DynamicItem[discord.ui.Button], template=POST_ID):
     def __init__(self, post_id, decision):
         self.post_id, self.decision = post_id, decision
@@ -137,7 +131,7 @@ class PostButton(discord.ui.DynamicItem[discord.ui.Button], template=POST_ID):
 
     async def callback(self, interaction):
         fri = interaction.client
-        if not post_component(interaction, getattr(fri.user, 'id', None), fri.owner_id):
+        if not owner_dm_component(interaction, getattr(fri.user, 'id', None), fri.owner_id, POST_ID):
             return
         await interaction.response.defer()
         try:

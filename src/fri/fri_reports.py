@@ -8,6 +8,7 @@ import discord
 from . import feedback as commands
 from .previews import pages
 from .privacy import clean
+from .state.reviews import owner_dm_component
 
 NO_MENTIONS = discord.AllowedMentions.none()
 REPORT_ID = re.compile(r'^fri:learning:(?P<report_id>[a-f0-9]{32}):(?P<page>summary|[0-9]{1,2})$')
@@ -71,17 +72,6 @@ def summary(report):
     return '\n'.join(lines)
 
 
-def report_component(interaction, bot_id, owner_id):
-    if not bot_id or not owner_id or getattr(interaction, 'guild_id', None) is not None:
-        return False
-    kind = getattr(interaction, 'type', None)
-    custom_id = (getattr(interaction, 'data', None) or {}).get('custom_id', '')
-    return (getattr(kind, 'value', kind) == 3 and
-            getattr(getattr(interaction, 'user', None), 'id', None) == owner_id and
-            getattr(getattr(getattr(interaction, 'message', None), 'author', None), 'id', None) == bot_id and
-            isinstance(custom_id, str) and REPORT_ID.fullmatch(custom_id) is not None)
-
-
 class ReportButton(discord.ui.DynamicItem[discord.ui.Button], template=REPORT_ID):
     def __init__(self, report_id, page, label='Details'):
         self.report_id, self.page = report_id, str(page)
@@ -94,7 +84,7 @@ class ReportButton(discord.ui.DynamicItem[discord.ui.Button], template=REPORT_ID
 
     async def callback(self, interaction):
         fri = interaction.client
-        if not report_component(interaction, getattr(fri.user, 'id', None), fri.owner_id):
+        if not owner_dm_component(interaction, getattr(fri.user, 'id', None), fri.owner_id, REPORT_ID):
             return
         await interaction.response.defer()
         if not await fri.agent.member(fri.owner_id, fresh=True):
