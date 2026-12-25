@@ -1123,6 +1123,8 @@ Overrides:
 - `FRI_OFFLINE_KEEP`: how many other prepared Gene commits `setup` keeps besides the current one (default 10;
   older ones unused for 7 days are removed);
 - `FRI_OFFLINE_LEG_TIMEOUT`: a per-leg `timeout` duration (default `45m`);
+- `FRI_SHARD`: `i/n` runs one share of the `unit`, `state` or `integration` leg, `alone` the timed tests that unit and
+  integration shards leave out (listed in `integration/shard.py`);
 - `FRI_VENV`: Fri venv, for a fresh review checkout without `.venv`;
 - `OFFLINE_ISOLATION=python`: accept the Python guard alone (best effort) inside an outer network-denied sandbox.
 

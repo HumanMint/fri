@@ -1,19 +1,26 @@
-"""Runs one share of the collected tests: `FRI_SHARD=i/n` keeps every n-th test from the i-th, in collection
-order, and deselects the rest. Every shard collects the same list, so the n shards together run each test exactly
+"""Runs one share of the collected tests: `FRI_SHARD=i/n` keeps every n-th test from the i-th, by sorted test id, and
+deselects the rest. Every shard collects the same ids, in any order, so the n shards together run each test exactly
 once. Per test rather than per file, so a slow file is spread across shards. Unit and integration shards leave out
 the tests in ALONE, which `FRI_SHARD=alone` runs; state shards keep all of theirs. Unset or empty runs everything."""
 import os
 
 import pytest
 
-# These measure real time or must start a process within seconds, so nothing may run beside them. State shards have a
-# runner each, so their timed tests already run alone and stay in the shards.
+# A test runs alone, with nothing beside it, when it has a limit under one second, asserts a measured time, or must
+# start a process within seconds. State shards have a runner each, so their timed tests already run alone.
 ALONE = (
     'test_the_loop_keeps_turning_', 'test_stopping_the_controller_frees_a_parked_poll_at_once',
     'test_a_ten_person_turn_stays_light', 'test_a_long_message_costs_linear_time',
     'test_a_private_name_with_runs_of_spaces_is_scanned_in_linear_time', 'test_a_long_word_is_scanned_in_linear_time',
     'test_a_summary_past_its_bound_is_unavailable_', 'test_main_signal_finishes_call_and_chat_cleanup',
     'test_runner_process_signals_unwind_client_and_engine', 'test_a_long_separator_run_is_crossed_once',
+    'test_engine_deadline_does_not_cancel_accepted_final_send_or_duplicate_late_price',
+    'test_absolute_expiry_does_not_restart_on_display_and_question_is_bilingual',
+    'test_hangup_while_create_is_pending_captures_sid_and_ends_call',
+    'test_r1_s1_s2_initial_publication_and_text_fallback_share_deadline',
+    'test_r1_s1_timed_out_first_attempt_retries_same_nonce_before_detachment',
+    'test_stalled_provider_is_bounded_without_retry',
+    'test_stalled_media_download_is_bounded_and_creates_no_partial_file',
 )
 _SHARD = None
 
@@ -43,9 +50,9 @@ def pytest_collection_modifyitems(config, items):
     if _SHARD is None:
         return
     if _SHARD == 'alone':
-        kept = [item for item in items if _timed(item)]
+        share = {item.nodeid for item in items if _timed(item)}
     else:
         index, count = _SHARD
-        kept = [item for item in items if not _timed(item)][index::count]
-    config.hook.pytest_deselected(items=[item for item in items if item not in kept])
-    items[:] = kept
+        share = set(sorted({item.nodeid for item in items if not _timed(item)})[index::count])
+    config.hook.pytest_deselected(items=[item for item in items if item.nodeid not in share])
+    items[:] = [item for item in items if item.nodeid in share]

@@ -7,8 +7,8 @@ from pathlib import Path
 PLUGIN_DIR = Path(__file__).resolve().parents[1] / 'integration'
 
 
-def collected(tmp_path, shard):
-    env = {**os.environ, 'PYTHONPATH': str(PLUGIN_DIR), 'FRI_SHARD': shard}
+def collected(tmp_path, shard, **extra):
+    env = {**os.environ, 'PYTHONPATH': str(PLUGIN_DIR), 'FRI_SHARD': shard, **extra}
     result = subprocess.run(
         [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-p', 'shard', '--collect-only',
          str(tmp_path)], capture_output=True, text=True, env=env, cwd=tmp_path)
@@ -42,6 +42,13 @@ def test_state_shards_keep_a_test_with_a_timed_name(tmp_path):
     shares = [collected(tmp_path, shard)[1] for shard in ('0/2', '1/2')]
     everything = sorted(f'integration/state/test_a.py::{name}' for name in names)
     assert sorted(test for share in shares for test in share) == everything
+
+
+def test_shards_do_not_depend_on_the_collection_order(tmp_path):
+    (tmp_path / 'test_a.py').write_text(
+        "import pytest\n\n@pytest.mark.parametrize('word', set('abcdefgh'))\ndef test_a(word): pass\n")
+    shares = [collected(tmp_path, f'{i}/3', PYTHONHASHSEED=str(i + 1))[1] for i in range(3)]
+    assert sorted(test for share in shares for test in share) == [f'test_a.py::test_a[{word}]' for word in 'abcdefgh']
 
 
 def test_a_bad_shard_is_an_error_not_a_full_or_empty_run(tmp_path):
