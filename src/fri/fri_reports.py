@@ -123,7 +123,7 @@ def report_message(report, page='summary'):
         content = summary(report)
         view.add_item(ReportButton(report['id'], 0))
     else:
-        detail = pages(report['body'].replace('Untrusted summary:', 'Conversation summary:'))
+        detail = pages(report['body'])
         index = min(max(int(page), 0), len(detail)-1)
         content = f"**Learning details · {report['id'][:8]}**\n\n{detail[index]}\n\nPage {index+1}/{len(detail)}"
         view.add_item(ReportButton(report['id'], 'summary', 'Summary'))

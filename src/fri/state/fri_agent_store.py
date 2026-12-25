@@ -489,8 +489,7 @@ class AgentStore:
                 "fri_learning_sources s ON s.kind='report' AND s.item=r.id WHERE r.at>? ORDER BY r.at DESC LIMIT 3",
                 (now-7*86400,))]
             for report in reports:  # One held back shows no words (gene #244).
-                report['body'] = shown(report['id'], report['body'], {}, report.pop('held'))[0].replace(
-                    'Untrusted summary:', 'Conversation summary:')
+                report['body'] = shown(report['id'], report['body'], {}, report.pop('held'))[0]
                 channel = re.search(r'Channel: <#(\d+)>', report['body'])
                 report['channel_id'] = channel[1] if channel else None
             summaries = [{k: r[k] for k in ('channel_id', 'body', 'at')} for r in db.execute(
@@ -584,9 +583,8 @@ class AgentStore:
 
     def usage(self, since=None):
         """Totals per role, model and effort; since (Unix seconds) keeps only attempts recorded from then on."""
-        marked = {} if since is None else {'since': since}
         with self.store.connection() as db:
-            return [{**dict(r), **marked} for r in db.execute('SELECT coalesce(r.role,"conversation") AS role,u.model,u.effort,'
+            return [dict(r) for r in db.execute('SELECT coalesce(r.role,"conversation") AS role,u.model,u.effort,'
                 'count(*) AS attempts,sum(u.input_tokens) AS input_tokens,sum(u.output_tokens) AS output_tokens,'
                 'sum(u.input_tokens IS NULL OR u.output_tokens IS NULL) AS unknown_attempts,'
                 'sum(u.reasoning_output_tokens) AS reasoning_tokens,sum(u.cached_input_tokens) AS cached_tokens,'
