@@ -109,14 +109,13 @@ class Actions:
         """Before every step: the summary the model chose it with is still the controller's (fri #171), and so is each
         one it depends on, which a turn may do without a summary of its own (fri #216). Typing usually started before
         the model ran, so the check before a tool (see Fri.talk) can't be relied on for this."""
-        generation, depends = self.summarized(), self.depends()
-        if generation is None and not depends:
+        carried = self.summary_generation()
+        if not carried:
             return
         from .fri import turn_provenance
         fence = self.turn_context['fence']
         await self.fri.api('POST', '/chat/turn/check', {**fence['turn'], 'provenance': turn_provenance(
-            self.turn_context, self.user, self), **({} if generation is None else {'summary_generation': generation}),
-            **({'summary_dependencies': depends} if depends else {})})
+            self.turn_context, self.user, self), **carried})
 
     def summary_generation(self):
         """For a write of the model's words: that generation, which the controller refuses inside the write once it has
