@@ -1,4 +1,5 @@
 name: checks
+# Control run of the unchanged checks (throw-away).
 # Runs on every pull request and on each push to main, except Markdown-only changes (a change to
 # docs/integration-pair.json, which picks the Gene commit the red leg runs against, still runs). A newer
 # push to the same pull request cancels its older run; runs on main always finish.
