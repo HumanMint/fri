@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi import Request as HTTPRequest
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .config import Settings
@@ -374,25 +375,14 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
     from .fri_memory_search import register as register_memory
     register_memory(app, store, settings, auth, actor, chat_scope)
 
-    @app.exception_handler(Conflict)
-    async def conflict_handler(_, exc):
-        from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=409, content={'detail': str(exc)})
+    def refusal(status):
+        async def answer(_, exc):
+            return JSONResponse(status_code=status, content={'detail': 'Request not found' if status == 404 else str(exc)})
+        return answer
 
-    @app.exception_handler(Held)
-    async def held_handler(_, exc):  # For now, not for good (HumanMint/fri#355): see Held.
-        from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=423, content={'detail': str(exc)})
-
-    @app.exception_handler(KeyError)
-    async def missing_handler(_, exc):
-        from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=404, content={'detail': 'Request not found'})
-
-    @app.exception_handler(ValueError)
-    async def value_handler(_, exc):
-        from fastapi.responses import JSONResponse
-        return JSONResponse(status_code=400, content={'detail': str(exc)})
+    # 423: for now, not for good (HumanMint/fri#355): see Held.
+    for error, status in ((Conflict, 409), (Held, 423), (KeyError, 404), (ValueError, 400)):
+        app.add_exception_handler(error, refusal(status))
 
     @app.get('/health')
     def health():
