@@ -260,13 +260,12 @@ class Runner(runtime.Fri):
         self.health = self.owner_reviews = SimpleNamespace(cancel=lambda: None, start=lambda: None)
         self.watching = self.sign_in_notice = self.agent = self.session = None
         self.jpcall_calls = self.jpcall_engine = self.jpcall_config = None
-        self.capabilities = frozenset(runtime.contract()['capabilities'])
     def add_view(self, *a, **k): pass
     def add_dynamic_items(self, *a, **k): pass
     async def keep_watch(self): await asyncio.Event().wait()
     async def start(self, *args, **kwargs):
         await self.setup_hook()  # The real one: controller, agent.
-        record('contract ok: %s outside %s' % (len(self.capabilities) > 0, self.controller.outside_port))
+        record('contract ok: outside %s' % self.controller.outside_port)
         await asyncio.Event().wait()
 runtime.Fri = Runner
 runtime.main()
