@@ -9,14 +9,9 @@ from state.test_api import headers
 from state.test_repairs import proposal, queued
 
 
-def shipped(store, verified=True):
+def shipped(store):
     job = queued(store)
-    candidate = proposal(job)
-    if not verified:
-        candidate['repair_verification']['review']['decision'] = 'manual'
-    store.finish_build(job['id'], job['lease'], candidate)
-    if not verified:
-        store.approve(job['id'], 'b'*40, 'owner')
+    store.finish_build(job['id'], job['lease'], proposal(job))
     deploying = store.claim_deploy()
     store.finish_deploy(deploying['id'], deploying['lease'], True, 'Repair release checks passed.')
     return store.get(job['id'])
