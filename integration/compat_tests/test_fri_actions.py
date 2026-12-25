@@ -41,7 +41,9 @@ def test_manual_pass_keeps_budget_cursor_report_gate_and_pause(setup_agent):
         agent.put(db, 'cursors', {'1': {'before': '150', 'done_at': 0}})
     assert agent.claim() is None
     claim = agent.claim(manual=True)
-    assert claim['before'] == '150' and claim['used_today'] == 30
+    assert claim['before'] == '150'
+    with store.connection() as db:
+        assert agent.get(db, 'budget')['used'] == 30
     assert 'blocked' in agent.claim(manual=True)
     finish(agent, claim, [record(claim)])
     with store.connection() as db:

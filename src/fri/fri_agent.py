@@ -2453,7 +2453,7 @@ class Agent:
             claim = await self.fri.api('POST', '/agent/learning/claim')
         if not claim:
             return
-        records, scanned, before, done, output, counters, error = [], 0, claim['before'], False, {}, {}, ''
+        records, scanned, before, output, counters, error = [], 0, claim['before'], {}, {}, ''
         # Whether the summary request's last check passed, so its model may have been asked: an error before then
         # says so in the finish, and the controller gives the batch's reservation back (gene #262, Sol round 1 of
         # #264). After it, or unsure, it doesn't, and the reservation stays.
@@ -2482,7 +2482,6 @@ class Agent:
                 newest = max(m.created_at.timestamp() for m in messages)
                 newest_id = str(max(m.id for m in messages))
             before = str(min(m.id for m in messages)) if messages else before
-            done = scanned < claim['limit']
             for message in sorted(messages, key=lambda m: m.id):
                 self.progressed()  # One message's reads at a time: a long batch keeps the tick moving.
                 if message.author.bot or message.webhook_id or not message.content.strip():
@@ -2540,7 +2539,7 @@ class Agent:
             self.passes.discard(window)
         receipt = await self.fri.api('POST', '/agent/learning/'+claim['id']+'/finish', {
             'records': records, 'result': output, 'scanned': scanned, 'before': before,
-            'done': done, 'counters': counters, 'error': error, 'oldest': oldest, 'newest': newest,
+            'counters': counters, 'error': error, 'oldest': oldest, 'newest': newest,
             'newest_id': newest_id, **({'before_model': True} if error and not asked else {})})
         try:
             await self.send_reports()

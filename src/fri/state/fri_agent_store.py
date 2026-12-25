@@ -316,7 +316,7 @@ class AgentStore:
             if schedule['window']:
                 next_learning = min(next_learning, schedule['window']['until'])
             self.put(db, 'next_learning', next_learning)
-            return {**claim, 'used_today': budget['used'], 'daily_limit': c['history_daily_messages']}
+            return claim
 
     def withdrawn(self, batch_id, messages):
         """Of the messages a learning pass is about to send its model (each {'id', 'user_id'}), those its finish would
@@ -339,16 +339,15 @@ class AgentStore:
                            or self.store.withdrawn_during(db, guild, [message['id']], at)
                            or self.store.deleted_anywhere(db, guild, [message['id']])}, key=int)
 
-    def finish(self, batch_id, records, result, scanned, before, done, counters, error='', oldest=None, newest=None, newest_id=None,
-               scanned_ids=(), before_model=False):
+    def finish(self, batch_id, records, result, scanned, before, counters, error='', oldest=None, newest=None, newest_id=None,
+               before_model=False):
         now = time.time()
         if not isinstance(result.get('notes', []), list) or not isinstance(result.get('summary', ''), str):
             raise ValueError('Invalid summary output')
         if not isinstance(result.get('observations', []), list):
             raise ValueError('Invalid historical observations')
         # Each proposed note is read against the words of every record it may come from, before the write lock is
-        # taken (gene #203); which record counts is decided inside, and a note it wasn't read against here is read
-        # there as before.
+        # taken (gene #203); which record counts is decided inside.
         checked = {(index, row['text']): personal_note(candidate, row['text'])
                    for index, candidate in enumerate(result.get('notes', [])[:5])
                    if isinstance(candidate, dict) and isinstance(candidate.get('source_id'), str)
@@ -406,12 +405,7 @@ class AgentStore:
                 if not isinstance(candidate, dict) or not isinstance(candidate.get('source_id'), str):
                     continue
                 r = accepted.get(candidate.get('source_id'))
-                if not r:
-                    note = None
-                elif isinstance(r['text'], str) and (index, r['text']) in checked:
-                    note = checked[index, r['text']]
-                else:
-                    note = personal_note(candidate, r['text'])
+                note = checked[index, r['text']] if r else None
                 if note:
                     if save(db, self.settings.guild_id, 'public:'+claim['channel_id'], r['user_id'], note, r['at'],
                             sources=[r['id']]):  # So it goes if that message is withdrawn (gene #141).
@@ -420,7 +414,7 @@ class AgentStore:
             if not accepted or len(accepted) != len(records):
                 summary = ''
             # Any opt-out/revision change invalidates the entire derived summary.
-            if summary and accepted and len(accepted) == len(records):
+            if summary:
                 db.execute('INSERT INTO agent_summaries(channel_id,body,authors,at,revisions) VALUES (?,?,?,?,?) '
                            'ON CONFLICT(channel_id) DO UPDATE SET body=excluded.body,authors=excluded.authors,'
                            'at=excluded.at,revisions=excluded.revisions',

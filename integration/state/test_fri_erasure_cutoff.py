@@ -57,7 +57,7 @@ def test_nothing_from_before_memory_was_turned_off_is_learned_again(learning):
                 'at': started+600}]
     result = {'summary': 'Music chat', 'notes': [
         {'source_id': source_id, 'category': 'music', 'evidence': 'I love trance'}]}
-    saved = scheduler.finish(claim['id'], records, result, 1, source_id, False, {}, newest_id=source_id)
+    saved = scheduler.finish(claim['id'], records, result, 1, source_id, {}, newest_id=source_id)
     assert saved['saved'] == 0 and not store.chat_context('123', 'public:1', '11')['personal_memory']['notes']
     with store.connection() as db:
         assert removed(db, '123', 'public:1', '11') is None

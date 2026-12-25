@@ -31,7 +31,7 @@ def record(claim, **changes):
 
 def finish(agent, claim, records, notes=None, summary='Music conversation.'):
     return agent.finish(claim['id'], records, {'summary': summary, 'notes': notes or []},
-        len(records), '100', False, {'input_tokens': 100, 'output_tokens': 20})
+        len(records), '100', {'input_tokens': 100, 'output_tokens': 20})
 
 
 def test_behavior_preview_rejects_nonowner_and_spoofed_message():

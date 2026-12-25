@@ -76,13 +76,11 @@ class Finish(BaseModel):
     result: dict
     scanned: int = Field(ge=0, le=40)
     before: str | None = Field(default=None, pattern=r'^\d{1,25}$')
-    done: bool
     counters: dict
     error: str = Field(default='', max_length=200)
     oldest: float | None = Field(default=None, ge=0)
     newest: float | None = Field(default=None, ge=0)
     newest_id: str | None = Field(default=None, pattern=r'^\d{1,25}$')
-    scanned_ids: list[str] = Field(default_factory=list, max_length=25)
     # With an error: Fri stopped the pass before its model was asked, so its reservation goes back (gene #262, Sol round
     # 1 of #264). An older Fri never sends it, and an older controller ignores it.
     before_model: bool = False
