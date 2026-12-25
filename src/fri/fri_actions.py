@@ -886,8 +886,7 @@ class Actions:
         """Only public excerpts of this event can leave an outside invitation."""
         kind = action.get('kind')
         if kind == 'web_sources':
-            matches = [r for r in self.web_research if not action.get('query') or r['query'] == action['query']]
-            return {'kind': 'web_sources', **matches[0]} if matches else {'blocked': 'That search is no longer retained here. Ask for a fresh lookup.'}
+            return await self.web_sources(action)
         if not self.agent.state.get('web_search_enabled'):
             return {'blocked': 'Public lookup is currently disabled.'}
         if kind == 'web_search':
