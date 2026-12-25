@@ -102,7 +102,7 @@ PASS_WATCH = 10000  # Messages taken back one learning pass keeps track of; past
 
 
 class Watch:
-    """The messages deleted or edited while one learning or exploration pass runs, any and anywhere, as the gateway
+    """The messages deleted or edited while one learning pass runs, any and anywhere, as the gateway
     reports them, so the pass leaves out what it holds of them before each model request (fri #325). Its own, and
     gone with it: nothing else reads it, so unlike unsend's marks it needn't be what Fri has in hand. Past PASS_WATCH,
     it's full and can't tell any more (see Agent.retracted). `channels`: the channel withdrawals' generation as the pass
@@ -290,7 +290,7 @@ class Agent:
         self.unreachable_notices = {}  # channel: when Discord took Fri's notice (monotonic), or None in flight.
         self.responded = {}  # Messages Fri visibly answered, oldest first: no outage notice after those.
         self.unsent = {}  # In-flight Discord message ID -> when it was deleted (monotonic), oldest first.
-        self.passes = weakref.WeakSet()  # Each running learning or exploration pass's Watch, while it runs (fri #325).
+        self.passes = weakref.WeakSet()  # Each running learning pass's Watch, while it runs (fri #325).
         self.learning_paused = False  # The last scheduled pass asked for no batch: the withdrawal queue is closed.
         self.saving = set()  # Fri's delivered replies whose turn is still being saved.
         # Messages a turn's model request carried -> (when (monotonic), whether Fri or Gene wrote it), oldest first:
@@ -2386,7 +2386,7 @@ class Agent:
         return set(withdrawn)
 
     def unmoved(self, channel, records, held, window=None, verify=None):
-        """A learning pass's summary request's fence (Agent.run's `erased`, see learn and explore), so no erased
+        """A learning pass's summary request's fence (Agent.run's `erased`, see learn), so no erased
         member's words reach the model (fri #289). `held` is each record's (author, their erasures here before the
         history was read). Signed in, every author kept is checked by Gene at once, at the revision their record was
         read under (see moved), then their erasures here, and with `window`, what was taken back since the pass began
@@ -2455,8 +2455,6 @@ class Agent:
             claim = await self.fri.api('POST', '/agent/learning/claim')
         if not claim:
             return
-        if claim.get('mode') == 'explore':
-            raise ValueError('Archive exploration is no longer supported')
         records, scanned, before, done, output, counters, error = [], 0, claim['before'], False, {}, {}, ''
         # Whether the summary request's last check passed, so its model may have been asked: an error before then
         # says so in the finish, and the controller gives the batch's reservation back (gene #262, Sol round 1 of
