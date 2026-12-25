@@ -126,7 +126,6 @@ def test_separate_photo_removed_during_inference_invalidates_answer(monkeypatch)
 
 def test_proactive_reply_keeps_photos_out_of_background_inference(monkeypatch, tmp_path):
     async def scenario():
-        from fri.fri_chat import ChatResult
         fri, agent, channels, _ = harness(monkeypatch, tmp_path)
         event = message()
         event.author.display_name = 'Member'

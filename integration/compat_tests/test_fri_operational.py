@@ -20,12 +20,6 @@ from fri.fri_errors import ControllerRejected
 from fri.state.store import Store
 
 
-def body(text='fri queue', **changes):
-    value = control_body()
-    return {**{k: value[k] for k in ('guild_id', 'user_id', 'channel_id', 'conversation_id', 'source', 'revision')},
-            'input': text, 'continuation': False, **changes}
-
-
 def test_exact_control_works_during_cooldown_without_model_and_keeps_red_refusal(monkeypatch, tmp_path, controls_api):  # noqa: F811
     async def scenario():
         client, controls = controls_api
@@ -286,5 +280,3 @@ def test_confirmed_exact_control_is_not_hidden_by_breadcrumb_recording_outage(mo
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-

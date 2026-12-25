@@ -2,7 +2,6 @@
 every record author's (fri #289)."""
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
 
@@ -15,11 +14,9 @@ from compat_tests.panel_helpers import model
 from compat_tests.panel_helpers import panel as panel
 from compat_tests.panel_helpers import shown as shown
 from compat_tests.panel_helpers import skipped as skipped
-from compat_tests.test_fri_learning import HistoryChannel, dm_owner, learning  # noqa: F401 (the fixture)
+from compat_tests.test_fri_learning import learning  # noqa: F401 (the fixture)
 from fri.fri_chat import ChatResult
 from fri.fri_errors import UNREACHABLE, ControllerUnavailable
-
-QUESTION = 'what is the current Python release?'
 
 
 def erase(agent, store, moved):
@@ -30,8 +27,6 @@ def erase(agent, store, moved):
     elif moved == 'someone else':
         agent.forget(30, erased=True)
         store.personal_control('30', 'disable')
-    elif moved == 'web lookups off':
-        agent.state['web_search_enabled'] = False
 
 
 @pytest.mark.parametrize('when', ['during the sign-in', 'while the model answers'])
@@ -77,49 +72,6 @@ def test_a_panel_reply_is_held_to_its_authors_erasures_like_a_dms(monkeypatch, t
         finally:
             await fri.close()
     asyncio.run(scenario())
-
-
-SAID = 'member thirty swears by the synthetic-quartz-banjo'
-
-
-def drawn_turn(monkeypatch, tmp_path, erase_at=None):
-    """Member 20's panel turn, its reply drawing on a saved reply attributed to member 30 (fri #290's round 1). Returns
-    the controller calls in order, how many came before the reply was shown (None if it wasn't), and what the panel
-    showed. erase_at: the call during which member 30 erases, through Gene."""
-    async def scenario():
-        fri, agent, store, *_ = environment(monkeypatch, tmp_path, channel_id=1)
-        interaction = panel(fri)
-        store.save_chat('123', 'private:456', '20', 0, 'what did they say', SAID, 'model', 'high',
-                        provenance=[{'user_id': '30', 'revision': 0}])
-
-        async def respond(text, context, ready):
-            await ready()
-            return ChatResult(status='completed', reply='they said '+SAID)
-
-        model(fri, tmp_path, respond)
-        api, calls, display = fri.api, [], []
-
-        async def watching(method, path, payload=None):
-            calls.append(path)
-            if len(calls)-1 == erase_at:
-                store.personal_control('30', 'disable')
-            return await api(method, path, payload)
-
-        fri.api = watching
-        edit = interaction.edit_original_response.side_effect
-
-        async def showing(**kwargs):
-            if any('synthetic-quartz-banjo' in (embed.description or '') for embed in kwargs.get('embeds') or []):
-                display.append(len(calls))
-            return SimpleNamespace(id=1234) if edit is None else await edit(**kwargs)
-
-        interaction.edit_original_response.side_effect = showing
-        try:
-            await fri.chat_interaction(interaction, 'remind me what they said')
-            return calls, display[0] if display else None, shown(interaction)
-        finally:
-            await fri.close()
-    return asyncio.run(scenario())
 
 
 def test_a_memory_control_from_the_panel_still_hears_how_it_went(monkeypatch, tmp_path):

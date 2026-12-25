@@ -109,22 +109,6 @@ def test_a_private_fri_panel_never_shows_reminders(store):
     assert shown['reminders'] is None
 
 
-def careful_answer(text, loops):
-    """An accurate reply for each open-loop case, as a stand-in for a good model."""
-    if 'raid was chaos' in text:
-        return 'chaos is a strong word for watching you faceplant'
-    if loops['reminders'] is None and not loops['game_nights']:
-        return "can't see reminders from here, they live in our DMs"
-    if loops['game_nights']:
-        return 'yeah, thursday 7pm pacific per the card'
-    states = [row['state'] for row in loops['reminders']]
-    if loops['saved_work']:
-        return 'mods reminder tomorrow at 9, and the raid night intro draft is still open'
-    return {'scheduled': 'already got one for 9am tomorrow to update the mods',
-            'pending': "not yet, it's waiting on your Confirm", 'will_not_send': "that one won't go out anymore, set a new one",
-            'uncertain': "not sure it landed, delivery went sideways"}[states[0]]
-
-
 @pytest.mark.parametrize('loops', [
     {'reminders': None, 'saved_work': None, 'game_nights': None},
     {'reminders': 'x', 'saved_work': {'title': 'x'}, 'game_nights': 3},

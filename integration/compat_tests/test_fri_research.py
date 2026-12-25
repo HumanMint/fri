@@ -3,13 +3,7 @@ from unittest.mock import AsyncMock, patch
 
 from compat_tests.fri_actions_helpers import harness
 from compat_tests.shared_helpers import RECEIPT as RECEIPT
-from compat_tests.shared_helpers import control_body
 from fri.fri_actions import Actions
-
-
-def save(store, receipt=RECEIPT, revision=0):
-    return store.save_chat('123', 'public:1', '20', revision, 'fri lookup '+receipt['query'],
-        'Earlier check: web_search', 'model', 'high', source=control_body()['source'], web_receipt=receipt)
 
 
 def test_source_followup_uses_saved_receipt_and_never_runs_another_search(monkeypatch, tmp_path):
