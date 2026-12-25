@@ -11,7 +11,7 @@ import pytest
 red = pytest.mark.red
 
 if importlib.util.find_spec('redbot'):
-    from compat_tests.test_runtime_controls import runtime
+    from compat_tests.red_runtime import runtime
 else:
     async def runtime():
         pytest.skip('needs Red and gene.runtime_controls')

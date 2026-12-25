@@ -1,13 +1,9 @@
 import asyncio
-import importlib.util
 import os
 
 import pytest
 
 from compat_tests.sass_helpers import grader  # noqa: F401
-
-# Needs Red (and Gene's Red-side module), which Fri's venv lacks; it runs in a Red venv.
-collect_ignore = [] if importlib.util.find_spec('redbot') else ['test_runtime_controls.py']
 
 
 def pytest_configure(config):
