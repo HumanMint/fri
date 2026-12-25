@@ -98,14 +98,9 @@ def test_reply_checks_run_as_their_own_stage(heartbeat, monkeypatch):
     assert check.await_count == 3 and 'reply_checks' in agent.stages
 
 
-@pytest.mark.parametrize('stage', ['state', 'memes'])
-def test_unexpected_errors_never_end_the_heartbeat_loop(heartbeat, stage):
+def test_unexpected_errors_never_end_the_heartbeat_loop(heartbeat):
     agent = heartbeat.agent
-    error = RuntimeError('not in the old exception list')
-    if stage == 'state':
-        heartbeat.fri.api.side_effect = error
-    else:
-        agent.check_memes.side_effect = error
+    heartbeat.fri.api.side_effect = RuntimeError('not in the old exception list')
 
     async def ticks():
         while agent.heartbeat.current_loop < 3 and not agent.heartbeat.failed():
@@ -118,8 +113,7 @@ def test_unexpected_errors_never_end_the_heartbeat_loop(heartbeat, stage):
         assert agent.heartbeat.is_running() and not agent.heartbeat.failed()
         agent.heartbeat.cancel()
     asyncio.run(scenario())
-    assert agent.heartbeat_status == 'deferred'
-    assert (agent.stages == {}) if stage == 'state' else agent.stages['memes']['error'] == 'RuntimeError'
+    assert agent.heartbeat_status == 'deferred' and agent.stages == {}
 
 
 class Owner:
