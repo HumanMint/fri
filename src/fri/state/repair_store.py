@@ -48,8 +48,7 @@ def request(store, body):
     text = clean(body['body'], 5500)
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
-        revision = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (body['user_id'],)).fetchone()
-        if body['revision'] != (revision[0] if revision else 0):
+        if body['revision'] != store._privacy_state(db, body['user_id'])[0]:
             raise ValueError('Conversation was cleared before repair verification')
         if store._setting(db, 'repair_policy') != POLICY:
             return {'accepted': False, 'reason': 'Automatic repairs are not enabled; use owner review.'}

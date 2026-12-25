@@ -59,9 +59,8 @@ class Workspace:
 
     @staticmethod
     def revision(db, user, revision):
-        row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
-        enabled = db.execute('SELECT enabled FROM personal_preferences WHERE user_id=?', (user,)).fetchone()
-        if (row[0] if row else 0) != revision or (enabled and not enabled[0]):
+        from .store import Store
+        if Store._privacy_state(db, user) != (revision, True):
             raise ValueError('Memory changed or is disabled. Request fresh work after enabling it.')
 
     @staticmethod

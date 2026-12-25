@@ -3,12 +3,13 @@
 from typing import Annotated, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 
 from .api import SummaryDependency
+from .control_api import Lease, Scope
 from .fri_context import ChatSource
 from .fri_social_store import Social
-from .fri_workspace_api import Scope
+from .fri_workspace_api import Finish
 
 
 class Event(Scope):
@@ -40,16 +41,6 @@ class Bind(Scope):
 class Decision(Event):
     decision: str = Field(pattern=r'^(confirm|cancel|publish|vote[0-3]|final[0-3]|going|maybe|cannot)$')
     preview_id: str = Field(default='', pattern=r'^[0-9]{0,25}$')
-
-
-class Lease(BaseModel):
-    model_config = ConfigDict(extra='forbid')
-    lease: str = Field(pattern=r'^[a-f0-9]{32}$')
-
-
-class Finish(Lease):
-    state: Literal['sent', 'failed', 'uncertain']
-    message_id: str = Field(default='', pattern=r'^[0-9]{0,25}$')
 
 
 class TaskSchedule(Reminder):

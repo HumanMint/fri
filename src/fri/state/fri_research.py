@@ -60,8 +60,7 @@ def start(store, guild, conversation, user, revision, source, text, query, *, me
         if mention:
             from .fri_mentions import check
             check(db, mention, write=True, text=text)
-        row = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
-        if revision != (row[0] if row else 0):
+        if revision != store._privacy_state(db, user)[0]:
             raise ValueError('Conversation changed before research started')
         if store.taken_back(db, guild, user, [event.id]):  # Withdrawn since Fri saved an exchange with it (gene #90).
             raise ValueError('That message was edited or deleted before research started')
