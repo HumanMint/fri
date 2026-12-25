@@ -9,6 +9,7 @@ import uuid
 
 from .fri_errors import message_gone
 from .privacy import clean
+from .state.fri_agent_store import snowflake_floor
 
 PAGE_SIZE = 10
 MAX_PAGES = 2
@@ -46,10 +47,6 @@ def bounds(after, before, now):
     if floor >= ceiling:
         raise ValueError('Choose a date range within the past year. Before is an exclusive UTC date.')
     return floor, ceiling
-
-
-def snowflake(at):
-    return str(max(0, int(at*1000)-1420070400000) << 22)
 
 
 class HistorySearch:
@@ -301,7 +298,7 @@ class HistorySearch:
                 else:
                     floor, ceiling = bounds(action['after'], action['before'], time.time())
                     author = await self.author(action['author'], channel)
-                    plan = {'min_id': snowflake(floor), 'max_id': snowflake(ceiling), 'author': author,
+                    plan = {'min_id': snowflake_floor(floor), 'max_id': snowflake_floor(ceiling), 'author': author,
                             'floor': floor, 'ceiling': ceiling, 'query': action['query'], 'has': action['has']}
                 return await self.page(channel, channel_id, plan, fingerprint)
         except (ValueError, KeyError, TypeError, OverflowError):
