@@ -361,7 +361,7 @@ def test_proactive_error_keeps_owner_fallback_for_definite_repair_rejection(outc
         agent.run=AsyncMock(return_value=({'summary':'Evidence uncertain',
             'proposed_request':'Investigate the existing failed playback'}, {}, 'completed'))
         source=ChatSource(kind='discord_message',id='100',user_id='88',display_name='Gene',channel_id='456',guild_id='123')
-        with patch('fri.fri_context.discord_source',return_value=source):
+        with patch('fri.fri_agent.discord_source',return_value=source):
             if outcome=='unknown':
                 with pytest.raises(commands.UserFeedbackCheckFailure):
                     await agent.investigate(456,{'id':'100','text':'Track Stuck'})

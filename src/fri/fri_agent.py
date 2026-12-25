@@ -24,14 +24,16 @@ from .fri_addressing import addressed_text, explicit_mention, pinged, visible_co
 from .fri_agent_model import (
     ATTENTION,
     DIAGNOSIS,
+    PROGRESS,
     SETTINGS,
     SETTINGS_GATE,
     SUMMARY,
     analyze,
+    progress,
     routing_enabled,
 )
 from .fri_agent_settings import DEFAULTS, RANGES
-from .fri_context import addressed_content
+from .fri_context import addressed_content, discord_source
 from .fri_conversation import Bursts
 from .fri_errors import (
     UNREACHABLE_FIXED,
@@ -43,6 +45,7 @@ from .fri_errors import (
 )
 from .fri_images import forwarded, media, started_a_thread
 from .fri_memory import before_erasure, before_removal, erased_cutoff, memory_intent, valid_time
+from .fri_mentions import Invitation, Receipts, force_text, notice_for
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_outcomes import fallback
 from .fri_panel import DraftView
@@ -302,7 +305,6 @@ class Agent:
         self.saved_turns = SavedTurns(self)  # Members' messages Fri saved exchanges with, dropped if taken back.
         from .fri_channel_withdrawal import ChannelWithdrawals
         self.channel_withdrawals = ChannelWithdrawals(self)  # Channels and threads deleted, until Gene took them.
-        from .fri_mentions import Receipts
         self.receipts = Receipts()  # Fri's answers to outside pings a direct reply may read (see Invitation.answer).
 
     @property
@@ -1052,7 +1054,6 @@ class Agent:
         `invitation`: a ping, or a burst's pings newest first (see pings), the first still standing
         told why. `fenced`: a ping's notice also needs its author not to have erased since (see notice).
         `control`: a privacy control's, told why with Fri paused too."""
-        from .fri_mentions import notice_for
         pings = invitation if isinstance(invitation, list) else [invitation] if invitation else []
         text = None if pings else notice_for(reason)
         for ping in pings:
@@ -1111,7 +1112,6 @@ class Agent:
         Only a known erasure since it came in silences it (a privacy control's isn't fenced)."""
         if since and self.forgotten.get(message.author.id, 0) != since[0]:
             return self.missed(events, 'author privacy changed')
-        from .fri_mentions import Invitation
         token = re.compile(r'(?<!\\)<@!?'+str(self.fri.user.id)+'>')
         gates = [invitation] if invitation else []
         # Every message, this one too, is fetched: any edited or deleted leaves the live view, so later
@@ -1500,7 +1500,6 @@ class Agent:
             control = self.memory_control(message, None)  # A privacy control goes on with Fri paused (fri #64).
             if explicit_mention(message, self.fri.user.id):
                 # The checks its invitation passed: channel, access, Fri enabled, still a mention.
-                from .fri_mentions import Invitation
                 if (message.guild.id != self.fri.guild_id or
                         not await Invitation(self, message).current(check_evidence=False, control=control)):
                     return False
@@ -1583,7 +1582,6 @@ class Agent:
                     self.forward_dropped(message, 'not a visible user mention')
                 return self.miss(message, 'outside the main server' if message.guild.id != self.fri.guild_id
                                  else 'not a visible user mention')
-            from .fri_mentions import Invitation
             invitation = await Invitation.create(self, message)
             if invitation and (profile := await self.incoming(message, invitation, self.fri.workshop_id,
                                                               forgotten)) is not None:
@@ -1652,7 +1650,6 @@ class Agent:
             return self.miss(message, 'fri disabled')
         invitation = None
         if self.config['enabled'] and not dm and message.guild.id == self.fri.guild_id and explicit_mention(message, self.fri.user.id):
-            from .fri_mentions import Invitation
             invitation = await Invitation.create(self, message)
             if invitation is None:
                 return
@@ -1860,7 +1857,6 @@ class Agent:
     def pings(self, events, since, invitation=None):
         """Who a burst's notice goes to: its reply's own ping, then the burst's other pings newest first,
         each checked since `since` (see withheld). None without any."""
-        from .fri_mentions import Invitation
         pings = [invitation] if invitation else []
         for event in sorted(events, key=lambda event: event.id, reverse=True) if since else ():
             if (not (invitation and event.id == invitation.event.id) and event.guild and
@@ -2014,7 +2010,6 @@ class Agent:
         if invitation:
             if await refused():
                 return
-            from .fri_mentions import force_text
             result = force_text(result)
         if dm and memory_intent(text) not in MEMORY_CONTROLS and (closed := await self.dm_closed(message.author.id)):
             return self.missed(events, closed)  # Left, or DMs went off, while Fri wrote it: nothing goes out or is saved.
@@ -2631,8 +2626,6 @@ class Agent:
         runs in the heartbeat, which a read held up in Discord's global rate-limit wait must not stall, and
         discord.py can't recover from a cancel inside that wait (see fri_fixes.check). The task once it's done,
         or None once attention moved on without it. `channel`: an ambient reply there, still going until done."""
-        from .fri_agent_model import PROGRESS
-
         async def detached():  # Work attention may stop waiting for never marks the tick's progress (Watch.stalled).
             PROGRESS.set(None)
             return await work
@@ -2748,7 +2741,6 @@ class Agent:
         # reviews it instead: the read isn't cancelled (see bounded), and its late answer is left unused.
         if self.state.get('auto_repairs_enabled') and (
                 fetched := await self.bounded(source_channel.fetch_message(int(record['id'])))):
-            from .fri_context import discord_source
             message = fetched.result()
             if message.author.id != self.gene_id or message.webhook_id or not self.allowed(source_channel):
                 return
@@ -2812,7 +2804,6 @@ class Agent:
     def progressed(self):
         """A long stage moved on: attention reached another channel, a learning message or meme post is done, or a
         model call started or ended (see fri_agent_model.progress). Only the tick's own work marks it (see mark)."""
-        from .fri_agent_model import progress
         progress()
 
     def mark(self, tick):
@@ -2825,7 +2816,6 @@ class Agent:
         self.heartbeat_started, self.heartbeat_ticking = time.time(), time.monotonic()
         self.ensure_memes().expire()  # In memory, so before anything that waits on the controller.
         self.running('state')
-        from .fri_agent_model import PROGRESS
         # Set in the tick's own context, so a member's message, say, handled meanwhile has no mark to make.
         marking = PROGRESS.set(lambda tick=self.heartbeat_ticking: self.mark(tick))
         try:
