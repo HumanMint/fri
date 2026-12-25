@@ -143,6 +143,7 @@ reviews. This repository is public: never commit tokens, session files, real IDs
 - [Contributing](docs/contributing.md): the integration pin, offline checks, CI and pull requests.
 - [Operator runbook](docs/operations.md): every behavior and fence in detail, plus the production
   install, releases and rollback (maintainers).
+- [Limits and settings](docs/limits.md): the numbers behind each feature, and the owner's settings.
 - [Voice calls](docs/jpcall.md) and [their evaluation](docs/jpcall-evaluation.md).
 - [Integration pair](docs/integration-pair.json): the Gene commit Fri's red leg is tested against.
 - [Extraction provenance](docs/extraction.json): Fri was split out of Gene at commit `7bdf6af`.
