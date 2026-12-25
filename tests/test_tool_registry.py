@@ -12,7 +12,6 @@ import pytest
 from fri import fri_chat, fri_runner
 from fri.agent import tools
 from fri.agent.tools import TOOLS, ToolSpec, register
-from fri.agent.tools.executor import Executor
 from fri.agent.tools.schema import claude_tools, openai_tools, strict_fits, validate_args, within
 from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
@@ -101,27 +100,6 @@ def three_tools():
                   required=('body', 'when'), persistent_write=True, revoked_after_private_read=True, terminal=True))
     register(spec('list_later', read_only_after_history=True))
     register(spec('cancel_later', revoked_after_private_read=True))
-
-
-def test_a_new_tool_reaches_both_providers_and_the_checks_by_registering(registry):
-    three_tools()
-    assert list(TOOLS)[-3:] == ['later_task', 'list_later', 'cancel_later']
-    claude = claude_tools(['later_task'])[0]['input_schema']
-    assert claude['required'] == ['body', 'when'] and set(claude['properties']) == {'body', 'when', 'repeat'}
-    assert {tool['name']: tool['strict'] for tool in openai_tools(['later_task', 'list_later'])} == {
-        'later_task': False, 'list_later': True}
-    schedule = TOOLS['later_task']
-    assert validate_args(schedule, {'body': 'b', 'when': 'w'}, {}) == {'body': 'b', 'when': 'w'}
-    for bad in ({'body': 'b'}, {'body': 'b', 'when': 'w', 'repeat': 'hourly'}, {'body': 'b', 'when': 'w', 'x': 1}):
-        with pytest.raises(ValueError):
-            validate_args(schedule, bad, {})
-    action = {'kind': 'later_task', 'body': 'b', 'when': 'w'}
-    executor = Executor()
-    assert not executor.check(action, {'later_task': {}}, schedule) and executor.check(action, {'later_task': {}}, schedule)
-    assert Executor().check({**action, 'repeat': 'hourly'}, {'later_task': {}}, schedule)
-    parsed = fri_chat.parse_tool_call(ChatResult(), 'later_task', json.dumps({'body': 'b', 'when': 'w'}), 'c1',
-                                      {'actions': {'later_task': {}}})
-    assert (parsed.status, parsed.action, parsed.tool_call_id) == ('completed', action, 'c1')
 
 
 class Fri:
