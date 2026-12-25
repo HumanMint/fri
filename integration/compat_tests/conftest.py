@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import app_memo
 import pytest
 from fastapi.testclient import TestClient
 
@@ -32,6 +33,7 @@ def pytest_configure(config):
                                     'nothing') from None
 
 
+app_memo.install()
 gene_test_config = TemporaryDirectory(prefix='gene-test-config-')
 os.environ['XDG_CONFIG_HOME'] = gene_test_config.name
 
