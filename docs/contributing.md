@@ -79,19 +79,16 @@ overrides (`GENE_SHA`, `GENE_REPO`, `FRI_VENV`, `FRI_OFFLINE_CACHE`, `FRI_OFFLIN
 ## CI
 
 GitHub Actions ([`checks.yml`](../.github/workflows/checks.yml)) runs on pull requests and on pushes to
-`main` and skips Markdown-only changes. Five jobs:
+`main` and skips Markdown-only changes. Three jobs:
 
 - `runtime` builds the runtime image and imports every module in it as
   UID 10001 with no network, checking that neither Gene nor Red is inside, and that a source-only rebuild
   shares the dependency layers.
-- `integration-shard` runs the offline checks `unit integration red ruff` on four runners. `alone` runs the timed tests,
-  then red and ruff, one after the other. It fetches the Gene commit pinned in `docs/integration-pair.json` for the
-  red leg (Gene is public, so no credentials are needed). `unit` runs the unit tests, and `0` and `1` each run half of
-  the integration leg, several processes side by side on each. Only setup uses the network.
-- `integration` is one summary check that is green only when all four parts passed.
-- `state-shard` runs the ported controller tests (`state` leg) in three parallel shards, split per test by
-  `integration/shard.py`, with no Gene checkout.
-- `state` is one summary check that is green only when every shard passed.
+- `tests` runs the offline checks on six runners. `alone` runs the timed tests, then red and ruff, one after the other.
+  It fetches the Gene commit pinned in `docs/integration-pair.json` for the red leg (Gene is public, so no credentials
+  are needed). `0` to `4` each run a fifth of the unit, state and integration legs side by side, split per test by
+  `integration/shard.py`. Only setup uses the network.
+- `integration` is one summary check that is green only when every share passed.
 
 ## Live model checks
 
