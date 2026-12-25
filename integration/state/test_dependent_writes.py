@@ -5,7 +5,6 @@ A post already sending loses its stored words at once but keeps its state and le
 transaction that the summaries it depends on are current (gene #158).
 """
 
-from contextlib import contextmanager
 
 import pytest
 
@@ -19,20 +18,6 @@ from state.test_turn_withdrawal import MARKER, summary_generation_now, withdraw
 
 OWNER = {**THEIRS, 'user_id': '9'}  # The verified owner, whose DM drafts may become one-off posts.
 TITLE = 'raid notes on the '+MARKER
-
-
-@pytest.fixture
-def older(monkeypatch):
-    """An older controller: only the database's triggers act for it."""
-    import fri.state.fri_member_summary as summaries
-
-    @contextmanager
-    def running():
-        with monkeypatch.context() as patched:
-            for name in ('retire_dependents', 'retire_writes'):
-                patched.setattr(summaries, name, lambda *args, **kwargs: None)
-            yield
-    return running
 
 
 def drafted(client, generation, scope=OWNER):
