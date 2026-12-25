@@ -53,9 +53,6 @@ class Bursts:
         self.rows = {}  # (channel, member): bursts, oldest first, each [(arrived, message, text)].
         self.dropped = dropped or (lambda events, reason: None)  # Told of events no reply will answer.
 
-    def has(self, channel, user):
-        return self.gathering(channel, user) is not None
-
     def gathering(self, channel, user):
         """Their burst a message coming in now joins, if any."""
         groups = self.rows.get((channel, user), [])
@@ -446,8 +443,7 @@ async def unchanged(agent, message, context):
             try:
                 current = await message.channel.fetch_message(int(row['source']['id']))
             except discord.NotFound:
-                if hasattr(agent, 'gone'):  # Deleted, as its delete event, which may never come, would mark it.
-                    agent.gone(int(row['source']['id']))
+                agent.gone(int(row['source']['id']))  # As its delete event, which may never come, would mark it.
                 await withdrawn(row, MAX_TEXT, None)
                 unchanged = False
                 continue

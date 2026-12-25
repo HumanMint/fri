@@ -166,17 +166,17 @@ def test_burst_retention_is_scoped_ephemeral_and_bounded():
         return SimpleNamespace(id=mid, content='hello', author=SimpleNamespace(id=user),
                                channel=SimpleNamespace(id=channel))
     bursts.add(msg(1))
-    assert bursts.has(1, 20) and not bursts.has(1, 30) and not bursts.has(2, 20)
+    assert bursts.gathering(1, 20) and not bursts.gathering(1, 30) and not bursts.gathering(2, 20)
     bursts.forget(20)
-    assert not bursts.has(1, 20)
+    assert not bursts.gathering(1, 20)
     for index in range(5):
         bursts.add(msg(index))
     with pytest.raises(ValueError):
         bursts.add(msg(6))
-    assert not bursts.has(1, 20)
+    assert not bursts.gathering(1, 20)
     bursts.add(msg(7))
     with patch('fri.fri_conversation.time.monotonic', return_value=time.monotonic()+6):
-        assert not bursts.has(1, 20)
+        assert not bursts.gathering(1, 20)
 
 
 @red

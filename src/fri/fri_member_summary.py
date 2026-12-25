@@ -125,7 +125,7 @@ async def build(agent):
             previous = None
         if previous and not isinstance(previous.get('messages'), list):
             previous = None  # What it drew on isn't known, so it can't be checked: not carried on (fri #333).
-        result, counters, status, ids = {}, {}, 'skipped', []
+        result, counters, status = {}, {}, 'skipped'
         # Every message the request would draw on, read again from Discord (fri #333): an exchange one of whose
         # messages is gone or edited since isn't sent, nor an earlier summary that drew on one, and it's withdrawn.
         try:
@@ -220,7 +220,7 @@ async def recheck(agent):
         return None
     agent.summaries_rechecked = True
     done = []
-    for item in (claim or {}).get('summaries') or ():
+    for item in claim['summaries']:
         status = await sources(agent, item.get('messages'))
         try:
             await agent.fri.api('POST', f"/agent/member-summary/recheck/{item['id']}", {'status': status})

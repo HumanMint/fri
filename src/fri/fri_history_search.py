@@ -229,7 +229,7 @@ class HistorySearch:
         identifier = mention[1] if mention else name if name.isdigit() else ''
         # Names only select evidence. They never identify the requesting actor or grant authority.
         candidates = {}
-        recent = a.agent.messages(a.channel) if hasattr(a.agent, 'messages') else []
+        recent = a.agent.messages(a.channel)
         known = [*recent, *({'user_id': str(m.id), 'name': m.display_name}
                           for m in getattr(a.event, 'mentions', []))]
         if identifier:

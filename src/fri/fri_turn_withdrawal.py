@@ -518,7 +518,7 @@ class SavedTurns:
                           or (known.get('scope') or {}).get('user_id') or known.get('user_id')):
                 self.marked_by[str(i)] = str(author)
         if deleted:  # Fri's replies in view that carried them go too (gene #141), and count as taken back.
-            for mid in getattr(self.agent, 'withdrawn_from', lambda ids: ())(ids):
+            for mid in self.agent.withdrawn_from(ids):
                 self.marked.pop(mid, None)
                 self.marked[mid] = now
                 self.marked_by[mid] = FRI
