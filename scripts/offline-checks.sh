@@ -10,8 +10,8 @@
 # venv: the exact Gene commit in docs/integration-pair.json (verified_controller_commit), extracted with
 # `git archive` and given its own venv from that commit's uv.lock, with the controller coming from
 # fri.state. `setup fri` and `check unit state integration ruff` never touch Gene.
-# FRI_SHARD=i/n runs one share of unit, state and integration (integration/shard.py). unit then leaves out its
-# burst test, which must run alone: run the extra leg `burst` for it, with nothing beside it.
+# FRI_SHARD=i/n runs one share of unit, state and integration without the timed tests; FRI_SHARD=alone runs only
+# those of unit and integration, and nothing may run beside them (integration/shard.py has the list).
 # Environment overrides: GENE_SHA, GENE_REPO (default ../gene), FRI_OFFLINE_CACHE, FRI_OFFLINE_KEEP (cached Gene commits kept besides the current one, default 10;
 # setup removes older ones unused for 7 days), FRI_VENV (default .venv), FRI_OFFLINE_LEG_TIMEOUT (a coreutils `timeout` duration per leg, default 45m), OFFLINE_ISOLATION=python to accept the Python-only
 # guard (best effort) inside an outer network-denied sandbox. Bash 3.2 compatible (macOS /bin/bash).
@@ -304,15 +304,11 @@ suite() {
   fi
 }
 
-burst() {
-  suite unit-burst run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -s -o faulthandler_timeout=600 -p no:cacheprovider tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst
-}
-
 check() {
   local legs=${*:-unit state integration red ruff} leg
   LEGS=$legs
   for leg in $legs; do
-    case $leg in unit | burst | state | integration | red | ruff) ;; *) die "unknown leg: $leg (use unit, burst, state, integration, red, ruff)" ;; esac
+    case $leg in unit | state | integration | red | ruff) ;; *) die "unknown leg: $leg (use unit, state, integration, red, ruff)" ;; esac
   done
   case " $legs " in
     *" red "*)
@@ -345,10 +341,12 @@ check() {
   for leg in $legs; do
     case $leg in
       unit)
-        if [ -z "${FRI_SHARD:-}" ]; then burst; else echo 'unit: FRI_SHARD is set, so the burst test is left out; run it alone with the leg burst'; fi
+        case ${FRI_SHARD:-} in
+          '' | alone) suite unit-burst run "$WORK/guard" 1 "$FRI_VENV/bin/python" -m pytest -q -s -o faulthandler_timeout=600 -p no:cacheprovider tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst ;;
+          *) echo "unit: shard $FRI_SHARD leaves out the burst test and the other timed tests; FRI_SHARD=alone runs them" ;;
+        esac
         suite unit run "$WORK/guard:$FRI/integration" 1 env FRI_SHARD="${FRI_SHARD:-}" \
           "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard --deselect=tests/test_state_embedded.py::test_the_loop_keeps_turning_through_a_burst tests ;;
-      burst) burst ;;
       state) suite state run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_SHARD="${FRI_SHARD:-}" \
         "$FRI_VENV/bin/python" -m pytest -q -o faulthandler_timeout=600 -p no:cacheprovider -p shard -rs -m 'not red' integration/state ;;
       integration) suite integration run "$WORK/guard:$FRI/src:$FRI/integration" 1 env FRI_SHARD="${FRI_SHARD:-}" \

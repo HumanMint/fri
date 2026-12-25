@@ -26,6 +26,14 @@ def test_shards_partition_the_collected_tests(tmp_path):
     assert all(shards)
 
 
+def test_timed_tests_run_only_in_the_alone_share(tmp_path):
+    names = ['test_the_loop_keeps_turning_here', *(f'test_a{i}' for i in range(5))]
+    (tmp_path / 'test_a.py').write_text('\n'.join(f'def {name}(): pass' for name in names))
+    shares = [collected(tmp_path, shard)[1] for shard in ('alone', '0/2', '1/2')]
+    assert shares[0] == {'test_a.py::test_the_loop_keeps_turning_here'}
+    assert sorted(test for share in shares for test in share) == sorted(f'test_a.py::{name}' for name in names)
+
+
 def test_a_bad_shard_is_an_error_not_a_full_or_empty_run(tmp_path):
     (tmp_path / 'test_a.py').write_text('def test_a(): pass\n')
     for bad in ('3/3', '-1/3', '1', 'a/b', '0/0'):

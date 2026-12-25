@@ -62,8 +62,8 @@ jobs:
           PY
   integration-shard:
     # The unit, integration and replay suites against the in-repo controller (fri.state), plus the red leg, as
-    # scripts/offline-checks.sh runs them locally, over three runners: `unit` (with red and ruff), and `0` and `1`
-    # with half of the integration leg each. Only the red leg needs Gene (a Red bot): it is public, so its
+    # scripts/offline-checks.sh runs them locally, over three runners: `unit` (also the timed tests, red and ruff),
+    # and `0` and `1` with half of the integration leg each. Only the red leg needs Gene (a Red bot): it is public, so its
     # exact paired commit is fetched without credentials. Only setup uses the network.
     timeout-minutes: 90
     runs-on: ubuntu-latest
@@ -102,10 +102,10 @@ jobs:
           GENE_REPO: ${{ runner.temp }}/gene
       # Side by side with xargs, not `&`: bash starts `&` jobs with SIGINT ignored, which breaks the signal tests,
       # and xargs fails when any of its commands fails.
-      - name: Check the burst test alone, then unit, red and ruff side by side
+      - name: Check the timed tests alone, then unit, red and ruff side by side
         if: matrix.part == 'unit'
         run: |
-          scripts/offline-checks.sh check burst
+          FRI_SHARD=alone scripts/offline-checks.sh check unit integration
           xargs -P 4 -L 1 env <<'EOF'
           FRI_SHARD=0/3 scripts/offline-checks.sh check unit
           FRI_SHARD=1/3 scripts/offline-checks.sh check unit
