@@ -566,13 +566,6 @@ def identified(turn):
                for row in rows)
 
 
-def messages_of(turn):
-    """The Discord messages an exchange answered: its own and its burst's, by ID."""
-    source = json.loads(turn['source']) if turn.get('source') else {}
-    ids = [source.get('id'), *((row.get('source') or {}).get('id') for row in json.loads(turn.get('burst') or '[]'))]
-    return [str(i) for i in ids if i and str(i).isdigit()]
-
-
 def prune(db, now=None):
     now = now or time.time()
     for row in db.execute('SELECT guild_id,user_id FROM fri_member_summaries WHERE refreshed<?', (now-TTL,)).fetchall():
@@ -784,7 +777,7 @@ def summary_version(db, row):
 def claim(agent):
     """The next member due a summary, with their own recent words and what Fri kept before, or None."""
     from .fri_reply_checks import neutral
-    from .store import Store
+    from .store import Store, messages_of
     now = time.time()
     with agent.store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
