@@ -1576,32 +1576,16 @@ class Store:
     def _carrying(db, guild_id, messages):
         """Saved turns reached through exact, indexed message IDs or saved-answer IDs."""
         messages = {str(message) for message in messages if message}
-        rows, seen = [], set()
-        for message in sorted(messages):
-            for row in db.execute('SELECT t.id,t.user_id,t.reply_message_id,t.answer_key,'
-                                  "json_extract(NULLIF(t.source,''),'$.id') AS source_id "
-                                  'FROM chat_drawn_messages d JOIN chat_turns t ON t.id=d.turn_id '
-                                  'WHERE d.guild_id=? AND d.message_id=?', (guild_id, message)):
-                if row['id'] not in seen:
-                    seen.add(row['id'])
-                    rows.append(row)
-        for message in sorted(messages):
-            for row in db.execute('SELECT t.id,t.user_id,t.reply_message_id,t.answer_key,'
-                                  "json_extract(NULLIF(t.source,''),'$.id') AS source_id "
-                                  'FROM chat_answer_ancestors a JOIN chat_turns t ON t.id=a.turn_id '
-                                  'WHERE a.guild_id=? AND a.answer_id=?', (guild_id, message)):
-                if row['id'] not in seen:
-                    seen.add(row['id'])
-                    rows.append(row)
-        for message in sorted(messages):
-            for row in db.execute('SELECT t.id,t.user_id,t.reply_message_id,t.answer_key,'
-                                  "json_extract(NULLIF(t.source,''),'$.id') AS source_id "
-                                  'FROM chat_answer_messages a JOIN chat_turns t ON t.id=a.turn_id '
-                                  'WHERE a.guild_id=? AND a.message_id=?', (guild_id, message)):
-                if row['id'] not in seen:
-                    seen.add(row['id'])
-                    rows.append(row)
-        return rows
+        rows = {}
+        for table, column in (('chat_drawn_messages', 'message_id'), ('chat_answer_ancestors', 'answer_id'),
+                              ('chat_answer_messages', 'message_id')):
+            for message in sorted(messages):
+                for row in db.execute('SELECT t.id,t.user_id,t.reply_message_id,t.answer_key,'
+                                      "json_extract(NULLIF(t.source,''),'$.id') AS source_id "
+                                      f'FROM {table} d JOIN chat_turns t ON t.id=d.turn_id '
+                                      f'WHERE d.guild_id=? AND d.{column}=?', (guild_id, message)):
+                    rows.setdefault(row['id'], row)
+        return list(rows.values())
 
     @staticmethod
     def _retire_drawn(db, guild_id, messages):
