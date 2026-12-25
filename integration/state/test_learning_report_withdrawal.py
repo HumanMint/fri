@@ -97,3 +97,12 @@ def test_a_message_the_pass_never_read_leaves_everything(learning):  # noqa: F81
         store.withdraw_saved('123', [unsent(clock[0]-7200+650)], deleted=how)
     assert kept_words(scheduler, report_id)
     assert scheduler.reports()[0]['card']['summary'] == SUMMARY
+
+
+def test_a_report_and_summary_with_no_record_of_what_they_read_go_with_any_message_withdrawn_by_id(learning):  # noqa: F811
+    clock, store, _, _ = learning
+    scheduler, report_id, _, _ = passed(learning)
+    with store.connection() as db:
+        db.execute('DELETE FROM fri_learning_sources')
+    store.withdraw_saved('123', [unsent(clock[0]-7200+650)], deleted=True)
+    assert not kept_words(scheduler, report_id) and 'taken back' in scheduler.report(report_id)['body']
