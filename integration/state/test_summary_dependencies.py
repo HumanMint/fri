@@ -22,6 +22,7 @@ from state.test_turn_withdrawal import (
     MARKER,
     built,
     check,
+    erased,
     post_turn,
     readable,
     summary,
@@ -114,10 +115,7 @@ def test_the_summarized_members_privacy_change_retires_dependents(world, erase):
     client, store = world
     _, generation = summarized(client, store)
     repeated(client, generation, provenance=[])
-    if erase == 'disable':
-        store.personal_control('20', 'disable')
-    else:
-        getattr(store, erase)('20')
+    erased(store, erase)
     assert summary(store) is None and retired(saved_reply(store))
 
 

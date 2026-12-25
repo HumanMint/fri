@@ -17,6 +17,7 @@ from state.test_summary_dependencies import depending, repeated, saved_reply
 from state.test_summary_generation_retention import lapsed, quoted, retired, summarized
 from state.test_turn_withdrawal import (
     MARKER,
+    erased,
     summary_generation_now,
     withdraw,
 )
@@ -142,10 +143,7 @@ def test_the_summarized_members_privacy_change_retires_dependent_writes(world, e
     _, generation = summarized(client, store)
     written(client, '/workspace/save', work(dm(1), depending(generation)))
     written(client, '/social/reminders/prepare', reminder(dm(2), depending(generation)))
-    if erase == 'disable':
-        store.personal_control('20', 'disable')
-    else:
-        getattr(store, erase)('20')
+    erased(store, erase)
     assert not holds(store)
 
 
