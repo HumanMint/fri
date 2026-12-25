@@ -76,7 +76,7 @@ def test_a_reply_repeating_a_summary_derived_one_goes_when_that_summary_does(wor
     found = sources(client, '700', '800')
     assert found['700']['verbatim'] is False and found['800']['verbatim'] is False
     assert 'summaries' not in found['800']
-    assert retired(saved_reply(store)) and MARKER not in str(store.chat_context('123', 'public:51', '30', True, True))
+    assert retired(saved_reply(store)) and MARKER not in str(store.chat_context('123', 'public:51', '30', True))
 
 
 def test_a_turn_carrying_a_dependency_is_refused_once_it_moves(world):
@@ -91,7 +91,7 @@ def test_a_turn_carrying_a_dependency_is_refused_once_it_moves(world):
         refused = check(client, body)
         assert refused.status_code == 409 and MARKER not in refused.text
         assert post_turn(client, body).status_code == 409
-    assert ECHOED not in str(store.chat_context('123', 'public:51', '30', True, True))
+    assert ECHOED not in str(store.chat_context('123', 'public:51', '30', True))
 
 
 def test_a_dependency_on_a_summary_that_lapsed_since_is_refused_and_retired(world):

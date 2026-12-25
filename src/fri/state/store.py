@@ -797,11 +797,8 @@ class Store:
             db.execute('UPDATE jobs SET approved_by="deleted" WHERE approved_by=?', (user_id,))
             db.execute('UPDATE jobs SET intake_approved_by="deleted" WHERE intake_approved_by=?', (user_id,))
 
-    def chat_context(self, guild_id, channel_id, user_id, profiles=True, summaries=False, sources=False,
-                     dependencies=False):
-        """profiles=False is an older Fri: only this conversation's notes, as before profiles existed.
-
-        summaries: a Fri that knows the member summary, which it alone may pass to its model and recheck.
+    def chat_context(self, guild_id, channel_id, user_id, summaries=False, sources=False, dependencies=False):
+        """summaries: a Fri that knows the member summary, which it alone may pass to its model and recheck.
         An older one never gets it, so it can't reach a model that wasn't told what it is.
         sources: a Fri that keeps what a withdrawn message taught out of its requests until its withdrawal lands (fri
         #215). Each note's messages come beside the notes, never in them (an older Fri passes the notes to its model
@@ -811,11 +808,10 @@ class Store:
         summaries with their generations (`summaries`), as the sources lookup does. Fri's model reads none of it.
         """
         with self.connection() as db:
-            profile = self._personal_context(db, guild_id, channel_id, user_id, profiles, origins=profiles,
-                                             sources=sources)
+            profile = self._personal_context(db, guild_id, channel_id, user_id, origins=True, sources=sources)
             # Where each profile note was said, beside the notes rather than in them: an older Fri passes the
             # notes to its model whole. A newer one drops a note said where not everyone can read now (fri #98).
-            origins = [note.pop('origin') for note in profile['notes']] if profiles else None
+            origins = [note.pop('origin') for note in profile['notes']]
             learned = [note.pop('sources') for note in profile['notes']] if sources else None
             # Before the turns: a summary that lapses as it's read retires the replies that drew on it (fri #172).
             summary = self._member_summary(db, guild_id, user_id) if summaries and profile['enabled'] else None
@@ -864,14 +860,13 @@ class Store:
                 pending = None
             return {'pending': pending, 'turns': turns, 'facts': facts, 'revision': revision,
                     'elsewhere': self._elsewhere(db, guild_id, channel_id, user_id, sources)
-                    if profiles and profile['enabled'] else [],
+                    if profile['enabled'] else [],
                     'requests': self._own_requests(db, guild_id, channel_id, user_id) if profile['enabled'] else [],
                     'loops': self._open_loops(db, guild_id, channel_id, user_id, revision, profile['enabled']),
                     'web_research': [json.loads(row[0]) for row in db.execute(
                         'SELECT receipt FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? AND created>=? '
                         'ORDER BY id DESC LIMIT 3', (guild_id, channel_id, user_id, time.time() - 86400))],
-                    'personal_memory': profile, **context_memory(db, guild_id),
-                    **({'profile_origins': origins} if profiles else {}),
+                    'personal_memory': profile, **context_memory(db, guild_id), 'profile_origins': origins,
                     **({'note_sources': learned} if sources else {}),
                     **({'member_summary': summary} if summaries else {}),
                     'model': self._setting(db, 'chat_model'), 'effort': self._setting(db, 'chat_effort'),
@@ -1413,10 +1408,9 @@ class Store:
                 db.execute('DELETE FROM personal_notes WHERE id=?', (note_id,))
 
     @staticmethod
-    def _personal_context(db, guild_id, channel_id, user_id, profiles=True, origins=False, sources=False):
+    def _personal_context(db, guild_id, channel_id, user_id, origins=False, sources=False):
         """The member's profile and this conversation's own notes: never another conversation's.
 
-        An older Fri (profiles=False) gets only this conversation's notes, within the bounds it was built for.
         origins: each note also says where a profile note was said (see chat_context), for Fri to recheck.
         sources: and the messages it was learned from, None if unknown (see chat_context).
         """
@@ -1427,21 +1421,19 @@ class Store:
             # Read only: one learned while other members' words were in view, since changed, is left out (see _drop_stale_notes).
             return [r for r in db.execute(
                 'SELECT category,evidence,provenance,origin,sources,sources_at,at FROM personal_notes WHERE guild_id=? AND '
-                "channel_id=? AND user_id=? AND at>=? AND (? OR provenance IS NULL OR provenance='[]') ORDER BY at DESC",
-                (guild_id, scope, user_id, time.time() - TTL, profiles))
+                "channel_id=? AND user_id=? AND at>=? ORDER BY at DESC",
+                (guild_id, scope, user_id, time.time() - TTL))
                 if Store._provenance_current(db, r['provenance'])][:limit(scope)]
-        # With profiles, each note says whose words were in view when it was learned: a reply built on it
-        # inherits them, as a reply built on an exchange does. An older Fri can't carry that, so it gets
-        # only the notes that drew on no one else, or that it can't tell, as it always has. A note of unknown
-        # provenance (saved before profiles, or by a turn that didn't say) is a conversation note: it shows
-        # only where it was said, and so does a reply built on it, as before.
+        # Each note says whose words were in view when it was learned: a reply built on it inherits them, as a reply
+        # built on an exchange does. A note of unknown provenance (saved before profiles, or by a turn that didn't say)
+        # is a conversation note: it shows only where it was said, and so does a reply built on it, as before.
         return {'enabled': enabled,
                 'notes': [{'category': r['category'], 'evidence': r['evidence'],
                            'scope': 'server' if scope == SERVER else 'here',
-                           **({'provenance': json.loads(r['provenance'] or '[]')} if profiles else {}),
+                           'provenance': json.loads(r['provenance'] or '[]'),
                            **({'origin': r['origin'] if scope == SERVER else None} if origins else {}),
                            **({'sources': learned(r)} if sources else {})}
-                          for scope in ((SERVER, channel_id) if profiles else (channel_id,)) for r in current(scope)]}
+                          for scope in (SERVER, channel_id) for r in current(scope)]}
 
     def personal_control(self, user_id, action, discord_at=None, margin=0):
         """`discord_at`: when the Discord message or interaction that asked was sent, on Discord's clock, if known: an

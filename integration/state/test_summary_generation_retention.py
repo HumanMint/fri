@@ -51,7 +51,7 @@ def quoted(store, generation, *, conversation='private:9', user='20', reply=QUOT
 
 
 def replies(store, conversation='private:9', user='20'):
-    return [t['reply'] for t in store.chat_context('123', conversation, user, True, True)['turns']]
+    return [t['reply'] for t in store.chat_context('123', conversation, user, True)['turns']]
 
 
 def referenced(store, message_id='700'):
@@ -74,7 +74,7 @@ def test_a_saved_reply_quoting_a_withdrawn_summary_stops_coming_back(world, conv
     assert summary(store) is None
     reply = replies(store, conversation)[-1]
     assert retired(reply)
-    assert MARKER not in str(store.chat_context('123', conversation, '20', True, True))
+    assert MARKER not in str(store.chat_context('123', conversation, '20', True))
     assert referenced(store)['verbatim'] is False  # A reference to Fri's message fails closed as a breadcrumb's does.
     with store.connection() as db:
         assert MARKER not in str([tuple(row) for row in db.execute('SELECT reply FROM chat_turns')])
@@ -148,10 +148,10 @@ def test_a_question_a_summary_derived_turn_left_open_goes_with_it(world):
         store.save_chat('123', f'private:{dm}', '20', 0, 'fri play a song', asked['question'], 'model', 'high',
                         source=source(age=1, channel=dm, guild=None), provenance=[], clarification=asked,
                         summary_generation=kept_generation)
-        assert store.chat_context('123', f'private:{dm}', '20', True, True)['pending']['question'] == asked['question']
+        assert store.chat_context('123', f'private:{dm}', '20', True)['pending']['question'] == asked['question']
     withdraw(client, taken)
-    assert store.chat_context('123', 'private:9', '20', True, True)['pending'] is None
-    assert store.chat_context('123', 'private:8', '20', True, True)['pending']['question'] == asked['question']
+    assert store.chat_context('123', 'private:9', '20', True)['pending'] is None
+    assert store.chat_context('123', 'private:8', '20', True)['pending']['question'] == asked['question']
 
 
 def test_a_summary_lapsing_as_context_is_read_retires_its_replies_in_that_same_read(world):
@@ -161,7 +161,7 @@ def test_a_summary_lapsing_as_context_is_read_retires_its_replies_in_that_same_r
     quoted(store, generation)
     with store.connection() as db:
         db.execute('UPDATE fri_member_summaries SET refreshed=?', (time.time()-TTL-60,))
-    context = store.chat_context('123', 'private:9', '20', True, True)
+    context = store.chat_context('123', 'private:9', '20', True)
     assert context['member_summary'] is None and retired(context['turns'][-1]['reply'])
 
 

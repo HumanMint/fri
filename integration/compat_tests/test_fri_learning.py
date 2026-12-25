@@ -193,5 +193,5 @@ def test_learning_keeps_what_a_member_is_working_on_in_its_channel(learning):
     asyncio.run(scenario())
     assert 'projects' in asked[0]['properties']['notes']['items']['properties']['category']['enum']
     assert [(n['scope'], n['category'], n['evidence']) for n in store.chat_context(
-        '123', 'public:1', '11', True)['personal_memory']['notes']] == [('here', 'projects', "I'm building a Factorio mod")]
-    assert store.chat_context('123', 'public:2', '11', True)['personal_memory']['notes'] == []
+        '123', 'public:1', '11')['personal_memory']['notes']] == [('here', 'projects', "I'm building a Factorio mod")]
+    assert store.chat_context('123', 'public:2', '11')['personal_memory']['notes'] == []

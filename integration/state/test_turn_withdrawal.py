@@ -134,7 +134,7 @@ def readable(store, text, age, user='20', conversation='public:51'):
 
 
 def summary(store, user='20'):
-    shown = store.chat_context('123', 'private:9', user, True, True)['member_summary']
+    shown = store.chat_context('123', 'private:9', user, True)['member_summary']
     return shown and shown['text']
 
 
@@ -236,7 +236,7 @@ def test_a_save_landing_after_its_message_was_withdrawn_keeps_nothing(world, cap
     assert withdraw(client, first['id']).json() == {'ok': True, 'removed': 0}
     for _ in range(2):  # A retry of the save is as harmless.
         assert post_turn(client, body).json() == {'ok': True, 'first_memory': False, 'kept': False}
-    context = store.chat_context('123', 'public:51', '20', True, True)
+    context = store.chat_context('123', 'public:51', '20', True)
     assert context['turns'] == [] and context['pending'] is None and context['personal_memory']['notes'] == []
     assert MARKER not in str(context) and MARKER not in caplog.text
     # Their next message, which isn't the one withdrawn, saves as ever, and so does another member's.
@@ -314,7 +314,7 @@ def test_a_reply_drawing_on_a_summary_withdrawn_since_is_refused(world, caplog):
     taken = readable(store, 'raid tonight, bring the '+MARKER, 7300)
     readable(store, 'what build for the raid', 7250)
     built(agent, 'they planned a raid with the '+MARKER)
-    shown = store.chat_context('123', 'public:51', '20', True, True)['member_summary']
+    shown = store.chat_context('123', 'public:51', '20', True)['member_summary']
     assert MARKER in shown['text']
     body = turn(source(age=1, channel='51'), 'what did i plan', reply='your raid with the '+MARKER,
                 summary_generation=shown.get('generation', 0))
@@ -324,7 +324,7 @@ def test_a_reply_drawing_on_a_summary_withdrawn_since_is_refused(world, caplog):
         refused = check(client, body)
         assert refused.status_code == 409 and MARKER not in refused.text
         assert post_turn(client, body).status_code == 409
-    assert MARKER not in str(store.chat_context('123', 'public:51', '20', True, True))
+    assert MARKER not in str(store.chat_context('123', 'public:51', '20', True))
     assert MARKER not in caplog.text
 
 

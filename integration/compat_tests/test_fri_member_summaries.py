@@ -58,7 +58,7 @@ def summarizer(monkeypatch, w, reply=SUMMARY, during=None):
 
 
 def summarized(w, user='20', conversation='public:1'):
-    return w.store.chat_context('123', conversation, user, True, True)['member_summary']
+    return w.store.chat_context('123', conversation, user, True)['member_summary']
 
 
 async def summarize(monkeypatch, w, seconds=7200):
