@@ -28,7 +28,7 @@ def place_notes(get_channel, context, conversation):
                                                        *(ids if isinstance(ids, list) else [None])]
     origins = context.pop('profile_origins', None)
     if origins is None or not conversation.startswith('public:'):
-        return context  # An older controller says nothing, as before.
+        return context
     notes = (context.get('personal_memory') or {}).get('notes', [])
     aligned = isinstance(origins, list) and len(origins) == len(notes)  # Otherwise every one is unknown.
     context['profile_origins'] = {note_key(note): origin for note, origin in zip(notes, origins)

@@ -2,11 +2,10 @@
 
 Fri's live view and turns already refuse a message edited or deleted while handled or carried (see Agent.withdraw,
 Agent.revise and Agent.unsend), but the member's saved exchange holding it would come back as history on any later
-turn. A controller that offers turn-withdrawal drops it. Fri asks about messages whose exchanges it saved itself,
-for as long as the controller keeps them, so it knows whose they are and where they were said. It keeps that in
-memory only, so any other message edited or deleted where Fri saves exchanges, young enough to be in one still (one
-saved before a restart, say), is asked about by ID alone from a controller that also offers saved-turn-withdrawal:
-it drops only an exchange that holds it (fri #174).
+turn. The controller drops it. Fri asks about messages whose exchanges it saved itself, for as long as the controller
+keeps them, so it knows whose they are and where they were said. It keeps that in memory only, so any other message
+edited or deleted where Fri saves exchanges, young enough to be in one still (one saved before a restart, say), is
+asked about by ID alone: the controller drops only an exchange that holds it (fri #174).
 
 Each withdrawal waits in one queue until the controller takes it (fri #215), so a timeout or an outage sends it again
 later, and sent by one worker, one call at a time, ten IDs a call by ID, each ID once however
@@ -36,7 +35,7 @@ from .fri_errors import ControllerRejected
 from .private_files import private_json
 
 KEPT_SECONDS = 7*86400  # As long as the controller keeps a saved exchange.
-NOTED_SECONDS = 90*86400  # As long as it keeps a note, which a controller offering SOURCES drops with its message.
+NOTED_SECONDS = 90*86400  # As long as it keeps a note, which it drops with its message.
 MOST = 20000  # Bounds memory only: the controller keeps six exchanges per member and conversation.
 ANCESTRY = 100  # At most this many dependency IDs per in-memory record; truncation marks it untraceable.
 MARKED_SECONDS = 3600  # As Agent.withdrawn: longer than any turn that could still hold a copy runs.
@@ -132,10 +131,8 @@ class SavedTurns:
         with, {'server'} for one asked about by ID, each with 'deleted' (not an edit), 'tries', 'due' (time.time())
         and 'gen' (see drain); or {'hold'} for one read from disk that can't be sent but whose message stays held back.
 
-        The record is read in pieces, without recursion: any size main reads, in bounded memory, building only what an
-        entry uses and checking the rest as JSON (see read_record). Each entry is checked on its own. A record that still
-        can't be trusted at all is never read as empty: every saved context is held back (see fail_closed). Nothing
-        here stops Fri starting."""
+        Each entry of the record is checked on its own (see read_record). A record that can't be trusted at all is never
+        read as empty: every saved context is held back (see fail_closed). Nothing here stops Fri starting."""
         if self._pending is None:
             self._pending = {}
             self.closed_until = self.read_closed()
@@ -447,10 +444,10 @@ class SavedTurns:
     def withdraw(self, ids, server=None, deleted=False, authors=None, edited_at=None):
         """Messages taken back: each exchange Fri saved with one goes, asked for once. server: the one Fri saves
         exchanges said where they were taken back under (see Agent.saved_in); any other one is then asked about by
-        ID, ten at a time, from a controller offering it: a deletion whatever its message's age, since what drew on it
+        ID, ten at a time: a deletion whatever its message's age, since what drew on it
         can be saved long after it was sent (a note learned from an old message quoted in a newer conversation, fri
         #342), and its entry lasts from when it was queued (see lasts); an edit while its message is young enough to be
-        in an exchange still (or in a note, from a controller offering SOURCES), as an update with no fresh edit, a
+        in an exchange still (or in a note), as an update with no fresh edit, a
         pin of one edited long ago say, looks the same here; and an edit of an older message whose own time,
         edited_at (Discord's), is fresh (see fresh), as what drew on it can be saved long after it was sent too (fri
         #358 E1). That asks as main does, with no time, so what was saved from it in the minutes since goes as well,
@@ -849,10 +846,9 @@ class SavedTurns:
         return (not user or self.erasure(user) == entry.get('erasure', 0)) and self.sendable(entry)
 
     def sendable(self, entry):
-        """Whether the controller, as it last said, offers the request this withdrawal needs, and can take it safely:
-        one from an earlier process (read from disk, however it was rebuilt since: see entry) only with the revision
-        guard (SOURCES), and only with the revision it was saved under, so a member erased since through another Fri
-        gets nothing written."""
+        """Whether this withdrawal can be sent safely: one from an earlier process (read from disk, however it was
+        rebuilt since: see entry) only with the revision it was saved under, so a member erased since through another
+        Fri gets nothing written."""
         return not entry.get('hold') and (not entry.get('restored') or entry.get('revision') is not None)
 
     @staticmethod
@@ -874,12 +870,12 @@ class SavedTurns:
             pass
 
     def extra(self, entry):
-        """What a controller offering SOURCES also takes: a deletion, and the revision the exchange was saved under."""
+        """What the controller also takes: a deletion, and the revision the exchange was saved under."""
         return {**({'deleted': True} if entry.get('deleted') else {}),
                 **({'revision': entry['revision']} if entry.get('revision') is not None else {})}
 
     def request(self, batch):
-        """The request for these, in the shape the controller takes as it last said (see extra)."""
+        """The request for these (see extra)."""
         (first, entry), ids = batch[0], [i for i, _ in batch]
         if 'scope' in entry:
             return '/chat/turn/withdraw', {**entry['scope'], 'message_id': str(first), **self.extra(entry)}
@@ -1028,8 +1024,7 @@ def exchange(turn):
 
 def held(context):
     """Message ID -> where it is, for each message the saved context a turn read holds: its history (each exchange's
-    own message and burst), a pending question's message, its exchanges elsewhere and the notes it carries (from a
-    controller offering SOURCES)."""
+    own message and burst), a pending question's message, its exchanges elsewhere and the notes it carries."""
     found = {}
     for turn in context.get('turns', []):
         for item in [turn.get('source') or {}, *((row.get('source') or {}) for row in turn.get('burst') or ())]:

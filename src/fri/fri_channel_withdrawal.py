@@ -6,9 +6,8 @@ reached a later private-panel request once the channel had left the cache. The d
 channel (discord.py sends one for each thread under it the cache holds) for the controller to withdraw: everything it
 holds from it, and from the threads it knows are under it (see Gene's fri_channel_withdrawal). The queue is written to disk first,
 and until the controller has taken all of it every saved context is held back (see holding, which SavedTurns.closed
-reads), so nothing from the channel reaches a request meanwhile. A controller that doesn't take channels (CAPABILITY),
-an older one in a rollback window, takes nothing, so everything stays held back until one that does is back, at most
-as long as anything withdrawn could be kept (KEPT_SECONDS).
+reads), so nothing from the channel reaches a request meanwhile, at most as long as anything withdrawn could be kept
+(KEPT_SECONDS).
 
 A deletion Fri missed (it was down, say) is found by a later read (see sweep): the controller lists every channel and
 thread it holds anything from, and one Discord says is gone is queued as its event would have queued it. Gone means
@@ -199,8 +198,8 @@ class ChannelWithdrawals:
 
     async def send(self):
         """Each queued channel, with its threads, to the controller; what it took leaves the queue, and the messages it
-        says it took are taken back here too (see taken). Nothing without a controller that takes them. A failure
-        leaves the rest queued, for the heartbeat to send again."""
+        says it took are taken back here too (see taken). A failure leaves the rest queued,
+        for the heartbeat to send again."""
         for channel, entry in sorted(self.pending.items()):
             try:
                 answer = await self.agent.fri.api('POST', '/chat/channels/withdraw', {
@@ -297,7 +296,7 @@ class ChannelWithdrawals:
         return all(row['id'] in self.resolved for row in held)
 
     async def settle(self):
-        """The heartbeat's stage: what's queued is sent, and, first thing after a start and hourly after that, the
+        """The heartbeat's stage: what's queued is sent, and, first thing after a start or a reconnect, the
         sweep, whose finds are sent too; while recovering, every tick. Recovery ends once a sweep had every held channel
         answered and the controller took all it found (Sol round 1 of #372, F3)."""
         await self.send()

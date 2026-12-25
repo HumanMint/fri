@@ -194,8 +194,8 @@ async def recheck(agent):
     where Fri never heard of it kept reaching other channels until it expired. Each heartbeat claims a few from the
     controller, with their messages and no member named, and answers each (see sources). No model call. The first
     claim since Fri started asks the controller to hold every summary back until it's rechecked: deletions Fri never
-    heard of happen while it's down. A controller rolled back past rechecks refuses; Fri then uses no summary (see
-    RECHECKS). Returns how each went."""
+    heard of happen while it's down. If the controller refuses, Fri uses no summary (see usable). Returns how each
+    went."""
     fresh = not getattr(agent, 'summaries_rechecked', False)
     agent.summaries_rechecked = False
     try:
@@ -272,9 +272,7 @@ async def sources(agent, messages):
 
 
 def usable(fri):
-    """Whether any kept summary may be used or shown now (fri #349): only from a controller that rechecks them and
-    keeps what was made from one out of use while it's held back (HOLDS, fri #355), and only once this process's first
-    recheck claim has gone through, which holds every one back until it's read again (see recheck). A request
-    (Fri.member_summary), the DM's "what do you remember" and My memory all ask, My memory again in its last check
-    (Sol round 1 of #354)."""
+    """Whether any kept summary may be used or shown now (fri #349): only once this process's first recheck claim has
+    gone through, which holds every one back until it's read again (see recheck). A request (Fri.member_summary), the
+    DM's "what do you remember" and My memory all ask, My memory again in its last check (fri #354)."""
     return bool(getattr(getattr(fri, 'agent', None), 'summaries_rechecked', False))
