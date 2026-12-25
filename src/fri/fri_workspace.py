@@ -1,6 +1,7 @@
 """Discord adapter for scoped work, capability inspection and explicit publication."""
 
 import asyncio
+import contextlib
 import copy
 import json
 import re
@@ -182,19 +183,34 @@ async def show_preview(fri, message, post, delivered=None, steps=()):
     await fri.api('POST', f"/workspace/posts/{post['id']}/bind", {'message_id': str(preview.id)})
 
 
-async def deliver_one(fri):
-    """No model involved. Persist before sending; ambiguous outcomes never auto-retry."""
-    directory = fri.data/'post-receipts'
+async def replay(fri, directory, route):
+    """Finish what a crash left unrecorded: each saved receipt goes to the controller, then goes."""
     for path in sorted(directory.glob('*.json')):
         try:
             receipt = json.loads(path.read_text())
         except FileNotFoundError:
             continue
-        try:
-            await fri.api('POST', '/workspace/posts/'+path.stem+'/finish', receipt)
-        except ControllerRejected:
-            pass  # Erased or invalidated grants cannot be resurrected by a local receipt.
+        with contextlib.suppress(ControllerRejected):  # A local receipt can't resurrect erased or invalidated grants.
+            await fri.api('POST', f'{route}/{path.stem}/finish', receipt)
         path.unlink(missing_ok=True)
+
+
+async def settle(fri, directory, route, item, receipt):
+    """Save the outcome, then finish it. False when the controller refused (erased meanwhile): show nothing of it again."""
+    path, taken = directory/(item+'.json'), True
+    private_json(path, receipt)
+    try:
+        await fri.api('POST', f'{route}/{item}/finish', receipt)
+    except ControllerRejected:
+        taken = False
+    path.unlink(missing_ok=True)
+    return taken
+
+
+async def deliver_one(fri):
+    """No model involved. Persist before sending; ambiguous outcomes never auto-retry."""
+    directory = fri.data/'post-receipts'
+    await replay(fri, directory, '/workspace/posts')
     post = await fri.api('POST', '/workspace/outbox/claim')
     if not post:
         return
@@ -223,10 +239,8 @@ async def deliver_one(fri):
     except (commands.UserFeedbackCheckFailure, discord.HTTPException, httpx.HTTPError, ValueError, KeyError, OSError, TimeoutError):
         state = 'uncertain' if sending else 'failed'
     receipt = {'lease': post['lease'], 'state': state, 'message_id': message_id}
-    path = directory/(post['id']+'.json')
-    private_json(path, receipt)
-    await fri.api('POST', f"/workspace/posts/{post['id']}/finish", receipt)
-    path.unlink(missing_ok=True)
+    if not await settle(fri, directory, '/workspace/posts', post['id'], receipt):
+        return
     try:
         dm = await fri.fetch_channel(int(post['dm_id']))
         preview = await dm.fetch_message(int(post['preview_id']))

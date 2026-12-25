@@ -105,6 +105,23 @@ def runtime(api, tmp_path):
     return fri, social, row
 
 
+def test_a_finish_refused_after_a_forget_me_leaves_the_preview_alone(api, tmp_path, monkeypatch):
+    async def scenario():
+        fri, social, _ = runtime(api, tmp_path)
+        monkeypatch.setattr('fri.fri_social.send_once', AsyncMock(return_value={'id': '987'}))
+        call = fri.api
+
+        async def erased_first(method, path, body=None):
+            if path.endswith('/finish'):
+                social.store.personal_control('10', 'disable')
+            return await call(method, path, body)
+        fri.api = erased_first
+        await deliver_one(fri)
+        fri.fetch_channel.return_value.fetch_message.assert_not_awaited()
+        assert not list((tmp_path/'reminder-receipts').glob('*.json'))
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('failure', ['', 'timeout', 'departed', 'wrong_dm', 'receipt', 'erase_receipt'])
 def test_delivery_attempts_once_restarts_and_does_not_resurrect_erased_reminders(api, tmp_path, monkeypatch, failure):
     async def scenario():
