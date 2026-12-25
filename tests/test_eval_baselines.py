@@ -75,7 +75,7 @@ def run_main(monkeypatch, tmp_path, respond=None, suite='sass', status=None, ana
         monkeypatch.setattr(fri_eval, 'analyze', analyzer)
     exit_text = None
     with patch.object(fri_eval, 'Chat', return_value=chat), patch.object(
-            fri_eval.httpx, 'AsyncClient',
+            httpx, 'AsyncClient',
             side_effect=lambda **kw: client_type(**{'transport': transport, **kw})):
         try:
             asyncio.run(fri_eval.main(suite, **options))

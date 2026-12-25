@@ -41,7 +41,7 @@ async def runtime():
     guild = SimpleNamespace(id=123, unavailable=False, owner_id=10, me=bot.user,
         fetch_member=AsyncMock(return_value=member), get_member=lambda _: member)
     channel = SimpleNamespace(id=1, guild=guild, category=None, type=discord.ChannelType.text,
-        permissions_for=lambda _: discord.Permissions.all(), send=AsyncMock())
+        permissions_for=lambda _: discord.Permissions.all(), send=AsyncMock(), history=Mock(return_value=AsyncMock()))
     bot.get_guild = lambda _: guild
     bot.get_channel = lambda _: channel
     calls = []

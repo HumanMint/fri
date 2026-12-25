@@ -144,7 +144,7 @@ def test_evaluation_has_no_actions_or_memory_and_only_records_usage(monkeypatch,
     monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://controller.test')
     monkeypatch.setenv('GENE_FRI_TOKEN', 'test-service-token')
     monkeypatch.setenv('FRI_DATA', str(tmp_path))
-    with patch.object(fri_eval, 'Chat', return_value=fake_chat), patch.object(fri_eval.httpx, 'AsyncClient',
+    with patch.object(fri_eval, 'Chat', return_value=fake_chat), patch.object(httpx, 'AsyncClient',
             side_effect=lambda **kw: client_type(transport=httpx.MockTransport(handle), **kw)):
         asyncio.run(fri_eval.main())
     assert len(paths) == 8 and not list((tmp_path/'usage').glob('*'))

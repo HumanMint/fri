@@ -8,8 +8,6 @@ import sys
 import uuid
 from pathlib import Path
 
-import httpx  # noqa: F401 (tests patch fri_eval.httpx.AsyncClient)
-
 from .evals import baselines
 from .fri_agent_model import STRING, analyze, obj
 from .fri_chat import Chat, ChatResult, claude_key
@@ -706,10 +704,6 @@ def ascii_baseline():
 
 async def main(suite='voice', baseline=False, provider=None, claude_model=None, record=None, grader=None):
     """Only controller status/settings reads and anonymous usage writes are permitted here."""
-    return await run_eval(suite, baseline, provider, claude_model, record, grader)
-
-
-async def run_eval(suite, baseline, provider, claude_model, record, grader):
     if baseline:
         ascii_baseline()
     headers = {'Authorization': 'Bearer '+os.environ['GENE_FRI_TOKEN']}
