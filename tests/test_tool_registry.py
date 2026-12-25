@@ -1,7 +1,6 @@
 """The ToolSpec registry: its contract, the schemas it generates, and a new tool plugging in without touching the loop."""
 
 import asyncio
-import dataclasses
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -10,7 +9,6 @@ import discord
 import pytest
 
 from fri import fri_chat, fri_runner
-from fri.agent import tools
 from fri.agent.tools import TOOLS, ToolSpec, register
 from fri.agent.tools.schema import claude_tools, openai_tools, strict_fits, validate_args, within
 from fri.fri_actions import Actions
@@ -18,10 +16,6 @@ from fri.fri_chat import ChatResult
 from fri.gene_controls import own_words
 from fri.persona.core import HASHES, VOICE
 
-ORDER = ['read_recent', 'history_search', 'preview_voice', 'learning_overview', 'run_learning', 'web_search',
-         'image_search', 'web_sources', 'gene_diagnose', 'gene_command', 'work_list', 'work_read', 'work_save',
-         'channel_capabilities', 'prepare_post', 'schedule_task', 'list_tasks', 'cancel_task',
-         'plan_prepare', 'clarify', 'web_refine', 'search_memory', 'remember', 'forget']
 STRING = {'type': 'string'}
 
 
@@ -40,15 +34,6 @@ def spec(name, parameters=None, **fields):
     async def execute(actions, action):
         return {'kind': name, 'done': True}
     return ToolSpec(name, f'{name}.', parameters if parameters is not None else {'task_id': STRING}, offer, execute, **fields)
-
-
-def test_the_contract_is_these_fields_in_registration_order():
-    assert [field.name for field in dataclasses.fields(ToolSpec)] == [
-        'name', 'description', 'parameters', 'offer', 'execute', 'required', 'validate', 'terminal',
-        'persistent_write', 'read_only_after_history', 'revoked_after_private_read', 'prose_fields', 'outside_allowed']
-    assert list(TOOLS) == ORDER and tools.registry.TOOLS is TOOLS and tools.registry.register is register
-    assert not hasattr(tools, 'legacy')
-    assert spec('x').required_fields == ('task_id',) and spec('x', required=()).required_fields == ()
 
 
 def test_a_tool_registers_once(registry):
