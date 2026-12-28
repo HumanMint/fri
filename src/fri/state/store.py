@@ -161,9 +161,22 @@ class Store:
                     user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS personal_notes (
-                    id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL,
+                    -- AUTOINCREMENT: a removed note's number is never used again, so an old button can't hit another.
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL,
                     user_id TEXT NOT NULL, category TEXT NOT NULL, evidence TEXT NOT NULL, at REAL NOT NULL,
-                    UNIQUE(guild_id,channel_id,user_id,category)
+                    -- Where a profile note was said, shown only to its member.
+                    origin TEXT,
+                    -- Other members whose words the saving turn drew on: a member's message can quote someone else.
+                    -- NULL is unknown: it stays where it was said.
+                    provenance TEXT,
+                    -- The Discord messages the note was learned from (gene #141), so it goes when one is withdrawn: a
+                    -- JSON list, [] for words the member typed in a memory control. NULL is unknown: such a note stays
+                    -- when a message is withdrawn (see _withdraw_notes).
+                    sources TEXT,
+                    -- The note's time when those sources were recorded (gene #145). A note whose time moved since has
+                    -- stale sources: it's judged as one of unknown source (see fri_memory_store's CURRENT).
+                    sources_at REAL,
+                    UNIQUE(guild_id,channel_id,user_id,category,evidence)
                 );
                 CREATE TABLE IF NOT EXISTS chat_turns (
                     id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL,

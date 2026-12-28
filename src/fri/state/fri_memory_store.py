@@ -20,34 +20,6 @@ HORIZON = 5000*86400  # The deepest archive search (exploration_days); see remov
 
 
 def initialize(db):
-    sql = db.execute("SELECT sql FROM sqlite_master WHERE name='personal_notes'").fetchone()[0]
-    if 'UNIQUE(guild_id,channel_id,user_id,category)' in sql:
-        db.execute('SAVEPOINT personal_notes_upgrade')
-        db.execute('ALTER TABLE personal_notes RENAME TO personal_notes_v1')
-        db.execute('''CREATE TABLE personal_notes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL,
-                user_id TEXT NOT NULL, category TEXT NOT NULL, evidence TEXT NOT NULL, at REAL NOT NULL,
-                UNIQUE(guild_id,channel_id,user_id,category,evidence))''')
-        db.execute('INSERT INTO personal_notes SELECT * FROM personal_notes_v1')
-        db.execute('DROP TABLE personal_notes_v1')
-        db.execute('RELEASE personal_notes_upgrade')
-    if 'origin' not in {row[1] for row in db.execute('PRAGMA table_info(personal_notes)')}:
-        # Where a profile note was said, shown only to its member. Conversation notes stay where they are.
-        db.execute('ALTER TABLE personal_notes ADD COLUMN origin TEXT')
-    if 'provenance' not in {row[1] for row in db.execute('PRAGMA table_info(personal_notes)')}:
-        # Other members whose words the saving turn drew on: a member's message can quote someone else.
-        # NULL is unknown: a note saved before this, or by a turn that didn't say. It stays where it was said.
-        db.execute('ALTER TABLE personal_notes ADD COLUMN provenance TEXT')
-    if 'sources' not in {row[1] for row in db.execute('PRAGMA table_info(personal_notes)')}:
-        # The Discord messages the note was learned from (gene #141), so it goes when one is withdrawn: a JSON list,
-        # [] for words the member typed in a memory control. NULL is unknown: saved before this, or by an older
-        # controller, which leaves it alone. Such a note stays when a message is withdrawn (see Store._withdraw_notes).
-        db.execute('ALTER TABLE personal_notes ADD COLUMN sources TEXT')
-    if 'sources_at' not in {row[1] for row in db.execute('PRAGMA table_info(personal_notes)')}:
-        # The note's time when those sources were recorded (gene #145). An older controller that learns the
-        # same note again moves its time and leaves both, so a note whose time moved since has stale sources: it's
-        # judged as one of unknown source (see CURRENT), never by messages that may not be all that say it now.
-        db.execute('ALTER TABLE personal_notes ADD COLUMN sources_at REAL')
     # A member's notes across their conversations: a withdrawal's settling at start asks for them once per fence (gene
     # #145), and the unique key leads with the channel. An older controller keeps it up to date and never reads it.
     db.execute('CREATE INDEX IF NOT EXISTS personal_notes_by_member ON personal_notes(guild_id,user_id)')
