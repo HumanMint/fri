@@ -63,6 +63,10 @@ def error_event(code):
     return 200, sse({'type': 'error', 'code': code, 'message': 'no'})
 
 
+def nested_error(code):
+    return 200, sse({'type': 'error', 'error': {'code': code, 'message': 'no'}})
+
+
 def refusal(status, code='rate_limit_exceeded'):
     return status, json.dumps({'error': {'type': 'insufficient_quota', 'code': code, 'message': 'private body'}})
 
@@ -291,7 +295,7 @@ def test_without_a_key_refusals_read_as_before(claude, status, error, tag):  # n
     ('background', failed(PLAN_LIMIT), 'usage_limit'), ('background', failed('usage_limit_reached'), None),
     ('web', failed(PLAN_LIMIT), None),
     *((client, make(code), None) for client in CLIENTS for make, code in (
-        (error_event, PLAN_LIMIT), (failed, 'rate_limit_exceeded'), (failed, 'insufficient_quota')))])
+        (error_event, PLAN_LIMIT), (nested_error, PLAN_LIMIT), (failed, 'rate_limit_exceeded'), (failed, 'insufficient_quota')))])
 def test_without_a_key_only_the_plans_own_limit_codes_fail_over(claude, client, event, tag):  # noqa: F811
     chat, _ = openai(event, token=lambda: 'plan-token')
     _, seen = ask(client, chat, OPENAI)
@@ -312,8 +316,8 @@ FAILURES = [
     (refusal(429), 'rate_limited', RATE_LIMITED, None), ((429, 'private body, not JSON'), 'rate_limited', RATE_LIMITED, None),
     ((429, '[]'), 'rate_limited', RATE_LIMITED, None), ((503, 'private body'), 'overloaded', CUT_OFF, None),
     *((refusal(429, code), 'usage_limit', RATE_LIMITED, 'limit') for code in LIMITS),
-    *((make(code), 'usage_limit', RATE_LIMITED, 'limit') for make in (failed, error_event) for code in LIMITS),
-    *((make('rate_limit_exceeded'), 'usage_limit', RATE_LIMITED, None) for make in (failed, error_event))]
+    *((make(code), 'usage_limit', RATE_LIMITED, 'limit') for make in (failed, error_event, nested_error) for code in LIMITS),
+    *((make('rate_limit_exceeded'), 'usage_limit', RATE_LIMITED, None) for make in (failed, error_event, nested_error))]
 
 
 @pytest.mark.parametrize('config', [CLAUDE, OPENAI], ids=['backup', 'primary'])
@@ -360,7 +364,7 @@ def test_only_a_completed_call_clears_what_the_owner_hears(claude, key, client):
 
 
 @pytest.mark.parametrize('client', CLIENTS)
-@pytest.mark.parametrize('make', [failed, error_event])
+@pytest.mark.parametrize('make', [failed, error_event, nested_error])
 @pytest.mark.parametrize('code,state', [*((code, 'limit') for code in LIMITS), ('rate_limit_exceeded', None)])
 def test_a_limit_after_some_output_is_told_but_is_not_a_failover(claude, key, client, make, code, state):  # noqa: F811
     delta = sse({'type': 'response.output_text.delta', 'delta': 'x'})

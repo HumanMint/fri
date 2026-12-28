@@ -225,7 +225,7 @@ def openai_ended(chat, event, model, paid, produced, unpaid=('usage_limit',)):
     """(counters, cost, limited, status) for the event that ends an OpenAI stream, None for any other. `limited`: what to
     say when a usage limit ended it before any output, after a 200 (2026-11-23); `unpaid`: the plan's codes for that."""
     kind, final = event.get('type'), event.get('response') or {}
-    error = event if paid and kind == 'error' else final.get('error')
+    error = (event.get('error') or event) if paid and kind == 'error' else final.get('error')
     code = str(error.get('code') if isinstance(error, dict) and kind in ('error', 'response.failed', 'response.incomplete') else '')
     used_up = any(part in code for part in OPENAI_LIMITS)
     if paid and (used_up or kind == 'response.completed'):  # Whatever came out before it: the key's limit is news.
