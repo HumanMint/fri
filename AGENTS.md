@@ -33,8 +33,8 @@ worker/deployer credentials.
   approval. Record exact SHAs, backups, health checks and rollback. Discord feature requests
   retain the Gene controller's gates.
 - Production maintenance window (owner, 2026-10-27; widened 2026-10-28): production changes happen only
-  in [03:30, 07:30) America/Los_Angeles (DST-aware), with at most one regular release batch per
-  local day. That covers release phases (`baseline` too: it takes the lock and writes
+  in [03:30, 07:30) America/Los_Angeles (DST-aware), with no daily limit since 2026-12-25: releases
+  may follow one another once the one before is resumed or rolled back and healthy. That covers release phases (`baseline` too: it takes the lock and writes
   staging), uploads, host image builds and rehearsals, eval containers and live evals on the
   host or Fri's subscription, live config, restarts and patch-notes posts. Outside it: local
   work, offline tests, reviews and PR/merge work, plus read-only health/status/metadata
