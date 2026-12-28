@@ -358,17 +358,6 @@ class SettingsView(ScopedView):
     async def resume(self, interaction, button):
         await self.set_paused(interaction, False)
 
-    @discord.ui.button(label='Roll back Gene features', row=1)
-    async def rollback(self, interaction, button):
-        await defer_panel(interaction)
-        state = await self.cog.api('GET', '/status')
-        if not state['previous_sha']:
-            await reply(self.cog, interaction, 'No previous healthy release is available.')
-            return
-        await reply(self.cog, interaction, embed=card('Approve rollback to this commit?',
-            f"`{state['previous_sha']}`\n\nThis restores Gene’s prior feature code. Saved state and the trusted controller are unchanged."),
-            view=RollbackView(self.cog, interaction.user.id, state['previous_sha']))
-
     async def set_paused(self, interaction, paused):
         await defer_panel(interaction)
         await self.cog.api('POST', '/pause', {**actor(interaction), 'paused': paused})
@@ -392,19 +381,6 @@ class ContextView(ScopedView):
     @discord.ui.button(label='Add a fact', style=discord.ButtonStyle.primary)
     async def remember(self, interaction, button):
         await interaction.response.send_modal(InputModal(self.cog, interaction, 'memory'))
-
-
-class RollbackView(ScopedView):
-    def __init__(self, cog, user_id, sha):
-        super().__init__(cog, user_id, owner=True)
-        self.sha = sha
-
-    @discord.ui.button(label='Approve this rollback', style=discord.ButtonStyle.danger)
-    async def confirm(self, interaction, button):
-        await defer_panel(interaction)
-        job = await self.cog.api('POST', '/rollback', {**actor(interaction), 'sha': self.sha})
-        await reply(self.cog, interaction, f"Rollback `{job['id']}` queued. Resume development if paused.",
-                    view=HomeView(self.cog, interaction.user.id))
 
 
 class HomeView(ScopedView):
