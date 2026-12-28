@@ -34,9 +34,8 @@ MODEL_DEADLINE = 360
 # Replies' Claude model on the tier map (the owner panel names it); fri_provider.route picks the one used.
 CLAUDE_MODEL = 'claude-opus-5-6'
 CLAUDE_LATCH = 15 * 60  # After a billing or auth failover, Claude is skipped this long rather than failing every call.
-# Parts of OpenAI's codes for a key out of credit or over its limit; a failed stream also fails over on the other two.
-OPENAI_LIMITS = ('usage_limit', 'spend_limit', 'credit_balance')
-STREAM_LIMITS = (*OPENAI_LIMITS, 'insufficient_quota', 'rate_limit')
+# Parts of OpenAI's codes for a key out of credit or over its limit; a failed stream also fails over on 'rate_limit'.
+OPENAI_LIMITS = ('usage_limit', 'spend_limit', 'credit_balance', 'insufficient_quota')
 CACHE_RETRY = 3600  # After a failure the plan's cache hint may have caused, it's left off this long.
 LOG = logging.getLogger(__name__)
 # What members see when a reply fails. Each says nothing went out.
@@ -228,7 +227,7 @@ def openai_ended(chat, event, model, paid, produced, unpaid=('usage_limit',)):
     kind, final = event.get('type'), event.get('response') or {}
     error = event if paid and kind == 'error' else final.get('error')
     code = str(error.get('code') if isinstance(error, dict) else '')
-    limited = not produced and any(part in code for part in (STREAM_LIMITS if paid else unpaid))
+    limited = not produced and any(part in code for part in ((*OPENAI_LIMITS, 'rate_limit') if paid else unpaid))
     if not limited and kind not in ('response.completed', 'response.failed', 'response.incomplete'):
         return None
     if paid and (kind == 'response.completed' or limited and any(part in code for part in OPENAI_LIMITS)):

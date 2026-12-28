@@ -32,7 +32,7 @@ KEY = 'sk-synthetic-openai-key'
 ASTRA, SOL, TERRA = 'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra'
 CLAUDE, OPENAI = {'provider': 'claude'}, {'provider': 'chatgpt', 'model_provider': 'chatgpt'}
 LIMITS = ['credit_balance_exhausted', 'organization_spend_limit_exceeded', 'project_spend_limit_exceeded',
-          'api_key_spend_limit_exceeded', 'organization_usage_limit_exceeded']
+          'api_key_spend_limit_exceeded', 'organization_usage_limit_exceeded', 'insufficient_quota']
 PLAN_LIMIT = 'subscription_sharing_usage_limit_exceeded'
 SOURCE = 'https://example.org/source'
 CLIENTS = ['reply', 'background', 'web']
@@ -275,8 +275,7 @@ FAILURES = [
     ((429, '[]'), 'rate_limited', RATE_LIMITED, None), ((503, 'private body'), 'overloaded', CUT_OFF, None),
     *((refusal(429, code), 'usage_limit', RATE_LIMITED, 'limit') for code in LIMITS),
     *((make(code), 'usage_limit', RATE_LIMITED, 'limit') for make in (failed, error_event) for code in LIMITS),
-    *((make(code), 'usage_limit', RATE_LIMITED, None) for make in (failed, error_event)
-      for code in ('insufficient_quota', 'rate_limit_exceeded'))]
+    *((make('rate_limit_exceeded'), 'usage_limit', RATE_LIMITED, None) for make in (failed, error_event))]
 
 
 @pytest.mark.parametrize('config', [CLAUDE, OPENAI], ids=['backup', 'primary'])
