@@ -24,6 +24,7 @@ class Settings:
     command_channel_id: str = ''
     meme_channel_ids: str = ''
     status_context_channels: str = ''
+    worker: bool = True  # A coding worker holds worker_token.
 
     def status_context_allowed(self, guild, channel):
         return bool(channel and guild == self.guild_id and channel in self.status_context_channels.split(','))

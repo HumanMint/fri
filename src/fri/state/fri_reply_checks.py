@@ -93,11 +93,11 @@ def erase(db, user_id):
             put(db, 'reply_check_claim', {**claim, 'pairs': pairs})
 
 
-def neutral(text):
+def neutral(text, limit=TEXT):
     """What a model may read of a message: the words, not who or where they point at."""
     for pattern, replacement in MARKUP:
         text = pattern.sub(replacement, text)
-    return text[:TEXT]
+    return text[:limit]
 
 
 def pair_text(earlier, later):

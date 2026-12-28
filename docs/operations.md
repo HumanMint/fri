@@ -268,9 +268,9 @@ advertises it, so the controller must be released first.
 - **Gene's errors.** Gene's error text can quote whoever ran the command, and there's no way to
   attribute it. Conversations see only that Gene posted an error. The owner's repair investigation
   still reads the full text.
-- **Not yet covered.** Repair requests Fri files after noticing a Gene error quote Gene's raw error
-  text, and `gene_diagnose` reads them back. Replies built from that read keep only a breadcrumb,
-  but the stored repair text isn't attributed or erased yet. It's tracked for a follow-up.
+- **Not yet covered.** Repair requests Fri files after noticing a Gene error hold Fri's own
+  assessment, never Gene's raw error text; older ones may still quote it. The stored text isn't
+  attributed or erased yet. It's tracked for a follow-up.
 - **Group view.** Fri's delivered public replies join the in-memory channel view, tagged with the
   speaker and their provenance. A reply leaves the view, and no later turn can inherit from it,
   once anyone it drew on erases or changes privacy. Fri's own rows never trigger background
@@ -668,7 +668,8 @@ Calls whose result can't change what members see are skipped before inference.
 The companion runs in its own `fri` Compose project using `fri-runtime:<full Fri SHA>`. It exposes no
 public ports. In the 1.1.0 embedded topology Gene's `ops/fri-embedded.yml` runs Fri with its controller
 inside the process, and `ops/red-embedded.yml` runs Red against the controller's allowlisted outside
-listener. Fri receives its Discord token, the two service tokens (`GENE_FRI_TOKEN`, `GENE_RUNTIME_TOKEN`),
+listener. Fri receives its Discord token, the two service tokens (`GENE_FRI_TOKEN`, `GENE_RUNTIME_TOKEN`; a
+third, `FRI_WORKER_TOKEN`, only where Gene's coding worker runs),
 the model credentials (an Anthropic key file and/or the subscription directory), `FRI_DATA`, and a
 **separate** `GENE_DB` mount for the controller's SQLite database. There is no Docker socket, source
 checkout, SSH key or GitHub credential inside the companion.
@@ -753,7 +754,7 @@ Fri can't restart anything. It only notices and says so.
 - **`fri health`.** Owner DM only; in a server channel Fri says to DM. It works while the
   controller is down and records no turn. It shows Fri's release, Discord connection, heartbeat
   status and age, loop states, waiting usage receipts, live `/status` (Gene's deployed release, and
-  whether deploys are paused) and `/controls/health`
+  whether coding is off or waits for an update) and `/controls/health`
   (4 s each, failures shown as "unreachable" or "rejected"), and the watch state. While a pending
   withdrawals record that couldn't be read holds every saved context back, it shows until when, and
   whether new withdrawals are being saved to disk (no IDs or contents); `fri-health.json` carries the
@@ -762,6 +763,25 @@ Fri can't restart anything. It only notices and says so.
   `outcomes.forwards`) count them since Fri started, by the gate that dropped them, and each drop is
   also logged as `Forward <channel or dm>/<message id> not read: <gate>` to count them across restarts.
   Neither holds anything of the forward's content or its author.
+
+## Fixing Gene
+
+Gene's coding worker (Gene's `docs/`) takes its work from Fri's controller. Without `FRI_WORKER_TOKEN` there is no
+worker: its routes don't exist outside, reports and requests wait for a maintainer, and Fri says so.
+
+- **Starts by itself:** a fault Fri diagnosed, two a day at most. The worker gets Fri's neutral assessment,
+  never the member's message, name, IDs or notes. One that still holds a mention, an ID or a Discord link
+  goes to the owner instead.
+- **Starts after the owner's tap (Build it):** everything else, and a "fault" that turns out to be a new
+  feature.
+- **Goes live after the owner's tap (Yes, ship it):** the exact commit in the question, whatever the worker
+  sent. The worker then marks its pull request, a maintainer's release takes it along, and the job counts as
+  live once the running release contains it.
+- **The owner's switch** (`/fri` → **Settings** → **Turn coding off/on**; the `paused` setting) stops new
+  work; a running try finishes. Reports and requests still reach the owner.
+- **A release** never touches that switch. It names itself in the `release_hold` setting, which holds new work
+  back until the release is finished or taken back. No fix counts as live before that either.
+- A report nobody took within six hours goes to the owner; a try whose worker went silent for two hours fails.
 
 ## When Gene gets fixed
 

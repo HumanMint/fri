@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from fri.fri_provider import cost_micros, route
 from fri.state.api import create_app
 from fri.state.store import CLAUDE_SOFT_LIMIT, Conflict, Store
-from state.conftest import request
+from state.conftest import LIVE, request
 from state.test_api import actor, headers
 from state.test_fri_agent import setup_agent  # noqa: F401
 from state.test_fri_mention_api import h, invited, post  # noqa: F401
@@ -135,7 +135,7 @@ def test_both_generations_of_a_claude_model_count_in_the_monthly_spend(client):
 
 def test_worker_usage_takes_provider_and_cost(store):
     request(store)
-    job = store.claim()
+    job = store.claim(LIVE)
     store.add_usage(job['id'], job['lease'], 'attempt-1', 'gpt-6.2-sol', {'input_tokens': 1, 'output_tokens': 1})
     store.add_usage(job['id'], job['lease'], 'attempt-2', 'claude-opus-5-5', {'input_tokens': 1, 'output_tokens': 1},
                     'claude', 700)

@@ -140,7 +140,7 @@ class AgentStore:
         with self.store.connection() as db:
             # Provider settings sit beside config, not in it: Fri's owner-settings model reads config whole.
             return {'config': self.config(db), 'version': self.get(db, 'version', 0), **self.store._providers(db),
-                    'auto_repairs_enabled': self.store._setting(db, 'repair_policy') == 'existing-features-v1',
+                    'auto_repairs_enabled': self.store.coding(db) in ('on', 'waiting'),
                     'learning_schedule': self.learning_schedule(db, time.time()),
                     'started': self.get(db, 'started', 0),
                     'history_channels': self.settings.agent_history_channels.split(','),

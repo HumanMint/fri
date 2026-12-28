@@ -1,24 +1,21 @@
 import pytest
 
-from fri.state.repair_policy import ACTOR
 from fri.state.requester_notices import claim, finish
 from fri.state.store import Conflict
-from state.conftest import proposed
+from state.conftest import proposal, proposed, release, ship
 from state.test_api import headers
-from state.test_repairs import proposal, queued
+from state.test_repairs import queued
 
 
 def shipped(store):
     job = queued(store)
     store.finish_build(job['id'], job['lease'], proposal(job))
-    deploying = store.claim_deploy()
-    store.finish_deploy(deploying['id'], deploying['lease'], True, 'Repair release checks passed.')
-    return store.get(job['id'])
+    return ship(store, job['id'])
 
 
 def test_a_shipped_member_repair_replies_once(store):
     job = shipped(store)
-    assert job['approved_by'] == ACTOR
+    assert job['approved_by'] == 'owner'
     first = claim(store, job['id'], 'owner')
     assert first['job'] == {'id': job['id'], 'guild_id': '123', 'user_id': '20',
                             'source_url': job['source_url'], 'approved_sha': 'b'*40}
@@ -55,7 +52,7 @@ def test_only_shipped_repairs_with_their_report_on_record_qualify(store):
         claim(store, job['id'], 'owner')  # Still building.
     store.finish_build(job['id'], job['lease'], proposal(job))
     with pytest.raises(Conflict, match='Only a shipped repair'):
-        claim(store, job['id'], 'owner')  # Approved, not deployed.
+        claim(store, job['id'], 'owner')  # Waiting for the owner.
     feature = proposed(store, sha='c'*40, source='message-2')
     store.approve(feature['id'], 'c'*40, 'owner')
     with pytest.raises(Conflict, match='Only a shipped repair'):
@@ -148,11 +145,7 @@ def test_routes_are_owner_only_and_the_capability_is_optional(tmp_path):
 
 def test_a_newer_release_before_the_tap_stops_the_reply(store):
     job = shipped(store)
-    feature = proposed(store, sha='c'*40, source='message-9')
-    store.approve(feature['id'], 'c'*40, 'owner')
-    deploying = store.claim_deploy()
-    store.finish_deploy(deploying['id'], deploying['lease'], True, 'Release checks passed.')
-    assert store.status()['active_sha'] == 'c'*40
+    release(store, 'c'*40)
     with pytest.raises(Conflict, match='newer release'):
         claim(store, job['id'], 'owner')  # "Fixed now" may not hold for what's running.
     with store.connection() as db:

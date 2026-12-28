@@ -91,9 +91,18 @@ class Progress(Lease):
 
 
 class BuildResult(Lease):
-    outcome: Literal['failed', 'needs_attention'] = 'failed'
+    outcome: Literal['failed', 'needs_attention', 'feature', 'works_as_designed', 'duplicate', 'waiting'] = 'failed'
     proposal: dict | None = None
     error: str = Field(default='', max_length=6000)
+
+
+class Claim(BaseModel):
+    active_sha: str = Field(pattern=r'^[a-f0-9]{40}$')
+
+
+class Settled(BaseModel):
+    sha: str = Field(pattern=r'^[a-f0-9]{40}$')
+    outcome: Literal['live', 'changed', 'closed']
 
 
 class DeploymentResult(Lease):
@@ -113,7 +122,8 @@ class UsageReport(Lease):
     attempt_id: str = Field(min_length=1, max_length=100)
     model: str = Field(max_length=100)
     counters: dict
-    provider: Literal['chatgpt', 'claude'] | None = None
+    # claude_plan: the coding worker's list price, which costs nothing and never counts toward the spend guard.
+    provider: Literal['chatgpt', 'claude', 'claude_plan'] | None = None
     # At most $1,000 per attempt: far above any real call, and keeps every SUM inside int64.
     cost_micros: int | None = Field(default=None, ge=0, le=1_000_000_000)
 
@@ -311,7 +321,7 @@ def check_scope(settings, body):
 
 
 def create_app(settings: Settings, *, poll_wait: float = 0.0):
-    store = Store(settings.db)
+    store = Store(settings.db, worker=settings.worker)
     app = FastAPI(title='Gene controller', docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store = store
 
@@ -363,9 +373,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         return store.status()
 
     def public_job(job):
-        return {**{k: v for k, v in job.items() if k not in ('lease', 'heartbeat')},
-                'proposal_current': bool(job.get('proposal') and
-                    job['proposal']['base_sha'] == store.status()['active_sha'])}
+        return {k: v for k, v in job.items() if k not in ('lease', 'heartbeat')}
 
     @app.get('/requests', dependencies=[auth('fri')])
     def recent():
@@ -398,7 +406,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
     def review(job_id: str, body: ReviewDecision):
         actor(body, owner=True)
         store.review_decision(job_id, body.phase, body.reference, body.decision, body.user_id)
-        return {'ok': True}
+        return {'ok': True, 'coding': store.status()['coding']}
 
     @app.post('/reviews/claim', dependencies=[auth('fri')])
     def claim_review():
@@ -483,9 +491,18 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         store.erase_user(body.user_id, discord_time(body.source_id) if mine else None, 0 if mine else MARGIN)
         return {'ok': True}
 
+    @app.post('/worker/open', dependencies=[auth('worker')])
+    def open_work():
+        return store.open_work()
+
     @app.post('/worker/claim', dependencies=[auth('worker')])
-    def claim():
-        return store.claim()
+    def claim(body: Claim):
+        job = store.claim(body.active_sha)
+        if job is None:
+            return None
+        # Only what the build needs: never who asked, where, or anything saved about them.
+        return {**{key: job[key] for key in ('id', 'lease', 'kind', 'body', 'cost_micros')}, 'recent': job.get('recent', []),
+                **({'repair': {'request_ref': job['repair']['request_ref']}} if job['kind'] == 'repair' else {})}
 
     @app.post('/chat/context', dependencies=[auth('fri')])
     def chat_context(body: ContextRequest):
@@ -706,6 +723,11 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
     @app.post('/worker/{job_id}/finish', dependencies=[auth('worker')])
     def finish(job_id: str, body: BuildResult):
         store.finish_build(job_id, body.lease, body.proposal, body.error, body.outcome)
+        return {'ok': True}
+
+    @app.post('/worker/{job_id}/settle', dependencies=[auth('worker')])
+    def settle(job_id: str, body: Settled):
+        store.settle_change(job_id, body.sha, body.outcome)
         return {'ok': True}
 
     @app.post('/worker/{job_id}/usage', dependencies=[auth('worker')])

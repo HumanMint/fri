@@ -15,25 +15,21 @@ def request_reference(job):
     return hashlib.sha256(json.dumps(fields, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def pending_review(job, active_sha):
+def pending_review(job):
     if job['state'] == 'awaiting_owner':
         return 'intake', request_reference(job)
-    proposal = job.get('proposal')
-    if job['state'] == 'review' and proposal and proposal['base_sha'] == active_sha:
-        return 'release', proposal['sha']
+    if job['state'] == 'review' and job.get('proposal'):
+        return 'release', job['proposal']['sha']
     return None
 
 
-def pending_notice(job, active_sha):
-    review = pending_review(job, active_sha)
-    if review:
+def pending_notice(job):
+    if review := pending_review(job):
         return review
-    if job['state'] == 'review' and job.get('proposal') and job['proposal']['base_sha'] != active_sha:
-        return 'stale', hashlib.sha256((job['proposal']['sha']+active_sha).encode()).hexdigest()
     if job['state'] not in ('queued', 'building', 'approved', 'deploying', 'deployed',
-                            'failed', 'needs_attention', 'rejected'):
+                            'failed', 'needs_attention', 'rejected', 'closed'):
         return None
-    fields = {key: job.get(key) for key in ('id', 'state', 'progress', 'result', 'approved_sha')}
+    fields = {key: job.get(key) for key in ('id', 'state', 'result', 'approved_sha')}
     return 'status', hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 

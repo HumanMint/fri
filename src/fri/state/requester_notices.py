@@ -36,14 +36,14 @@ def unqualified(store, db, job, claiming=True):
     from .runtime_state import current as runtime_unknown
     if runtime_unknown(db):  # A restore that never proved healthy: active_sha may not be what's running.
         return "Gene's runtime is unknown after a failed restore, so the fix may not be live"
-    # Started by repair intake, not merely labelled like it; shipped by the deployer, which dates it.
-    shipped = db.execute('SELECT d.at FROM deployments d JOIN repair_jobs r ON r.job_id=d.job_id '
-                         'WHERE d.job_id=? AND d.state="deployed"', (job['id'],)).fetchone()
+    # Started by repair intake, not merely labelled like it; the worker saw it live, which dates it.
+    shipped = db.execute('SELECT max(a.at) AS at FROM audit a JOIN repair_jobs r ON r.job_id=a.target '
+                         'WHERE a.target=? AND a.actor="worker" AND a.action="live" HAVING max(a.at)', (job['id'],)).fetchone()
     if (job['state'] != 'deployed' or not shipped or not job['source_id'].startswith('repair:') or
             not job['source_url'] or not job['approved_sha']):
         return ('Only a shipped repair whose report is still on record can reply to its reporter' if claiming
                 else 'The report is no longer on record')  # It was on record at the claim: an erasure since.
-    # Deployment times, not jobs.updated: an erasure touches a job's updated time long after it ran.
+    # Recorded times, not jobs.updated: an erasure touches a job's updated time long after it ran.
     if db.execute('SELECT 1 FROM deployments d JOIN jobs j ON j.id=d.job_id WHERE j.kind="rollback" '
                   'AND d.state="deployed" AND d.at>?', (shipped['at'],)).fetchone():
         return 'A rollback ran after this repair shipped, so the fix may not be live'

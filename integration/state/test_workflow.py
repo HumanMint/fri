@@ -3,7 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 
 from fri.state.store import Conflict, Store
-from state.conftest import proposed, request
+from state.conftest import LIVE, proposed, request
 
 
 def test_complete_review_deploy_rollback_flow(store):
@@ -34,7 +34,7 @@ def test_failed_release_does_not_advance_active_version(store):
 def test_request_and_usage_are_idempotent(store):
     first = request(store)
     assert request(store)['id'] == first['id']
-    job = store.claim()
+    job = store.claim(LIVE)
     counters = {'input_tokens': 20, 'cached_input_tokens': 12, 'output_tokens': 4, 'turns': 1}
     for _ in range(3):
         store.add_usage(job['id'], job['lease'], 'attempt', 'model', counters)
@@ -46,7 +46,7 @@ def test_request_and_usage_are_idempotent(store):
 
 def test_unknown_usage_stays_unknown(store):
     request(store)
-    job = store.claim()
+    job = store.claim(LIVE)
     store.add_usage(job['id'], job['lease'], 'attempt', 'model', {})
     row = store.usage()[0]
     assert row['input_tokens'] is None
@@ -58,7 +58,7 @@ def test_only_one_worker_can_claim_concurrently(store):
     request(store)
     request(store, source='message-2')
     with ThreadPoolExecutor(4) as pool:
-        claims = list(pool.map(lambda _: store.claim(), range(4)))
+        claims = list(pool.map(lambda _: store.claim(LIVE), range(4)))
     assert sum(j is not None for j in claims) == 1
 
 
@@ -83,23 +83,23 @@ def test_other_deployment_invalidates_old_proposal(store):
 
 def test_stale_worker_cannot_finish_or_add_usage(store):
     request(store)
-    job = store.claim()
+    job = store.claim(LIVE)
     with pytest.raises(Conflict):
         store.finish_build(job['id'], 'wrong', None)
     with pytest.raises(Conflict):
         store.add_usage(job['id'], 'wrong', 'attempt', 'model', {})
     store.finish_build(job['id'], job['lease'], None, 'Failed')
     with pytest.raises(Conflict):
-        store.finish_build(job['id'], job['lease'], None)
+        store.add_usage(job['id'], job['lease'], 'attempt', 'model', {})
 
 
 def test_pause_keeps_bot_state_but_stops_new_work(store):
     request(store)
     store.set_paused(True, 'owner')
-    assert store.claim() is None
+    assert store.claim(LIVE) is None
     assert store.status()['active_sha'] == 'a' * 40
     store.set_paused(False, 'owner')
-    assert store.claim() is not None
+    assert store.claim(LIVE) is not None
 
 
 def test_restart_and_backup_preserve_requests_context_and_release(store, tmp_path):

@@ -12,7 +12,7 @@ from persona_golden_build import GOLDEN, HASHED, build, render, sha
 CASES = [(name, variant) for name, case in CONTEXTS.items() for variant in case['variants']]
 BASELINE = {
     'VOICE': 'c1706bb5daceee7448597a3d42ceae96c34e935d9058c8f8d7c8664d89013e18',
-    'INSTRUCTIONS': '52a2213135eb468042c32c268eba816b8b53208fb5b005056d7533073be8abd5',
+    'INSTRUCTIONS': 'd3a3e04d31a5d2a59b981df42e0ce79159c3dae9fff5b28eb5326eedf5345d13',
     'fri_memes.PERSONA': 'e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b',
     'fri_memes.INSTRUCTION': 'cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead',
     'fri_memes.CHAT_LINE': '359bc376b99cb10217c9006230ea5c2d368e526b2ecb0438ef39e036a5502660',

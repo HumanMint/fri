@@ -29,10 +29,11 @@ def settings_from_env(env=os.environ):
     folder, data = db.parent, Path(env.get('FRI_DATA', '/data')).resolve()
     if folder == data or data in folder.parents or folder in data.parents:
         raise ValueError('GENE_DB must be in a different directory from FRI_DATA, not the same or nested')
+    worker = env.get('FRI_WORKER_TOKEN', '')
     settings = Settings(
         db=db, runtime_token=env.get('GENE_RUNTIME_TOKEN', ''), fri_token=env.get('GENE_FRI_TOKEN', ''),
-        # Nobody holds these: the worker and deploy routes are inert and nothing is stored.
-        worker_token=secrets.token_urlsafe(32), deploy_token=secrets.token_urlsafe(32),
+        # Nobody holds the random ones: the deploy routes are inert, and without a coding worker so are its routes.
+        worker_token=worker or secrets.token_urlsafe(32), worker=bool(worker), deploy_token=secrets.token_urlsafe(32),
         web_search_enabled=env.get('FRI_WEB_SEARCH_ENABLED', '').lower() == 'true',
         **{field: env.get(name, '') for field, name in TEXT.items()})
     tokens = [settings.runtime_token, settings.worker_token, settings.deploy_token, settings.fri_token]
@@ -69,7 +70,8 @@ def outside_address(env=os.environ):
 
 
 class Controller:
-    """The controller's app: called in process by Fri, and one outside listener for Red (routes allowlisted)."""
+    """The controller's app: called in process by Fri, and one outside listener for Red and the coding
+    worker (routes allowlisted)."""
 
     def __init__(self, app, settings):
         self.app, self.settings, self.server, self.outside_port, self.signals = app, settings, None, 0, app.state.control_signals
@@ -82,7 +84,8 @@ class Controller:
         # The store's migrations block on SQLite, so they run off the loop.
         self = cls(await asyncio.to_thread(create_app, settings, poll_wait=poll_wait), settings)
         try:
-            *self.server, self.outside_port = await serve.start(serve.Allowlist(self.app), *outside)
+            routes = serve.RED_ROUTES + (serve.WORKER_ROUTES if settings.worker else ())
+            *self.server, self.outside_port = await serve.start(serve.Allowlist(self.app, routes), *outside)
         except BaseException:
             await self.stop()
             raise

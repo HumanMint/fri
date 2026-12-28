@@ -9,10 +9,17 @@ import discord
 from . import feedback as commands
 from .fri_chat import CLAUDE_MODEL, claude_key
 from .fri_notices import notice_text
+from .fri_reviews import allowed_text
 from .panels import PrivatePanels, defer_panel
 from .subscription import SubscriptionError
 
 LOG = logging.getLogger('fri.panel')
+# The answer to the owner's coding switch, by what the controller says it is now.
+TURNED = {
+    'none': 'saved, but nothing here can build code yet, so nothing starts.',
+    'off': "off. i won't start anything new, but bugs and requests still reach you. a try that's already running will finish.",
+    'waiting': "on, as soon as the update that's running is done.",
+    'on': "on. i'll try to fix bugs by myself, and build the features you tap."}
 NO_MENTIONS = discord.AllowedMentions.none()
 
 
@@ -131,14 +138,14 @@ class InputModal(discord.ui.Modal):
                    'source_url': source_url(interaction, self.original)}
         if self.kind == 'memory':
             await self.cog.api('POST', '/memory', payload)
-            await reply(self.cog, interaction, 'Saved. Future development jobs can use this fact.')
+            await reply(self.cog, interaction, 'Saved. Fri can use this fact in conversations.')
         else:
             channel = getattr(interaction.channel, 'parent_id', None) or interaction.channel_id
             # Typed by the member alone: no one else's words, so the controller may show its title to them.
             payload.update(source_id=str(interaction.id), channel_id=str(channel), provenance=[])
             job = await self.cog.api('POST', '/requests', payload)
-            await reply(self.cog, interaction, f"Request `{job['id']}` is awaiting owner review. "
-                        'If they allow it, a maintainer will build and release it. Use **Requests** to see its state.')
+            await reply(self.cog, interaction, 'sent to the owner. it only gets built if they say yes. '
+                        f"Use **Requests** to see its state (`{job['id']}`).")
 
     async def on_error(self, interaction, error):
         await ScopedView.on_error(self, interaction, error, None)
@@ -184,29 +191,26 @@ async def show_requests(cog, interaction):
                 controls.add_item(navigate)
         if job['state'] == 'awaiting_owner' and page == len(pages) - 1 and await cog.is_owner(event.user):
             from .state.reviews import request_reference
-            allow = discord.ui.Button(label='Allow coding', style=discord.ButtonStyle.primary)
+            allow = discord.ui.Button(label='Build it', style=discord.ButtonStyle.primary)
 
             async def allow_coding(approval_event):
                 if not await authorized(cog, approval_event, event.user.id, owner=True):
                     return
                 await defer_panel(approval_event)
-                await cog.api('POST', f"/requests/{job['id']}/review", {
+                answer = await cog.api('POST', f"/requests/{job['id']}/review", {
                     **actor(approval_event), 'phase': 'intake', 'reference': request_reference(job),
                     'decision': 'approve'})
-                await reply(cog, approval_event, 'Coding allowed. The request is saved, and a maintainer will build it. '
-                            'Going live still needs your yes.')
+                await reply(cog, approval_event, allowed_text(answer.get('coding')))
             allow.callback = allow_coding
             controls.add_item(allow)
-            description += '\n\nNo coding has started. If you allow it, the request is saved for a maintainer to build and release.'
+            description += '\n\nnothing gets built until you say yes.'
         proposal = job.get('proposal')
         if proposal:
             description += f"\n\n{proposal.get('summary', '')[:800]}\n\nCommit: `{proposal['sha']}`"
             url = proposal.get('url', '')
             if url.startswith('https://github.com/HumanMint/gene/'):
                 controls.add_item(discord.ui.Button(label='View code changes', url=url))
-            if job['state'] == 'review' and not job.get('proposal_current', True):
-                description += '\n\nA newer release is live. A maintainer needs to rebuild this saved proposal before it can be approved.'
-            if job['state'] == 'review' and job.get('proposal_current', True) and await cog.is_owner(event.user):
+            if job['state'] == 'review' and await cog.is_owner(event.user):
                 approve = discord.ui.Button(label='Review release approval', style=discord.ButtonStyle.primary)
 
                 async def review(approval_event):
@@ -250,76 +254,9 @@ class ApprovalView(ScopedView):
         await reply(self.cog, interaction, 'Approved this commit. A maintainer will release it.', view=self)
 
 
-async def show_models(cog, interaction, *, refresh=False, page=0):
-    await defer_panel(interaction)
-    state = await cog.api('POST', '/models/refresh' if refresh else '/models', actor(interaction))
-    text = f"Selected: **{state['selected']}**\nReasoning: **{state['effort']}**"
-    if state['refresh_pending']:
-        text += '\n\nCatalog refresh queued. Use **Reload list** after the worker finishes its current job.'
-    if state['error']:
-        text += '\n\n' + state['error']
-    if not state['selected_available']:
-        text += '\n\nThe selected model is unavailable. Choose a model to resume coding.'
-    await reply(cog, interaction, embed=card('Worker model', text), view=ModelsView(cog, interaction.user.id, state, page))
-
-
-class ModelsView(ScopedView):
-    def __init__(self, cog, user_id, state, page=0):
-        super().__init__(cog, user_id, owner=True)
-        self.page = page
-        models = state['models'][page * 25:(page + 1) * 25]
-        if models:
-            choose = discord.ui.Select(placeholder='Choose a worker model', row=0, options=[
-                discord.SelectOption(label=m['name'][:100], value=m['id'], default=m['id'] == state['selected']) for m in models])
-
-            async def selected(event):
-                await defer_panel(event)
-                await cog.api('POST', '/models/select', {**actor(event), 'model_id': choose.values[0], 'effort': ''})
-                await reply(cog, event, 'Model updated for new jobs. Reopen **Models** to choose its reasoning effort.')
-            choose.callback = selected
-            self.add_item(choose)
-        current = next((m for m in state['models'] if m['id'] == state['selected']), None)
-        if current:
-            effort = discord.ui.Select(placeholder='Choose reasoning effort', row=1, options=[
-                discord.SelectOption(label='Model default', value='default'),
-                *[discord.SelectOption(label=e, value=e) for e in current['efforts']]])
-
-            async def set_effort(event):
-                await defer_panel(event)
-                latest = await cog.api('POST', '/models', actor(event))
-                if latest['selected'] != state['selected']:
-                    await reply(cog, event, 'The selected model changed. Reopen **Models** before changing its effort.')
-                    return
-                await cog.api('POST', '/models/select', {**actor(event), 'model_id': state['selected'],
-                    'effort': '' if effort.values[0] == 'default' else effort.values[0]})
-                await reply(cog, event, 'Reasoning effort updated for new jobs.')
-            effort.callback = set_effort
-            self.add_item(effort)
-        for label, target in [('Previous', page - 1), ('Next', page + 1)]:
-            if 0 <= target and target * 25 < len(state['models']):
-                button = discord.ui.Button(label=label, row=3)
-
-                async def navigate(event, target=target):
-                    await show_models(cog, event, page=target)
-                button.callback = navigate
-                self.add_item(button)
-
-    @discord.ui.button(label='Refresh available models', row=2)
-    async def refresh(self, interaction, button):
-        await show_models(self.cog, interaction, refresh=True, page=self.page)
-
-    @discord.ui.button(label='Reload list', row=2)
-    async def reload(self, interaction, button):
-        await show_models(self.cog, interaction, page=self.page)
-
-
 class SettingsView(ScopedView):
     def __init__(self, cog, user_id):
         super().__init__(cog, user_id, owner=True)
-
-    @discord.ui.button(label='Coding model', row=0)
-    async def models(self, interaction, button):
-        await show_models(self.cog, interaction)
 
     @discord.ui.button(label='Saved context', row=0)
     async def memories(self, interaction, button):
@@ -338,7 +275,7 @@ class SettingsView(ScopedView):
             text += f'When the plan is rate limited, replies fall back to Claude ({CLAUDE_MODEL}, API billed).\n'
         def count(value):
             return 'unknown' if value is None else f'{value:,}'
-        for label, rows in [('Chat', chatting), ('Development', coding)]:
+        for label, rows in [('Chat', chatting), ('Development (Claude plan)', coding)]:
             text += '\n**' + label + '**\n'
             text += '\n'.join(f"{r['model']} · {r['attempts']} attempts · input {count(r['input_tokens'])} · "
                 f"output {count(r['output_tokens'])} · cached {count(r['cached_input_tokens'])} · unknown {r['unknown_attempts']}"
@@ -351,18 +288,18 @@ class SettingsView(ScopedView):
     async def chat_models(self, interaction, button):
         await show_chat_models(self.cog, interaction)
 
-    @discord.ui.button(label='Pause development', row=1)
+    @discord.ui.button(label='Turn coding off', row=1)
     async def pause(self, interaction, button):
         await self.set_paused(interaction, True)
 
-    @discord.ui.button(label='Resume development', row=1)
+    @discord.ui.button(label='Turn coding on', row=1)
     async def resume(self, interaction, button):
         await self.set_paused(interaction, False)
 
     async def set_paused(self, interaction, paused):
         await defer_panel(interaction)
-        await self.cog.api('POST', '/pause', {**actor(interaction), 'paused': paused})
-        await reply(self.cog, interaction, 'New development paused. Running work can finish.' if paused else 'Development resumed.')
+        state = await self.cog.api('POST', '/pause', {**actor(interaction), 'paused': paused})
+        await reply(self.cog, interaction, TURNED[state['coding']])
 
 
 class ContextView(ScopedView):
@@ -375,7 +312,7 @@ class ContextView(ScopedView):
             async def forget(event):
                 await defer_panel(event)
                 await cog.api('POST', '/memory/' + select.values[0] + '/forget', actor(event))
-                await reply(cog, event, 'Forgot that fact. Already running jobs keep their original input.')
+                await reply(cog, event, 'Forgot that fact.')
             select.callback = forget
             self.add_item(select)
 
@@ -404,8 +341,8 @@ class HomeView(ScopedView):
     async def status(self, interaction, button):
         await defer_panel(interaction)
         state = await self.cog.api('GET', '/status')
-        text = ('Development paused.' if state['paused'] else 'Development active.')
-        text += f"\nChat: **{state['chat_model']}** · {state['chat_effort']}\nWorker: **{state['model']}** · {state['effort']}\nRelease: `{state['active_sha']}`"
+        text = 'Coding: ' + {'on': 'on', 'waiting': 'on, waiting for an update to finish'}.get(state['coding'], 'off')
+        text += f"\nChat: **{state['chat_model']}** · {state['chat_effort']}\nRelease: `{state['active_sha']}`"
         text += '\n\n' + (', '.join(f'{n} {s}' for s, n in state['jobs'].items()) or 'No requests yet.')
         await reply(self.cog, interaction, embed=card('Fri status', text))
 

@@ -69,6 +69,8 @@ async def stop(server, task):
 # What Red reaches from outside the Fri process. Default-deny: a route added later stays local-only.
 RED_ROUTES = ('/health', '/status', '/privacy/erase', '/runtime/health', '/runtime/controls/poll',
               r'/runtime/controls/[^/]+/(?:start|finish)')
+# And the coding worker, once it has a token.
+WORKER_ROUTES = ('/worker/open', '/worker/claim', r'/worker/[a-f0-9]{12}/(?:heartbeat|usage|finish|settle)')
 
 
 class Allowlist:

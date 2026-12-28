@@ -17,6 +17,7 @@ from .privacy import clean
 from .reviews import pending_notice, pending_review, request_reference
 
 SHA = re.compile(r'^[a-f0-9]{40}$')
+STALE = 2 * 3600  # A coding worker silent for this long has stopped.
 ELSEWHERE_SECONDS = 12 * 3600  # A member's exchanges elsewhere in the server, for picking a topic back up.
 ELSEWHERE_TURNS = 2
 LOOP_ITEMS = 5  # Of each kind of open loop in a conversation.
@@ -67,8 +68,9 @@ class Held(Conflict):
 
 
 class Store:
-    def __init__(self, path: Path):
-        self.path = path
+    def __init__(self, path: Path, worker=True):
+        self.path, self.worker = path, worker  # worker: a coding worker can reach this controller.
+        self.compared = None  # The live release the worker last got to compare its changes with.
         path.parent.mkdir(parents=True, exist_ok=True)
         with self.connection() as db:
             initialize(db)
@@ -91,7 +93,9 @@ class Store:
                 -- already there) keeps the plan it ran on. One statement, before 'paused', so concurrent starts agree.
                 INSERT OR IGNORE INTO settings SELECT 'model_provider', CASE WHEN EXISTS (
                     SELECT 1 FROM settings WHERE key='paused') THEN 'chatgpt' ELSE 'claude' END;
+                -- The owner's switch for coding. A release never touches it: it names itself in release_hold.
                 INSERT OR IGNORE INTO settings VALUES ('paused', 'true');
+                INSERT OR IGNORE INTO settings VALUES ('release_hold', '');
                 INSERT OR IGNORE INTO settings VALUES ('active_sha', '');
                 INSERT OR IGNORE INTO settings VALUES ('previous_sha', '');
                 INSERT OR IGNORE INTO settings VALUES ('code_model', 'gpt-6.2-sol');
@@ -222,6 +226,10 @@ class Store:
             from .runtime_state import initialize as initialize_runtime_state
             initialize_runtime_state(db)
             db.execute('CREATE INDEX IF NOT EXISTS jobs_requester ON jobs(guild_id, user_id, updated)')
+            # The worker before this one opened no pull request, so nothing could ever release or close its changes.
+            db.execute('UPDATE jobs SET state="needs_attention",result=?,updated=? WHERE state IN ("review","approved") '
+                       "AND json_extract(proposal,'$.pr') IS NULL",
+                       ('this one was built for an older gene. ask again if you still want it.', time.time()))
             from .fri_memory_store import initialize as initialize_personal_notes
             initialize_personal_notes(db)
             from .fri_member_summary import initialize as initialize_summaries
@@ -293,11 +301,20 @@ class Store:
                 'claude_chat_model': self._setting(db, 'claude_chat_model'),
                 'claude_spend_guard': guarded}
 
+    def coding(self, db):
+        """'none' without a coding worker, 'off' by the owner's switch, 'waiting' for a release to finish, or 'on'."""
+        if not self.worker:
+            return 'none'
+        if self._setting(db, 'paused') == 'true':
+            return 'off'
+        return 'waiting' if self._setting(db, 'release_hold') else 'on'
+
     def status(self):
         with self.connection() as db:
             from .runtime_state import current as runtime_unknown
             return {
                 'paused': self._setting(db, 'paused') == 'true',
+                'coding': self.coding(db),
                 'active_sha': self._setting(db, 'active_sha'),
                 'previous_sha': self._setting(db, 'previous_sha'),
                 # Set when a failed deployment's restore never proved healthy: active_sha may not be running.
@@ -324,6 +341,7 @@ class Store:
         now = time.time()
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
+            self._expire_jobs(db, now)
             for table, column, age in (
                     ('chat_pending', 'created', PENDING), ('chat_turns', 'at', 7 * 86400), ('personal_notes', 'at', TTL),
                     ('personal_erasures', 'at', HORIZON), ('personal_erasure_times', 'at', HORIZON),
@@ -386,9 +404,11 @@ class Store:
                 raise Conflict('You already have three open requests; finish one first')
             job_id = uuid.uuid4().hex[:12]
             now = time.time()
+            from .repair_store import why_asked
             db.execute('INSERT INTO jobs(id,guild_id,user_id,source_id,source_url,body,created,updated,state,provenance,'
-                       'attributed) VALUES (?,?,?,?,?,?,?,?,"awaiting_owner",?,?)',
-                       (job_id, guild_id, user_id, source_id, source_url, body, now, now, json.dumps(provenance), attributed))
+                       'attributed,result) VALUES (?,?,?,?,?,?,?,?,"awaiting_owner",?,?,?)',
+                       (job_id, guild_id, user_id, source_id, source_url, body, now, now, json.dumps(provenance), attributed,
+                        why_asked(self, db, source_id, body)))
             self._audit(db, user_id, 'request', job_id)
             return self._job(db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone())
 
@@ -396,14 +416,14 @@ class Store:
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             job = self._job(db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone())
-            if pending_review(job, self._setting(db, 'active_sha')) != (phase, reference):
+            if pending_review(job) != (phase, reference):
                 raise Conflict('This review is out of date. Open the current request before deciding')
             if decision == 'reject':
                 db.execute('UPDATE jobs SET state="rejected",updated=? WHERE id=?', (time.time(), job_id))
                 self._audit(db, actor, 'reject', job_id, phase)
             elif decision == 'approve' and phase == 'intake':
                 db.execute('UPDATE jobs SET state="queued",intake_approved_by=?,intake_approved_ref=?,'
-                           'updated=? WHERE id=?', (actor, reference, time.time(), job_id))
+                           'result="",updated=? WHERE id=?', (actor, reference, time.time(), job_id))
                 self._audit(db, actor, 'allow_coding', job_id, reference)
             elif decision == 'approve' and phase == 'release':
                 db.execute('UPDATE jobs SET state="approved",approved_by=?,approved_sha=?,updated=? WHERE id=?',
@@ -417,7 +437,6 @@ class Store:
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             now = time.time()
-            active = self._setting(db, 'active_sha')
             # A repair its checks handed to the owner is a feature job by then, with no intake approval;
             # repair intake recorded it, so the owner still hears how the release they approved went.
             rows = db.execute('SELECT * FROM jobs WHERE state IN ("awaiting_owner","review") OR (updated>? '
@@ -426,7 +445,7 @@ class Store:
                               (now - 7 * 86400,)).fetchall()
             for row in rows:
                 job = self._job(row)
-                current = pending_notice(job, active)
+                current = pending_notice(job)
                 if not current:
                     continue
                 phase, reference = current
@@ -441,7 +460,7 @@ class Store:
                            'ON CONFLICT(job_id) DO UPDATE SET phase=excluded.phase,reference=excluded.reference,'
                            'lease=excluded.lease,lease_until=excluded.lease_until,delivered=0,retry_at=0',
                            (job['id'], phase, reference, lease, now + 120))
-                return {'job': job, 'phase': phase, 'reference': reference, 'lease': lease,
+                return {'job': job, 'phase': phase, 'reference': reference, 'lease': lease, 'coding': self.coding(db),
                         'channel_id': notice['channel_id'] if notice else None,
                         'message_id': notice['message_id'] if notice else None}
             return None
@@ -471,33 +490,52 @@ class Store:
                 'SELECT * FROM jobs WHERE (? IS NULL OR guild_id=?) ORDER BY created DESC LIMIT 20',
                 (guild_id, guild_id))]
 
-    def claim(self):
+    def _expire_jobs(self, db, now):
+        """A stopped worker's try ends here, and a report nobody got to goes to the owner."""
+        from .repair_store import WAIT, escalate
+        # A crashed worker needs an explicit new request; do not run duplicated jobs silently.
+        for row in db.execute('SELECT id FROM jobs WHERE state="building" AND heartbeat<?', (now - STALE,)).fetchall():
+            db.execute('UPDATE jobs SET state="failed",lease=NULL,progress=NULL,result=?,updated=? WHERE id=?',
+                       ('the worker stopped in the middle of it.', now, row[0]))
+            self._audit(db, 'controller', 'lease_expired', row[0])
+        for row in db.execute('SELECT id FROM jobs WHERE state="queued" AND kind="repair" AND created<?',
+                              (now - WAIT,)).fetchall():
+            escalate(self, db, row[0], "i didn't get to it within six hours.")
+
+    def _next(self, db):
+        """The queued job a worker may take now: one at a time, none while coding is off or a release runs."""
+        if (self.coding(db) != 'on' or not self._setting(db, 'active_sha') or
+                db.execute('SELECT 1 FROM jobs WHERE state IN ("building","deploying")').fetchone()):
+            return None
+        return db.execute('SELECT * FROM jobs WHERE state="queued" ORDER BY created LIMIT 1').fetchone()
+
+    def open_work(self):
+        """What the coding worker looks at between jobs: whether one waits, and every change still open on GitHub.
+        It closes those of its own that are missing here."""
+        with self.connection() as db:
+            self.compared = self._setting(db, 'active_sha')
+            offered = [self._job(row) for row in db.execute('SELECT * FROM jobs WHERE state IN '
+                '("review","approved","rejected") AND proposal IS NOT NULL ORDER BY updated')]
+            return {'active_sha': self.compared, 'claimable': self._next(db) is not None,
+                    'jobs': [{'id': job['id'], 'state': job['state'], 'sha': job['proposal']['sha'],
+                              'pr': job['proposal']['pr']} for job in offered
+                             if job['proposal'].get('pr') and not job['proposal'].get('closed')]}
+
+    def claim(self, active_sha):
+        from .fri_reply_checks import neutral
+        from .repair_policy import REVIEW_EFFORT, REVIEW_MODEL
+        from .repair_store import eligible, escalate, names_nobody, record
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
-            # A crashed worker needs an explicit new request; do not run duplicated jobs silently.
-            expired = list(db.execute('SELECT id FROM jobs WHERE state="building" AND heartbeat<?',
-                                      (time.time() - 7200,)))
-            for row in expired:
-                db.execute('UPDATE jobs SET state="failed",lease=NULL,result=?,updated=? WHERE id=?',
-                           ('Worker lease expired. Inspect the job before retrying.', time.time(), row[0]))
-                self._audit(db, 'controller', 'lease_expired', row[0])
-            if self._setting(db, 'paused') == 'true':
+            self._expire_jobs(db, time.time())
+            row = self._next(db)
+            if row is None or active_sha != self._setting(db, 'active_sha'):  # The worker compared packages with that one.
                 return None
-            if db.execute('SELECT 1 FROM jobs WHERE state IN ("building","deploying")').fetchone():
+            if row['kind'] == 'repair' and not eligible(db, dict(row)):
+                escalate(self, db, row['id'], 'the report changed since it came in.')
                 return None
-            if not self._setting(db, 'active_sha'):
-                return None
-            model = self._setting(db, 'code_model')
-            catalog = db.execute('SELECT * FROM models WHERE id=?', (model,)).fetchone()
-            if catalog is None:
-                return None
-            effort = self._setting(db, 'code_effort') or catalog['default_effort']
-            row = db.execute('SELECT * FROM jobs WHERE state="queued" ORDER BY created LIMIT 1').fetchone()
-            if row is None:
-                return None
-            from .repair_store import eligible, escalate, record
-            if row['kind'] == 'repair' and not eligible(self, db, dict(row)):
-                escalate(self, db, row['id'], 'Automatic repair authorization expired or the live version changed.')
+            if row['kind'] == 'repair' and not names_nobody(row['body']):
+                escalate(self, db, row['id'], "it carries someone's own words, so i didn't start by myself.")
                 return None
             if row['kind'] != 'repair' and (not row['intake_approved_by'] or row['intake_approved_ref'] != request_reference(dict(row))):
                 db.execute('UPDATE jobs SET state="awaiting_owner",intake_approved_by=NULL,'
@@ -505,14 +543,23 @@ class Store:
                 return None
             lease = uuid.uuid4().hex
             db.execute('UPDATE jobs SET state="building",lease=?,heartbeat=?,updated=?,model=?,effort=? WHERE id=?',
-                       (lease, time.time(), time.time(), model, effort, row['id']))
+                       (lease, time.time(), time.time(), REVIEW_MODEL, REVIEW_EFFORT, row['id']))
             self._audit(db, 'worker', 'claim', row['id'])
             job = self._job(db.execute('SELECT * FROM jobs WHERE id=?', (row['id'],)).fetchone())
-            job['base_sha'] = self._setting(db, 'active_sha')
-            job['memories'] = [dict(r) for r in db.execute('SELECT * FROM memories ORDER BY created')]
+            job['cost_micros'] = db.execute('SELECT coalesce(sum(c.cost_micros),0) FROM usage u JOIN usage_cost c '
+                                            'ON c.attempt_id=u.attempt_id WHERE u.job_id=?', (job['id'],)).fetchone()[0]
+            job['body'] = neutral(job['body'], None)
             if job['kind'] == 'repair':
                 job['repair'] = record(db, job['id'])
-                job['memories'] = []
+                # What earlier checks found, in the checking agent's words, so a second report of one fault ends early.
+                # One that points at a person or a message stays here.
+                found = [(other['state'], (other['proposal'] or {}).get('summary') or other['result'])
+                    for other in map(self._job, db.execute(
+                        'SELECT j.* FROM jobs j JOIN repair_jobs r ON r.job_id=j.id WHERE j.id!=? AND j.created>? AND '
+                        'j.source_id NOT LIKE "erased:%" AND j.state NOT IN ("queued","building") ORDER BY j.created DESC '
+                        'LIMIT 10', (job['id'], time.time() - 14 * 86400)))]
+                job['recent'] = [{'state': state, 'summary': text} for state, text in found
+                                 if text and neutral(text, None) == text]
             return job
 
     @staticmethod
@@ -520,6 +567,8 @@ class Store:
         row = db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
         if not row or row['state'] != state or row['lease'] != lease:
             raise Conflict('The job lease or state has changed')
+        if state == 'building' and row['heartbeat'] < time.time() - STALE:  # Over, also before the next clean-up says so.
+            raise Conflict('This try is over')
         return row
 
     def heartbeat(self, job_id, lease, progress=''):
@@ -530,9 +579,22 @@ class Store:
                 db.execute('UPDATE jobs SET progress=?,updated=? WHERE id=?',
                            (progress, time.time(), job_id))
 
+    # What the worker's answer without a change makes of the job.
+    OUTCOMES = {'failed': 'failed', 'needs_attention': 'needs_attention', 'feature': 'awaiting_owner',
+                'works_as_designed': 'closed', 'duplicate': 'closed', 'waiting': 'queued'}
+    WHY = {'feature': 'new feature, not a bug. ', 'works_as_designed': 'not a bug: ', 'duplicate': 'reported before: '}
+
     def finish_build(self, job_id, lease, proposal: dict | None, error: str = '', outcome='failed'):
+        """A finished change always waits for the owner's yes to its exact commit, whatever the worker sent."""
+        from .repair_policy import checked
+        from .repair_store import escalate, record
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
+            if row and row['lease'] == lease and row['state'] != 'building':
+                saved = json.loads(row['proposal']) if row['proposal'] else {}
+                if not proposal or saved.get('sha') == proposal.get('sha'):
+                    return  # Taken before; only the answer was lost.
             row = self._leased(db, job_id, lease)
             if proposal:
                 for key in ('sha', 'base_sha'):
@@ -540,22 +602,49 @@ class Store:
                         raise ValueError('Proposal must identify complete commit hashes')
                 if proposal['sha'] == proposal['base_sha']:
                     raise ValueError('The proposal contains no change')
-                if not proposal.get('tests_passed') or not proposal.get('branch', '').startswith('codex/'):
-                    raise ValueError('A tested, published feature branch is required')
-            state = 'review' if proposal else outcome
-            db.execute('UPDATE jobs SET state=?,proposal=?,result=?,lease=NULL,progress=NULL,updated=? WHERE id=?',
+                if (not proposal.get('tests_passed') or proposal.get('branch') != 'codex/request-' + job_id or
+                        type(proposal.get('pr')) is not int or
+                        proposal.get('url') != f'https://github.com/HumanMint/gene/pull/{proposal["pr"]}'):
+                    raise ValueError('A tested change with its own pull request is required')
+                if not checked(dict(row), record(db, job_id), proposal):
+                    raise ValueError('The evidence for this change is incomplete')
+                proposal = {key: value for key, value in proposal.items() if key != 'closed'}  # Only settle_change says so.
+            state = 'review' if proposal else self.OUTCOMES[outcome]
+            error = '' if proposal or outcome == 'waiting' else self.WHY.get(outcome, '') + error
+            # The lease stays: the same answer sent again finds it (above), and nothing else accepts it now.
+            db.execute('UPDATE jobs SET state=?,proposal=?,result=?,progress=NULL,updated=? WHERE id=?',
                        (state, json.dumps(proposal) if proposal else None, clean(error), time.time(), job_id))
-            self._audit(db, 'worker', state, job_id)
-            if row['kind'] == 'repair':
-                from .repair_policy import ACTOR
-                from .repair_store import eligible, escalate
-                if proposal and eligible(self, db, dict(row), proposal):
-                    db.execute('UPDATE jobs SET state="approved",approved_by=?,approved_sha=? WHERE id=?',
-                               (ACTOR, proposal['sha'], job_id))
-                    self._audit(db, ACTOR, 'verified_repair_authorized', job_id, proposal['sha'])
-                else:
-                    escalate(self, db, job_id, error or 'Automatic verification or independent review did not authorize this repair.',
-                             'review' if proposal else 'awaiting_owner')
+            self._audit(db, 'worker', 'review' if proposal else outcome, job_id)
+            if not proposal and outcome == 'feature':
+                escalate(self, db, job_id, error)
+
+    def settle_change(self, job_id, sha, outcome):
+        """What became of an answered change on GitHub. It moves no release and adds no `deployments` row, which
+        image clean-up reads: a maintainer's release already made it live."""
+        with self.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            job = self._job(db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone())
+            proposal = job['proposal'] or {}
+            refused = job['state'] == 'rejected'
+            if (proposal.get('sha') != sha or outcome == ('live' if refused else 'closed') or
+                    not refused and (job['state'] != 'approved' or job['approved_sha'] != sha)):
+                raise Conflict('This change is not waiting for that')
+            # A release can still go back while it runs, and the worker may have compared with the one before a rollback.
+            if outcome == 'live' and (self._setting(db, 'release_hold') or self.compared != self._setting(db, 'active_sha')):
+                raise Conflict('The live release may have changed; compare again')
+            state = {'live': 'deployed', 'changed': 'needs_attention', 'closed': 'rejected'}[outcome]
+            if outcome == 'closed':
+                proposal['closed'] = True
+            # Live inside a release with other changes: that release is what Fri compares with Gene's own.
+            db.execute('UPDATE jobs SET state=?,proposal=?,approved_sha=?,result=?,updated=? WHERE id=?',
+                       (state, json.dumps(proposal), self._setting(db, 'active_sha') if outcome == 'live' else job['approved_sha'],
+                        job['result'] if outcome != 'changed' else
+                        'gene changed in the meantime, so this fix no longer fits.' if not refused else
+                        'the request was withdrawn, but its change is already in gene. it stays unless you want it out.'
+                        if job['source_id'].startswith('erased:') else
+                        'it was already in gene when you said no, so a maintainer has to take it out again.',
+                        time.time() if outcome != 'closed' else job['updated'], job_id))
+            self._audit(db, 'worker', outcome, job_id, sha)
 
     def approve(self, job_id, sha, actor):
         with self.connection() as db:
@@ -565,8 +654,6 @@ class Store:
                 raise Conflict('This request is not awaiting approval')
             if sha != job['proposal']['sha']:
                 raise Conflict('Approval must name the exact full commit SHA shown in the proposal')
-            if job['proposal']['base_sha'] != self._setting(db, 'active_sha'):
-                raise Conflict('The live version changed. This proposal must be rebuilt and retested')
             db.execute('UPDATE jobs SET state="approved",approved_by=?,approved_sha=?,updated=? WHERE id=?',
                        (actor, sha, time.time(), job_id))
             self._audit(db, actor, 'approve', job_id, sha)
@@ -624,12 +711,6 @@ class Store:
                 if job['kind'] != 'rollback' and maintenance.batch_used(db, job):
                     continue  # Today's one production batch is used: the job waits for a later day, untouched.
                 proposal = job['proposal']
-                if job['kind'] == 'repair':
-                    from .repair_policy import ACTOR
-                    from .repair_store import eligible, escalate
-                    if job['approved_by'] != ACTOR or not eligible(self, db, job, proposal):
-                        escalate(self, db, job['id'], 'Automatic repair authorization is no longer current.', 'review')
-                        continue
                 if (proposal['base_sha'] != self._setting(db, 'active_sha')
                         or proposal['sha'] != job['approved_sha']):
                     db.execute('UPDATE jobs SET state="failed",result=? WHERE id=?',
@@ -1099,6 +1180,7 @@ class Store:
             if proposal:
                 proposal['summary'] = text
                 proposal.pop('repair_verification', None)
+                proposal.pop('review', None)
             db.execute('UPDATE jobs SET user_id=COALESCE(?,user_id),body=?,provenance="[]",updated=?,'
                        'source_url="",source_id=?,result="",proposal=?,'
                        'lease=CASE WHEN state="building" THEN NULL ELSE lease END,'

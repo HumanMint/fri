@@ -138,11 +138,12 @@ through `state/embed.py`, and it is the authority for everything Fri may remembe
 - *Red, outside.* One listener (`FRI_CONTROLLER_LISTEN`, default `0.0.0.0:8787`) is wrapped in a
   default-deny allowlist (`state/serve.py`). It passes unauthenticated `/health` plus Red's six
   authenticated routes (`/status`, `/privacy/erase`, `/runtime/health`, `/runtime/controls/poll` and `/runtime/controls/<id>/start|finish`), authenticated
-  with `GENE_RUNTIME_TOKEN`. Everything else, including `/chat/*` and `/agent/*`,
+  with `GENE_RUNTIME_TOKEN`. With `FRI_WORKER_TOKEN` set it also passes the coding worker's six `/worker/*`
+  routes. Everything else, including `/chat/*` and `/agent/*`,
   is in process only and answers `404` outside.
-- *Tokens.* `GENE_FRI_TOKEN` and `GENE_RUNTIME_TOKEN` are distinct and at least 32 characters. The
-  controller's worker and deploy tokens are generated fresh at startup and held by nobody, so those routes
-  are inert.
+- *Tokens.* `GENE_FRI_TOKEN`, `GENE_RUNTIME_TOKEN` and the optional `FRI_WORKER_TOKEN` are distinct and at
+  least 32 characters. The controller's deploy token, and the worker's when none is set, are generated fresh
+  at startup and held by nobody, so those routes are inert.
 - *Evals and patch notes.* `fri_eval.py` and `fri_patch_notes.py` start the same app in their own process, on
   the same `GENE_DB` (`local_client()`).
 
