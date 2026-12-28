@@ -43,6 +43,7 @@ Fri can answer with text, with one reaction, or not at all.
 - A projects note stays in the conversation it was said in until the member presses **Share server-wide**
   in My memory. That works only in a private conversation, takes a second press, and is refused if the note
   drew on someone else's words.
+- The last 6 exchanges with a member in each conversation are kept, for at most 7 days.
 - A member summary is at most 500 characters. Fri builds one once the member's latest exchange is an hour
   old and at least two are new.
 
@@ -124,7 +125,7 @@ plan and must be in Fri's model catalog; with Claude selected, the
   3 days.
 - **Learning.** The owner can ask for a pass once every 5 minutes. Reports last 7 days. One that couldn't
   reach the owner pauses learning until it does, for at most those 7 days. A maintainer can set another
-  pace, 15 to 360 minutes, for 1 to 24 hours.
+  pace, 15 to 360 minutes, for 1 to 24 hours, with `AgentStore.start_learning_window`.
 
 ### Channels and the learning role
 

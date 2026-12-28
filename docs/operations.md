@@ -842,20 +842,9 @@ Gene's `ops/maintainer/batch-release.sh`; its
 release rolls back only to the one that was live just before it: `rollback-fri` if it changed only Fri,
 `rollback-gene` if it changed Gene, alone or with Fri. `resume-old` follows either.
 
-On 25 December 2026 the live server still had an older version of the script (Gene `8d3e4d4a`). Its phases
-have the same names, and the old `gene.fri_release` command already refuses to run there.
-
-Before rolling the Gene controller back past member profiles, stop it and run
-`python -m gene.profile_downgrade <controller database>` in the controller's environment. That
-removes profile notes, copies their removals to every configured channel so an older controller saves
-no note from the member's earlier messages, and keeps every conversation's own notes and chats. It
-refuses to run when it can't tell the channels. It never migrates the database, so going below both member
-profiles and turn provenance, it and `gene.provenance_downgrade` can run in either order.
-Since 1.1.0 Fri and its controller ship in one image, so no rollback moves one without the other.
-
-Before rolling the controller back past member summaries, stop it and run
-`python -m gene.fri_member_summary purge <controller database>`. The release script no longer does this
-itself, and it can't roll back that far.
+Don't go back further than that. A much older controller can't show or edit member profiles, and can neither
+erase nor expire member summaries. Fri and its controller ship in one image, so no rollback moves one without
+the other.
 
 Rollback changes the image/configuration against **current** data. It never restores
 an old controller database, reminder/post receipt, erased memory or subscription
