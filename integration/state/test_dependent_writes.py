@@ -11,10 +11,18 @@ import pytest
 from state.test_api import headers
 from state.test_fri_endings import source
 from state.test_saved_dependencies import SAID, THEIRS, dm, reminder, rows, work, written
-from state.test_summary_dependencies import depending
+from state.test_summary_dependencies import ECHOED, depending, rebuilt
 from state.test_summary_generation_retention import lapsed, summarized
 from state.test_summary_holds import answered, held_back
-from state.test_turn_withdrawal import MARKER, summary_generation_now, withdraw
+from state.test_turn_withdrawal import (
+    MARKER,
+    check,
+    erased,
+    post_turn,
+    summary_generation_now,
+    turn,
+    withdraw,
+)
 
 OWNER = {**THEIRS, 'user_id': '9'}  # The verified owner, whose DM drafts may become one-off posts.
 TITLE = 'raid notes on the '+MARKER
@@ -237,7 +245,10 @@ def test_a_task_scheduled_on_a_summary_a_withdrawal_since_moved_is_refused(world
     withdraw(client, taken)
     refused = client.post('/social/tasks/schedule', headers=headers('fri'), json=task_body(dm(1), depending(generation)))
     assert refused.status_code == 409 and MARKER not in refused.text and rows(store, 'fri_tasks') == {}
-    written(client, '/social/tasks/schedule', task_body(dm(2), depending(summary_generation_now(store))))
+    newer = rebuilt(client, store)  # Another summary stands now: the old one's words are refused all the same.
+    late = client.post('/social/tasks/schedule', headers=headers('fri'), json=task_body(dm(1), depending(generation)))
+    assert late.status_code == 409
+    written(client, '/social/tasks/schedule', task_body(dm(2), depending(newer)))
 
 
 def test_reading_tasks_retires_one_whose_summary_lapsed_first(world):
@@ -314,3 +325,36 @@ def test_the_task_list_names_each_ones_message_conversation_and_the_members_its_
     assert (listed[item['id']]['dep_users'], listed[item['id']]['source_id'], listed[item['id']]['conversation_id']) == (
         ['20'], item['source_id'], 'private:19') and listed[plain['id']]['dep_users'] == []
     assert (listed[item['id']]['summary_derived'], listed[plain['id']]['summary_derived']) == (True, False)
+
+
+def assert_nothing_lands(client, store, generation):
+    """Another member's reply, draft, reminder and task, all written from member 20's summary at `generation`."""
+    reply = turn(source(age=1, user='30', channel='51'), 'what did they plan', user='30', reply=ECHOED,
+                 summary_dependencies=depending(generation))
+    answers = [check(client, reply), post_turn(client, reply), *(
+        client.post(route, headers=headers('fri'), json=body(dm(age), depending(generation))) for age, (route, body) in
+        enumerate([('/workspace/save', work), ('/social/reminders/prepare', reminder), ('/social/tasks/schedule', task_body)], 2))]
+    assert [(answer.status_code, MARKER in answer.text) for answer in answers] == [(409, False)]*5
+    assert [rows(store, table) for table in ('chat_turns', 'fri_work', 'fri_reminders', 'fri_tasks')] == [{}]*4
+
+
+@pytest.mark.parametrize('erase', ['disable', 'erase_user', 'clear_chats'])
+def test_nothing_written_from_a_summary_is_kept_once_its_member_was_forgotten(world, erase):
+    """The count goes with the summary, so it reads zero again, as it did when the first summary was read."""
+    client, store = world
+    _, generation = summarized(client, store)
+    erased(store, erase)
+    assert summary_generation_now(store) == generation == 0
+    assert_nothing_lands(client, store, generation)
+
+
+def test_nothing_written_from_a_summary_is_kept_once_its_member_put_it_in_their_own_words(world):
+    """A summary stands again at once, unlike one built from chat, which waits an hour: it has to count as another."""
+    client, store = world
+    _, generation = summarized(client, store)
+    written(client, '/chat/memory/summary', {**THEIRS, 'user_id': '20', 'source': dm(1, '20'), 'revision': 0,
+                                             'action': 'replace', 'text': 'they like quiet evenings'})
+    assert_nothing_lands(client, store, generation)
+    written(client, '/workspace/save', work(dm(5), depending(summary_generation_now(store)), body='a quiet evening'))
+    erased(store, 'erase_user')
+    assert summary_generation_now(store) == 0  # Nothing of the count is left after "forget me".

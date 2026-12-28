@@ -13,7 +13,7 @@ import pytest
 
 from state.test_api import headers
 from state.test_fri_endings import source
-from state.test_summary_dependencies import depending, repeated, saved_reply
+from state.test_summary_dependencies import depending, rebuilt, repeated, saved_reply
 from state.test_summary_generation_retention import lapsed, quoted, retired, summarized
 from state.test_turn_withdrawal import (
     MARKER,
@@ -105,7 +105,9 @@ def test_a_write_depending_on_a_withdrawn_summary_is_refused(world, route, body,
     refused = client.post(route, headers=headers('fri'), json=body(dm(), depending(generation)))
     assert refused.status_code == 409 and MARKER not in refused.text
     assert rows(store, table) == {}
-    written(client, route, body(dm(2), depending(summary_generation_now(store))))
+    newer = rebuilt(client, store)  # Another summary stands now: the old one's words are refused all the same.
+    assert client.post(route, headers=headers('fri'), json=body(dm(), depending(generation))).status_code == 409
+    written(client, route, body(dm(2), depending(newer)))
     written(client, route, body(dm(3)))  # An older Fri sends none: as before.
     assert len(rows(store, table)) == 2
 

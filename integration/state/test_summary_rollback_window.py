@@ -27,6 +27,7 @@ from state.test_summary_dependencies import depending, saved_reply
 from state.test_summary_generation_retention import quoted, retired, summarized
 from state.test_turn_withdrawal import (
     MARKER,
+    built,
     claimed,
     post_turn,
     readable,
@@ -102,6 +103,9 @@ def test_an_older_controllers_withdrawal_retires_writes_depending_on_that_summar
     kept_work = written(client, '/workspace/save', work(dm(1), depending(generation)))
     kept_reminder = written(client, '/social/reminders/prepare', reminder(dm(2), depending(generation)))
     other_work = written(client, '/workspace/save', work(dm(3), body='my own list'))
+    for age in (7300, 7250):
+        readable(store, 'lists are great', age, user='30')
+    built(client.app.state.agent, 'they like lists')
     own = written(client, '/social/reminders/prepare', {**reminder(dm(4), depending(0, '30')), 'body': 'own '+SAID})
     with older():
         withdraw(client, taken)

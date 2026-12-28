@@ -1044,9 +1044,13 @@ def edit(store, guild, conversation, user, revision, source, action, text=''):
         for fence in fences():  # Never earlier than it was, even with Gene's clock stepped back.
             db.execute('INSERT INTO personal_note_removals VALUES (?,?,?,?,?) ON CONFLICT(guild_id,channel_id,'
                        'user_id,digest) DO UPDATE SET at=max(at,excluded.at)', (guild, SERVER, user, fence, time.time()))
+        after = generation(db, guild, user)+1
         cleared(store, db, guild, user, SERVER, revision)
         if action == 'replace':
             now = time.time()
+            # The new summary stands at once, so it takes the next count: at the old one, another member's turn still
+            # being written from the old words would pass as drawn on these.
+            db.execute('INSERT INTO fri_member_summary_generations VALUES (?,?,?)', (guild, user, after))
             db.execute("INSERT INTO fri_member_summaries VALUES (?,?,?,?,'[]','[]',?,?)",
                        (guild, user, text, store._privacy_state(db, user)[0], now, now))
             # Their own words draw on no message: known, and empty, so a recheck keeps them.

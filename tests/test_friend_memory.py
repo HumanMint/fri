@@ -655,6 +655,8 @@ def test_a_forget_delivers_when_the_turn_drew_on_the_speakers_summary(tmp_path, 
         with store.connection() as db:
             db.execute('INSERT INTO fri_member_summary_generations VALUES (?,?,1)', (str(GUILD), str(SPEAKER)))
         revision = (await env.fri.api('POST', '/chat/context', {'guild_id': str(GUILD), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}'}))['revision']
+        with store.connection() as db:
+            db.execute("INSERT INTO fri_member_summaries VALUES (?,?,'likes puzzles',?,'[]','[]',?,?)", (str(GUILD), str(SPEAKER), revision, time.time(), time.time()))
         store.save_chat(str(GUILD), f'public:{CHANNEL}', str(SPEAKER), revision, 'earlier', 'earlier reply', 'm', 'high', verbatim=True, provenance=[], summary_generation=1, source={
             'kind': 'discord_message', 'id': str(snowflake(30)), 'user_id': str(SPEAKER), 'channel_id': str(CHANNEL), 'guild_id': str(GUILD), 'display_name': 'friend'})
         env.post.content = 'fri forget that I want no spoilers'
