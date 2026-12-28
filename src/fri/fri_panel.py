@@ -9,6 +9,7 @@ import discord
 from . import feedback as commands
 from .fri_chat import CLAUDE_MODEL, claude_key
 from .fri_notices import notice_text
+from .fri_provider import keyed, route
 from .fri_reviews import allowed_text
 from .panels import PrivatePanels, defer_panel
 from .subscription import SubscriptionError
@@ -35,6 +36,17 @@ def source_url(interaction, message):
 
 def card(title, description):
     return discord.Embed(title=title, description=description[:4000], color=0x5865F2)
+
+
+def openai_name():
+    return 'OpenAI API' if keyed() else 'ChatGPT plan'
+
+
+def chat_lines(state, model, effort):
+    """The model and effort that answer now, then the backup's, each with its provider, as route() picks them."""
+    names = {'claude': 'Claude API', 'chatgpt': openai_name()}
+    return '\n'.join(f'{label}: **{model}** · {effort} · {names[provider]}' for label, (provider, model, effort) in zip(
+        ('Chat', 'Backup'), route(state, model, effort)))
 
 
 def sessions(cog):
@@ -271,7 +283,9 @@ class SettingsView(ScopedView):
         coding = await self.cog.api('POST', '/usage', actor(interaction))
         chatting = await self.cog.api('POST', '/chat/usage', actor(interaction))
         text = 'Uses your ChatGPT plan. No app token budget. Counts are recorded usage, not remaining quota.\n'
-        if claude_key():
+        if keyed():
+            text = 'OpenAI calls are billed to your API key. No app token budget. Counts are recorded usage.\n'
+        elif claude_key():
             text += f'When the plan is rate limited, replies fall back to Claude ({CLAUDE_MODEL}, API billed).\n'
         def count(value):
             return 'unknown' if value is None else f'{value:,}'
@@ -281,8 +295,9 @@ class SettingsView(ScopedView):
                 f"output {count(r['output_tokens'])} · cached {count(r['cached_input_tokens'])} · unknown {r['unknown_attempts']}"
                 for r in rows) or 'No usage yet.'
         text += '\n\nCached tokens are included in input. Reasoning is included in output. '
-        text += '[Account limits and resets](https://chatgpt.com/settings/usage)'
-        await reply(self.cog, interaction, embed=card('Subscription usage', text))
+        text += ('[OpenAI usage](https://platform.openai.com/usage)' if keyed() else
+                 '[Account limits and resets](https://chatgpt.com/settings/usage)')
+        await reply(self.cog, interaction, embed=card('Usage' if keyed() else 'Subscription usage', text))
 
     @discord.ui.button(label='Chat model', row=0)
     async def chat_models(self, interaction, button):
@@ -342,7 +357,7 @@ class HomeView(ScopedView):
         await defer_panel(interaction)
         state = await self.cog.api('GET', '/status')
         text = 'Coding: ' + {'on': 'on', 'waiting': 'on, waiting for an update to finish'}.get(state['coding'], 'off')
-        text += f"\nChat: **{state['chat_model']}** · {state['chat_effort']}\nRelease: `{state['active_sha']}`"
+        text += '\n' + chat_lines(state, state['chat_model'], state['chat_effort']) + f"\nRelease: `{state['active_sha']}`"
         text += '\n\n' + (', '.join(f'{n} {s}' for s, n in state['jobs'].items()) or 'No requests yet.')
         await reply(self.cog, interaction, embed=card('Fri status', text))
 
@@ -372,13 +387,12 @@ async def show_chat_models(cog, interaction, refresh=False, page=0):
         models = await cog.chat.models()
         await cog.api('POST', '/chat/models/update', {**actor(interaction), 'models': models})
     state = await cog.api('POST', '/chat/models', actor(interaction))
-    text = f"ChatGPT plan model: **{state['selected']}** · **{state['effort']}**"
     settings = await cog.api('GET', '/agent/state')
     state['settings_version'] = settings['version']
     state.update({key: settings[key] for key in ('provider', 'model_provider', 'claude_chat_model',
                                                  'claude_spend_guard')})
-    names = {'claude': 'Claude API', 'chatgpt': 'ChatGPT plan'}
-    text += f"\nPrimary provider: **{names[state['provider']]}**."
+    text = chat_lines(state, state['selected'], state['effort'])
+    text += f"\nOpenAI model setting: **{state['selected']}** · **{state['effort']}**"
     text += f"\nClaude reply model: **{state['claude_chat_model'] or 'Automatic'}**."
     if state['claude_spend_guard'] is True:
         text += '\nClaude is paused by the monthly spend guard.'
@@ -413,7 +427,7 @@ class ChatModelsView(ScopedView):
         effort.callback = choose_effort
         self.add_item(effort)
         selected = 'chatgpt' if state['model_provider'] == 'chatgpt' else state['claude_chat_model'] or 'automatic'
-        choices = [('ChatGPT plan', 'chatgpt'), ('Claude API, automatic', 'automatic'),
+        choices = [(openai_name(), 'chatgpt'), ('Claude API, automatic', 'automatic'),
                    ('Claude Opus 5.6', 'claude-opus-5-6'), ('Claude Sonnet 5.6', 'claude-sonnet-5-6'),
                    ('Claude Opus 5.5', 'claude-opus-5-5'), ('Claude Sonnet 5.5', 'claude-sonnet-5-5')]
         provider = discord.ui.Select(placeholder='Reply provider and Claude model', row=3, options=[
