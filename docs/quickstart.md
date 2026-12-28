@@ -85,13 +85,13 @@ GENE_DB=.state/controller/gene.sqlite3
 FRI_DATA=.state/fri-data
 FRI_ANTHROPIC_KEY_FILE=.secrets/anthropic-key
 FRI_CHATGPT_AUTH=.secrets/fri-chatgpt.json
-FRI_OPENAI_KEY_FILE=.secrets/openai-key
+# FRI_OPENAI_KEY_FILE=.secrets/openai-key
 FRI_CONTROLLER_LISTEN=127.0.0.1:0
 ```
 
 Keep only the model lines you use. `FRI_ANTHROPIC_KEY_FILE` and `FRI_CHATGPT_AUTH` default to container paths
-(`/auth/anthropic-key`, `/auth/session.json`) that don't exist on a workstation. `FRI_OPENAI_KEY_FILE` has no
-default: remove its line unless you use a key, because once it is set the ChatGPT plan isn't used.
+(`/auth/anthropic-key`, `/auth/session.json`) that don't exist on a workstation. Uncomment
+`FRI_OPENAI_KEY_FILE` only if you use a key, because then the ChatGPT plan isn't used.
 
 The embedded controller uses the same IDs and tokens from this file; no separate Gene controller
 is needed. `GENE_DB` is required at startup, and its directory and Fri's data directory (`FRI_DATA`) must be
@@ -134,7 +134,7 @@ a compatibility name). Fri renews the session itself and rotates its refresh tok
 processes on copies of the same session. Fri sets no token budget: use counts against your plan's limits.
 Keep `FRI_CHATGPT_AUTH=.secrets/fri-chatgpt.json`.
 
-**Option C: OpenAI API key.** Save the key the same way as in option A, to `.secrets/openai-key`, and keep
+**Option C: OpenAI API key.** Save the key the same way as in option A, to `.secrets/openai-key`, and uncomment
 `FRI_OPENAI_KEY_FILE=.secrets/openai-key`. It replaces option B's sign-in. Calls are billed to the key;
 OpenAI stops them at a limit only if "Enforce a hard limit" is on or the key has a hard limit of its own.
 
