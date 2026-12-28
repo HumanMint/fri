@@ -1,0 +1,647 @@
+"""The optional OpenAI API key: it replaces the ChatGPT plan's sign-in for every call, the backup follows the Claude
+model, its refusals reach the owner, and without it nothing changes. Offline: both providers are fakes."""
+
+import asyncio
+import json
+import logging
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import anthropic
+import discord
+import httpx
+import pytest
+from test_claude_fallback import REPLY, FakeClaude, context, message, sse, status_error
+from test_claude_fallback import claude as claude  # noqa: F401
+from test_eval_baselines import run_main
+from test_model_panel import panel
+from test_reply_receipts import bot as bot  # noqa: F401
+
+from fri import fri as runtime
+from fri import fri_member_summary, fri_panel, fri_patch_notes, fri_reply_checks
+from fri.fri_agent import Agent
+from fri.fri_agent_model import STRING, analyze, obj
+from fri.fri_chat import CUT_OFF, RATE_LIMITED, Chat, ChatResult
+from fri.fri_errors import AuthorErased, ControllerUnavailable
+from fri.fri_provider import BACKUPS, TIERS, cost_micros, route, save_receipt
+from fri.fri_usage import claude_month_to_date
+from fri.fri_web import lookup
+
+KEY = 'sk-synthetic-openai-key'
+ASTRA, SOL, TERRA = 'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra'
+CLAUDE, OPENAI = {'provider': 'claude'}, {'provider': 'chatgpt', 'model_provider': 'chatgpt'}
+LIMITS = ['credit_balance_exhausted', 'organization_spend_limit_exceeded', 'project_spend_limit_exceeded',
+          'api_key_spend_limit_exceeded', 'organization_usage_limit_exceeded']
+PLAN_LIMIT = 'subscription_sharing_usage_limit_exceeded'
+SOURCE = 'https://example.org/source'
+CLIENTS = ['reply', 'background', 'web']
+SCHEMA = obj({'answer': STRING})
+USAGE = {'input_tokens': 1000, 'output_tokens': 100,
+         'input_tokens_details': {'cached_tokens': 300, 'cache_write_tokens': 200}}
+
+
+@pytest.fixture
+def key(monkeypatch, tmp_path):
+    path = tmp_path / 'openai-key'
+    path.write_text(KEY + '\n')
+    monkeypatch.setenv('FRI_OPENAI_KEY_FILE', str(path))
+    return path
+
+
+def no_plan():
+    pytest.fail('The plan sign-in was used')
+
+
+def failed(code):
+    return 200, sse({'type': 'response.failed', 'response': {'status': 'failed', 'error': {'code': code}}})
+
+
+def error_event(code):
+    return 200, sse({'type': 'error', 'code': code, 'message': 'no'})
+
+
+def refusal(status, code='rate_limit_exceeded'):
+    return status, json.dumps({'error': {'type': 'insufficient_quota', 'code': code, 'message': 'private body'}})
+
+
+def answer(client, usage=USAGE, searches=({'type': 'search'},)):
+    """What `client` takes as a finished answer."""
+    text = {'reply': json.dumps(REPLY), 'background': '{"answer": "ok"}', 'web': 'Public answer.'}[client]
+    output = [{'type': 'message', 'id': 'm', 'content': [{'type': 'output_text', 'text': text, 'annotations': [
+        {'type': 'url_citation', 'url': SOURCE}]}]}]
+    if client == 'web':
+        output += [{'type': 'web_search_call', 'id': f's{number}', 'status': 'completed',
+                    **({'action': action} if action else {})} for number, action in enumerate(searches)]
+    return 200, sse({'type': 'response.completed', 'response': {'status': 'completed', 'usage': usage, 'output': output}})
+
+
+def openai(*answers, token=no_plan):
+    """A Chat and the requests its fake OpenAI got, answered in order, the last one again and again."""
+    queue, sent = list(answers), []
+
+    def handle(request):
+        sent.append(request)
+        status, body = queue.pop(0) if len(queue) > 1 else queue[0]
+        return httpx.Response(status, stream=body) if isinstance(body, httpx.AsyncByteStream) else httpx.Response(status, text=body)
+    return Chat(SimpleNamespace(access_token=token, refused=None), httpx.MockTransport(handle)), sent
+
+
+def ask(client, chat, config=CLAUDE, *, ready=None, model=SOL, effort='high'):
+    """One call through `client`: its result (the reply's, or value and status) and what was recorded per attempt."""
+    seen = []
+
+    def record(*attempt):
+        seen.append(attempt)
+
+    async def checked(provider=None):
+        return True if ready is None else await ready()
+
+    async def run():
+        if client == 'reply':
+            return await chat.respond('hi', context(model=model, effort=effort, fence={'record': record}, **config), ready=checked)
+        options = {'provider_config': config, 'ready': checked, 'record': record}
+        if client == 'background':
+            return await analyze(chat, 'Check.', {}, model, effort, SCHEMA, **options)
+        return await lookup(chat, 'What happened?', model, effort, **options)
+    return asyncio.run(run()), seen
+
+
+def body(request):
+    return json.loads(request.content)
+
+
+def limited():
+    return status_error(anthropic.RateLimitError, 429)
+
+
+# Sign-in.
+@pytest.mark.parametrize('client', CLIENTS)
+def test_a_backup_call_signs_in_with_the_key_and_never_the_plan(claude, key, client):  # noqa: F811
+    FakeClaude.outcome = limited()
+    chat, sent = openai(answer(client))
+    result, seen = ask(client, chat)
+    [request] = sent
+    assert request.headers['authorization'] == 'Bearer ' + KEY
+    assert (body(request)['model'], body(request)['reasoning']) == (ASTRA, {'effort': 'high'})
+    assert (result.status if client == 'reply' else result[2]) == 'completed'
+    assert [(a[0], a[1], a[2], a[4]) for a in seen] == [
+        ('claude', 'claude-opus-5-6', 'high', 'rate_limited'), ('chatgpt', ASTRA, 'high', None)]
+    assert seen[1][3].model == ASTRA
+
+
+def test_the_key_is_read_for_every_call(claude, key):  # noqa: F811
+    chat, sent = openai(answer('reply'))
+    ask('reply', chat, OPENAI)
+    key.write_text('sk-synthetic-second')
+    ask('reply', chat, OPENAI)
+    assert [request.headers['authorization'] for request in sent] == ['Bearer ' + KEY, 'Bearer sk-synthetic-second']
+
+
+def summary_agent(chat, claim=None):
+    """As much of an Agent as the calls outside Claude's routing need."""
+    async def api(method, path, payload=None):
+        return claim if path.endswith('/claim') else {'ok': True}
+    return SimpleNamespace(slots=asyncio.Semaphore(1), state=OPENAI, record=AsyncMock(),
+                           saved_turns=SimpleNamespace(withholding=lambda: False),
+                           fri=SimpleNamespace(chat=chat, api=AsyncMock(side_effect=api)))
+
+
+def unrouted(name, chat):
+    async def run():
+        if name == 'background':
+            return (await analyze(chat, 'Check.', {}, SOL, 'high', SCHEMA))[2]
+        if name == 'fenced':
+            return (await Agent.fenced(summary_agent(chat), AsyncMock(return_value=False), 'Check.', {}, SOL, 'high', SCHEMA))[2]
+        if name == 'reply checks':
+            agent = summary_agent(chat, {'id': 'a'*32, 'pairs': [], 'model': SOL, 'effort': 'high'})
+            await fri_reply_checks.check(agent)
+            return agent.record.await_args.args[4] if agent.record.await_args else 'failed'
+        agent = summary_agent(chat)  # Nothing to claim: only its early sign-in runs.
+        await fri_member_summary.build(agent)
+        return 'completed' if agent.fri.api.await_args else 'failed'
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize('name', ['background', 'fenced', 'reply checks', 'member summary'])
+def test_calls_outside_claudes_routing_use_the_key_too(key, name):
+    reply = json.dumps({'findings': []}) if name == 'reply checks' else '{"answer": "ok"}'
+    chat, sent = openai((200, sse({'type': 'response.completed', 'response': {'usage': USAGE, 'output': [
+        {'type': 'message', 'content': [{'type': 'output_text', 'text': reply}]}]}})))
+    assert unrouted(name, chat) == 'completed'
+    assert [(request.headers['authorization'], body(request)['model']) for request in sent] == (
+        [] if name == 'member summary' else [('Bearer ' + KEY, SOL)])  # The stored model: no provider is named.
+    key.unlink()
+    assert unrouted(name, chat) == 'failed' and len(sent) == (name != 'member summary')
+
+
+def test_the_patch_notes_draft_uses_the_key_and_reports_its_cost(claude, key, monkeypatch, tmp_path):  # noqa: F811
+    FakeClaude.outcome, posted = limited(), []
+    chat, sent = openai((200, sse({'type': 'response.completed', 'response': {'usage': USAGE, 'output': [
+        {'type': 'message', 'content': [{'type': 'output_text', 'text': '{"notes": "new things"}'}]}]}})))
+
+    def controller(request):
+        if request.url.path == '/chat/usage/report':
+            posted.append(body(request))
+        return httpx.Response(200, json={'chat_model': SOL, 'chat_effort': 'high', 'config': {}, **CLAUDE})
+    monkeypatch.setenv('GENE_FRI_TOKEN', 'fictional-token')
+    monkeypatch.setenv('FRI_DATA', str(tmp_path))
+    monkeypatch.setattr('fri.fri_chat.Chat', lambda subscription: chat)
+    monkeypatch.setattr('fri.state.embed.local_client', lambda headers: httpx.AsyncClient(
+        transport=httpx.MockTransport(controller), base_url='http://local'))
+    assert asyncio.run(fri_patch_notes.draft_from_controller('1.2.0', 'facts')) == 'new things'
+    assert [request.headers['authorization'] for request in sent] == ['Bearer ' + KEY]
+    assert [(r['provider'], r['model'], r['cost_micros']) for r in posted] == [
+        ('claude', 'claude-opus-5-6', None), ('chatgpt', ASTRA, 10120)]
+
+
+@pytest.mark.parametrize('content', [None, '', ' \n', 'sk-synthetic two', 'sk-synthetic\nsecond', 'sk-synthétic', 'sk-\x07synthetic'])
+@pytest.mark.parametrize('client', CLIENTS)
+def test_an_unusable_key_file_sends_nothing_and_never_falls_through_to_the_plan(claude, key, caplog, client, content):  # noqa: F811
+    caplog.set_level(logging.DEBUG)
+    key.unlink() if content is None else key.write_text(content)
+    FakeClaude.outcome = limited()
+    chat, sent = openai(answer(client))
+    result, seen = ask(client, chat)
+    assert sent == [] and chat.openai_refused['reason'] == 'auth'
+    if client == 'reply':
+        assert (result.status, result.error, seen[-1][4]) == ('failed', RATE_LIMITED, 'auth')
+    else:
+        assert result[2] == 'failed'
+    assert 'synth' not in caplog.text + repr(result) + repr(seen) + repr(chat.openai_refused)
+
+
+def test_graders_stay_on_the_plan_and_never_touch_the_keys_state(key):
+    down = {'reason': 'limit', 'at': 1.0}
+    for reply, status, state in ((answer('background'), 'completed', down), ((401, ''), 'failed', None),
+                                 (refusal(429, LIMITS[0]), 'failed', None), (failed(LIMITS[0]), 'failed', None)):
+        chat, sent = openai(reply, token=lambda: 'plan-token')
+        chat.openai_refused, recorded = state, []
+        value = asyncio.run(analyze(chat, 'Grade.', {}, SOL, 'high', SCHEMA, provider='chatgpt',
+                                    record=lambda *attempt: recorded.append(attempt)))
+        assert value[2] == status and chat.openai_refused is state
+        assert [(r.headers['authorization'], body(r)['model']) for r in sent] == [('Bearer plan-token', SOL)]
+        assert recorded[0][3].cost_micros is None
+
+
+# Without a key.
+@pytest.mark.parametrize('client', CLIENTS)
+def test_without_a_key_the_plan_answers_with_the_stored_model_and_no_cost(claude, client):  # noqa: F811
+    FakeClaude.outcome = limited()
+    chat, sent = openai(answer(client), token=lambda: 'plan-token')
+    _, seen = ask(client, chat)
+    [request] = sent
+    assert request.headers['authorization'] == 'Bearer plan-token'
+    assert (body(request)['model'], body(request)['reasoning']) == (SOL, {'effort': 'high'})
+    assert (seen[1][:3], seen[1][3].cost_micros, chat.openai_refused) == (('chatgpt', SOL, 'high'), None, None)
+
+
+@pytest.mark.parametrize('status,error,tag', [
+    (429, RATE_LIMITED, 'rate_limited'), (503, 'big ai didn’t take', 'overloaded'),
+    (401, 'big ai didn’t take', None), (403, 'big ai didn’t take', None)])
+def test_without_a_key_refusals_read_as_before(claude, status, error, tag):  # noqa: F811
+    FakeClaude.outcome = limited()
+    chat, _ = openai(refusal(status, LIMITS[0]), token=lambda: 'plan-token')
+    result, seen = ask('reply', chat)
+    assert result.error.startswith(error) and seen[-1][4] == tag and chat.openai_refused is None
+    for client in ('background', 'web'):
+        assert ask(client, chat)[1][-1][4] == tag
+
+
+@pytest.mark.parametrize('client,event,tag', [
+    ('reply', failed(PLAN_LIMIT), 'usage_limit'), ('reply', failed('usage_limit_reached'), 'usage_limit'),
+    ('background', failed(PLAN_LIMIT), 'usage_limit'), ('background', failed('usage_limit_reached'), None),
+    ('web', failed(PLAN_LIMIT), None),
+    *((client, make(code), None) for client in CLIENTS for make, code in (
+        (error_event, PLAN_LIMIT), (failed, 'rate_limit_exceeded'), (failed, 'insufficient_quota')))])
+def test_without_a_key_only_the_plans_own_limit_codes_fail_over(claude, client, event, tag):  # noqa: F811
+    chat, _ = openai(event, token=lambda: 'plan-token')
+    _, seen = ask(client, chat, OPENAI)
+    assert (seen[0][4], len(FakeClaude.requests)) == (tag, 1 if tag else 0)
+
+
+def test_the_model_list_needs_no_request_with_a_key(key, monkeypatch):
+    chat, sent = openai((200, json.dumps({'models': [{'slug': 'gpt-plan', 'visibility': 'list'}]})))
+    assert asyncio.run(chat.models()) == sorted({*TIERS, ASTRA, SOL, TERRA}) and not sent
+    monkeypatch.delenv('FRI_OPENAI_KEY_FILE')
+    chat.subscription.access_token = lambda: 'plan-token'
+    assert asyncio.run(chat.models()) == ['gpt-plan'] and len(sent) == 1
+
+
+# Refusals and limits with a key.
+FAILURES = [
+    ((401, 'private body'), 'auth', RATE_LIMITED, 'auth'), ((403, 'private body'), 'auth', RATE_LIMITED, 'auth'),
+    (refusal(429), 'rate_limited', RATE_LIMITED, None), ((429, 'private body, not JSON'), 'rate_limited', RATE_LIMITED, None),
+    ((429, '[]'), 'rate_limited', RATE_LIMITED, None), ((503, 'private body'), 'overloaded', CUT_OFF, None),
+    *((refusal(429, code), 'usage_limit', RATE_LIMITED, 'limit') for code in LIMITS),
+    *((make(code), 'usage_limit', RATE_LIMITED, 'limit') for make in (failed, error_event) for code in LIMITS),
+    *((make(code), 'usage_limit', RATE_LIMITED, None) for make in (failed, error_event)
+      for code in ('insufficient_quota', 'rate_limit_exceeded'))]
+
+
+@pytest.mark.parametrize('config', [CLAUDE, OPENAI], ids=['backup', 'primary'])
+@pytest.mark.parametrize('client', CLIENTS)
+@pytest.mark.parametrize('event,tag,line,state', FAILURES)
+def test_each_refusal_fails_over_once_with_its_line_and_what_the_owner_hears(
+        claude, key, caplog, event, tag, line, state, client, config):  # noqa: F811
+    caplog.set_level(logging.DEBUG)
+    FakeClaude.outcome = limited()
+    chat, sent = openai(event)
+    result, seen = ask(client, chat, config)
+    assert len(sent) == len(FakeClaude.requests) == 1
+    attempt = next(a for a in seen if a[0] == 'chatgpt')
+    assert attempt[4] == tag
+    if client == 'reply':
+        assert attempt[3].error == line
+    assert (chat.openai_refused or {}).get('reason') == state
+    kept = caplog.text + repr(result) + repr(seen) + repr(chat.openai_refused)
+    assert 'private body' not in kept and KEY not in kept
+
+
+@pytest.mark.parametrize('client', CLIENTS)
+def test_a_429_whose_body_breaks_off_is_an_ordinary_rate_limit(claude, key, client):  # noqa: F811
+    class Broken(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"error": {"code": "credit_balance_exh'
+            raise httpx.ReadError('gone')
+    FakeClaude.outcome = limited()
+    chat, _ = openai((429, Broken()))
+    _, seen = ask(client, chat, OPENAI)
+    assert seen[0][4] == 'rate_limited' and chat.openai_refused is None
+
+
+@pytest.mark.parametrize('client', CLIENTS)
+def test_only_a_completed_call_clears_what_the_owner_hears(claude, key, client):  # noqa: F811
+    FakeClaude.outcome, down = limited(), {'reason': 'auth', 'at': 1.0}
+    chat, _ = openai((503, ''), refusal(429), failed('server_error'), answer(client))
+    chat.openai_refused = down
+    for _ in range(3):
+        ask(client, chat, OPENAI)
+        assert chat.openai_refused is down
+    ask(client, chat, OPENAI)
+    assert chat.openai_refused is None
+
+
+def test_a_limit_after_some_output_is_not_a_failover(claude, key):  # noqa: F811
+    delta = sse({'type': 'response.output_text.delta', 'delta': 'x'})
+    for client in ('reply', 'background', 'web'):
+        chat, _ = openai((200, delta + failed(LIMITS[0])[1]))
+        _, seen = ask(client, chat, OPENAI)
+        assert seen[0][4] is None and chat.openai_refused is None and FakeClaude.requests == []
+
+
+@pytest.mark.parametrize('client', CLIENTS)
+def test_a_message_withdrawn_before_the_backup_sends_nothing_on_the_key(claude, key, client):  # noqa: F811
+    FakeClaude.outcome, order = limited(), []
+    chat, sent = openai(answer(client))
+    signed_in = chat.headers
+
+    async def headers():
+        order.append('signed in')
+        return await signed_in()
+
+    async def ready():
+        order.append('checked')
+        if len(order) == 1:
+            return True
+        raise AuthorErased()
+    chat.headers = headers
+    with pytest.raises(AuthorErased):
+        ask(client, chat, ready=ready)
+    assert sent == [] and len(FakeClaude.requests) == 1
+    assert order == ['checked', 'signed in', 'checked']  # The last check follows the sign-in.
+
+
+# Cost.
+@pytest.mark.parametrize('client', CLIENTS)
+def test_a_keyed_call_costs_its_tokens_at_their_own_prices(claude, key, client):  # noqa: F811
+    chat, _ = openai(answer(client, searches=[{'type': 'search'}, None, {'type': 'open_page'}, {}]))
+    _, seen = ask(client, chat, OPENAI)
+    attempt = seen[0][3]  # 1000 input tokens: 300 cached, 200 written to the cache, 500 neither.
+    assert attempt.cost_micros == 500*2 + 100*10 + 30 + 500 + (30_000 if client == 'web' else 0)
+    assert attempt.counters == {'input_tokens': 1000, 'output_tokens': 100, 'cached_input_tokens': 300,
+                                'reasoning_output_tokens': None}
+    chat, _ = openai(answer(client))
+    _, seen = ask(client, chat, OPENAI, model='gpt-synthetic')
+    assert seen[0][3].cost_micros is None and seen[0][3].counters['input_tokens'] == 1000
+
+
+@pytest.mark.parametrize('usage,cost', [
+    ({}, None), ({'input_tokens': 5}, None), ({'input_tokens': 5, 'output_tokens': 1}, 20),
+    ({'input_tokens': 5, 'output_tokens': 0, 'input_tokens_details': {'cached_tokens': 10}}, 1)])
+def test_missing_and_overlapping_counts_never_make_up_a_cost(claude, key, usage, cost):  # noqa: F811
+    _, seen = ask('reply', openai(answer('reply', usage))[0], OPENAI)
+    assert seen[0][3].cost_micros == cost
+
+
+def test_a_web_lookup_that_fails_after_searching_keeps_its_cost(claude, key):  # noqa: F811
+    item = {'type': 'web_search_call', 'id': 's', 'status': 'completed', 'action': {'type': 'search'}}
+    unverified = sse({'type': 'response.completed', 'response': {'usage': USAGE, 'output': [item]}})
+    partial = sse({'type': 'response.output_item.done', 'item': item}, {'type': 'response.incomplete', 'response': {'usage': USAGE}})
+    many = answer('web', searches=[{'type': 'search'}] * 6)[1]
+    for text, searches in ((unverified, 1), (partial, 1), (many, 6)):
+        result, seen = ask('web', openai((200, text))[0], OPENAI)
+        assert result[2] != 'completed' and seen[0][3].cost_micros == 2530 + searches*10_000
+
+
+def test_a_receipt_carries_a_cost_whenever_there_is_one(tmp_path):
+    report = {'attempt_id': 'a', 'model': SOL}
+    assert save_receipt(tmp_path, report, 'chatgpt', 7) == {**report, 'provider': 'chatgpt', 'cost_micros': 7}
+    assert save_receipt(tmp_path, report, 'chatgpt', 0)['cost_micros'] == 0
+    assert save_receipt(tmp_path, report, 'chatgpt', None) == report
+    assert json.loads((tmp_path / 'a.json').read_text()) == report
+
+
+# Which model backs up which.
+@pytest.mark.parametrize('stored,effort,chosen,backup', [
+    (SOL, 'high', '', (ASTRA, 'high')), ('gpt-6.1-sol', 'medium', '', (ASTRA, 'medium')),
+    ('gpt-synthetic', 'high', '', (ASTRA, 'high')), (TERRA, 'medium', '', (SOL, 'medium')),
+    ('gpt-6-luna', 'low', '', (TERRA, 'medium')), ('gpt-6-luna', 'medium', '', (TERRA, 'medium')),
+    (SOL, 'high', 'claude-opus-5-5', (ASTRA, 'high')), (SOL, 'high', 'claude-sonnet-5-5', (SOL, 'medium')),
+    (SOL, 'high', 'claude-sonnet-5-6', (SOL, 'medium')), (SOL, 'high', 'claude-future-9', (ASTRA, 'high'))])
+def test_the_backup_follows_the_claude_model(key, monkeypatch, stored, effort, chosen, backup):
+    config = {'claude_chat_model': chosen}
+    claude_model = chosen or TIERS.get(stored, 'claude-opus-5-6')
+    assert route({**config, **CLAUDE}, stored, effort) == [('claude', claude_model, effort), ('chatgpt', *backup)]
+    guard = {**config, 'provider': 'chatgpt', 'claude_spend_guard': True}
+    assert route(guard, stored, effort) == route({**guard, 'model_provider': 'claude'}, stored, effort) == [('chatgpt', *backup)]
+    plan = ('chatgpt', stored, effort)
+    assert route({**guard, 'model_provider': 'chatgpt'}, stored, effort) == [plan]  # The owner chose OpenAI.
+    assert route({**config, **OPENAI}, stored, effort) == route(config, stored, effort) == [plan, ('claude', claude_model, effort)]
+    monkeypatch.setenv('FRI_OPENAI_KEY_FILE', '')
+    assert route({**config, **CLAUDE}, stored, effort) == [('claude', claude_model, effort), plan]
+    assert route(guard, stored, effort) == [plan]
+
+
+def test_every_backup_model_has_a_price():
+    assert all(cost_micros(model, 1, 1) for model in [*TIERS, *(model for model, _ in BACKUPS.values())])
+
+
+def test_claudes_request_is_the_same_with_and_without_a_key(claude, key, monkeypatch):  # noqa: F811
+    ask('reply', openai(answer('reply'))[0])
+    monkeypatch.delenv('FRI_OPENAI_KEY_FILE')
+    ask('reply', openai(answer('reply'), token=lambda: 'plan-token')[0])
+    first, second = (json.dumps(request) for request in FakeClaude.requests)
+    assert first == second
+
+
+# The agent's side.
+def an_agent(chat, state, fresh=ControllerUnavailable('down')):
+    async def api(method, path, payload=None):
+        if path == '/agent/state':
+            if isinstance(fresh, Exception):
+                raise fresh
+            return fresh
+        return {'active_sha': 'a'*40, 'paused': False}
+    agent = Agent(SimpleNamespace(chat=chat, api=AsyncMock(side_effect=api), deliver_usage=Mock(), flush_usage=AsyncMock()))
+    agent.state = state
+    agent.queue_usage = Mock()
+    return agent
+
+
+@pytest.mark.parametrize('state,model', [
+    ({'provider': 'claude', 'model_provider': 'claude'}, ASTRA),
+    ({'provider': 'chatgpt', 'model_provider': 'claude', 'claude_spend_guard': True}, ASTRA),
+    ({'provider': 'chatgpt', 'model_provider': 'chatgpt'}, SOL), ({}, SOL)])
+def test_when_the_state_cannot_be_read_the_backup_alone_answers(claude, key, state, model):  # noqa: F811
+    chat, sent = openai(answer('background'))
+
+    async def run():
+        options = await an_agent(chat, state).analysis_options('summary')
+        return await analyze(chat, 'Check.', {}, SOL, 'high', SCHEMA, **options)
+    assert asyncio.run(run())[2] == 'completed'
+    assert [body(request)['model'] for request in sent] == [model] and FakeClaude.requests == []
+
+
+@pytest.mark.parametrize('down,label', [(False, ['claude-opus-5-6', 'high']), (True, [ASTRA, 'high'])])
+def test_run_tells_which_model_answered(claude, key, down, label):  # noqa: F811
+    FakeClaude.outcome = limited() if down else message('{"answer": "ok"}')
+    state = {'provider': 'claude', 'model_provider': 'claude'}
+    agent, answered = an_agent(openai(answer('background'))[0], state, state), []
+    assert asyncio.run(agent.run('summary', 'Check.', {}, SCHEMA, model=SOL, effort='high', answered=answered))[2] == 'completed'
+    assert answered == label
+
+
+@pytest.mark.parametrize('with_key', [True, False])
+def test_an_eval_under_the_spend_guard_expects_the_backup_that_answers(monkeypatch, tmp_path, request, with_key):
+    if with_key:
+        request.getfixturevalue('key')
+    model = ASTRA if with_key else 'gpt-6.1-sol'
+
+    async def respond(text, context):
+        return ChatResult(status='completed', reply='sure.', provider='chatgpt', model=model)
+    cases, _, _ = run_main(monkeypatch, tmp_path, respond, suite='pronouns', status={
+        'model_provider': 'claude', 'claude_spend_guard': True})
+    assert cases and not [case for case in cases.values() if case.get('reason') == 'responder_mismatch']
+
+
+# Names on screen.
+STATE = {'coding': 'on', 'chat_model': SOL, 'chat_effort': 'high',
+         'active_sha': 'abc', 'jobs': {}, 'provider': 'claude', 'model_provider': 'claude', 'claude_chat_model': '',
+         'claude_spend_guard': False, 'version': 1, 'selected': SOL, 'models': [SOL]}
+
+
+def screen(monkeypatch, show, state=None, rows=()):
+    """The card `show(cog, interaction)` puts up."""
+    cards, cog = [], SimpleNamespace(chat=None)
+
+    async def api(method, path, payload=None):
+        return list(rows) if path.endswith('usage') else {**STATE, **(state or {})}
+
+    async def reply(cog, interaction, text=None, *, embed=None, **options):
+        cards.append(embed)
+    cog.api = api
+    monkeypatch.setattr(fri_panel, 'reply', reply)
+    monkeypatch.setattr(fri_panel, 'defer_panel', AsyncMock())
+
+    async def run():
+        await show(cog, SimpleNamespace(guild_id=1, user=SimpleNamespace(id=10)))
+    asyncio.run(run())
+    return cards[0]
+
+
+async def status(cog, interaction):
+    view = fri_panel.HomeView(cog, 10)
+    await next(item for item in view.children if getattr(item, 'label', None) == 'Status').callback(interaction)
+
+
+async def usage_card(cog, interaction):
+    view = fri_panel.SettingsView(cog, 10)
+    await next(item for item in view.children if getattr(item, 'label', None) == 'Usage').callback(interaction)
+
+
+GUARDED = {'provider': 'chatgpt', 'claude_spend_guard': True}
+CHOSE_OPENAI = {'provider': 'chatgpt', 'model_provider': 'chatgpt'}
+
+
+@pytest.mark.parametrize('with_key,state,lines', [
+    (True, {}, ['Chat: **claude-opus-5-6** · high · Claude API', 'Backup: **gpt-6.3-astra** · high · OpenAI API']),
+    (False, {}, ['Chat: **claude-opus-5-6** · high · Claude API', 'Backup: **gpt-6.2-sol** · high · ChatGPT plan']),
+    (True, GUARDED, ['Chat: **gpt-6.3-astra** · high · OpenAI API']),
+    (False, GUARDED, ['Chat: **gpt-6.2-sol** · high · ChatGPT plan']),
+    (True, CHOSE_OPENAI, ['Chat: **gpt-6.2-sol** · high · OpenAI API', 'Backup: **claude-opus-5-6** · high · Claude API'])])
+def test_status_and_the_chat_model_card_name_what_answers(monkeypatch, request, with_key, state, lines):
+    if with_key:
+        request.getfixturevalue('key')
+    assert screen(monkeypatch, status, state).description.split('\n') == [
+        'Coding: on', *lines, 'Release: `abc`', '', 'No requests yet.']
+    shown = screen(monkeypatch, fri_panel.show_chat_models, {**state, 'effort': 'high'}).description.split('\n')
+    assert shown == [*lines, 'OpenAI model setting: **gpt-6.2-sol** · **high**', 'Claude reply model: **Automatic**.',
+                     *(['Claude is paused by the monthly spend guard.'] if state is GUARDED else [])]
+
+
+def test_the_provider_menu_names_the_key(key):
+    [menu] = [item for item in panel().children if getattr(item, 'placeholder', None) == 'Reply provider and Claude model']
+    assert (menu.options[0].label, menu.options[0].value) == ('OpenAI API', 'chatgpt')
+
+
+def test_the_usage_card_names_the_plan_only_without_a_key(claude, key, monkeypatch):  # noqa: F811
+    card = screen(monkeypatch, usage_card)
+    assert card.title == 'Usage' and card.description.startswith('OpenAI calls are billed to your API key.')
+    assert card.description.endswith('[OpenAI usage](https://platform.openai.com/usage)')
+    chat = card.description.replace('**Development (Claude plan)**', '').lower()  # Gene's worker has its own plan.
+    assert not [word for word in ('plan', 'subscription', 'chatgpt', 'quota') if word in chat]
+    monkeypatch.delenv('FRI_OPENAI_KEY_FILE')
+    card = screen(monkeypatch, usage_card)
+    assert card.title == 'Subscription usage'
+    assert card.description.startswith('Uses your ChatGPT plan. No app token budget. Counts are recorded usage, not '
+                                       'remaining quota.\nWhen the plan is rate limited, replies fall back to Claude')
+    assert card.description.endswith('[Account limits and resets](https://chatgpt.com/settings/usage)')
+
+
+def test_the_month_adds_openais_spend_only_when_some_was_recorded():
+    rows = [{'provider': 'claude', 'cost_micros': 1_500_000}, {'provider': 'chatgpt', 'cost_micros': None, 'unknown_cost_attempts': 4}]
+    line = 'claude spend this UTC month: **$1.50**'
+    assert claude_month_to_date(rows) == line
+    rows += [{'provider': 'chatgpt', 'cost_micros': 2_000_000}, {'provider': 'chatgpt', 'cost_micros': 340_000}]
+    assert claude_month_to_date(rows) == line + '\nopenai api spend this UTC month: **$2.34**'
+
+
+@pytest.mark.parametrize('with_key,word', [(True, 'openai'), (False, 'subscription')])
+def test_a_refreshed_model_list_is_named_for_its_provider(request, with_key, word):
+    if with_key:
+        request.getfixturevalue('key')
+    agent = an_agent(SimpleNamespace(models=AsyncMock(return_value=[SOL])), {})
+    agent.fri.owner_id = 10
+    agent.fri.guild_id = 123
+    asked = SimpleNamespace(author=SimpleNamespace(id=10), guild=None, reply=AsyncMock(), id=5,
+                            channel=SimpleNamespace(id=1, parent_id=None))
+    asyncio.run(agent.owner_control(asked, 'refresh your models'))
+    assert asked.reply.await_args.args[0] == f'available {word} models: gpt-6.2-sol. selected models were kept.'
+
+
+# What the owner hears.
+def listen(subject):
+    sent = []
+    channel = Mock(spec=discord.DMChannel, id=5, guild=None, recipient=SimpleNamespace(id=7))
+    channel.send = AsyncMock(side_effect=lambda text, **_: sent.append(text))
+    subject.get_user = lambda _: SimpleNamespace(create_dm=AsyncMock(return_value=channel))
+    return sent
+
+
+def tick(subject):
+    asyncio.run(subject.subscription_notice())
+
+
+DAY = 86400
+NOON = time.time() // DAY * DAY + DAY / 2  # Today at 12:00 UTC.
+
+
+@pytest.mark.parametrize('reason', ['auth', 'limit'])
+def test_the_owner_hears_once_a_day_that_the_key_was_refused(bot, monkeypatch, reason):  # noqa: F811
+    clock, gmtime = [NOON], time.gmtime
+    monkeypatch.setattr(runtime.time, 'gmtime', lambda at=None: gmtime(clock[0] if at is None else at))
+    sent = listen(bot)
+    bot.chat.openai_refused = {'reason': reason, 'at': NOON - 60}
+    tick(bot)
+    bot.chat.openai_refused = {'reason': reason, 'at': NOON}  # Again the same day.
+    tick(bot)
+    restarted = runtime.Fri()  # Same data directory, nothing in memory.
+    restarted.chat.openai_refused, restarted.get_user = bot.chat.openai_refused, bot.get_user
+    tick(restarted)
+    assert sent == [runtime.OPENAI_NOTICES[reason]]
+    clock[0] += DAY
+    tick(bot)
+    assert len(sent) == 1  # Yesterday's failure isn't news.
+    bot.chat.openai_refused = {'reason': reason, 'at': NOON + DAY}
+    tick(bot)
+    assert sent == [runtime.OPENAI_NOTICES[reason]] * 2
+
+
+def test_both_providers_notices_go_out_and_a_cleared_one_stays_quiet(bot, key):  # noqa: F811
+    sent = listen(bot)
+    tick(bot)
+    assert sent == []
+    bot.chat.claude_off = (time.monotonic() + 600, 'billing', time.time())
+    bot.chat.openai_refused = {'reason': 'auth', 'at': time.time()}
+    tick(bot)
+    assert sent == [runtime.CLAUDE_NOTICES['billing'].replace('the chatgpt plan', 'the openai api'), runtime.OPENAI_NOTICES['auth']]
+    assert 'stay on the openai api.' in sent[0] and 'chatgpt' not in ''.join(sent)
+
+
+def test_the_plans_sign_in_notice_is_only_for_the_plan(bot, key, monkeypatch):  # noqa: F811
+    sent = listen(bot)
+    bot.chat.subscription.refused = 1
+    tick(bot)
+    assert sent == []
+    monkeypatch.delitem(runtime.os.environ, 'FRI_OPENAI_KEY_FILE')
+    tick(bot)
+    assert sent == [runtime.SIGN_IN_NOTICE]
+
+
+@pytest.mark.parametrize('event,reason', [((401, 'private body'), 'auth'), (refusal(429, LIMITS[0]), 'limit')])
+def test_neither_the_key_nor_the_body_reaches_the_health_file_the_receipts_the_logs_or_the_owner(
+        bot, claude, key, caplog, event, reason):  # noqa: F811
+    caplog.set_level(logging.DEBUG)
+    FakeClaude.outcome = limited()
+    bot.chat, _ = openai(event)
+    bot.deliver_usage, bot.agent, sent = Mock(), None, listen(bot)
+    bot.is_ready = lambda: False
+    with pytest.raises(runtime.commands.UserFeedbackCheckFailure, match='wallet'):
+        asyncio.run(bot.chat_once('hi', context(**CLAUDE)))
+    asyncio.run(runtime.Fri.health.coro(bot))
+    tick(bot)
+    health = json.loads((bot.data / 'fri-health.json').read_text())
+    assert set(health['openai_refused']) == {'reason', 'at'} and health['openai_refused']['reason'] == reason
+    kept = caplog.text + ''.join(path.read_text() for path in bot.data.rglob('*.json')) + ''.join(sent)
+    assert len(sent) == 1 and KEY not in kept and 'private body' not in kept
