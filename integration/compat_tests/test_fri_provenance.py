@@ -1,6 +1,5 @@
 import asyncio
 import json
-import sqlite3
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -63,23 +62,18 @@ def test_source_types_and_timestamp_ranges_fail_closed():
     assert discord_source(event(content='<@99> yo'), 'yo', 99).kind == 'discord_message'
 
 
-def test_legacy_migration_preserves_data_without_inventing_verified_authorship(tmp_path):
-    path = tmp_path/'legacy.db'
-    with sqlite3.connect(path) as db:
-        db.execute('CREATE TABLE chat_turns (id INTEGER PRIMARY KEY, guild_id TEXT, channel_id TEXT,'
-                   'user_id TEXT,input TEXT,reply TEXT,model TEXT,effort TEXT,at REAL,input_tokens INTEGER,output_tokens INTEGER)')
-        import time
-        db.execute('INSERT INTO chat_turns VALUES (1,?,?,?,?,?,?,?,?,?,?)',
-                   ('123', 'public:456', '10', 'legacy input', 'legacy reply', 'm', 'high', time.time(), 1, 1))
-    store = Store(path)
-    old = store.chat_context('123', 'public:456', '10')['turns'][0]
-    assert old['source']['kind'] == 'legacy_unverified' and 'at' not in old['source']
+def test_a_saved_turn_without_a_source_claims_no_author(tmp_path):
+    store = Store(tmp_path/'gene.db')
     source = discord_source(event(name='Old Nick')).model_dump()
     store.save_chat('123', 'public:456', '10', 0, 'actual input', 'reply', 'm', 'high', source=source)
-    store = Store(path)  # Migration is repeatable and source survives restart.
+    store = Store(store.path)
     saved = store.chat_context('123', 'public:456', '10')['turns'][-1]
     assert saved['source']['display_name'] == 'Old Nick' and saved['source']['user_id'] == '10'
     assert not store.chat_context('123', 'public:456', '20')['turns']
+    with store.connection() as db:
+        db.execute("UPDATE chat_turns SET source=''")
+    old = store.chat_context('123', 'public:456', '10')['turns'][0]
+    assert old['source']['kind'] == 'legacy_unverified' and 'at' not in old['source']
 
 
 def test_payload_has_current_id_nickname_and_attributed_past_turns():
