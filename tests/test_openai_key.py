@@ -2,6 +2,7 @@
 model, its refusals reach the owner, and without it nothing changes. Offline: both providers are fakes."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -20,6 +21,7 @@ from test_reply_receipts import bot as bot  # noqa: F401
 
 from fri import fri as runtime
 from fri import fri_member_summary, fri_panel, fri_patch_notes, fri_reply_checks
+from fri.fri_actions import Actions
 from fri.fri_agent import Agent
 from fri.fri_agent_model import STRING, analyze, obj
 from fri.fri_chat import CUT_OFF, RATE_LIMITED, Chat, ChatResult
@@ -138,41 +140,77 @@ def test_the_key_is_read_for_every_call(claude, key):  # noqa: F811
     assert [request.headers['authorization'] for request in sent] == ['Bearer ' + KEY, 'Bearer sk-synthetic-second']
 
 
-def summary_agent(chat, claim=None):
-    """As much of an Agent as the calls outside Claude's routing need."""
+INTERNAL = {'run': '{"answer": "ok"}', 'owner settings': '{"answer": "other"}', 'web': None,
+            'reply checks': '{"findings": []}', 'member summary': '{"summary": "likes tea"}'}
+
+
+def internal(name, chat, monkeypatch, withdrawn=False):
+    """One of Fri's own calls with OpenAI the owner's choice, its message taken back meanwhile if `withdrawn`: the
+    receipts it queued."""
+    claim, seen = {'id': 'a'*32, 'model': SOL, 'effort': 'high', 'pairs': [], 'previous': None, 'exchanges': [
+        {'conversation_id': 'c', 'saved_at': 1, 'messages': ['1'], 'message': 'i like tea'}]}, []
+
     async def api(method, path, payload=None):
-        return claim if path.endswith('/claim') else {'ok': True}
-    return SimpleNamespace(slots=asyncio.Semaphore(1), state=OPENAI, record=AsyncMock(),
-                           saved_turns=SimpleNamespace(withholding=lambda: False),
-                           fri=SimpleNamespace(chat=chat, api=AsyncMock(side_effect=api)))
+        if path.endswith('/claim'):
+            return claim
+        return state if path == '/agent/state' else {'ready': not withdrawn, 'ok': True}
 
+    async def fenced():
+        if withdrawn:
+            raise AuthorErased()
+    changed = AsyncMock(side_effect=[set()] + [{'1'} if withdrawn else set()] * 2)
+    monkeypatch.setattr(fri_member_summary, 'changed', changed)
+    monkeypatch.setattr(fri_member_summary, 'readable', lambda *_: True)
+    state = {**OPENAI, 'config': {'attention_model': SOL, 'attention_effort': 'high'}}
+    agent = an_agent(chat, state)
+    agent.fri.api, agent.queue_usage = AsyncMock(side_effect=api), lambda *a, **k: seen.append((a, k))
+    agent.saved_turns = SimpleNamespace(withholding=lambda: False, withheld=lambda ids: False)
+    erased = AsyncMock(return_value=withdrawn)
+    actions = SimpleNamespace(agent=agent, fri=agent.fri, model=SOL, effort='high', fenced=fenced)
 
-def unrouted(name, chat):
     async def run():
-        if name == 'background':
-            return (await analyze(chat, 'Check.', {}, SOL, 'high', SCHEMA))[2]
-        if name == 'fenced':
-            return (await Agent.fenced(summary_agent(chat), AsyncMock(return_value=False), 'Check.', {}, SOL, 'high', SCHEMA))[2]
-        if name == 'reply checks':
-            agent = summary_agent(chat, {'id': 'a'*32, 'pairs': [], 'model': SOL, 'effort': 'high'})
-            await fri_reply_checks.check(agent)
-            return agent.record.await_args.args[4] if agent.record.await_args else 'failed'
-        agent = summary_agent(chat)  # Nothing to claim: only its early sign-in runs.
-        await fri_member_summary.build(agent)
-        return 'completed' if agent.fri.api.await_args else 'failed'
-    return asyncio.run(run())
+        await {'run': lambda: agent.run('summary', 'Check.', {}, SCHEMA, model=SOL, effort='high', erased=erased),
+               'owner settings': lambda: agent.settings_requested('be nicer', erased),
+               'web': lambda: Actions.lookup_public(actions, 'What happened?'),
+               'reply checks': lambda: fri_reply_checks.check(agent),
+               'member summary': lambda: fri_member_summary.build(agent)}[name]()
+    with contextlib.suppress(AuthorErased):
+        asyncio.run(run())
+    return seen
 
 
-@pytest.mark.parametrize('name', ['background', 'fenced', 'reply checks', 'member summary'])
-def test_calls_outside_claudes_routing_use_the_key_too(key, name):
-    reply = json.dumps({'findings': []}) if name == 'reply checks' else '{"answer": "ok"}'
-    chat, sent = openai((200, sse({'type': 'response.completed', 'response': {'usage': USAGE, 'output': [
-        {'type': 'message', 'content': [{'type': 'output_text', 'text': reply}]}]}})))
-    assert unrouted(name, chat) == 'completed'
-    assert [(request.headers['authorization'], body(request)['model']) for request in sent] == (
-        [] if name == 'member summary' else [('Bearer ' + KEY, SOL)])  # The stored model: no provider is named.
+def told(name):
+    return answer('web') if name == 'web' else (200, sse({'type': 'response.completed', 'response': {
+        'usage': USAGE, 'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': INTERNAL[name]}]}]}}))
+
+
+@pytest.mark.parametrize('name', INTERNAL)
+def test_with_openai_chosen_fris_own_calls_keep_their_request_and_report_its_cost(claude, key, monkeypatch, name):  # noqa: F811
+    chat, sent = openai(told(name), token=lambda: 'plan-token')
+    [(call, extra)] = internal(name, chat, monkeypatch)
+    assert (call[1:3], call[4], extra['cost_micros']) == ((SOL, 'high'), 'completed', 12530 if name == 'web' else 2530)
+    monkeypatch.delenv('FRI_OPENAI_KEY_FILE')
+    [(call, extra)] = internal(name, chat, monkeypatch)
+    assert (call[1:3], call[4], extra.get('cost_micros')) == ((SOL, 'high'), 'completed', None)
+    assert [request.headers['authorization'] for request in sent] == ['Bearer ' + KEY, 'Bearer plan-token']
+    assert sent[0].content == sent[1].content and FakeClaude.requests == []
+
+
+@pytest.mark.parametrize('name', INTERNAL)
+def test_with_openai_chosen_a_withdrawn_message_or_a_missing_key_sends_nothing(claude, key, monkeypatch, name):  # noqa: F811
+    chat, sent = openai(told(name))
+    assert internal(name, chat, monkeypatch, withdrawn=True) == []
     key.unlink()
-    assert unrouted(name, chat) == 'failed' and len(sent) == (name != 'member summary')
+    internal(name, chat, monkeypatch)
+    assert sent == [] and chat.openai_refused['reason'] == 'auth' and FakeClaude.requests == []
+
+
+@pytest.mark.parametrize('name', INTERNAL)
+def test_with_openai_chosen_a_refused_call_of_fris_own_is_not_handed_to_claude(claude, key, monkeypatch, name):  # noqa: F811
+    chat, sent = openai(refusal(429, LIMITS[0]))
+    [(call, extra)] = internal(name, chat, monkeypatch)
+    assert (call[1:3], call[4], extra['cost_micros']) == ((SOL, 'high'), 'failed', None)
+    assert len(sent) == 1 and FakeClaude.requests == []
 
 
 def test_the_patch_notes_draft_uses_the_key_and_reports_its_cost(claude, key, monkeypatch, tmp_path):  # noqa: F811

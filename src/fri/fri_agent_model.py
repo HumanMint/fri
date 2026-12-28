@@ -33,9 +33,9 @@ PROGRESS = contextvars.ContextVar('fri_progress', default=None)  # The running h
 
 
 def routing_enabled(agent):
-    """Use staged background routing once Claude is selected, including the plan fallback."""
+    """Use staged background routing once Claude is selected, including the plan fallback, or to keep a keyed call's cost."""
     state = getattr(agent, 'state', {})
-    return state.get('model_provider', state.get('provider')) == 'claude'
+    return keyed() or state.get('model_provider', state.get('provider')) == 'claude'
 
 
 def progress():
