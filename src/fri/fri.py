@@ -47,7 +47,7 @@ from .fri_memory_tools import schedule_reflect
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_outcomes import fallback
 from .fri_panel import HomeView, authorized, card, reply, sessions
-from .fri_provider import save_receipt
+from .fri_provider import keyed, save_receipt
 from .fri_reports import ReportButton
 from .fri_requests import DraftView
 from .fri_reviews import ReviewButton, notify_owner
@@ -73,6 +73,11 @@ CLAUDE_NOTICES = {
                   'the chatgpt plan. check the api key and the console’s spending limit.'),
     'billing': ('heads up: claude’s api refused me (billing), so replies skip it for 15 minutes at a time and stay '
                      'on the chatgpt plan. check the api key and the console’s spending limit.')}
+OPENAI_NOTICES = {  # By Chat.openai_refused's reason.
+    'auth': ('heads up: openai’s api refused my key (auth), so i’ve got no openai backup until it’s fixed. '
+             'check the api key and its permissions in openai’s console.'),
+    'limit': ('heads up: openai’s api says my key is out of credit or over its limit, so i’ve got no openai backup '
+              'until that changes. check the credit and the spending limits in openai’s console.')}
 FIRST_PROFILE_ALONE = ('-# i kept a small note from this, and it follows you around the server. what you’re working '
                             'on stays where you said it. ask “what do you remember about me?” or say “forget me” any time.')
 FIRST_HERE_ALONE = ('-# i kept a small note from this, something you like or are working on, just for this chat. '
@@ -1715,22 +1720,27 @@ class Fri(discord.Client):
         """One owner DM per refused sign-in, counting a usable token in between as the end of one."""
         try:
             refused = self.chat.subscription.refused
-            if refused is not None and refused != self.noticed_refusal:
+            if refused is not None and refused != self.noticed_refusal and not keyed():
                 owner = self.get_user(self.owner_id) or await self.fetch_user(self.owner_id)
                 channel = await owner.create_dm()  # Opened here, so a failure to open it retries next tick.
                 self.noticed_refusal = refused  # At most once: a send whose response was lost isn't repeated.
                 await channel.send(SIGN_IN_NOTICE, allowed_mentions=NO_MENTIONS)
             day = time.strftime('%Y-%m-%d', time.gmtime())
-            notice = self.data / 'claude-notice.json'  # The UTC day the owner last heard Claude is skipped.
-            try:
-                noticed = json.loads(notice.read_text()).get('day')
-            except (OSError, ValueError, AttributeError):
-                noticed = None
-            if (latch := self.chat.latched()) and noticed != day:  # Once a day while Claude is skipped, restarts too.
-                owner = self.get_user(self.owner_id) or await self.fetch_user(self.owner_id)
-                channel = await owner.create_dm()
-                private_json(notice, {'day': day})
-                await channel.send(CLAUDE_NOTICES[latch['reason']], allowed_mentions=NO_MENTIONS)
+            for name, trouble, texts in (('claude', self.chat.latched(), CLAUDE_NOTICES),
+                                         ('openai', self.chat.openai_refused, OPENAI_NOTICES)):
+                notice = self.data / f'{name}-notice.json'  # The UTC day the owner last heard of it.
+                try:
+                    noticed = json.loads(notice.read_text()).get('day')
+                except (OSError, ValueError, AttributeError):
+                    noticed = None
+                # Once a day while it lasts, restarts too; a failure `at` an earlier day isn't news again.
+                if trouble and noticed != day and time.strftime('%Y-%m-%d', time.gmtime(trouble.get('at'))) == day:
+                    owner = self.get_user(self.owner_id) or await self.fetch_user(self.owner_id)
+                    channel = await owner.create_dm()
+                    private_json(notice, {'day': day})
+                    text = texts[trouble['reason']]
+                    await channel.send(text.replace('the chatgpt plan', 'the openai api') if keyed() else text,
+                                       allowed_mentions=NO_MENTIONS)
         except Exception as exc:  # A failed lookup retries next tick; a failed send waits for the next refusal.
             LOG.warning('Owner sign-in notice not sent: %s', type(exc).__name__)
 
@@ -1798,6 +1808,7 @@ class Fri(discord.Client):
             'channel_withdrawals': self.agent.channel_withdrawals.status() if self.agent else None,
             'rejected_usage': len(list((self.data / 'usage' / 'rejected').glob('*.json'))),
             'claude_skipped': self.chat.latched(),  # After a billing or auth failover: why and until when.
+            'openai_refused': self.chat.openai_refused,  # The API key's last refusal: why and when, null once a call works.
             'guild_connected': bool(self.is_ready() and guild and not guild.unavailable),
             'jpcall_budget': budget,
             'sha': os.getenv('FRI_RELEASE_SHA', 'development'), 'guild_id': self.guild_id,
