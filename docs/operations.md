@@ -849,6 +849,8 @@ the other.
 Rollback changes the image/configuration against **current** data. It never restores
 an old controller database, reminder/post receipt, erased memory or subscription
 session. Data snapshots are disaster-recovery evidence, not automatic rollback inputs.
+Fri no longer upgrades a database from before 1.1.0. To open a copy of one, start Fri 1.1.0 on that copy
+once, then the current version.
 The rollback phases put the previous image back; the guide says what to do when a phase fails. A failed
 recovery requires operator attention.
 
