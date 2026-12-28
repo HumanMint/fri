@@ -127,6 +127,8 @@ def test_dependencies_are_checked_and_bounded(world):
                          [{'user_id': str(i), 'generation': 0} for i in range(1, 202)]):
         assert check(client, {**base, 'summary_dependencies': dependencies}).status_code == 422
     assert check(client, base).json() == {'ok': True}  # An older Fri sends none, and is checked as before.
-    assert check(client, {**base, 'summary_dependencies': depending(0)}).json() == {'ok': True}  # Nothing yet: zero.
+    assert check(client, {**base, 'summary_dependencies': depending(0)}).status_code == 409  # No summary to draw on.
+    summarized(client, store)
+    assert check(client, {**base, 'summary_dependencies': depending(0)}).json() == {'ok': True}
 
 

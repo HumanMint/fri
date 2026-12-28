@@ -1213,15 +1213,15 @@ class Store:
     @staticmethod
     def _dependencies_unchanged(db, guild_id, dependencies):
         """A turn that may repeat another reply of Fri's drawn on a member's summary fails closed once that summary went
-        or lapsed, as one drawing on the member's own does (fri #193), or while it's held back (HumanMint/fri#355). The
-        refusal names nobody."""
-        from .fri_member_summary import generation, held, lapsed
+        or lapsed, as one drawing on the member's own does (fri #193), or while it's held back (HumanMint/fri#355). No
+        summary is a refusal whatever the generation: erasing one takes its count too. The refusal names nobody."""
+        from .fri_member_summary import generation, held, lapsed, summary_row
         for item in dependencies:
             if lapsed(db, guild_id, item['user_id']):
                 db.commit()  # As for the member's own (see _summary_unchanged).
                 raise Conflict(DEPENDENCY_CHANGED)
-            if (generation(db, guild_id, item['user_id']) != item['generation'] or
-                    held(db, guild_id, item['user_id'])):
+            if (summary_row(db, guild_id, item['user_id']) is None or held(db, guild_id, item['user_id']) or
+                    generation(db, guild_id, item['user_id']) != item['generation']):
                 raise Conflict(DEPENDENCY_CHANGED)
 
     def check_authors(self, authors):
