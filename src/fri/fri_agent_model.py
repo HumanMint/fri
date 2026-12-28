@@ -164,10 +164,10 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
                     if sum(map(len, parts.values())) > 20000:
                         return Analysis({}, counters, 'invalid_output', model=model)
                     if ended := openai_ended(chat, event, model, paid, parts, ('subscription_sharing_usage_limit_exceeded',)):
-                        counters, cost, limited = ended
+                        counters, cost, limited, status = ended
                         if limited:
-                            raise Failover('usage_limit', Analysis({}, counters, 'failed', cost, model))
-                        final, status = event.get('response', {}), event['type'].split('.')[1]
+                            raise Failover('usage_limit', Analysis({}, counters, status, cost, model))
+                        final = event.get('response', {})
                         if status != 'completed':
                             return Analysis({}, counters, status, cost, model)
                         text = ''.join(p.get('text', '') for item in final.get('output', [])

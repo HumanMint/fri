@@ -222,8 +222,8 @@ async def openai_failover(chat, response, paid):
 
 
 def openai_ended(chat, event, model, paid, produced, unpaid=('usage_limit',)):
-    """(counters, cost, limited) for the event that ends an OpenAI stream, None for any other. `limited`: what to say when
-    a usage limit ended it before any output, after answering 200 (2026-11-23); `unpaid`: the plan's codes for that."""
+    """(counters, cost, limited, status) for the event that ends an OpenAI stream, None for any other. `limited`: what to
+    say when a usage limit ended it before any output, after a 200 (2026-11-23); `unpaid`: the plan's codes for that."""
     kind, final = event.get('type'), event.get('response') or {}
     error = event if paid and kind == 'error' else final.get('error')
     code = str(error.get('code') if isinstance(error, dict) and kind in ('error', 'response.failed', 'response.incomplete') else '')
@@ -237,7 +237,7 @@ def openai_ended(chat, event, model, paid, produced, unpaid=('usage_limit',)):
     tokens, output, cached = (counters[key] for key in ('input_tokens', 'output_tokens', 'cached_input_tokens'))
     read, written = cached or 0, details.get('cache_write_tokens') or 0  # Both are counted in tokens.
     cost = cost_micros(model, max(tokens-read-written, 0), output, read, written) if paid and None not in (tokens, output) else None
-    return counters, cost, RATE_LIMITED if limited else ''
+    return counters, cost, RATE_LIMITED if limited else '', 'failed' if kind == 'error' else kind.split('.')[1]
 
 
 async def events(lines):
@@ -737,12 +737,11 @@ class Chat:
                             calls.setdefault(key[0], {})['arguments'] = event.get('arguments', calls.get(key[0], {}).get('arguments', ''))
                         if (ended := openai_ended(self, event, model, paid, produced)) is None:
                             continue
-                        result.counters, result.cost_micros, limited = ended
+                        result.counters, result.cost_micros, limited, result.status = ended
                         if limited:
-                            result.status, result.error, exempt = 'failed', limited, True
+                            result.error, exempt = limited, True
                             raise Failover('usage_limit', result)
                         final = event.get('response') or {}
-                        result.status = kind.split('.')[1]
                         if refused or any(part.get('type') == 'refusal' for item in final.get('output', [])
                                           if item.get('type') == 'message' for part in item.get('content', [])):
                             result.status, result.error, result.failover = 'failed', REFUSED, 'refusal'

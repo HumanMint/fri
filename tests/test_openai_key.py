@@ -332,6 +332,20 @@ def test_a_limit_after_some_output_is_told_but_is_not_a_failover(claude, key, cl
     assert (chat.openai_refused or {}).get('reason') == state
 
 
+# How a limited stream ended.
+@pytest.mark.parametrize('with_key', [True, False])
+@pytest.mark.parametrize('client', CLIENTS)
+@pytest.mark.parametrize('ending', ['failed', 'incomplete'])
+def test_a_limited_answer_keeps_the_status_it_ended_with(claude, request, with_key, client, ending):  # noqa: F811
+    if with_key:
+        request.getfixturevalue('key')
+    FakeClaude.outcome = limited()
+    chat, _ = openai((200, sse({'type': 'response.' + ending, 'response': {'error': {'code': PLAN_LIMIT}}})),
+                     token=lambda: 'plan-token')
+    _, seen = ask(client, chat, OPENAI)
+    assert (seen[0][3].status, seen[0][4]) == (ending, None if client == 'web' and not with_key else 'usage_limit')
+
+
 @pytest.mark.parametrize('client', CLIENTS)
 def test_a_completed_answer_is_never_a_limit(claude, key, client):  # noqa: F811
     chat, _ = openai((200, sse({'type': 'response.completed', 'response': {'error': {'code': LIMITS[0]}}})))
