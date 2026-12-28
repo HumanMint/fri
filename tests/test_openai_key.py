@@ -407,6 +407,15 @@ def test_a_web_lookup_that_fails_after_searching_keeps_its_cost(claude, key):  #
         assert result[2] != 'completed' and seen[0][3].cost_micros == 2530 + searches*10_000
 
 
+def test_a_web_lookup_ended_by_a_limit_keeps_the_cost_of_the_searches_it_lists(claude, key):  # noqa: F811
+    output = [{'type': 'web_search_call', 'id': f's{n}', 'status': 'completed', 'action': {'type': 'search'}} for n in range(2)]
+    FakeClaude.outcome = limited()
+    chat, _ = openai((200, sse({'type': 'response.failed', 'response': {
+        'usage': USAGE, 'output': output, 'error': {'code': LIMITS[0]}}})))
+    _, seen = ask('web', chat, OPENAI)
+    assert (seen[0][3].cost_micros, seen[0][4], len(FakeClaude.requests)) == (2530 + 20_000, 'usage_limit', 1)
+
+
 def test_a_receipt_carries_a_cost_whenever_there_is_one(tmp_path):
     report = {'attempt_id': 'a', 'model': SOL}
     assert save_receipt(tmp_path, report, 'chatgpt', 7) == {**report, 'provider': 'chatgpt', 'cost_micros': 7}

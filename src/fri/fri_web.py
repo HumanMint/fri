@@ -132,14 +132,14 @@ async def plan_web(chat, messages, instruction, model, effort, limit, ready, dea
                     if (ended := openai_ended(chat, event, model, keyed(), calls or items or text_parts, ())) is None:
                         continue
                     counters, cost, limited, status = ended
-                    if limited:
-                        raise Failover('usage_limit', Analysis({'error': limited}, counters, status, cost, model))
                     final = event.get('response') or {}
                     items |= {item['id']: item for item in final.get('output') or ()}
                     if cost is not None:  # Each search has its own price; opening a page has none.
                         cost = min(cost + WEB_SEARCH_MICROS * sum(
                             (i.get('action') or {}).get('type') in (None, 'search') for i in {**calls, **items}.values()
                             if i.get('type') == 'web_search_call'), MAX_COST_MICROS)
+                    if limited:
+                        raise Failover('usage_limit', Analysis({'error': limited}, counters, status, cost, model))
                     if status != 'completed':
                         break
                     if sum(i.get('type') == 'web_search_call' for i in items.values()) > limit:
