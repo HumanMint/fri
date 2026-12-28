@@ -1,5 +1,6 @@
 """Owner DM notifications. Decisions always go back through the trusted controller."""
 
+import contextlib
 import io
 import logging
 
@@ -76,7 +77,8 @@ def review_message(notice, tell=False):
             'building': CHECKING if repair else allowed_text('on'),
             'approved': SHIPPING, 'deploying': SHIPPING, 'deployed': "it's live.",
             'failed': GAVE_UP + result,
-            'needs_attention': result if job.get('proposal') else GAVE_UP + result,  # A finished change was no failure.
+            # A finished change was no failure. An erasure leaves no reason.
+            'needs_attention': (result or 'this one was dropped.') if job.get('proposal') else GAVE_UP + result,
             'closed': result + ' no code written.'}.get(state, 'this one was dropped.')
         label = 'Repair' if repair else 'Request'
         embed = discord.Embed(title=f"{label} {job['id']}", description=description[:3800], colour=0x5865F2)
@@ -118,7 +120,8 @@ def review_message(notice, tell=False):
 
 
 async def deliver_review(cog, notice):
-    """Send to the configured owner only, or edit that request's previous DM."""
+    """To the configured owner only, one DM per request. Discord announces no edit, so a question or an outcome is sent
+    anew and replaces the last DM; anything else edits it, as does what an erasure changes about an old request."""
     if not cog.owner_id:
         raise ValueError('Fri owner is not configured')
     owner = cog.get_user(cog.owner_id) or await cog.fetch_user(cog.owner_id)
@@ -130,14 +133,21 @@ async def deliver_review(cog, notice):
         except discord.NotFound:
             pass
     from .fri_fixes import offers_tell
+    job = notice['job']
+    news = notice['phase'] != 'status' or (job['state'] in ('deployed', 'closed', 'failed', 'needs_attention') and
+                                           not job['source_id'].startswith('erased:'))
     embed, attachment, view = review_message(notice, tell=offers_tell(cog, notice))
     try:
-        if previous:
-            if previous.author.id != cog.user.id:
-                raise ValueError('Review message is not authored by Fri')
+        if previous and previous.author.id != cog.user.id:
+            raise ValueError('Review message is not authored by Fri')
+        if previous and not news:
             return await previous.edit(content=None, embed=embed, attachments=[attachment], view=view,
                                        allowed_mentions=NO_MENTIONS)
-        return await channel.send(embed=embed, file=attachment, view=view, allowed_mentions=NO_MENTIONS)
+        message = await channel.send(embed=embed, file=attachment, view=view, allowed_mentions=NO_MENTIONS)
+        if previous:
+            with contextlib.suppress(discord.HTTPException):
+                await previous.delete()
+        return message
     finally:
         attachment.close()
 

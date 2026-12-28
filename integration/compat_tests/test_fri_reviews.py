@@ -61,21 +61,31 @@ def test_complete_request_attachment_and_suppressed_mentions():
     asyncio.run(scenario())
 
 
-def test_delivery_edits_same_owners_dm_and_disables_mentions():
+@pytest.mark.parametrize('phase,state,source,new', [
+    ('intake', 'awaiting_owner', 'message-1', True), ('release', 'review', 'repair:1', True),
+    ('status', 'deployed', 'repair:1', True), ('status', 'closed', 'repair:1', True),
+    ('status', 'failed', 'repair:1', True), ('status', 'needs_attention', 'repair:1', True),
+    ('status', 'queued', 'repair:1', False), ('status', 'building', 'repair:1', False),
+    ('status', 'approved', 'repair:1', False), ('status', 'rejected', 'repair:1', False),
+    ('status', 'deployed', 'erased:1', False)])
+def test_the_owner_gets_a_new_dm_for_every_question_and_outcome_and_an_edit_for_the_rest(phase, state, source, new):
     async def scenario():
-        previous = SimpleNamespace(author=SimpleNamespace(id=99), edit=AsyncMock())
+        gone = discord.NotFound(SimpleNamespace(status=404, reason=''), '')
+        previous = SimpleNamespace(author=SimpleNamespace(id=99), edit=AsyncMock(), delete=AsyncMock(side_effect=gone))
         channel = SimpleNamespace(id=100, fetch_message=AsyncMock(return_value=previous), send=AsyncMock())
         owner = SimpleNamespace(create_dm=AsyncMock(return_value=channel))
         cog = SimpleNamespace(owner_id=10, user=SimpleNamespace(id=99),
             get_user=Mock(return_value=owner), fetch_user=AsyncMock())
-        await deliver_review(cog, notice())
-        previous.edit.assert_awaited_once()
-        channel.send.assert_not_awaited()
-        assert previous.edit.await_args.kwargs['allowed_mentions'].everyone is False
+        item = {**notice(), 'phase': phase, 'reference': 'b' * 40}
+        item['job'].update(state=state, source_id=source)
+        await deliver_review(cog, item)
+        used, other = (channel.send, previous.edit) if new else (previous.edit, channel.send)
+        used.assert_awaited_once()
+        other.assert_not_awaited()
+        assert used.await_args.kwargs['allowed_mentions'].everyone is False and previous.delete.await_count == new
         # A stored channel ID cannot redirect a notification away from the configured owner.
-        other = {**notice(), 'channel_id': '666'}
-        await deliver_review(cog, other)
-        channel.send.assert_awaited_once()
+        await deliver_review(cog, {**item, 'channel_id': '666'})
+        assert channel.send.await_count == 1 + new
         cog.get_user.assert_called_with(10)
     asyncio.run(scenario())
 
@@ -154,6 +164,8 @@ def test_a_finished_change_that_no_longer_fits_is_no_failed_try():
         item = {**notice(), 'phase': 'status', 'coding': 'on'}
         item['job'].update(state='needs_attention', result='gene changed in the meantime.', proposal={'sha': 'b' * 40})
         assert said(item)[0].description == 'gene changed in the meantime.'
+        item['job']['result'] = ''  # After an erasure.
+        assert said(item)[0].description == 'this one was dropped.'
     asyncio.run(scenario())
 
 

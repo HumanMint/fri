@@ -744,7 +744,7 @@ class Actions:
                     result['repair'] = await self.fri.api('POST', '/repairs', {**self.scope,
                         'source': discord_source(latest).model_dump(), 'revision': self.revision,
                         # Never the report itself: the coding worker reads this, and its work is public.
-                        'body': f"Assessment: {result['assessment']}\n\nProposed repair: {result['proposed_request']}"})
+                        'body': clean(f"Assessment: {result['assessment']}\n\nProposed repair: {result['proposed_request']}", 5500)})
                 except ControllerRejected as exc:
                     result['repair'] = {'accepted': False, 'reason': clean(str(exc), 500)}
                 except commands.UserFeedbackCheckFailure:
