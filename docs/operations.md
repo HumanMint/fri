@@ -995,7 +995,9 @@ With `FRI_OPENAI_KEY_FILE` set, Fri uses that key for its OpenAI calls and never
 file is missing or the key is refused; only the evals' plan graders still sign in with the subscription. The key is
 read on every call, so a replaced file needs no restart. OpenAI stops calls at a spending limit only when
 "Enforce a hard limit" is on, or when the key itself has a hard limit, and spend can go slightly over it before
-they stop.
+they stop. Fri DMs the owner, at most once per UTC day, when the key is missing or refused (401 or 403) or its credit or
+limit is used up (a 429 or a failed answer that says so); an ordinary 429 or a 5xx sends no DM. Any of these failures hands
+the call to the other provider at most once, and only before any output.
 
 For a **new subscription connection**, run `uv run --no-sync python
 scripts/connect_chatgpt.py` on the trusted workstation. Its local outputs map to the
