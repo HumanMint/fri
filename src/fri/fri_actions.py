@@ -719,6 +719,7 @@ class Actions:
                   'previous_repairs': repairs}
         if state != 'completed' or gate.get('action') != 'investigate' or gate.get('source_id') != str(self.event.id):
             return result
+        answered = []
         diagnosis, _, state = await self.agent.run('investigation',
             'Read-only diagnosis of a reported Gene failure. Separate current heartbeat/poll evidence from dated '
             'receipts and the member report. A fresh heartbeat is not proof of audible playback or command success. '
@@ -731,8 +732,9 @@ class Actions:
             'a fix or grant approval yourself. New features and protected changes need the owner. '
             'Write both parts so they stand alone: describe the behavior only, with no names, quotes, IDs or links. '
             'At most 2500 characters total.',
-            evidence, DIAGNOSIS, model='gpt-6.2-sol', effort='high', erased=moved)
-        result.update(diagnosis_status=state, diagnosis_model='gpt-6.2-sol', diagnosis_effort='high')
+            evidence, DIAGNOSIS, model='gpt-6.2-sol', effort='high', erased=moved, answered=answered)
+        model, effort = answered or ('gpt-6.2-sol', 'high')
+        result.update(diagnosis_status=state, diagnosis_model=model, diagnosis_effort=effort)
         if state == 'completed':
             result.update(assessment=clean(diagnosis.get('summary', ''), 1500),
                           proposed_request=clean(diagnosis.get('proposed_request', ''), 4000))

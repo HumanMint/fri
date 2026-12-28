@@ -17,7 +17,7 @@ flowchart TB
     db[("GENE_DB<br/>controller SQLite, separate directory")]
     red["<b>Gene / Red</b> (HumanMint/gene)<br/>music and server commands"]
     claude["Claude Messages API (primary)"]
-    openai["ChatGPT plan, OpenAI Responses API (fallback)"]
+    openai["OpenAI Responses API (fallback, on the ChatGPT plan or an API key)"]
     members <--> fri
     members <--> red
     fri <-->|"in process: httpx + ASGI transport"| controller
@@ -44,7 +44,7 @@ Fri process (HumanMint/fri)
         └── HTTP with a service token ── Gene / Red
 
 Fri runtime → Claude Messages API (primary)
-Fri runtime ⇢ ChatGPT plan, OpenAI Responses API (fallback, automatic failover)
+Fri runtime ⇢ OpenAI Responses API, on the ChatGPT plan or an API key (fallback, automatic failover)
 ```
 
 </details>
@@ -103,10 +103,17 @@ A Python 3.11 package with one process per installation (`fri`, or `python -m fr
   fixes, meme reactions, reply checks, member summaries and summary rechecks. A separate watch tells the owner once per
   outage when Gene or Red is down.
 - **Model access.** `fri_chat.Chat` talks to Claude first on fresh installs (the key file is
-  `FRI_ANTHROPIC_KEY_FILE`; the controller's `model_provider` setting picks the primary) and keeps the
-  ChatGPT plan (`subscription.py`, `FRI_CHATGPT_AUTH`) as the fallback. A billing or auth failure on Claude
-  fails over to the plan, skips Claude for 15 minutes and tells the owner once a day. A monthly soft spend
-  guard also moves traffic to the plan. Model tiers map between providers in `fri_provider.py`.
+  `FRI_ANTHROPIC_KEY_FILE`; the controller's `model_provider` setting picks the primary) and keeps OpenAI
+  as the fallback, on the ChatGPT plan (`subscription.py`, `FRI_CHATGPT_AUTH`). A billing or auth failure on
+  Claude fails over to OpenAI, skips Claude for 15 minutes and tells the owner once a day. A monthly soft spend
+  guard also moves traffic to OpenAI. Model tiers map between providers in `fri_provider.py`.
+- **OpenAI API key (optional).** With `FRI_OPENAI_KEY_FILE` set, every OpenAI call except the evals' plan
+  graders uses the key in that file and never the plan, even when the key is missing or refused. While Claude
+  is the chosen provider, the backup follows the Claude model chosen for the call: an Opus model is backed up
+  by `gpt-6.3-astra` at the call's own effort, a Sonnet model by `gpt-6.2-sol` at medium, a Haiku model by
+  `gpt-6.1-terra` at medium. When OpenAI is the chosen provider, the stored OpenAI model and effort are used.
+  Each call's cost is recorded, and a refused key, or one out of credit or over its limit, is told to the owner
+  once a day. Without the setting the plan is used, with the stored model and effort.
 - **Voice.** `src/fri/persona/` (`core.py`, `assemble.py`, `rules.py`) defines the persona: casual,
   lowercase, deadpan, sassy; earnest and result-first when someone is working on a project; serious when
   the moment is. `fri_chat.py` re-exports `VOICE` and `INSTRUCTIONS`. The owner can add voice notes as a

@@ -11,7 +11,7 @@ production setup aren't part of it; see [What's left out](#whats-left-out).
 | `git`, and [`uv`](https://docs.astral.sh/uv/getting-started/installation/) | `uv` builds the environments and fetches Python 3.11 if you don't have it. |
 | A Discord application with a bot user, just for Fri | Fri's own identity and token. |
 | A test server you own, with a text channel for Fri | Fri serves one server, and you are its owner. Don't start in a real community. |
-| Model access: an Anthropic API key, a ChatGPT plan that can sign in Fri, or both ([below](#3-connect-model-access)) | Fri needs at least one to answer. |
+| Model access: an Anthropic API key, a ChatGPT plan that can sign in Fri or an OpenAI API key, or one of each ([below](#3-connect-model-access)) | Fri needs at least one to answer. |
 | Private local storage | The embedded controller stores Fri's memory in a SQLite database, in its own directory. |
 
 **About model access.** Fri talks to two providers and fails over between them:
@@ -24,11 +24,17 @@ production setup aren't part of it; see [What's left out](#whats-left-out).
   With no Anthropic key file, Fri fails over to this automatically; you can also switch the owner setting
   `model_provider` to `chatgpt`.
 
-Configure both and a billing or auth failure on Claude falls over to the plan on its own. Without either,
+- **OpenAI API key (optional).** With `FRI_OPENAI_KEY_FILE` set, Fri's OpenAI calls use that key, billed per
+  call, instead of the plan. While Claude is the chosen provider, the backup follows the Claude model: Opus →
+  `gpt-6.3-astra` at the same effort, Sonnet → `gpt-6.2-sol` at medium, Haiku → `gpt-6.1-terra` at medium.
+  Without the setting, the plan is used.
+
+Configure Claude and OpenAI, and a billing or auth failure on Claude falls over to OpenAI on its own. Without either,
 Fri still logs in, reaches its controller and answers `fri show settings`, but every reply that needs a
 model fails: members get a short notice, and the owner gets one DM. The default models map between
 providers by tier (`gpt-6.2-sol` conversation → `claude-opus-5-6`, `gpt-6.1-terra` → `claude-sonnet-5-6`,
-`gpt-6-luna` background work → `claude-haiku-5-5`), so the plan has to offer those GPT models if you use it.
+`gpt-6-luna` background work → `claude-haiku-5-5`), so the plan has to offer those GPT models if you use it. With an OpenAI API key and Claude chosen, the backups above apply
+instead.
 
 ## 1. Create Fri's Discord application
 
@@ -79,11 +85,13 @@ GENE_DB=.state/controller/gene.sqlite3
 FRI_DATA=.state/fri-data
 FRI_ANTHROPIC_KEY_FILE=.secrets/anthropic-key
 FRI_CHATGPT_AUTH=.secrets/fri-chatgpt.json
+# FRI_OPENAI_KEY_FILE=.secrets/openai-key
 FRI_CONTROLLER_LISTEN=127.0.0.1:0
 ```
 
-Keep only the model lines you use (`FRI_ANTHROPIC_KEY_FILE`, `FRI_CHATGPT_AUTH`, or both). Both default to
-container paths (`/auth/anthropic-key`, `/auth/session.json`) that don't exist on a workstation.
+Keep only the model lines you use. `FRI_ANTHROPIC_KEY_FILE` and `FRI_CHATGPT_AUTH` default to container paths
+(`/auth/anthropic-key`, `/auth/session.json`) that don't exist on a workstation. Uncomment
+`FRI_OPENAI_KEY_FILE` only if you use a key, because then the ChatGPT plan isn't used.
 
 The embedded controller uses the same IDs and tokens from this file; no separate Gene controller
 is needed. `GENE_DB` is required at startup, and its directory and Fri's data directory (`FRI_DATA`) must be
@@ -98,7 +106,7 @@ don't grant Fri anything Gene's controller doesn't.
 
 ## 3. Connect model access
 
-Pick one option, or set up both for automatic failover.
+Pick one option, or set up A with B or C for automatic failover.
 
 **Option A: Anthropic API key (the default on a fresh install).** Save your key to `.secrets/anthropic-key`
 and lock it down:
@@ -109,7 +117,7 @@ chmod 600 .secrets/anthropic-key
 ```
 
 and keep `FRI_ANTHROPIC_KEY_FILE=.secrets/anthropic-key` in `.env.local`. Never paste the key into chat, an
-issue or a commit. Fri keeps a monthly soft spend guard: past it, traffic moves to the ChatGPT plan if one is
+issue or a commit. Fri keeps a monthly soft spend guard: past it, traffic moves to OpenAI if it is
 connected.
 
 **Option B: Sign in with ChatGPT.**
@@ -125,6 +133,10 @@ answer on a local `127.0.0.1` port. On success it saves three private files in `
 a compatibility name). Fri renews the session itself and rotates its refresh token, so never run two Fri
 processes on copies of the same session. Fri sets no token budget: use counts against your plan's limits.
 Keep `FRI_CHATGPT_AUTH=.secrets/fri-chatgpt.json`.
+
+**Option C: OpenAI API key.** Save the key the same way as in option A, to `.secrets/openai-key`, and uncomment
+`FRI_OPENAI_KEY_FILE=.secrets/openai-key`. It replaces option B's sign-in. Calls are billed to the key;
+OpenAI stops them at a limit only if "Enforce a hard limit" is on or the key has a hard limit of its own.
 
 ## 4. Invite Fri
 
@@ -177,6 +189,6 @@ Plain "fri" works in the workshop and in channels the controller lists (`FRI_CHA
 | `PrivilegedIntentsRequired` | Turn on **Message Content Intent** for Fri's bot (step 1). |
 | `another fri process already owns this data directory` | A Fri is already running on this `FRI_DATA`; stop it first. |
 | Fri is online but silent | Check you're in the workshop channel, that Fri can read it, and that you turned Fri on (step 6). Fri logs why a ping went unanswered: `Mention <channel>/<message> not answered: <reason>`. |
-| Fri answers that they need a model sign-in, or couldn't renew it | Check your Anthropic key file, or run step 3 option B again. |
+| Fri answers that they need a model sign-in, or couldn't renew it | Check your Anthropic or OpenAI key file, or run step 3 option B again. |
 | `GENE_DB must be set` or `GENE_DB must be in a different directory from FRI_DATA` | Set `GENE_DB` to a file in a directory that is neither `FRI_DATA` nor inside or around it (step 2). |
 | `/fri` doesn't appear | Re-invite with the `applications.commands` scope, then restart Fri. |

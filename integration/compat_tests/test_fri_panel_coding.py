@@ -38,7 +38,7 @@ def play(tmp_path, monkeypatch):
             response = client.request(method, path, json=body, headers=headers('fri'))
             assert response.status_code == 200, response.text
             return response.json()
-        cog = SimpleNamespace(api=api, is_owner=AsyncMock(return_value=True))
+        cog = SimpleNamespace(api=api, is_owner=AsyncMock(return_value=True), chat=SimpleNamespace(latched=lambda: None))
         event = SimpleNamespace(guild_id='guild', channel_id=456, id=1, user=SimpleNamespace(id=10), message=None,
                                 channel=SimpleNamespace(parent_id=None))
         asyncio.run(scenario(store, cog, event, said))

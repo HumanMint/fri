@@ -9,8 +9,9 @@ from fri.fri_actions import Actions
 from fri.fri_chat import ChatResult
 
 
-@pytest.mark.parametrize('gate,expected_calls', [('investigate', 2), ('quiet', 1), ('failed', 1)])
-def test_failure_triage_uses_luna_then_sol_high_without_commands_or_coding(monkeypatch, tmp_path, gate, expected_calls):
+@pytest.mark.parametrize('gate,expected_calls,answered', [
+    ('investigate', 2, []), ('investigate', 2, ['gpt-6.1-terra', 'medium']), ('quiet', 1, []), ('failed', 1, [])])
+def test_failure_triage_uses_luna_then_sol_high_without_commands_or_coding(monkeypatch, tmp_path, gate, expected_calls, answered):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)
         actions = Actions(agent, 20, 1, True)
@@ -22,9 +23,14 @@ def test_failure_triage_uses_luna_then_sol_high_without_commands_or_coding(monke
         receipts = [{'channel_id': '1', 'result': {'uncertain': 'Gene restarted'}},
                     {'channel_id': '2', 'result': {'output': 'Private other channel'}}]
         fri.api = AsyncMock(side_effect=[{'revision': 0}, {'responsive': False}, {'receipts': receipts}])
-        agent.run = AsyncMock(side_effect=[
+        results = iter([
             ({'action': gate, 'source_id': str(actions.event.id)}, {}, 'failed' if gate == 'failed' else 'completed'),
             ({'summary': 'Gene restarted; cause unknown', 'proposed_request': 'Investigate lost command acknowledgements'}, {}, 'completed')])
+
+        async def run(*_, **options):
+            options.get('answered', []).extend(answered)  # Routing fills it; without it the call's own model is named.
+            return next(results)
+        agent.run = AsyncMock(side_effect=run)
         result = await actions.execute({'kind': 'gene_diagnose', 'channel_id': ''})
         assert agent.run.await_count == expected_calls
         assert agent.config['attention_model'] == 'gpt-6-luna'
@@ -32,7 +38,9 @@ def test_failure_triage_uses_luna_then_sol_high_without_commands_or_coding(monke
         if gate == 'investigate':
             kwargs = agent.run.await_args.kwargs
             assert callable(kwargs.pop('erased'))  # Fenced like a tool's own request (fri #283).
+            assert kwargs.pop('answered') == answered
             assert kwargs == {'model': 'gpt-6.2-sol', 'effort': 'high'}
+            assert [result['diagnosis_model'], result['diagnosis_effort']] == (answered or ['gpt-6.2-sol', 'high'])
             assert result['proposed_request'] == 'Investigate lost command acknowledgements'
         assert result['receipts'] == receipts[:1]
         assert [call.args[1] for call in fri.api.await_args_list] == ['/chat/context', '/controls/health', '/controls/recent']

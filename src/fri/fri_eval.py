@@ -14,7 +14,7 @@ from .fri_agent_model import analyze
 from .fri_chat import Chat, ChatResult, claude_key
 from .fri_image_eval import cases as image_cases
 from .fri_image_eval import link_cases
-from .fri_provider import TIERS, save_receipt
+from .fri_provider import TIERS, route, save_receipt
 from .fri_request_eval import VERDICT
 from .privacy import model_json
 from .state.embed import local_client
@@ -682,7 +682,7 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
         # Replies only, on the provider asked for or the controller's. Graders still use the ChatGPT plan.
         chat.force_provider = provider or status['provider']
         chat.claude_chat_model = claude_model or status.get('claude_chat_model') or ''
-        chat.claude_spend_guard = status.get('claude_spend_guard') is True
+        chat.claude_spend_guard, chat.model_provider = status.get('claude_spend_guard') is True, status.get('model_provider')
         # Unflagged runs follow the controller, which a fresh one sets to Claude: say which, so no score is misread.
         source = '--provider' if provider else "the controller's model_provider"
         if provider:
@@ -731,9 +731,9 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
-        responder = {'provider': chat.force_provider,
-                     'model': (chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-6'))
-                     if chat.force_provider == 'claude' else status['chat_model']}
+        config = {key: getattr(chat, key) for key in ('claude_chat_model', 'claude_spend_guard', 'model_provider')}
+        responder = next({'provider': provider, 'model': model} for provider, model, _ in route(
+            config, status['chat_model'], status['chat_effort']) if provider == chat.force_provider)
         cases = baselines.outcomes(entries, responder)
         found, stops = baselines.by_outcome(cases), []
         if found['fail']:

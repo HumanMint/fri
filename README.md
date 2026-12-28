@@ -20,7 +20,7 @@ flowchart TB
     end
     red["<b>Gene / Red</b> (HumanMint/gene)<br/>music and server commands"]
     claude["Claude Messages API<br/>(primary)"]
-    openai["ChatGPT plan, OpenAI Responses API<br/>(fallback)"]
+    openai["OpenAI Responses API<br/>(fallback, on the ChatGPT plan or an API key)"]
     members <--> fri
     members <--> red
     fri <-->|"in process, contract gene-fri/1"| controller
@@ -43,7 +43,7 @@ Fri process (this repo)
 Gene / Red (HumanMint/gene): music and server commands, also talks to Discord members
 
 Fri → Claude Messages API (primary)
-Fri → ChatGPT plan, OpenAI Responses API (fallback, automatic failover)
+Fri → OpenAI Responses API, on the ChatGPT plan or an API key (fallback, automatic failover)
 ```
 
 </details>
@@ -55,7 +55,7 @@ embedded controller against a test server you own.
 
 You need `git`, [`uv`](https://docs.astral.sh/uv/getting-started/installation/), a Discord bot
 application for Fri, a test server, and model access: an Anthropic API key, a ChatGPT plan that can sign
-Fri in, or both ([details](docs/quickstart.md#what-you-need)). Follow the quickstart to create a private
+Fri in or an OpenAI API key, or one of each ([details](docs/quickstart.md#what-you-need)). Follow the quickstart to create a private
 `.env.local` with your test server settings, then:
 
 ```sh
@@ -83,9 +83,9 @@ off; [step 6](docs/quickstart.md#6-say-hi) shows how to turn them on.
   routes Gene's Red bot needs; every other route answers `404` from outside. Fri, the evals
   and the patch-notes tool all need `GENE_DB`.
 - **Models.** Claude (Messages API, key file from `FRI_ANTHROPIC_KEY_FILE`) is the default on a fresh
-  install. The ChatGPT plan (OpenAI Responses API, Sign in with ChatGPT) is the fallback, and installs that
-  ran on it before keep it as their chosen provider. A billing or auth failure on Claude fails over to the
-  plan automatically.
+  install. OpenAI's Responses API is the fallback, on the ChatGPT plan (Sign in with ChatGPT) or, with
+  `FRI_OPENAI_KEY_FILE` set, on an API key; installs that ran on OpenAI before keep it as their chosen
+  provider. A billing or auth failure on Claude fails over automatically.
 - **Gene / Red** ([HumanMint/gene](https://github.com/HumanMint/gene)): Red-DiscordBot cogs for music and
   server commands, plus the maintainer batch-release and rollback tooling. Fri queues music and status
   commands for it through the audited command catalog; Red's member, voice and DJ checks still apply. Gene
@@ -102,7 +102,7 @@ boundaries.
 | `src/fri/fri.py` | Entry point (`fri`), the Discord client, the embedded controller's startup, `/fri`, the health file |
 | `src/fri/state/` | The embedded controller: store, API routes, privacy, the outside allowlist (`serve.py`), `embed.py` |
 | `src/fri/fri_agent.py` | Message handling: addressing, bursts, follow-ups, owner controls, the background heartbeat |
-| `src/fri/fri_chat.py`, `fri_provider.py` | The model clients (Claude and the ChatGPT plan), reply schema, provider tiers |
+| `src/fri/fri_chat.py`, `fri_provider.py` | The model clients (Claude, and OpenAI on the ChatGPT plan or an API key), reply schema, provider tiers |
 | `src/fri/persona/` | Fri's voice and instructions (`VOICE`, `INSTRUCTIONS`, re-exported by `fri_chat.py`) |
 | `src/fri/agent/tools/`, `surface/tools/` | The native tool registry, schemas, specs and the executor |
 | `src/fri/fri_runner.py`, `fri_actions.py`, `fri_outcomes.py` | A turn's tool loop, the tools' execution fences, and truthful receipts |

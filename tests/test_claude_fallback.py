@@ -182,7 +182,7 @@ def test_without_a_usable_key_a_429_fails_as_before(claude, content):
     else:
         claude.write_text(content)
     result = asyncio.run(chat().respond('hi', context()))
-    assert (result.status, result.error, result.model, result.counters) == ('failed', RATE_LIMITED, None, {})
+    assert (result.status, result.error, result.model, result.counters) == ('failed', RATE_LIMITED, 'gpt-6.1-sol', {})
     assert FakeClaude.requests == []
 
 
@@ -439,7 +439,7 @@ def test_call_tries_the_second_provider_once_and_only_after_a_failover():
 
 def test_cost_counts_cache_reads_and_writes_at_their_own_price():
     assert cost_micros('claude-haiku-5-5', 1000, 100, 1000, 0) == round(1000*0.1 + 100*0.5 + 1000*0.01)
-    assert cost_micros('gpt-6.1-sol', 1, 1) is None
+    assert cost_micros('gpt-synthetic', 1, 1) is None
     assert cost_micros(OPUS, 10**9, 10**9) == fri_provider.MAX_COST_MICROS
     assert {*CLAUDE_MODELS, *fri_provider.TIERS.values()} <= set(fri_provider.PRICES)
 

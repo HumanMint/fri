@@ -107,4 +107,6 @@ def claude_month_to_date(rows):
     cost = sum(row.get('cost_micros') or 0 for row in claude)
     unknown = sum(row.get('unknown_cost_attempts') or 0 for row in claude)
     note = f' · {unknown:,} calls without a recorded cost' if unknown else ''
-    return f'claude spend this UTC month: **${cost/1_000_000:,.2f}**{note}'
+    paid = [row['cost_micros'] for row in rows if row.get('provider') == 'chatgpt' and row.get('cost_micros') is not None]
+    openai = f'\nopenai api spend this UTC month: **${sum(paid)/1_000_000:,.2f}**' if paid else ''
+    return f'claude spend this UTC month: **${cost/1_000_000:,.2f}**{note}{openai}'

@@ -1,6 +1,7 @@
 """Conversation with bounded harness actions, on the ChatGPT plan (official OAuth) or Claude's API (see fri_provider)."""
 
 import asyncio
+import contextlib
 import hashlib
 import importlib
 import json
@@ -19,7 +20,7 @@ from .agent.tools.schema import claude_clean, claude_tools, openai_tools, valida
 from .fri_links import EMPTY as LINK_EMPTY
 from .fri_links import link_posts
 from .fri_memory import CATEGORIES
-from .fri_provider import Failover, call, cost_micros, route
+from .fri_provider import BACKUPS, TIERS, Failover, call, cost_micros, keyed, route
 from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
 from .fri_times import render as render_times
@@ -33,6 +34,8 @@ MODEL_DEADLINE = 360
 # Replies' Claude model on the tier map (the owner panel names it); fri_provider.route picks the one used.
 CLAUDE_MODEL = 'claude-opus-5-6'
 CLAUDE_LATCH = 15 * 60  # After a billing or auth failover, Claude is skipped this long rather than failing every call.
+# Parts of OpenAI's codes for a key out of credit or over its limit; a failed stream also fails over on 'rate_limit'.
+OPENAI_LIMITS = ('usage_limit', 'spend_limit', 'credit_balance', 'insufficient_quota')
 CACHE_RETRY = 3600  # After a failure the plan's cache hint may have caused, it's left off this long.
 LOG = logging.getLogger(__name__)
 # What members see when a reply fails. Each says nothing went out.
@@ -175,11 +178,11 @@ class ChatResult:
     # ChannelWithdrawals.moved, Sol round 3 of #372). None: nothing saved was read for it.
     channels: int | None = None
     forgotten_baseline: tuple | None = None  # (erasures, revision) once the turn's own forget tool erased: the one change it absorbs.
-    # The model and effort that actually answered, when not the configured ones (the Claude fallback).
+    # The model and effort this attempt asked for (Claude's: the model that answered).
     model: str | None = None
     effort: str | None = None
     provider: str | None = None  # 'chatgpt' or 'claude', whichever this attempt went to.
-    cost_micros: int | None = None  # Claude's price of this attempt; unknown on the plan.
+    cost_micros: int | None = None  # This attempt's API price; unknown on the plan.
     failover: str | None = None  # 'refusal': Claude declined it, recorded with the attempt's usage.
     detail: str = ''  # Why parse_reply refused the model's output: a fixed reason, never its content.
     elapsed_ms: int | None = None  # How long respond took, for evals.
@@ -202,6 +205,39 @@ def usage(response):
     return {'input_tokens': data.get('input_tokens'), 'output_tokens': data.get('output_tokens'),
             'cached_input_tokens': (data.get('input_tokens_details') or {}).get('cached_tokens'),
             'reasoning_output_tokens': (data.get('output_tokens_details') or {}).get('reasoning_tokens')}
+
+
+async def openai_failover(chat, response, paid):
+    """The Failover reason for a refused OpenAI request, or None when the request itself was at fault. `paid`: it went
+    out on the API key, whose own refusals chat.openai_refused keeps for the owner. The body is never kept or logged."""
+    status, code = response.status_code, ''
+    if paid and status == 429:
+        with contextlib.suppress(Exception):  # Unreadable: an ordinary rate limit.
+            async with asyncio.timeout(5):
+                code = str(json.loads(await response.aread())['error']['code'])
+    if paid and (status in (401, 403) or any(part in code for part in OPENAI_LIMITS)):
+        chat.openai_refused = {'reason': 'limit' if status == 429 else 'auth', 'at': time.time()}
+        return 'usage_limit' if status == 429 else 'auth'
+    return 'rate_limited' if status == 429 else 'overloaded' if status >= 500 else None
+
+
+def openai_ended(chat, event, model, paid, produced, unpaid=('usage_limit',)):
+    """(counters, cost, limited, status) for the event that ends an OpenAI stream, None for any other. `limited`: what to
+    say when a usage limit ended it before any output, after a 200 (2026-11-23); `unpaid`: the plan's codes for that."""
+    kind, final = event.get('type'), event.get('response') or {}
+    error = (event.get('error') or event) if paid and kind == 'error' else final.get('error')
+    code = str(error.get('code') if isinstance(error, dict) and kind in ('error', 'response.failed', 'response.incomplete') else '')
+    used_up = any(part in code for part in OPENAI_LIMITS)
+    if paid and (used_up or kind == 'response.completed'):  # Whatever came out before it: the key's limit is news.
+        chat.openai_refused = {'reason': 'limit', 'at': time.time()} if used_up else None
+    limited = not produced and any(part in code for part in ((*OPENAI_LIMITS, 'rate_limit') if paid else unpaid))
+    if not limited and kind not in ('response.completed', 'response.failed', 'response.incomplete'):
+        return None
+    counters, details = usage(final), (final.get('usage') or {}).get('input_tokens_details') or {}
+    tokens, output, cached = (counters[key] for key in ('input_tokens', 'output_tokens', 'cached_input_tokens'))
+    read, written = cached or 0, details.get('cache_write_tokens') or 0  # Both are counted in tokens.
+    cost = cost_micros(model, max(tokens-read-written, 0), output, read, written) if paid and None not in (tokens, output) else None
+    return counters, cost, RATE_LIMITED if limited else '', 'failed' if kind == 'error' else kind.split('.')[1]
 
 
 async def events(lines):
@@ -313,13 +349,23 @@ def parse_tool_call(result, name, args, call_id, context):
     return result
 
 
-def claude_key():
-    """The Claude API key, read only when needed and never logged; None without a non-empty key file."""
+def read_key(path):
+    """An API key, read only when needed and never logged; None without a non-empty key file."""
     try:
-        with open(os.environ.get('FRI_ANTHROPIC_KEY_FILE', '/auth/anthropic-key'), encoding='utf-8') as file:
+        with open(path, encoding='utf-8') as file:
             return file.read().strip() or None
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def claude_key():
+    return read_key(os.environ.get('FRI_ANTHROPIC_KEY_FILE', '/auth/anthropic-key'))
+
+
+def openai_key():
+    """None too for anything but one printable ASCII word: httpx's error for an illegal header value quotes it."""
+    key = read_key(os.environ.get('FRI_OPENAI_KEY_FILE', ''))
+    return key if key and re.fullmatch('[!-~]+', key) else None
 
 
 DRAFT_NOTE = 'null, or a self-contained request of 5 to 4000 characters.'
@@ -533,9 +579,10 @@ class Chat:
         self.subscription, self.transport = subscription, transport
         self.cache_off = 0.0  # Monotonic time the plan's prompt_cache_key hint is sent again after a failure.
         self.claude_off = None  # (monotonic until, reason, since): Claude skipped after a billing or auth failover.
+        self.openai_refused = None  # {'reason': 'auth' or 'limit', 'at': time}: the API key's last refusal, for the owner.
         self.force_provider = None  # Evals only (fri_eval --provider): that provider alone answers, no failover.
         self.claude_chat_model = ''  # Evals only: the controller's Claude reply model, which contexts there lack.
-        self.claude_spend_guard = False  # Evals get this from status instead of /chat/context.
+        self.claude_spend_guard, self.model_provider = False, None  # Evals get these from status, not /chat/context.
 
     def latched(self):
         """Why Claude is skipped right now, and until when (wall clock), or None."""
@@ -545,10 +592,21 @@ class Chat:
         return None
 
     async def headers(self):
+        """An OpenAI call's sign-in: the API key when one is set up, and then never the plan."""
+        if not keyed():
+            return await self.plan_headers()
+        if (key := openai_key()) is None:
+            self.openai_refused = {'reason': 'auth', 'at': time.time()}
+            raise SubscriptionError(RATE_LIMITED)
+        return {'Authorization': 'Bearer ' + key}
+
+    async def plan_headers(self):
         token = await asyncio.to_thread(self.subscription.access_token)
         return {'Authorization': 'Bearer ' + token}
 
     async def models(self):
+        if keyed():
+            return sorted({*TIERS, *(model for model, _ in BACKUPS.values())})
         async with httpx.AsyncClient(timeout=30, trust_env=False, transport=self.transport) as client:
             response = await client.get(RESOURCE + '/models', headers=await self.headers())
             if response.status_code != 200:
@@ -580,9 +638,10 @@ class Chat:
                 if spend_guarded():
                     raise Failover('spend_guard')
                 return await self.claude(context, model, effort, cleared)
-            return await self.plan(context, cleared)
+            return await self.plan(context, model, effort, cleared)
 
-        config = {'claude_chat_model': self.claude_chat_model, **context, 'claude_spend_guard': spend_guarded()}
+        config = {'claude_chat_model': self.claude_chat_model, 'model_provider': self.model_provider, **context,
+                  'claude_spend_guard': spend_guarded()}
         order = route(config, context['model'], context['effort'])
         provider = self.force_provider
         if provider:
@@ -621,16 +680,17 @@ class Chat:
             payload['prompt_cache_key'] = key
         return payload
 
-    async def plan(self, context, cleared):
-        """One request on the ChatGPT plan. Failover when it answered nothing it could: a rate or usage limit, sign-in,
-        a server error, or a connection lost before any response."""
-        result = ChatResult(provider='chatgpt')
+    async def plan(self, context, model, effort, cleared):
+        """One request to OpenAI, on the plan or the API key. Failover when it answered nothing it could: a rate or usage
+        limit, sign-in, a server error, or a connection lost before any response."""
+        result, paid = ChatResult(provider='chatgpt', model=model, effort=effort), keyed()
         try:
             headers = await self.headers()
         except SubscriptionError as exc:
             result.error, result.status = str(exc), 'failed'
             raise Failover('auth', result) from None
         payload = await cleared()
+        payload.update(model=model, reasoning={'effort': effort})
         text_parts, calls = {}, {}  # Streamed text and tool calls by output index, for a terminal event without output.
         answered, produced, exempt, refused = False, False, False, False
         began = time.monotonic()
@@ -643,12 +703,12 @@ class Chat:
                     if response.status_code != 200:
                         exempt = response.status_code in (401, 403, 429)
                         result.status = 'failed'
-                        if response.status_code == 429:
-                            result.error = RATE_LIMITED
-                            raise Failover('rate_limited', result)
+                        reason = await openai_failover(self, response, paid)
                         result.error = 'big ai didn’t take that request. the owner can check my subscription connection and model setting.'
-                        if response.status_code >= 500:
-                            raise Failover('overloaded', result)
+                        if reason:
+                            if paid or reason == 'rate_limited':
+                                result.error = CUT_OFF if reason == 'overloaded' else RATE_LIMITED
+                            raise Failover(reason, result)
                         return result
                     async for event in events(response.aiter_lines()):
                         kind = event.get('type')
@@ -676,21 +736,18 @@ class Chat:
                             call['arguments'] = call.get('arguments', '') + (event.get('delta') or '')
                         elif kind == 'response.function_call_arguments.done':
                             calls.setdefault(key[0], {})['arguments'] = event.get('arguments', calls.get(key[0], {}).get('arguments', ''))
-                        if event.get('type') not in ('response.completed', 'response.failed', 'response.incomplete'):
+                        if (ended := openai_ended(self, event, model, paid, produced)) is None:
                             continue
+                        result.counters, result.cost_micros, limited, result.status = ended
+                        if limited:
+                            result.error, exempt = limited, True
+                            raise Failover('usage_limit', result)
                         final = event.get('response') or {}
-                        result.counters = usage(final)
-                        result.status = event['type'].split('.')[1]
                         if refused or any(part.get('type') == 'refusal' for item in final.get('output', [])
                                           if item.get('type') == 'message' for part in item.get('content', [])):
                             result.status, result.error, result.failover = 'failed', REFUSED, 'refusal'
                             return result
                         if result.status != 'completed':
-                            # A used-up plan answers 200, then fails the stream with a usage-limit code (2026-11-23).
-                            error = final.get('error')
-                            if not produced and 'usage_limit' in str(error.get('code') if isinstance(error, dict) else ''):
-                                exempt, result.error = True, RATE_LIMITED
-                                raise Failover('usage_limit', result)
                             result.error = 'big ai didn’t finish that reply. check usage or try again in a bit.'
                             return result
                         items = [item for item in final.get('output', []) if item.get('type') == 'function_call'] or [

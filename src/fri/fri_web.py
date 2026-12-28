@@ -13,12 +13,13 @@ from .fri_agent_model import (
     analysis_order,
     final_claude_message,
 )
-from .fri_chat import claude_failed, claude_sdk, claude_usage, events, usage
+from .fri_chat import claude_failed, claude_sdk, claude_usage, events, openai_ended, openai_failover
 from .fri_provider import (
     MAX_COST_MICROS,
     WEB_SEARCH_MICROS,
     Failover,
     call,
+    keyed,
 )
 from .privacy import model_json
 from .state.web_policy import public_url
@@ -89,8 +90,8 @@ async def plan_web(chat, messages, instruction, model, effort, limit, ready, dea
     payload = {'model': model, 'reasoning': {'effort': effort}, 'store': False, 'stream': True,
                'tools': [{'type': 'web_search', 'external_web_access': True}], 'tool_choice': 'required',
                'instructions': instruction, 'input': messages}
-    counters, status = {}, 'interrupted'
-    items, annotations, text_parts, calls = {}, [], {}, set()
+    counters, status, cost = {}, 'interrupted', None
+    items, annotations, text_parts, calls = {}, [], {}, {}
     opened = False
     try:
         async with asyncio.timeout_at(deadline):
@@ -107,18 +108,18 @@ async def plan_web(chat, messages, instruction, model, effort, limit, ready, dea
             async with client.stream('POST', RESOURCE+'/responses', json=payload, headers=headers) as response:
                 if response.status_code != 200:
                     failed = Analysis({'error': 'Live search is unavailable on the current connection/model. No search result was obtained.'},
-                                      counters, 'failed')
-                    if response.status_code == 429 or response.status_code >= 500:
-                        raise Failover('rate_limited' if response.status_code == 429 else 'overloaded', failed)
+                                      counters, 'failed', model=model)
+                    if reason := await openai_failover(chat, response, keyed()):
+                        raise Failover(reason, failed)
                     return failed
                 opened = True
                 async for event in events(response.aiter_lines()):
                     kind = event.get('type')
                     item = event.get('item', {})
                     if kind in ('response.output_item.added', 'response.output_item.done') and item.get('type') == 'web_search_call':
-                        calls.add(item['id'])
+                        calls[item['id']] = item
                         if len(calls) > limit:
-                            return Analysis({'error': 'The web lookup reached its search limit. No verified answer was returned.'}, counters, 'incomplete')
+                            return Analysis({'error': 'The web lookup reached its search limit. No verified answer was returned.'}, counters, 'incomplete', model=model)
                     if kind == 'response.output_item.done':
                         items[item['id']] = item
                     if kind == 'response.output_text.annotation.added':
@@ -128,16 +129,21 @@ async def plan_web(chat, messages, instruction, model, effort, limit, ready, dea
                         text_parts[key] = text_parts.get(key, '')+event.get('delta', '')
                     elif kind == 'response.output_text.done':
                         text_parts[key] = event.get('text', '')
-                    if kind not in ('response.completed', 'response.failed', 'response.incomplete'):
+                    if (ended := openai_ended(chat, event, model, keyed(), calls or items or text_parts, ())) is None:
                         continue
-                    final = event.get('response', {})
-                    counters, status = usage(final), kind.split('.')[1]
+                    counters, cost, limited, status = ended
+                    final = event.get('response') or {}
+                    items |= {item['id']: item for item in final.get('output') or ()}
+                    if cost is not None:  # Each search has its own price; opening a page has none.
+                        cost = min(cost + WEB_SEARCH_MICROS * sum(
+                            (i.get('action') or {}).get('type') in (None, 'search') for i in {**calls, **items}.values()
+                            if i.get('type') == 'web_search_call'), MAX_COST_MICROS)
+                    if limited:
+                        raise Failover('usage_limit', Analysis({'error': limited}, counters, status, cost, model))
                     if status != 'completed':
                         break
-                    for item in final.get('output', []):
-                        items[item['id']] = item
                     if sum(i.get('type') == 'web_search_call' for i in items.values()) > limit:
-                        return Analysis({'error': 'The web lookup exceeded its search limit.'}, counters, 'incomplete')
+                        return Analysis({'error': 'The web lookup exceeded its search limit.'}, counters, 'incomplete', cost, model)
                     messages = [part for item in items.values() if item.get('type') == 'message'
                                 for part in item.get('content', []) if part.get('type') == 'output_text']
                     answer = ''.join(p.get('text', '') for p in messages) or ''.join(text_parts[k] for k in sorted(text_parts))
@@ -157,16 +163,16 @@ async def plan_web(chat, messages, instruction, model, effort, limit, ready, dea
                                 a.get('type') == 'url_citation' and type(a.get('start_index')) is int and
                                 type(a.get('end_index')) is int and a['start_index'] == 0 and
                                 a['end_index'] == len(answer)] if isinstance(citations, list) and len(citations) == 1 else []
-                        return Analysis(attributed(value, part.get('text'), urls), counters, status)
+                        return Analysis(attributed(value, part.get('text'), urls), counters, status, cost, model)
                     status = 'invalid_output'
                     break
     except httpx.TransportError:
         if not opened:
-            raise Failover('connection', Analysis({'error': UNVERIFIED}, counters, 'failed')) from None
+            raise Failover('connection', Analysis({'error': UNVERIFIED}, counters, 'failed', model=model)) from None
         status = 'failed'
     except (httpx.HTTPError, TimeoutError, KeyError, TypeError, ValueError):
         status = 'failed'
-    return Analysis({'error': UNVERIFIED}, counters, status)
+    return Analysis({'error': UNVERIFIED}, counters, status, cost, model)
 
 
 async def claude_web(chat, messages, instruction, model, effort, limit, ready, deadline, *, record=None):
