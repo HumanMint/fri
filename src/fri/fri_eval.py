@@ -682,7 +682,7 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
         # Replies only, on the provider asked for or the controller's. Graders still use the ChatGPT plan.
         chat.force_provider = provider or status['provider']
         chat.claude_chat_model = claude_model or status.get('claude_chat_model') or ''
-        chat.claude_spend_guard = status.get('claude_spend_guard') is True
+        chat.claude_spend_guard, chat.model_provider = status.get('claude_spend_guard') is True, status.get('model_provider')
         # Unflagged runs follow the controller, which a fresh one sets to Claude: say which, so no score is misread.
         source = '--provider' if provider else "the controller's model_provider"
         if provider:
@@ -731,7 +731,7 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
-        config = {'claude_chat_model': chat.claude_chat_model, 'claude_spend_guard': chat.claude_spend_guard}
+        config = {key: getattr(chat, key) for key in ('claude_chat_model', 'claude_spend_guard', 'model_provider')}
         responder = next({'provider': provider, 'model': model} for provider, model, _ in route(
             config, status['chat_model'], status['chat_effort']) if provider == chat.force_provider)
         cases = baselines.outcomes(entries, responder)

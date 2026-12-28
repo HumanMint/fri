@@ -545,6 +545,25 @@ def test_an_eval_under_the_spend_guard_expects_the_backup_that_answers(monkeypat
     assert cases and not [case for case in cases.values() if case.get('reason') == 'responder_mismatch']
 
 
+@pytest.mark.parametrize('chosen,model', [('chatgpt', 'gpt-6.1-sol'), ('claude', ASTRA)])
+def test_an_eval_under_the_spend_guard_answers_on_the_owners_choice(claude, key, monkeypatch, tmp_path, chosen, model):  # noqa: F811
+    chat, sent = openai(answer('reply'))
+    cases, _, _ = run_main(monkeypatch, tmp_path, suite='pronouns', chat=chat, status={
+        'provider': 'chatgpt', 'model_provider': chosen, 'claude_spend_guard': True})
+    assert {body(request)['model'] for request in sent} == {model}
+    assert cases and not [case for case in cases.values() if case.get('reason') == 'responder_mismatch']
+
+
+@pytest.mark.parametrize('chosen', ['chatgpt', 'claude'])
+def test_the_spend_guard_keeps_a_forced_claude_eval_and_a_claude_grader_from_claude(claude, key, monkeypatch, tmp_path, chosen):  # noqa: F811
+    chat, sent = openai(answer('reply'))
+    guard = {'provider': 'chatgpt', 'model_provider': chosen, 'claude_spend_guard': True}
+    _, stopped, _ = run_main(monkeypatch, tmp_path, suite='pronouns', chat=chat, status=guard, provider='claude')
+    assert stopped == 'Gene’s Claude spend guard is active' and sent == []
+    run_main(monkeypatch, tmp_path, suite='sass', chat=chat, status=guard, grader={'provider': 'claude'})
+    assert sent and FakeClaude.requests == []
+
+
 # Names on screen.
 STATE = {'coding': 'on', 'chat_model': SOL, 'chat_effort': 'high',
          'active_sha': 'abc', 'jobs': {}, 'provider': 'claude', 'model_provider': 'claude', 'claude_chat_model': '',

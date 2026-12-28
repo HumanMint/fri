@@ -582,7 +582,7 @@ class Chat:
         self.openai_refused = None  # {'reason': 'auth' or 'limit', 'at': time}: the API key's last refusal, for the owner.
         self.force_provider = None  # Evals only (fri_eval --provider): that provider alone answers, no failover.
         self.claude_chat_model = ''  # Evals only: the controller's Claude reply model, which contexts there lack.
-        self.claude_spend_guard = False  # Evals get this from status instead of /chat/context.
+        self.claude_spend_guard, self.model_provider = False, None  # Evals get these from status, not /chat/context.
 
     def latched(self):
         """Why Claude is skipped right now, and until when (wall clock), or None."""
@@ -640,7 +640,8 @@ class Chat:
                 return await self.claude(context, model, effort, cleared)
             return await self.plan(context, model, effort, cleared)
 
-        config = {'claude_chat_model': self.claude_chat_model, **context, 'claude_spend_guard': spend_guarded()}
+        config = {'claude_chat_model': self.claude_chat_model, 'model_provider': self.model_provider, **context,
+                  'claude_spend_guard': spend_guarded()}
         order = route(config, context['model'], context['effort'])
         provider = self.force_provider
         if provider:
