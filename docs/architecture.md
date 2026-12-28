@@ -143,9 +143,8 @@ through `state/embed.py`, and it is the authority for everything Fri may remembe
 - *Tokens.* `GENE_FRI_TOKEN` and `GENE_RUNTIME_TOKEN` are distinct and at least 32 characters. The
   controller's worker and deploy tokens are generated fresh at startup and held by nobody, so those routes
   are inert.
-- *Legacy mode.* The `fri` process always requires `GENE_DB` at startup. `GENE_CONTROLLER_URL` (a separately deployed
-  controller) is still understood by `local_client()` (used by `fri_eval.py` and `fri_patch_notes.py`) when
-  `GENE_DB` is unset.
+- *Evals and patch notes.* `fri_eval.py` and `fri_patch_notes.py` start the same app in their own process, on
+  the same `GENE_DB` (`local_client()`).
 
 ## Gene (HumanMint/gene)
 

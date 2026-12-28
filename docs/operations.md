@@ -7,8 +7,7 @@ Fri process: Fri calls it in process through an ASGI transport (`TimedASGITransp
 `http://local`), and the one outside listener (`FRI_CONTROLLER_LISTEN`) is a default-deny allowlist that
 passes unauthenticated `/health` plus Red's six authenticated routes (`/status`, `/privacy/erase`,
 `/runtime/health`, `/runtime/controls/poll`, `/runtime/controls/<id>/start|finish`). `GENE_DB` (required) holds the database in
-its own directory, apart from `FRI_DATA`. The legacy mode, a separately deployed controller reached over
-`GENE_CONTROLLER_URL`, remains for evals and patch notes. Replies go to Claude first (key file
+its own directory, apart from `FRI_DATA`. Evals and patch notes open the same database. Replies go to Claude first (key file
 `FRI_ANTHROPIC_KEY_FILE`) with the ChatGPT plan as the fallback; the model uses native tools, and members'
 one-shot tasks are delivered by the heartbeat's `tasks` stage. [architecture.md](architecture.md) has the
 diagram.

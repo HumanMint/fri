@@ -53,14 +53,11 @@ class TimedASGITransport(httpx.ASGITransport):
             return await super().handle_async_request(request)
 
 
-def local_client(headers, *, env=os.environ, timeout=30.0, default_url=None):
-    """An httpx client for Fri's own controller reads: in process when GENE_DB is set, else over GENE_CONTROLLER_URL."""
-    if env.get('GENE_DB'):
-        return httpx.AsyncClient(
-            transport=TimedASGITransport(app=create_app(settings_from_env(env)), raise_app_exceptions=False, timeout=timeout),
-            base_url='http://local', headers=headers, timeout=timeout, trust_env=False)
-    url = (env['GENE_CONTROLLER_URL'] if default_url is None else env.get('GENE_CONTROLLER_URL', default_url)).rstrip('/')
-    return httpx.AsyncClient(base_url=url, headers=headers, timeout=timeout, trust_env=False)
+def local_client(headers, *, env=os.environ, timeout=30.0):
+    """An httpx client for the evals and patch notes: the controller in their own process, on GENE_DB."""
+    return httpx.AsyncClient(
+        transport=TimedASGITransport(app=create_app(settings_from_env(env)), raise_app_exceptions=False, timeout=timeout),
+        base_url='http://local', headers=headers, timeout=timeout, trust_env=False)
 
 
 def outside_address(env=os.environ):
