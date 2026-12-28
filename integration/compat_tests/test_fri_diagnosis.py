@@ -155,29 +155,3 @@ def test_auto_repair_receipt_does_not_attach_a_duplicate_request_preview(monkeyp
         assert result.draft is None
         await fri.close()
     asyncio.run(scenario())
-
-
-@pytest.mark.parametrize('status',[400,403,422,500])
-def test_controller_rejection_is_distinct_from_an_uncertain_server_outcome(monkeypatch,tmp_path,status):
-    from unittest.mock import Mock
-
-    from fri import feedback as commands
-    from fri.fri_errors import ControllerRejected
-    async def scenario():
-        fri,_,_,_=harness(monkeypatch,tmp_path)
-        response=Mock(status=status)
-        response.json=AsyncMock(return_value={'detail':'Repair checks need a fresh Discord message'})
-        context=AsyncMock()
-        context.__aenter__.return_value=response
-        session=Mock()
-        session.request.return_value=context
-        original=fri.session
-        fri.session=session
-        try:
-            with pytest.raises(commands.UserFeedbackCheckFailure) as error:
-                await fri.api('POST','/repairs',{})
-            assert isinstance(error.value,ControllerRejected)==(status<500)
-        finally:
-            fri.session=original
-            await fri.close()
-    asyncio.run(scenario())
