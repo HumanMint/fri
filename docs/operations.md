@@ -844,9 +844,9 @@ Gene's `ops/maintainer/batch-release.sh`; its
 release rolls back only to the one that was live just before it: `rollback-fri` if it changed only Fri,
 `rollback-gene` if it changed Gene, alone or with Fri. `resume-old` follows either.
 
-Don't go back further than that. A much older controller can neither erase nor expire what has been saved
-since, such as member profiles and summaries. Fri and its controller ship in one image, so no rollback moves
-one without the other.
+Don't go back further than that. A much older controller can't show or edit member profiles, and can neither
+erase nor expire member summaries. Fri and its controller ship in one image, so no rollback moves one without
+the other.
 
 Rollback changes the image/configuration against **current** data. It never restores
 an old controller database, reminder/post receipt, erased memory or subscription
