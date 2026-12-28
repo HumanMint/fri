@@ -321,12 +321,22 @@ def test_only_a_completed_call_clears_what_the_owner_hears(claude, key, client):
     assert chat.openai_refused is None
 
 
-def test_a_limit_after_some_output_is_not_a_failover(claude, key):  # noqa: F811
+@pytest.mark.parametrize('client', CLIENTS)
+@pytest.mark.parametrize('make', [failed, error_event])
+@pytest.mark.parametrize('code,state', [*((code, 'limit') for code in LIMITS), ('rate_limit_exceeded', None)])
+def test_a_limit_after_some_output_is_told_but_is_not_a_failover(claude, key, client, make, code, state):  # noqa: F811
     delta = sse({'type': 'response.output_text.delta', 'delta': 'x'})
-    for client in ('reply', 'background', 'web'):
-        chat, _ = openai((200, delta + failed(LIMITS[0])[1]))
-        _, seen = ask(client, chat, OPENAI)
-        assert seen[0][4] is None and chat.openai_refused is None and FakeClaude.requests == []
+    chat, _ = openai((200, delta + make(code)[1]))
+    _, seen = ask(client, chat, OPENAI)
+    assert seen[0][4] is None and seen[0][3].status != 'completed' and FakeClaude.requests == []
+    assert (chat.openai_refused or {}).get('reason') == state
+
+
+@pytest.mark.parametrize('client', CLIENTS)
+def test_a_completed_answer_is_never_a_limit(claude, key, client):  # noqa: F811
+    chat, _ = openai((200, sse({'type': 'response.completed', 'response': {'error': {'code': LIMITS[0]}}})))
+    _, seen = ask(client, chat, OPENAI)
+    assert seen[0][4] is None and chat.openai_refused is None and FakeClaude.requests == []
 
 
 @pytest.mark.parametrize('client', CLIENTS)

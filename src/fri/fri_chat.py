@@ -226,12 +226,13 @@ def openai_ended(chat, event, model, paid, produced, unpaid=('usage_limit',)):
     a usage limit ended it before any output, after answering 200 (2026-11-23); `unpaid`: the plan's codes for that."""
     kind, final = event.get('type'), event.get('response') or {}
     error = event if paid and kind == 'error' else final.get('error')
-    code = str(error.get('code') if isinstance(error, dict) else '')
+    code = str(error.get('code') if isinstance(error, dict) and kind in ('error', 'response.failed', 'response.incomplete') else '')
+    used_up = any(part in code for part in OPENAI_LIMITS)
+    if paid and (used_up or kind == 'response.completed'):  # Whatever came out before it: the key's limit is news.
+        chat.openai_refused = {'reason': 'limit', 'at': time.time()} if used_up else None
     limited = not produced and any(part in code for part in ((*OPENAI_LIMITS, 'rate_limit') if paid else unpaid))
     if not limited and kind not in ('response.completed', 'response.failed', 'response.incomplete'):
         return None
-    if paid and (kind == 'response.completed' or limited and any(part in code for part in OPENAI_LIMITS)):
-        chat.openai_refused = {'reason': 'limit', 'at': time.time()} if limited else None
     counters, details = usage(final), (final.get('usage') or {}).get('input_tokens_details') or {}
     tokens, output, cached = (counters[key] for key in ('input_tokens', 'output_tokens', 'cached_input_tokens'))
     read, written = cached or 0, details.get('cache_write_tokens') or 0  # Both are counted in tokens.
