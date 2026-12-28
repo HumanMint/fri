@@ -2,8 +2,7 @@
 
 **In 1.1.0** the controller is embedded, so saved answer IDs ship in this repository
 (`src/fri/state/saved_answers.py`: `MAX_MESSAGES = 100`) and Fri and the
-controller always agree on it. The notes below describe the original contract and its rollback behavior,
-which still holds against an older separate controller.
+controller always agree on it. The notes below describe the original contract and its rollback behavior.
 
 With Gene's `saved-answer-ids` capability, Fri collects saved history's `answer_id` values after its final withholding checks, immediately before each model request. Requests in a tool sequence accumulate identities in the shared turn fence. `/chat/turn` reports them as optional `carried_answers`, alongside existing `drew_on` message IDs. Withheld or unattributed answers contribute no identities. Gene-retired breadcrumbs and summary-held placeholders have no answer identity to carry.
 

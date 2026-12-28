@@ -417,7 +417,7 @@ class Fri(discord.Client):
                     await self.api('POST', '/chat/usage/report', report)
                 except ControllerRejected as exc:
                     if exc.status not in (400, 422):
-                        raise  # Credentials or contract: every receipt would fail alike, so all stay queued.
+                        raise  # Credentials: every receipt would fail alike, so all stay queued.
                     self.set_aside(path, f'HTTP {exc.status}')
                     continue
                 path.unlink(missing_ok=True)
