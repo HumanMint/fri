@@ -26,16 +26,16 @@ def copying(create, new_directory):
     """A Store.__init__ that runs `create` for the first new store and copies that one for the later ones."""
     ready = new_directory() / 'ready.sqlite3'
 
-    def start(self, path):
+    def start(self, path, worker=True):
         if path.exists():
-            return create(self, path)
+            return create(self, path, worker)
         if not ready.exists():
             making = new_directory() / 'making.sqlite3'  # Only a finished store gets the name that is copied.
             create(Store.__new__(Store), making)
             making.rename(ready)
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ready, path)  # With its mode, 0600.
-        self.path = path
+        self.path, self.worker = path, worker
     return start
 
 

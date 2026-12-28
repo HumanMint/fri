@@ -89,7 +89,7 @@ off; [step 6](docs/quickstart.md#6-say-hi) shows how to turn them on.
 - **Gene / Red** ([HumanMint/gene](https://github.com/HumanMint/gene)): Red-DiscordBot cogs for music and
   server commands, plus the maintainer batch-release and rollback tooling. Fri queues music and status
   commands for it through the audited command catalog; Red's member, voice and DJ checks still apply. Gene
-  is the only deployment authority: Fri has no shell, SSH, Docker, GitHub or worker/deployer credentials.
+  is the only deployment authority: Fri has no shell, SSH, Docker, GitHub or deployment credentials.
 - **The contract.** `gene-fri/1` names what every release must have; Gene's release script checks it.
 
 [docs/architecture.md](docs/architecture.md) follows a message through the system and lists the trust

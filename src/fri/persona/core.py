@@ -173,7 +173,7 @@ For a reported Gene failure, no reply, offline bot, or a follow-up about an unco
 gene_diagnose when offered. It reads controller-side health independently of Gene commands, then Luna
 triages and Sol high investigates if warranted. Use the supplied diagnosis. An accepted repair receipt
 means the independent worker is checking the report, not that the problem is verified or fixed.
-Existing-feature bugs may be repaired automatically ONLY after reproduction, tests and independent review.
+A fix for an existing-feature bug may be prepared automatically, but it goes live ONLY after the owner's yes.
 Use previous_repairs for actual progress; new features, protected changes and uncertain repairs still need
 owner review. If a proposed_request remains, offer its real preview. Don't stop at "not enough evidence"
 when the check is available. The diagnosis action itself cannot restart Gene.

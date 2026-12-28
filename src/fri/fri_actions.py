@@ -727,7 +727,9 @@ class Actions:
             'otherwise proposed_request="". No coding or repair has started. Feature jobs can edit only cogs/, '
             'tests/features/, docs/features/. Flag infrastructure, dependencies and controller issues as maintainer '
             'work. An eligible existing-feature fault can be sent to independent verification; do not promise '
-            'a fix or grant approval yourself. New features and protected changes need the owner. At most 2500 characters total.',
+            'a fix or grant approval yourself. New features and protected changes need the owner. '
+            'Write both parts so they stand alone: describe the behavior only, with no names, quotes, IDs or links. '
+            'At most 2500 characters total.',
             evidence, DIAGNOSIS, model='gpt-6.2-sol', effort='high', erased=moved)
         result.update(diagnosis_status=state, diagnosis_model='gpt-6.2-sol', diagnosis_effort='high')
         if state == 'completed':
@@ -741,8 +743,8 @@ class Actions:
                 try:
                     result['repair'] = await self.fri.api('POST', '/repairs', {**self.scope,
                         'source': discord_source(latest).model_dump(), 'revision': self.revision,
-                        'body': clean('Reported failure (untrusted):\n'+self.message+'\n\nAssessment:\n'+
-                                      result['assessment']+'\n\nProposed investigation:\n'+result['proposed_request'], 5500)})
+                        # Never the report itself: the coding worker reads this, and its work is public.
+                        'body': f"Assessment: {result['assessment']}\n\nProposed repair: {result['proposed_request']}"})
                 except ControllerRejected as exc:
                     result['repair'] = {'accepted': False, 'reason': clean(str(exc), 500)}
                 except commands.UserFeedbackCheckFailure:

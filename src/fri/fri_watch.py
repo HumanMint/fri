@@ -400,7 +400,7 @@ class Watch:
                                               self.probe('POST', '/controls/health', scope))
         if isinstance(status, dict):  # `active_sha` is Gene's deployed release; the controller has none of its own here.
             lines.append(f"- controller: up, gene deployed {str(status.get('active_sha') or '?')[:7]}"
-                         + (', deploys paused' if status.get('paused') else ''))
+                         + {'on': '', 'waiting': ', coding waits for an update'}.get(status.get('coding'), ', coding off'))
         else:
             lines.append(f'- controller: {status}')
         if isinstance(health, dict):

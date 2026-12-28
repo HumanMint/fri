@@ -4,7 +4,7 @@ import pytest
 
 from fri.state.reviews import request_reference
 from fri.state.store import Conflict, Store
-from state.conftest import proposed
+from state.conftest import LIVE, proposal, proposed, release
 from state.test_api import actor, headers
 
 
@@ -16,11 +16,11 @@ def submitted(store, source='message'):
 def test_discord_text_cannot_authorize_coding_or_deployment(store):
     job = submitted(store)
     assert job['state'] == 'awaiting_owner'
-    assert store.claim() is None
+    assert store.claim(LIVE) is None
     assert store.claim_deploy() is None
     ref = request_reference(job)
     store.review_decision(job['id'], 'intake', ref, 'approve', 'owner')
-    assert store.claim()['intake_approved_ref'] == ref
+    assert store.claim(LIVE)['intake_approved_ref'] == ref
     assert store.claim_deploy() is None
     with pytest.raises(Conflict):
         store.review_decision(job['id'], 'intake', ref, 'reject', 'owner')
@@ -37,7 +37,7 @@ def test_intake_approval_binds_the_complete_stored_request(store):
     store.review_decision(job['id'], 'intake', request_reference(updated), 'approve', 'owner')
     with store.connection() as db:
         db.execute('UPDATE jobs SET body="Changed again after approval" WHERE id=?', (job['id'],))
-    assert store.claim() is None
+    assert store.claim(LIVE) is None
     assert store.get(job['id'])['state'] == 'awaiting_owner'
 
 
@@ -45,7 +45,7 @@ def test_a_queued_job_without_intake_approval_is_held(store):
     job = submitted(store)
     with store.connection() as db:
         db.execute('UPDATE jobs SET state="queued" WHERE id=?', (job['id'],))
-    assert store.claim() is None
+    assert store.claim(LIVE) is None
     assert store.get(job['id'])['state'] == 'awaiting_owner'
 
 
@@ -76,7 +76,7 @@ def test_blocked_dm_does_not_start_work_and_retries_after_backoff(store, monkeyp
     notice = store.claim_review_notice()
     store.finish_review_notice(job['id'], notice['lease'])
     assert store.claim_review_notice() is None
-    assert store.claim() is None
+    assert store.claim(LIVE) is None
     import time
     later = time.time() + 601
     monkeypatch.setattr('fri.state.store.time.time', lambda: later)
@@ -91,9 +91,8 @@ def test_release_review_reuses_the_intake_dm_and_requires_exact_commit(store):
     notice = store.claim_review_notice()
     store.finish_review_notice(job['id'], notice['lease'], '100', '200')
     store.review_decision(job['id'], 'intake', notice['reference'], 'approve', 'owner')
-    building = store.claim()
-    store.finish_build(job['id'], building['lease'], {
-        'sha': 'b' * 40, 'base_sha': building['base_sha'], 'tests_passed': True, 'branch': 'codex/test'})
+    building = store.claim(LIVE)
+    store.finish_build(job['id'], building['lease'], proposal(building))
     release = store.claim_review_notice()
     assert release['phase'] == 'release' and release['reference'] == 'b' * 40
     assert (release['channel_id'], release['message_id']) == ('100', '200')
@@ -104,13 +103,36 @@ def test_release_review_reuses_the_intake_dm_and_requires_exact_commit(store):
     assert store.claim_deploy()['approved_sha'] == 'b' * 40
 
 
-def test_stale_release_has_an_informational_notice_but_is_not_approvable(store):
+def test_another_release_in_between_leaves_the_question_open(store):
+    """The change was checked on main; its pull request says whether it still fits, not the live commit."""
     job = proposed(store)
-    with store.connection() as db:
-        db.execute('UPDATE settings SET value=? WHERE key="active_sha"', ('c' * 40,))
-    assert store.claim_review_notice()['phase'] == 'stale'
-    with pytest.raises(Conflict):
-        store.review_decision(job['id'], 'release', 'b' * 40, 'approve', 'owner')
+    release(store, 'c' * 40)
+    assert store.claim_review_notice()['phase'] == 'release'
+    store.review_decision(job['id'], 'release', 'b' * 40, 'approve', 'owner')
+    assert store.get(job['id'])['state'] == 'approved'
+
+
+def test_the_answer_to_a_review_says_whether_coding_can_start(client):
+    store = client.app.state.store
+    payload = {**actor('member'), 'source_id': '123', 'source_url': '', 'body': 'Please add a coin flip',
+               'channel_id': 'workshop'}
+    for number, coding in enumerate(('off', 'on')):
+        store.set_paused(coding == 'off', 'owner')
+        job = client.post('/requests', headers=headers('fri'), json={**payload, 'source_id': str(number)}).json()
+        answer = client.post(f"/requests/{job['id']}/review", headers=headers('fri'), json={
+            **actor(), 'phase': 'intake', 'reference': request_reference(job), 'decision': 'approve'})
+        assert answer.json() == {'ok': True, 'coding': coding}
+
+
+def test_a_step_forward_in_a_running_try_sends_no_new_notice(store):
+    job = submitted(store)
+    store.review_decision(job['id'], 'intake', request_reference(job), 'approve', 'owner')
+    claimed = store.claim(LIVE)
+    notice = store.claim_review_notice()
+    store.finish_review_notice(job['id'], notice['lease'], '100', '200')
+    for step in ('Coding', 'Testing'):
+        store.heartbeat(job['id'], claimed['lease'], step)
+        assert store.claim_review_notice() is None
 
 
 @pytest.mark.parametrize('role,user,status', [('fri', 'member', 403), ('runtime', 'owner', 401), ('worker', 'owner', 401),
@@ -135,7 +157,7 @@ def test_api_intake_review_is_explicit_and_idempotent_requests_stay_gated(client
 def test_needs_attention_notifies_owner_with_explanation_and_no_new_approval(store):
     job = submitted(store)
     store.review_decision(job['id'], 'intake', request_reference(job), 'approve', 'owner')
-    claimed = store.claim()
+    claimed = store.claim(LIVE)
     store.heartbeat(job['id'], claimed['lease'], 'Coding')
     notice = store.claim_review_notice()
     assert notice['phase'] == 'status' and notice['job']['progress'] == 'Coding'

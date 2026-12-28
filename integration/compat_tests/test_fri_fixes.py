@@ -11,6 +11,8 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from state.conftest import LIVE, proposal
+from state.conftest import ship as shipped
 
 from compat_tests.shared_helpers import headers
 from fri import fri_fixes
@@ -103,15 +105,10 @@ def ship(store, job_id, sha='b'*40):
     job = store.get(job_id)
     if job['state'] == 'awaiting_owner':
         store.review_decision(job_id, 'intake', request_reference(job), 'approve', 'owner')
-    built = store.claim()
+    built = store.claim(LIVE)
     assert built['id'] == job_id
-    store.finish_build(job_id, built['lease'], {'sha': sha, 'base_sha': built['base_sha'], 'branch': 'codex/fix',
-                                                'tests_passed': True, 'summary': 'Fix it'})
-    if store.get(job_id)['state'] == 'review':
-        store.approve(job_id, sha, 'owner')
-    deploying = store.claim_deploy()
-    store.finish_deploy(deploying['id'], deploying['lease'], True, 'Release checks passed.')
-    assert store.get(job_id)['state'] == 'deployed'
+    store.finish_build(job_id, built['lease'], proposal(built, sha))
+    assert shipped(store, job_id, sha)['state'] == 'deployed'
 
 
 def unknown(store):
@@ -135,8 +132,6 @@ def filed(world):
 def reported(world):
     report = message(MEMBER, bot=False)
     world.found[report.id] = report
-    with world.store.connection() as db:
-        db.execute('UPDATE settings SET value="existing-features-v1" WHERE key="repair_policy"')
     response = world.client.post('/repairs', headers=headers('fri'), json={
         'guild_id': '123', 'user_id': str(MEMBER), 'channel_id': '456', 'conversation_id': 'public:456', 'revision': 0,
         'source': {'kind': 'discord_message', 'id': str(report.id), 'user_id': str(MEMBER), 'display_name': 'Member',

@@ -20,7 +20,15 @@ def test_worker_and_deploy_tokens_are_random_per_boot_and_never_the_environment_
     assert 'w' * 32 not in (one.worker_token, two.worker_token) and 'd' * 32 not in (one.deploy_token, two.deploy_token)
 
 
+def test_a_coding_worker_exists_only_with_its_own_token_in_the_environment():
+    without, given = settings_from_env(OK), settings_from_env({**OK, 'FRI_WORKER_TOKEN': 'w' * 32})
+    assert not without.worker and len(without.worker_token) >= 32
+    assert given.worker and given.worker_token == 'w' * 32 != given.deploy_token
+
+
 @pytest.mark.parametrize('more,message', [
+    ({'FRI_WORKER_TOKEN': 'w' * 31}, 'Four distinct service tokens'),
+    ({'FRI_WORKER_TOKEN': 'r' * 32}, 'Four distinct service tokens'),
     ({'GENE_FRI_TOKEN': 'f' * 31}, 'Four distinct service tokens'),
     ({'GENE_RUNTIME_TOKEN': ''}, 'Four distinct service tokens'),
     ({'GENE_FRI_TOKEN': 'r' * 32}, 'Four distinct service tokens'),  # Fri's and Red's must differ.

@@ -130,6 +130,9 @@ def test_verified_member_report_submits_only_to_bounded_repair_intake(monkeypatc
         submitted=[body for path,body in called if path=='/repairs']
         assert len(submitted)==1 and submitted[0]['source']['user_id']=='20'
         assert submitted[0]['revision']==0
+        # The coding worker reads this and its work is public: the assessment, never the member's own words.
+        assert submitted[0]['body']==('Assessment: This needs code-level verification.\n\n'
+                                      'Proposed repair: Check the existing vote count.')
         assert all(path not in ('/requests','/controls') for path,_ in called)
         if outcome in ('accepted','unknown'):
             assert result['proposed_request']==''

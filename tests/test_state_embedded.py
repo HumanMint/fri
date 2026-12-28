@@ -131,6 +131,22 @@ def test_outside_listener_serves_only_reds_routes(tmp_path):
     assert local == 200  # Fri-facing routes are reached in process only.
 
 
+def test_the_workers_routes_open_only_with_its_token(tmp_path):
+    async def go():
+        async with embedded(tmp_path, FRI_WORKER_TOKEN='w' * 32) as fri:
+            async def status(path, token):
+                async with fri.session.request('POST', fri.outside + path, headers={'Authorization': 'Bearer ' + token}, json={}) as r:
+                    return r.status
+            worker, red = fri.controller.settings.worker_token, fri.controller.settings.runtime_token
+            routes = ['/worker/open', '/worker/claim'] + [
+                '/worker/012345abcdef/' + step for step in ('heartbeat', 'usage', 'finish', 'settle')]
+            return ([await status(path, worker) for path in routes], [await status(path, red) for path in routes],
+                    [await status(path, worker) for path in ('/requests/012345abcdef/approve', '/pause', '/repairs',
+                     '/deploy/claim', '/worker/other', '/worker/012345abcdef/approve')])
+    mine, reds, hidden = asyncio.run(go())
+    assert mine == [200] + [422] * 5 and reds == [401] * 6 and hidden == [404] * 6
+
+
 @pytest.mark.parametrize('method,path', [('GET', '/status'), ('POST', '/privacy/erase'), ('POST', '/runtime/health'),
                                          ('POST', '/runtime/controls/poll'), ('POST', '/runtime/controls/a/start'),
                                          ('POST', '/runtime/controls/a/finish')])
