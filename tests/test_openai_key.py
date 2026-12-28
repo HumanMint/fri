@@ -551,9 +551,9 @@ STATE = {'coding': 'on', 'chat_model': SOL, 'chat_effort': 'high',
          'claude_spend_guard': False, 'version': 1, 'selected': SOL, 'models': [SOL]}
 
 
-def screen(monkeypatch, show, state=None, rows=()):
+def screen(monkeypatch, show, state=None, rows=(), skipped=None):
     """The card `show(cog, interaction)` puts up."""
-    cards, cog = [], SimpleNamespace(chat=None)
+    cards, cog = [], SimpleNamespace(chat=SimpleNamespace(latched=lambda: skipped))
 
     async def api(method, path, payload=None):
         return list(rows) if path.endswith('usage') else {**STATE, **(state or {})}
@@ -598,6 +598,19 @@ def test_status_and_the_chat_model_card_name_what_answers(monkeypatch, request, 
     shown = screen(monkeypatch, fri_panel.show_chat_models, {**state, 'effort': 'high'}).description.split('\n')
     assert shown == [*lines, 'OpenAI model setting: **gpt-6.2-sol** · **high**', 'Claude reply model: **Automatic**.',
                      *(['Claude is paused by the monthly spend guard.'] if state is GUARDED else [])]
+
+
+@pytest.mark.parametrize('with_key,state,line', [
+    (True, {}, 'Chat: **gpt-6.3-astra** · high · OpenAI API'), (False, {}, 'Chat: **gpt-6.2-sol** · high · ChatGPT plan'),
+    (True, CHOSE_OPENAI, 'Chat: **gpt-6.2-sol** · high · OpenAI API'),
+    (False, CHOSE_OPENAI, 'Chat: **gpt-6.2-sol** · high · ChatGPT plan')])
+def test_neither_card_names_claude_as_answering_while_it_is_skipped(monkeypatch, request, with_key, state, line):
+    if with_key:
+        request.getfixturevalue('key')
+    skipped = {'reason': 'billing', 'since': 1.0, 'until': 2.0}
+    assert screen(monkeypatch, status, state, skipped=skipped).description.split('\n')[1:3] == [line, 'Release: `abc`']
+    shown = screen(monkeypatch, fri_panel.show_chat_models, {**state, 'effort': 'high'}, skipped=skipped).description
+    assert shown.split('\n')[:2] == [line, 'OpenAI model setting: **gpt-6.2-sol** · **high**']
 
 
 def test_the_provider_menu_names_the_key(key):

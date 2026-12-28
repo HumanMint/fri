@@ -42,11 +42,12 @@ def openai_name():
     return 'OpenAI API' if keyed() else 'ChatGPT plan'
 
 
-def chat_lines(state, model, effort):
-    """The model and effort that answer now, then the backup's, each with its provider, as route() picks them."""
+def chat_lines(cog, state, model, effort):
+    """The model and effort that answer now, then the backup's, as route() picks them, without Claude while it's skipped."""
     names = {'claude': 'Claude API', 'chatgpt': openai_name()}
+    order = [choice for choice in route(state, model, effort) if choice[0] != 'claude' or not cog.chat.latched()]
     return '\n'.join(f'{label}: **{model}** · {effort} · {names[provider]}' for label, (provider, model, effort) in zip(
-        ('Chat', 'Backup'), route(state, model, effort)))
+        ('Chat', 'Backup'), order))
 
 
 def sessions(cog):
@@ -357,7 +358,7 @@ class HomeView(ScopedView):
         await defer_panel(interaction)
         state = await self.cog.api('GET', '/status')
         text = 'Coding: ' + {'on': 'on', 'waiting': 'on, waiting for an update to finish'}.get(state['coding'], 'off')
-        text += '\n' + chat_lines(state, state['chat_model'], state['chat_effort']) + f"\nRelease: `{state['active_sha']}`"
+        text += '\n' + chat_lines(self.cog, state, state['chat_model'], state['chat_effort']) + f"\nRelease: `{state['active_sha']}`"
         text += '\n\n' + (', '.join(f'{n} {s}' for s, n in state['jobs'].items()) or 'No requests yet.')
         await reply(self.cog, interaction, embed=card('Fri status', text))
 
@@ -391,7 +392,7 @@ async def show_chat_models(cog, interaction, refresh=False, page=0):
     state['settings_version'] = settings['version']
     state.update({key: settings[key] for key in ('provider', 'model_provider', 'claude_chat_model',
                                                  'claude_spend_guard')})
-    text = chat_lines(state, state['selected'], state['effort'])
+    text = chat_lines(cog, state, state['selected'], state['effort'])
     text += f"\nOpenAI model setting: **{state['selected']}** · **{state['effort']}**"
     text += f"\nClaude reply model: **{state['claude_chat_model'] or 'Automatic'}**."
     if state['claude_spend_guard'] is True:
