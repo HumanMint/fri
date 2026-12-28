@@ -1,8 +1,8 @@
 {
- "commit": "a9ec7a33583e6a4dffdf30f3a0f6e8ba3c343a9a",
+ "commit": "c5858f9581ca1cfeefcd358ace1ddefbfc8a8974",
  "sha256": {
   "VOICE": "c1706bb5daceee7448597a3d42ceae96c34e935d9058c8f8d7c8664d89013e18",
-  "INSTRUCTIONS": "d3a3e04d31a5d2a59b981df42e0ce79159c3dae9fff5b28eb5326eedf5345d13",
+  "INSTRUCTIONS": "3e0f72b0f7064662e696726ea62dc6d385ea953a9432338d06ce0ebb75d3cc2e",
   "fri_memes.PERSONA": "e25735e447695410408b7c8ba8859912718a96c7e410ddd028b9d78aaa69f81b",
   "fri_memes.INSTRUCTION": "cc32e3a1e8211b73e806cf17c39977c9a056debc0a2ba99cf1f6e62d0ddeaead",
   "fri_memes.CHAT_LINE": "359bc376b99cb10217c9006230ea5c2d368e526b2ecb0438ef39e036a5502660"

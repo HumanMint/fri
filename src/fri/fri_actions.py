@@ -725,7 +725,8 @@ class Actions:
             'A restart does not identify its cause; no process logs or shell are available. Never invent a root cause. '
             'Give a brief evidence-based assessment and, when useful, a self-contained proposed repair request; '
             'otherwise proposed_request="". No coding or repair has started. Feature jobs can edit only cogs/, '
-            'tests/features/, docs/features/. Flag infrastructure, dependencies and controller issues as maintainer '
+            "tests/features/, docs/features/ and existing code for Gene's music controls and playback. "
+            'Flag infrastructure, dependencies and controller issues as maintainer '
             'work. An eligible existing-feature fault can be sent to independent verification; do not promise '
             'a fix or grant approval yourself. New features and protected changes need the owner. '
             'Write both parts so they stand alone: describe the behavior only, with no names, quotes, IDs or links. '
