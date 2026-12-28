@@ -20,7 +20,8 @@ The numbers behind Fri's features. [operations.md](operations.md) explains how t
   out are messages by webhooks, other bots and members with memory off, and ones from before their author
   last changed or removed a note, changed or cleared their summary, or erased their memory. In such a turn
   Fri can't save notes, drafts, saved work, posts, settings or tasks, and the only questions Fri keeps open
-  are which song and what volume.
+  are which song and what volume. Nor does Fri take a volume from that message. When everything shown is Fri's
+  own, Fri can still set 100, or 10 or 20 up or down from the volume just read.
 - **Follow-ups** work without "fri" for 120 seconds after a reply, or 300 seconds after Fri asked
   which song, what volume or what to look up. In the first case, two messages from other people end it
   sooner. A reaction or silence from

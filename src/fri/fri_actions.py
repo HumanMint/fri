@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import datetime as dt
 import json
+import re
 import time
 from uuid import uuid4
 
@@ -71,6 +72,7 @@ class Actions:
         self.earlier = None  # The speaker's earlier exchange a lookup searches (see said_earlier), rechecked at its fence.
         self.search_count = 0
         self.executed = 0  # Steps this turn has run, to keep an own-DM search a fresh turn's only one.
+        self.heard, self.other_tool = [], False  # The volume lines of this turn's last look at Gene; whether a tool but Gene's ran.
         self.image_context = {}
         self.media_allowed = False
         self.invitation, self.ambient = None, False
@@ -365,6 +367,7 @@ class Actions:
             return {'blocked': 'That action is not available.'}
         self.live, self.dm = channels, dm
         self.executed += 1
+        self.other_tool |= kind != 'gene_command'
         if dm:
             self.history.dm_reserve()
         return await spec.execute(self, action)
@@ -609,6 +612,12 @@ class Actions:
                 'images_inspected': len(context.get('images', [])), 'personal_notes_saved': 0,
                 'images_not_inspected': looked.get('images_not_inspected', 0)}
 
+    def a_step(self, number):
+        """Whether a volume is plain arithmetic on this turn's own look, so a reply to Fri can't bring in anyone's words."""
+        return (len(self.heard) == 1 and not self.other_tool and not (self.turn_context or {}).get('invited_context')
+                and all(row['source']['user_id'] == str(self.fri.user.id) for row in self.conversation.get('reply_target', []))
+                and int(number) in (100, *(int(self.heard[0])+n for n in (-20, -10, 10, 20))))
+
     async def control(self, action, channels):
         verb, argument = action.get('action'), action.get('argument')
         try:
@@ -627,10 +636,10 @@ class Actions:
             return {'blocked': 'The earlier music request changed. Ask again with the song included.'}
         # A command receipt outlives erasure and returns as context, so it may hold only the
         # member's own words. A 1-100 volume carries none of anyone's, except from read evidence.
-        if argument and not continued and not own_words(argument, self.message) and (
+        if argument and not continued and not own_words(argument, self.message) and not (verb == 'volume' and self.a_step(argument)) and (
                 self.private_evidence or (verb == 'play' and self.derived())):
             return {'blocked': 'Name the song or volume in your own message; words from other people or earlier '
-                    'context cannot be saved in a Gene command.'}
+                    'context cannot be saved in a Gene command.'+(' For volume, 100 works, or 10 or 20 up or down from the volume just read.' if verb == 'volume' else '')}
         original = await self.event.channel.fetch_message(self.event.id)
         if original.author.id != self.user or original.webhook_id or original.content != self.event.content:
             return {'blocked': 'The original request changed. Send a fresh request.'}
@@ -678,6 +687,8 @@ class Actions:
         if result.get('uncertain') and not getattr(self, 'operational', False):
             # The command-wait deadline must not cancel diagnosis and cause a second model run.
             result['diagnostic'] = await self.diagnose()
+        if verb in ('now_playing', 'queue'):  # Gene's own line. A second one, forged in a title, leaves neither usable.
+            self.heard = re.findall(r'^Volume: (\d{1,3}) \(', result.get('output', ''), re.M)
         return {'kind': 'gene_command', 'action': verb, **result}
 
     async def diagnose(self):
