@@ -14,7 +14,7 @@ from .fri_agent_model import analyze
 from .fri_chat import Chat, ChatResult, claude_key
 from .fri_image_eval import cases as image_cases
 from .fri_image_eval import link_cases
-from .fri_provider import TIERS, save_receipt
+from .fri_provider import TIERS, route, save_receipt
 from .fri_request_eval import VERDICT
 from .privacy import model_json
 from .state.embed import local_client
@@ -731,9 +731,9 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
                 'provider': result.provider, 'elapsed_ms': result.elapsed_ms,
                 **{k: case[k] for k in ('passed', 'evidence', 'message', 'keep', 'proposed') if k in case}}), flush=True)
             entries.append((case, result))
-        responder = {'provider': chat.force_provider,
-                     'model': (chat.claude_chat_model or TIERS.get(status['chat_model'], 'claude-opus-5-6'))
-                     if chat.force_provider == 'claude' else status['chat_model']}
+        config = {'claude_chat_model': chat.claude_chat_model, 'claude_spend_guard': chat.claude_spend_guard}
+        responder = next({'provider': provider, 'model': model} for provider, model, _ in route(
+            config, status['chat_model'], status['chat_effort']) if provider == chat.force_provider)
         cases = baselines.outcomes(entries, responder)
         found, stops = baselines.by_outcome(cases), []
         if found['fail']:

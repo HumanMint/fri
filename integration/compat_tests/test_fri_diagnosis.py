@@ -32,7 +32,9 @@ def test_failure_triage_uses_luna_then_sol_high_without_commands_or_coding(monke
         if gate == 'investigate':
             kwargs = agent.run.await_args.kwargs
             assert callable(kwargs.pop('erased'))  # Fenced like a tool's own request (fri #283).
+            assert kwargs.pop('answered') == []  # Routing fills it; without it the call's own model is named.
             assert kwargs == {'model': 'gpt-6.2-sol', 'effort': 'high'}
+            assert (result['diagnosis_model'], result['diagnosis_effort']) == ('gpt-6.2-sol', 'high')
             assert result['proposed_request'] == 'Investigate lost command acknowledgements'
         assert result['receipts'] == receipts[:1]
         assert [call.args[1] for call in fri.api.await_args_list] == ['/chat/context', '/controls/health', '/controls/recent']

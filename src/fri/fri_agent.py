@@ -47,7 +47,7 @@ from .fri_memory import before_erasure, before_removal, memory_intent, valid_tim
 from .fri_mentions import Invitation, Receipts, force_text, notice_for
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_outcomes import fallback
-from .fri_provider import Failover, save_receipt
+from .fri_provider import Failover, keyed, save_receipt
 from .fri_reports import report_message
 from .fri_requests import DraftView
 from .fri_scope import with_roles
@@ -359,11 +359,11 @@ class Agent:
         except Exception as exc:  # The receipt is on disk; the owner review loop retries delivery.
             LOG.warning('Agent usage queued for delivery: %s', type(exc).__name__)
 
-    async def analysis_options(self, role, *, ready=None):
+    async def analysis_options(self, role, *, ready=None, answered=None):
         try:
             state = await self.fri.api('GET', '/agent/state')
         except (ControllerUnavailable, ControllerRejected):
-            state = {}
+            state = {**self.state, 'claude_spend_guard': True}  # Claude can't be cleared: its backup alone answers.
         keys = ('provider', 'claude_spend_guard')
         if role == 'web_search':  # Research follows the reply model; other roles use their respective tiers.
             keys += ('claude_chat_model',)
@@ -388,12 +388,14 @@ class Agent:
                 status = 'interrupted' if attempt.status == ERASED else attempt.status
                 self.queue_usage(role, model, effort, attempt.counters, status, provider=provider,
                                  cost_micros=attempt.cost_micros, failover=failover)
+            if answered is not None:
+                answered[:] = model, effort  # Each attempt replaces the one before, so the answering one stays.
 
         options = {'provider_config': routing, 'ready': cleared, 'record': record}
         return options
 
     async def run(self, role, instruction, data, schema, model=None, effort=None, *, images=(), erased=None,
-                  deliver=True):
+                  deliver=True, answered=None):
         model = model or self.config[role+'_model']
         effort = effort or self.config[role+'_effort']
         options = {'images': images} if images else {}
@@ -403,7 +405,7 @@ class Agent:
                 async def current():
                     return not await erased()
 
-                options.update(await self.analysis_options(role, ready=current if erased else None))
+                options.update(await self.analysis_options(role, ready=current if erased else None, answered=answered))
                 result, counters, status = await analyze(self.fri.chat, instruction, data, model, effort, schema,
                                                          **options)
             elif erased:  # Erased while waiting for the slot: don't send it to the model.
@@ -891,7 +893,7 @@ class Agent:
         if re.search(r'\b(refresh|update)\b.*\bmodels?\b', lower):
             catalog = await self.fri.chat.models()
             await self.fri.api('POST', '/chat/models/update', {**self.identity(message.author.id), 'models': catalog})
-            await message.reply('available subscription models: '+', '.join(catalog)+'. selected models were kept.', allowed_mentions=NO_MENTIONS)
+            await message.reply(f"available {'openai' if keyed() else 'subscription'} models: "+', '.join(catalog)+'. selected models were kept.', allowed_mentions=NO_MENTIONS)
             return True
         subject = re.search(r'\b(settings?|heartbeat|personality|system prompt|learning|learn|tone|voice|sarcasm|playful|cooldown|summary|summaries|model|memes?|reactions?|status|presence|reply checks?)\b', lower)
         inspect = re.search(r'\b(show|list|current)\b.*\b(settings?|configuration|models?|\w+ notes|system prompt)\b|\bhow (often|far)\b', lower)
