@@ -2,6 +2,8 @@
 
 import json
 import sqlite3
+import subprocess
+import sys
 import time
 
 import pytest
@@ -251,6 +253,10 @@ def test_overview_and_export_count_everything_and_name_nobody(setup):
     assert exported['flagged'] == 7 and {theme['topic'] for theme in exported['themes']} == set(topics)
     text = json.dumps(exported)
     assert not any(value in text for value in ('777777', '"200"', 'zelda', 'delayed'))
+    command = [sys.executable, '-m', 'fri.state.fri_reply_checks', 'export', str(settings.db)]
+    ran = {days: subprocess.run([*command, days], capture_output=True, text=True) for days in ('30', '31', '0')}
+    assert json.loads(ran['30'].stdout)['flagged'] == 7
+    assert all(ran[days].returncode and 'between 1 and 30' in ran[days].stderr for days in ('31', '0'))
 
 
 def test_api_is_service_authenticated_and_overview_is_owner_only(tmp_path):

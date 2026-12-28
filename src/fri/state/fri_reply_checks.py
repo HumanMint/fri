@@ -390,4 +390,7 @@ def register(app, agent, auth, actor, Identity):
 if __name__ == '__main__':
     if sys.argv[1:2] != ['export'] or len(sys.argv) not in (3, 4):
         sys.exit('usage: python -m fri.state.fri_reply_checks export <database> [days]')
-    print(json.dumps(export(sys.argv[2], *map(int, sys.argv[3:])), indent=2))
+    days = sys.argv[3] if len(sys.argv) == 4 else '7'
+    if days not in map(str, range(1, 31)):  # Findings go after 30 days.
+        sys.exit('days must be between 1 and 30')
+    print(json.dumps(export(sys.argv[2], int(days)), indent=2))
