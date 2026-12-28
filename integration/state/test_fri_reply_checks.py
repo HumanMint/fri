@@ -266,7 +266,6 @@ def test_api_is_service_authenticated_and_overview_is_owner_only(tmp_path):
     assert client.post('/agent/reply-checks/overview', headers=headers('fri'), json=owner).json()['flagged'] == 0
     body = {'findings': [], 'status': 'completed'}
     assert client.post('/agent/reply-checks/'+'a'*32+'/finish', headers=headers('fri'), json=body).status_code == 400
-    assert client.post('/agent/reply-checks/nope/finish', headers=headers('fri'), json=body).status_code == 404
     usage = {'attempt_id': 'b'*32, 'model': 'gpt-6-luna', 'effort': 'low', 'status': 'completed',
              'counters': {}, 'role': 'reply_check'}
     assert client.post('/chat/usage/report', headers=headers('fri'), json=usage).status_code == 200

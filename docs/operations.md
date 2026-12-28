@@ -582,8 +582,9 @@ server-wide note edit. "Forget me", memory off and Forget my chats wipe it.
 ## Reply checks
 
 Off until the owner applies `reply_check_enabled` through the usual settings preview (“enable reply
-checks”). [limits.md](limits.md#reply-checks) has the limits and the settings. Gene's operations guide
-describes export and the rollback purge.
+checks”). [limits.md](limits.md#reply-checks) has the limits and the settings. A maintainer
+reads the anonymized digest, without starting anything, with
+`python -m fri.state.fri_reply_checks export <database> [days]` (7 days unless given, 30 at most).
 
 On the heartbeat, Fri waits for its background model slot and signs in to the subscription, then
 claims at most one batch of up to 20 pairs and sends it straight away, so nothing erased before the
