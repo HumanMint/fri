@@ -8,7 +8,7 @@ Fri process: Fri calls it in process through an ASGI transport (`TimedASGITransp
 passes unauthenticated `/health` plus Red's six authenticated routes (`/status`, `/privacy/erase`,
 `/runtime/health`, `/runtime/controls/poll`, `/runtime/controls/<id>/start|finish`). `GENE_DB` (required) holds the database in
 its own directory, apart from `FRI_DATA`. Evals and patch notes open the same database. Replies go to Claude first (key file
-`FRI_ANTHROPIC_KEY_FILE`) with the ChatGPT plan as the fallback; the model uses native tools, and members'
+`FRI_ANTHROPIC_KEY_FILE`) with OpenAI as the fallback, on the ChatGPT plan or, with `FRI_OPENAI_KEY_FILE` set, an API key; the model uses native tools, and members'
 one-shot tasks are delivered by the heartbeat's `tasks` stage. [architecture.md](architecture.md) has the
 diagram.
 
@@ -947,7 +947,8 @@ due reminder or task back. `tasks` is the delivery of scheduled tasks (`remind`,
 Besides the heartbeat, `fri-health.json` carries: `agent_heartbeat.current` (the stage running now),
 `withdrawals` (saved-turn withdrawals) and `channel_withdrawals` (channel and thread withdrawals waiting to settle),
 `claude_skipped` (why and until when Claude is being skipped after a billing or auth failover; null when
-it isn't), `jpcall_budget` (the voice-call budget, or `{"admission": "disabled"}`), `rejected_usage`, `guild_connected`, the
+it isn't), `openai_refused` (the last time OpenAI refused the API key: `reason` is `auth` or `limit`, `at` the time; null
+before any refusal, after a call that worked, and without a key), `jpcall_budget` (the voice-call budget, or `{"admission": "disabled"}`), `rejected_usage`, `guild_connected`, the
 release `sha` and `presence`.
 
 Attention waits up to 5 s on its own Discord work, then moves on and never cancels it, since
@@ -986,8 +987,15 @@ directory (never inside or around `FRI_DATA`), plus `GENE_FRI_TOKEN` and `GENE_R
 at least 32 characters); no separate Gene controller is needed, though Gene's Red bot must be configured
 for the outside listener. For model access, place an Anthropic API key in a `0600` file owned by `10001:10001` and point
 `FRI_ANTHROPIC_KEY_FILE` at it (the default `/auth/anthropic-key` sits in the auth directory); and/or
+place an OpenAI API key in another such file and point `FRI_OPENAI_KEY_FILE` at it (no default path); and/or
 obtain subscription authorization on a trusted machine only if supported for the account and
 transfer the entire identity/session bundle securely. Adapt all paths/network names to the installation; do not expose controller access publicly.
+
+With `FRI_OPENAI_KEY_FILE` set, Fri uses that key for its OpenAI calls and never the subscription, even when the
+file is missing or the key is refused; only the evals' plan graders still sign in with the subscription. The key is
+read on every call, so a replaced file needs no restart. OpenAI stops calls at a spending limit only when
+"Enforce a hard limit" is on, or when the key itself has a hard limit, and spend can go slightly over it before
+they stop.
 
 For a **new subscription connection**, run `uv run --no-sync python
 scripts/connect_chatgpt.py` on the trusted workstation. Its local outputs map to the

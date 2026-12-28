@@ -94,8 +94,9 @@ GitHub Actions ([`checks.yml`](../.github/workflows/checks.yml)) runs on pull re
 `python -m fri.fri_eval --suite <name>` (suites such as `voice`, `controls`, `requests`, `sass`) asks
 the real model about fictional conversations and scores the answers. It reads the same controller settings as Fri
 (from the database at `GENE_DB`), makes real model calls
-on whichever provider is configured (an Anthropic key file or the ChatGPT plan) and records their usage,
-but never posts to Discord or creates member conversation history. It isn't part of the offline checks.
+on whichever provider is configured (an Anthropic key file, or OpenAI on the ChatGPT plan or an API key) and records their usage,
+but never posts to Discord or creates member conversation history. Its graders use the ChatGPT plan unless
+`--grader-provider claude` is given, even with an OpenAI API key set. It isn't part of the offline checks.
 
 ## Pull requests
 
