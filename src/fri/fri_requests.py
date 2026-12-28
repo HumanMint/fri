@@ -28,8 +28,8 @@ class DraftView(PagedPreview):
         self.message = None  # The reply it went out on, if any: its button comes off when it times out.
         if reviewed:
             super().__init__('Review your request', draft,
-                'Submit allows coding; deployment needs a separate review.' if self.owner else
-                'Submit sends this to the owner. Coding waits for approval.',
+                'Submit allows coding. A maintainer builds and releases it.' if self.owner else
+                'Submit sends this to the owner. If they allow it, a maintainer builds and releases it.',
                 'Submit & allow coding' if self.owner else 'Submit for owner review',
                 f'fri:request:{self.source_id}:', self.submit)
         else:
@@ -97,11 +97,13 @@ class DraftView(PagedPreview):
             if self.owner and job['state'] == 'awaiting_owner':
                 await self.cog.api('POST', f"/requests/{job['id']}/review", {**identity, 'phase': 'intake',
                     'reference': request_reference(job), 'decision': 'approve'})
-                text = f"Request `{job['id']}` saved and development approved. I’ll DM you the tested proposal."
+                text = (f"Request `{job['id']}` saved and coding allowed. A maintainer will build it. "
+                        'Going live still needs your yes.')
             elif self.owner:
                 text = f"Request `{job['id']}` is already {job['state'].replace('_', ' ')}. No duplicate job started."
             else:
-                text = f"Request `{job['id']}` saved. I’ve queued the owner review; coding waits for approval."
+                text = (f"Request `{job['id']}` saved for the owner to review. If they allow it, a maintainer "
+                        'will build and release it.')
             await interaction.edit_original_response(content=notice_text(text), embed=None, attachments=[], view=None,
                                                        allowed_mentions=NO_MENTIONS)
             self.finished = True
