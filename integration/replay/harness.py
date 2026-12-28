@@ -25,7 +25,6 @@ from fastapi.testclient import TestClient
 
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
-from fri.fri_protocol import compatible
 from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore
@@ -575,9 +574,6 @@ class Replay:
         fri.chat = Chat(self.subscription, self.transport)
         self.world = World(fri, clock, self.steps)
         try:
-            contract = await fri.api('GET', '/fri/contract')
-            if not compatible(contract):
-                raise RuntimeError('synthetic controller contract is incompatible')
             self.agent = fri.agent = Agent(fri)
             self.agent.state = await fri.api('GET', '/agent/state')
             for index, action in enumerate(self.scenario.steps, 1):

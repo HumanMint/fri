@@ -47,7 +47,6 @@ from .fri_memory_tools import schedule_reflect
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_outcomes import fallback
 from .fri_panel import HomeView, authorized, card, reply, sessions
-from .fri_protocol import PROTOCOL
 from .fri_provider import save_receipt
 from .fri_reports import ReportButton
 from .fri_requests import DraftView
@@ -81,7 +80,7 @@ FIRST_HERE_ALONE = ('-# i kept a small note from this, something you like or are
 MAX_PROVENANCE = 200
 MAX_DRAWN = 1000  # As many messages as the controller keeps for a turn (gene #141).
 REFUSED = 'Controller rejected this request'
-CONTRACT_RETRY = 10  # Seconds between contract reads while the controller is down at startup.
+CONTRACT_RETRY = 10  # Seconds between reads while the controller is down at startup.
 HEARD_SECONDS = 1800  # Longer than any message waits for its reply; ambient attention looks back 15 minutes.
 UNATTRIBUTED = ('Earlier reply-context check. Fetch current Discord evidence for follow-up details; '
                 'no quoted findings are retained here.')
@@ -374,7 +373,7 @@ class Fri(discord.Client):
         return self._controls_catalog[1]
 
     async def api(self, method, path, payload=None):
-        headers = {'Authorization': 'Bearer ' + self.token, 'X-Fri-Contract': PROTOCOL}
+        headers = {'Authorization': 'Bearer ' + self.token}
         try:
             response = await self.controller.client.request(method, path, json=payload, headers=headers)
         except (httpx.HTTPError, TimeoutError):

@@ -15,7 +15,6 @@ import aiohttp
 import pytest
 
 from fri import fri as runtime
-from fri.fri_protocol import compatible
 from fri.state import serve
 from fri.state.embed import Controller, local_client, settings_from_env
 
@@ -48,8 +47,8 @@ async def embedded(tmp_path, **more):
 def test_fri_api_reaches_its_own_controller(tmp_path):
     async def go():
         async with embedded(tmp_path) as fri:
-            return await fri.api('GET', '/fri/contract')
-    assert compatible(asyncio.run(go()))
+            return await fri.api('GET', '/agent/state')
+    assert 'config' in asyncio.run(go())
 
 
 def test_a_stalled_controller_handler_is_unreachable_not_a_hang(tmp_path):
@@ -58,7 +57,7 @@ def test_a_stalled_controller_handler_is_unreachable_not_a_hang(tmp_path):
             async def stalled(scope, receive, send):
                 await asyncio.sleep(30)
             fri.controller.client._transport.app, fri.controller.client._transport.timeout = stalled, 0.1
-            await fri.api('GET', '/fri/contract')
+            await fri.api('GET', '/agent/state')
     with pytest.raises(runtime.ControllerUnavailable):
         asyncio.run(go())
 
@@ -67,7 +66,7 @@ def test_wrong_token_is_a_rejection(tmp_path):
     async def go():
         async with embedded(tmp_path) as fri:
             fri.token = 'nope'
-            await fri.api('GET', '/fri/contract')
+            await fri.api('GET', '/agent/state')
     with pytest.raises(runtime.ControllerRejected) as caught:
         asyncio.run(go())
     assert caught.value.status == 401
@@ -85,7 +84,7 @@ def test_the_loop_keeps_turning_through_a_burst(tmp_path):
                 last = time.monotonic()
         async with embedded(tmp_path) as fri:
             beat = asyncio.create_task(heartbeat())
-            await asyncio.gather(*(fri.api('GET', '/fri/contract') for _ in range(200)))
+            await asyncio.gather(*(fri.api('GET', '/agent/state') for _ in range(200)))
             stop.set()
             await beat
         return max(ticks)
@@ -121,10 +120,10 @@ def test_outside_listener_serves_only_reds_routes(tmp_path):
                        await status('POST', '/runtime/controls/poll', red),
                        await status('POST', '/runtime/controls/a/start', red),
                        await status('POST', '/runtime/controls/a/finish', red)]
-            hidden = [await status('GET', '/fri/contract', fri.token), await status('POST', '/deploy/claim', 'x'),
+            hidden = [await status('GET', '/agent/state', fri.token), await status('POST', '/deploy/claim', 'x'),
                       await status('POST', '/worker/claim', 'x'), await status('POST', '/runtime/controls/a%2Fb/start', red),
                       await status('GET', '/status/', red), await status('GET', '/openapi.json', '')]
-            local = (await fri.controller.client.get('/fri/contract', headers={'Authorization': 'Bearer ' + fri.token})).status_code
+            local = (await fri.controller.client.get('/agent/state', headers={'Authorization': 'Bearer ' + fri.token})).status_code
             return reached, hidden, local
     reached, hidden, local = asyncio.run(go())
     assert 404 not in reached and 200 in reached[:2]  # Reachable: the answer is Red's own (200, or a refusal of the body).

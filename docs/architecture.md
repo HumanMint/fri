@@ -20,7 +20,7 @@ flowchart TB
     openai["ChatGPT plan, OpenAI Responses API (fallback)"]
     members <--> fri
     members <--> red
-    fri <-->|"in process: httpx + ASGI transport,<br/>X-Fri-Contract gene-fri/1"| controller
+    fri <-->|"in process: httpx + ASGI transport"| controller
     controller --- db
     fri --- data
     red <-->|"HTTP, service token"| allow
@@ -36,7 +36,7 @@ flowchart TB
 Discord members ↔ Fri runtime            Discord members ↔ Gene / Red (HumanMint/gene)
 
 Fri process (HumanMint/fri)
-  Fri runtime ── in process (httpx + ASGI transport, X-Fri-Contract: gene-fri/1) ── Embedded controller (src/fri/state)
+  Fri runtime ── in process (httpx + ASGI transport) ── Embedded controller (src/fri/state)
   Fri runtime ── FRI_DATA (health file, receipts, run lock)
   Embedded controller ── GENE_DB (SQLite, separate directory from FRI_DATA)
   Allowlist (serve.py, default-deny) ── Embedded controller
@@ -133,13 +133,13 @@ through `state/embed.py`, and it is the authority for everything Fri may remembe
 **How it is reached.**
 
 - *Fri, in process.* An `httpx.AsyncClient` with a timeout-wrapped ASGI transport (`TimedASGITransport`)
-  calls the app at `http://local` with its bearer token (`GENE_FRI_TOKEN`) and `X-Fri-Contract: gene-fri/1`.
+  calls the app at `http://local` with its bearer token (`GENE_FRI_TOKEN`).
   No socket is involved.
 - *Red, outside.* One listener (`FRI_CONTROLLER_LISTEN`, default `0.0.0.0:8787`) is wrapped in a
   default-deny allowlist (`state/serve.py`). It passes unauthenticated `/health` plus Red's six
   authenticated routes (`/status`, `/privacy/erase`, `/runtime/health`, `/runtime/controls/poll` and `/runtime/controls/<id>/start|finish`), authenticated
-  with `GENE_RUNTIME_TOKEN`. Everything else, including `/fri/contract`, `/chat/*` and
-  `/agent/*`, is in process only and answers `404` outside.
+  with `GENE_RUNTIME_TOKEN`. Everything else, including `/chat/*` and `/agent/*`,
+  is in process only and answers `404` outside.
 - *Tokens.* `GENE_FRI_TOKEN` and `GENE_RUNTIME_TOKEN` are distinct and at least 32 characters. The
   controller's worker and deploy tokens are generated fresh at startup and held by nobody, so those routes
   are inert.
@@ -155,11 +155,10 @@ socket, GitHub or deployment credential, and a message never grants any.
 
 ## The contract
 
-The wire contract is `gene-fri/1` ([`fri_protocol.py`](../src/fri/fri_protocol.py)):
-
-- Every request carries `X-Fri-Contract: gene-fri/1`; the controller answers another version with 409.
-- Fri starts its embedded controller, so both always have the same features (for example
-  [saved answer IDs](saved-answer-ids.md)). `/fri/contract` lists only the names every release must have.
+The contract is `gene-fri/1` ([`fri_protocol.py`](../src/fri/fri_protocol.py)). Fri starts its embedded
+controller, so both always have the same features (for example [saved answer IDs](saved-answer-ids.md)).
+`contract()` lists the names every release must have, and Gene's release script checks them in the new Fri
+image. No request carries it.
 
 Contract changes that Red needs land in Gene first. A Fri change that needs them pins the Gene commit in
 [`integration-pair.json`](integration-pair.json); see [contributing.md](contributing.md).
