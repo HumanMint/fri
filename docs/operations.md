@@ -269,9 +269,8 @@ advertises it, so the controller must be released first.
   attribute it. Conversations see only that Gene posted an error. The owner's repair investigation
   still reads the full text.
 - **Not yet covered.** Repair requests Fri files after noticing a Gene error hold Fri's own
-  assessment, never Gene's raw error text, and `gene_diagnose` reads them back. Replies built from that
-  read keep only a breadcrumb, but the stored text isn't attributed or erased yet. It's tracked for a
-  follow-up.
+  assessment, never Gene's raw error text; older ones may still quote it. The stored text isn't
+  attributed or erased yet. It's tracked for a follow-up.
 - **Group view.** Fri's delivered public replies join the in-memory channel view, tagged with the
   speaker and their provenance. A reply leaves the view, and no later turn can inherit from it,
   once anyone it drew on erases or changes privacy. Fri's own rows never trigger background

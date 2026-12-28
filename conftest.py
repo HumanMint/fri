@@ -35,7 +35,7 @@ def copying(create, new_directory):
             making.rename(ready)
         path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ready, path)  # With its mode, 0600.
-        self.path, self.worker = path, worker
+        self.path, self.worker, self.compared = path, worker, None
     return start
 
 

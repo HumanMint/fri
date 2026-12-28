@@ -149,6 +149,14 @@ def test_every_state_of_a_job_reads_true(kind, state, coding, result, text):
     asyncio.run(scenario())
 
 
+def test_a_finished_change_that_no_longer_fits_is_no_failed_try():
+    async def scenario():
+        item = {**notice(), 'phase': 'status', 'coding': 'on'}
+        item['job'].update(state='needs_attention', result='gene changed in the meantime.', proposal={'sha': 'b' * 40})
+        assert said(item)[0].description == 'gene changed in the meantime.'
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize('phase,decision,coding,text', [
     ('i', 'a', 'on', "building it"), ('i', 'a', 'off', LATER), ('i', 'a', 'none', MAINTAINER), ('i', 'a', 'waiting', AFTER), ('i', 'x', 'on', 'dropped it'),
     ('r', 'a', 'on', SHIPPING), ('r', 'x', 'on', 'dropped it')])

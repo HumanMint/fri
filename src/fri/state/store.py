@@ -226,6 +226,10 @@ class Store:
             from .runtime_state import initialize as initialize_runtime_state
             initialize_runtime_state(db)
             db.execute('CREATE INDEX IF NOT EXISTS jobs_requester ON jobs(guild_id, user_id, updated)')
+            # The worker before this one opened no pull request, so nothing could ever release or close its changes.
+            db.execute('UPDATE jobs SET state="needs_attention",result=?,updated=? WHERE state IN ("review","approved") '
+                       "AND json_extract(proposal,'$.pr') IS NULL",
+                       ('this one was built for an older gene. ask again if you still want it.', time.time()))
             from .fri_memory_store import initialize as initialize_personal_notes
             initialize_personal_notes(db)
             from .fri_member_summary import initialize as initialize_summaries
@@ -554,7 +558,8 @@ class Store:
                         'SELECT j.* FROM jobs j JOIN repair_jobs r ON r.job_id=j.id WHERE j.id!=? AND j.created>? AND '
                         'j.source_id NOT LIKE "erased:%" AND j.state NOT IN ("queued","building") ORDER BY j.created DESC '
                         'LIMIT 10', (job['id'], time.time() - 14 * 86400)))]
-                job['recent'] = [{'state': state, 'summary': text} for state, text in found if neutral(text, None) == text]
+                job['recent'] = [{'state': state, 'summary': text} for state, text in found
+                                 if text and neutral(text, None) == text]
             return job
 
     @staticmethod
@@ -634,8 +639,10 @@ class Store:
             db.execute('UPDATE jobs SET state=?,proposal=?,approved_sha=?,result=?,updated=? WHERE id=?',
                        (state, json.dumps(proposal), self._setting(db, 'active_sha') if outcome == 'live' else job['approved_sha'],
                         job['result'] if outcome != 'changed' else
-                        'it was already in gene when you said no, so a maintainer has to take it out again.' if refused else
-                        'gene changed in the meantime, so this fix no longer fits.',
+                        'gene changed in the meantime, so this fix no longer fits.' if not refused else
+                        'the request was withdrawn, but its change is already in gene. it stays unless you want it out.'
+                        if job['source_id'].startswith('erased:') else
+                        'it was already in gene when you said no, so a maintainer has to take it out again.',
                         time.time() if outcome != 'closed' else job['updated'], job_id))
             self._audit(db, 'worker', outcome, job_id, sha)
 

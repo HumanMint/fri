@@ -75,7 +75,8 @@ def review_message(notice, tell=False):
             'queued': HELD.get(notice.get('coding'), CHECKING) if repair else allowed_text(notice.get('coding')),
             'building': CHECKING if repair else allowed_text('on'),
             'approved': SHIPPING, 'deploying': SHIPPING, 'deployed': "it's live.",
-            'failed': GAVE_UP + result, 'needs_attention': GAVE_UP + result,
+            'failed': GAVE_UP + result,
+            'needs_attention': result if job.get('proposal') else GAVE_UP + result,  # A finished change was no failure.
             'closed': result + ' no code written.'}.get(state, 'this one was dropped.')
         label = 'Repair' if repair else 'Request'
         embed = discord.Embed(title=f"{label} {job['id']}", description=description[:3800], colour=0x5865F2)

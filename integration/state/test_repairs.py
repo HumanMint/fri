@@ -370,15 +370,34 @@ def test_an_approved_change_ends_live_or_changed_for_that_commit_only(store, out
     assert store.status()['active_sha'] == NEXT
 
 
-def test_a_no_that_came_after_the_merge_reaches_the_owner_as_work_to_undo(store):
+@pytest.mark.parametrize('refuse,text', [
+    (lambda store, job: store.reject(job['id'], 'owner'), 'when you said no, so a maintainer has to take it out again'),
+    (lambda store, job: store.erase_user(job['user_id']), 'the request was withdrawn')])
+def test_a_change_merged_before_it_was_refused_says_who_refused_it(store, refuse, text):
     job = offered(store)
     store.approve(job['id'], 'b' * 40, 'owner')
-    store.reject(job['id'], 'owner')
+    refuse(store, job)
     with pytest.raises(Conflict):
         store.settle_change(job['id'], 'b' * 40, 'live')
     store.settle_change(job['id'], 'b' * 40, 'changed')
     saved = store.get(job['id'])
-    assert saved['state'] == 'needs_attention' and 'has to take it out again' in saved['result']
+    assert saved['state'] == 'needs_attention' and text in saved['result']
+
+
+def test_a_rejected_report_that_never_started_holds_up_no_later_one(store):
+    first = request(store, payload())['id']
+    store.reject(first, 'owner')
+    assert queued(store, user='21', offset=-1)['recent'] == []
+
+
+@pytest.mark.parametrize('state', ['review', 'approved'])
+def test_a_change_without_a_pull_request_is_not_offered_for_release(store, state):
+    job = offered(store)
+    with store.connection() as db:
+        db.execute("UPDATE jobs SET state=?,proposal=json_remove(proposal,'$.pr')", (state,))
+    again = Store(store.path)
+    assert again.get(job['id'])['state'] == 'needs_attention' and again.open_work()['jobs'] == []
+    assert again.claim_review_notice()['phase'] == 'status'
 
 
 KEYS = {'runtime': 'r' * 32, 'worker': 'w' * 32, 'deploy': 'd' * 32, 'fri': 'f' * 32}
