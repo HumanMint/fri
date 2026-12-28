@@ -20,13 +20,6 @@ def initialize(db):
         CREATE TABLE IF NOT EXISTS gene_runtime_health (id INTEGER PRIMARY KEY, at REAL, body TEXT);
         CREATE TABLE IF NOT EXISTS gene_control_origins (id TEXT PRIMARY KEY, created REAL NOT NULL);
     ''')
-    # Older rows copied the whole clarification, including an assistant question that could
-    # quote another member. Keep only the member-authored authorization fields.
-    for row in db.execute('''SELECT id,payload FROM gene_controls WHERE payload LIKE '%"continuation"%' ''').fetchall():
-        payload = json.loads(row[1])
-        if isinstance(payload.get('continuation'), dict):
-            payload['continuation'] = continuation_fields(payload['continuation'])
-            db.execute('UPDATE gene_controls SET payload=? WHERE id=?', (json.dumps(payload), row[0]))
 
 
 MESSAGE_COMMANDS = 8  # Commands one message can carry.
