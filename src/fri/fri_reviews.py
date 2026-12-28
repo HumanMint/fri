@@ -13,13 +13,18 @@ LOG = logging.getLogger('fri.review')
 NO_MENTIONS = discord.AllowedMentions.none()
 SHIPPING = "ok. it goes out with the next update, and i'll tell you when it's live."
 CHECKING = "checking if it's real, then trying a fix. nothing for you to do yet."
+# A repair nobody has started, by the controller's `coding`.
+HELD = {'none': 'saved. a maintainer has to look at this one.',
+        'off': "coding is off, so i'll check this one when you turn it on.",
+        'waiting': "an update is going out, so i'll check this one right after. nothing for you to do yet."}
 GAVE_UP = "couldn't fix this one. "
 
 
 def allowed_text(coding):
     """What follows the owner's yes to building something, by the controller's `coding`."""
     return {'none': 'saved. a maintainer will build it, and going live still needs your yes.',
-            'off': "saved. coding is off, so i'll start when you turn it on."}.get(
+            'off': "saved. coding is off, so i'll start when you turn it on.",
+            'waiting': "ok. an update is going out, so i'll start right after. i'll dm you when it's ready to check."}.get(
                 coding, "ok, building it. i'll dm you when it's ready to check.")
 
 
@@ -67,7 +72,7 @@ def review_message(notice, tell=False):
     if phase == 'status':
         state, repair, result = job['state'], job.get('kind') == 'repair', job.get('result') or ''
         description = {
-            'queued': CHECKING if repair else allowed_text(notice.get('coding')),
+            'queued': HELD.get(notice.get('coding'), CHECKING) if repair else allowed_text(notice.get('coding')),
             'building': CHECKING if repair else allowed_text('on'),
             'approved': SHIPPING, 'deploying': SHIPPING, 'deployed': "it's live.",
             'failed': GAVE_UP + result, 'needs_attention': GAVE_UP + result,

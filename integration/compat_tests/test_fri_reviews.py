@@ -121,6 +121,7 @@ def test_a_finished_change_shows_the_summary_the_exact_version_and_the_code():
 
 CHECKING = "checking if it's real, then trying a fix. nothing for you to do yet."
 LATER = "saved. coding is off, so i'll start when you turn it on."
+AFTER = "ok. an update is going out, so i'll start right after. i'll dm you when it's ready to check."
 MAINTAINER = 'saved. a maintainer will build it, and going live still needs your yes.'
 SHIPPING = "ok. it goes out with the next update, and i'll tell you when it's live."
 
@@ -128,7 +129,9 @@ SHIPPING = "ok. it goes out with the next update, and i'll tell you when it's li
 @pytest.mark.parametrize('kind,state,coding,result,text', [
     ('repair', 'queued', 'on', '', CHECKING), ('repair', 'building', 'off', '', CHECKING),
     ('feature', 'queued', 'on', '', "ok, building it. i'll dm you when it's ready to check."),
-    ('feature', 'queued', 'waiting', '', "ok, building it. i'll dm you when it's ready to check."),
+    ('feature', 'queued', 'waiting', '', AFTER), ('repair', 'queued', 'none', '', 'saved. a maintainer has to look at this one.'),
+    ('repair', 'queued', 'off', '', "coding is off, so i'll check this one when you turn it on."),
+    ('repair', 'queued', 'waiting', '', "an update is going out, so i'll check this one right after. nothing for you to do yet."),
     ('feature', 'queued', 'off', '', LATER), ('feature', 'queued', 'none', '', MAINTAINER),
     ('feature', 'building', 'off', '', "ok, building it. i'll dm you when it's ready to check."),
     ('repair', 'approved', 'on', '', SHIPPING), ('feature', 'approved', 'none', '', SHIPPING),
@@ -147,7 +150,7 @@ def test_every_state_of_a_job_reads_true(kind, state, coding, result, text):
 
 
 @pytest.mark.parametrize('phase,decision,coding,text', [
-    ('i', 'a', 'on', "building it"), ('i', 'a', 'off', LATER), ('i', 'a', 'none', MAINTAINER), ('i', 'x', 'on', 'dropped it'),
+    ('i', 'a', 'on', "building it"), ('i', 'a', 'off', LATER), ('i', 'a', 'none', MAINTAINER), ('i', 'a', 'waiting', AFTER), ('i', 'x', 'on', 'dropped it'),
     ('r', 'a', 'on', SHIPPING), ('r', 'x', 'on', 'dropped it')])
 def test_the_answer_to_a_tap_says_what_happens_next(phase, decision, coding, text):
     async def scenario():

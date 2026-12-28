@@ -135,7 +135,7 @@ def reported(world):
     response = world.client.post('/repairs', headers=headers('fri'), json={
         'guild_id': '123', 'user_id': str(MEMBER), 'channel_id': '456', 'conversation_id': 'public:456', 'revision': 0,
         'source': {'kind': 'discord_message', 'id': str(report.id), 'user_id': str(MEMBER), 'display_name': 'Member',
-                   'channel_id': '456', 'guild_id': '123'}, 'body': 'The vote counter counts my self-vote.'})
+                   'channel_id': '456', 'guild_id': '123'}, 'body': 'Assessment: the vote counter counts self votes.'})
     job_id = response.json()['id']
     ship(world.store, job_id)
     while True:

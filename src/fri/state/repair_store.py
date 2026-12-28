@@ -4,6 +4,7 @@ import time
 import uuid
 
 from .fri_context import ChatSource
+from .fri_reply_checks import neutral
 from .privacy import clean
 from .repair_policy import ACTOR, POLICY
 from .reviews import request_reference
@@ -26,6 +27,27 @@ def record(db, job_id):
     return dict(row) if row else None
 
 
+def used_up(db):
+    """Whether today's automatic checks have all been started."""
+    return db.execute('SELECT count(*) FROM repair_jobs r JOIN jobs j ON r.job_id=j.id WHERE j.created>?',
+                      (time.time()-86400,)).fetchone()[0] >= DAILY
+
+
+def names_nobody(text):
+    """Fri's own assessment, pointing at nobody: an earlier Fri queued the member's words. A plain name can't be told
+    apart here; the diagnosis is told to leave names out, and Gene's checker refuses a change that carries one."""
+    return text.startswith('Assessment: ') and neutral(text, None) == text
+
+
+def why_asked(store, db, source_id, body):
+    """Why the owner is asked about a fault Fri noticed itself."""
+    if not source_id.startswith('gene-error:') or store.coding(db) not in ('on', 'waiting'):
+        return ''
+    if not names_nobody(body):
+        return "it points at a person or a message, so i didn't start by myself."
+    return 'two checks already ran today, so this one needs your yes.' if used_up(db) else ''
+
+
 def eligible(db, job):
     saved = record(db, job['id'])
     return bool(saved and saved['policy'] == POLICY and saved['request_ref'] == request_reference(job))
@@ -35,7 +57,7 @@ def escalate(store, db, job_id, reason):
     db.execute('UPDATE jobs SET kind="feature",state="awaiting_owner",approved_by=NULL,approved_sha=NULL,'
                'intake_approved_by=NULL,intake_approved_ref=NULL,result=?,updated=? WHERE id=?',
                (clean(reason, 2000), time.time(), job_id))
-    store._audit(db, ACTOR, 'repair_needs_owner', job_id, reason)
+    store._audit(db, ACTOR, 'repair_needs_owner', job_id)  # Without the reason: an erasure doesn't reach the audit.
 
 
 def request(store, body):
@@ -50,6 +72,8 @@ def request(store, body):
             raise ValueError('Conversation was cleared before repair verification')
         if store.coding(db) not in ('on', 'waiting'):  # Waiting for a release: it starts by itself after that.
             return {'accepted': False, 'reason': 'coding is off, so this goes to the owner.'}
+        if not names_nobody(text):
+            return {'accepted': False, 'reason': 'it points at a person or a message, so this goes to the owner.'}
         base = store._setting(db, 'active_sha')
         if not base:
             return {'accepted': False, 'reason': 'No live release is available to verify.'}
@@ -60,9 +84,7 @@ def request(store, body):
             ('repair:'+source.id, body['guild_id'], body['user_id'], source.evidence()['url'])).fetchone()
         if existing:
             return {'accepted': True, 'id': existing['id'], 'state': existing['state'], 'duplicate': True}
-        count = db.execute('SELECT count(*) FROM repair_jobs r JOIN jobs j ON r.job_id=j.id WHERE j.created>?',
-                           (time.time()-86400,)).fetchone()[0]
-        if count >= DAILY:
+        if used_up(db):
             return {'accepted': False, 'reason': 'two checks already ran today, so this goes to the owner.'}
         job_id, now = uuid.uuid4().hex[:12], time.time()
         db.execute('INSERT INTO jobs(id,guild_id,user_id,source_id,source_url,body,created,updated,state,kind) '

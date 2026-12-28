@@ -771,7 +771,8 @@ Gene's coding worker (Gene's `docs/`) takes its work from Fri's controller. With
 worker: its routes don't exist outside, reports and requests wait for a maintainer, and Fri says so.
 
 - **Starts by itself:** a fault Fri diagnosed, two a day at most. The worker gets Fri's neutral assessment,
-  never the member's message, name, IDs or notes.
+  never the member's message, name, IDs or notes. One that still holds a mention, an ID or a Discord link
+  goes to the owner instead.
 - **Starts after the owner's tap (Build it):** everything else, and a "fault" that turns out to be a new
   feature.
 - **Goes live after the owner's tap (Yes, ship it):** the exact commit in the question, whatever the worker
@@ -780,7 +781,7 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
 - **The owner's switch** (`/fri` → **Settings** → **Turn coding off/on**; the `paused` setting) stops new
   work; a running try finishes. Reports and requests still reach the owner.
 - **A release** never touches that switch. It names itself in the `release_hold` setting, which holds new work
-  back until the release is finished or taken back.
+  back until the release is finished or taken back. No fix counts as live before that either.
 - A report nobody took within six hours goes to the owner; a try whose worker went silent for two hours fails.
 
 ## When Gene gets fixed

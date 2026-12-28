@@ -94,6 +94,7 @@ def ship(store, job_id, live='b' * 40):
     sha = store.get(job_id)['proposal']['sha']
     store.approve(job_id, sha, 'owner')
     release(store, live)
+    store.open_work()  # The worker compares its changes with the release this names.
     store.settle_change(job_id, sha, 'live')
     return store.get(job_id)
 

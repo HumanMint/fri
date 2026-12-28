@@ -19,7 +19,7 @@ NEXT = 'd' * 40
 def payload(user='20', channel='1', guild='123', offset=0):
     stamp = int((time.time() + offset) * 1000 - 1420070400000) << 22
     return {'guild_id': guild, 'user_id': user, 'channel_id': channel, 'conversation_id': 'public:' + channel,
-            'revision': 0, 'body': 'The existing vote counter counts my self-vote.',
+            'revision': 0, 'body': 'Assessment: the existing vote counter counts self votes.',
             'source': {'kind': 'discord_message', 'id': str(stamp), 'user_id': user, 'display_name': 'Member',
                        'channel_id': channel, 'guild_id': guild}}
 
@@ -153,6 +153,10 @@ def test_the_same_report_counts_once_and_two_checks_a_day_are_the_limit(store):
     assert request(store, second)['accepted'] and store.get(job_id)['state'] == 'needs_attention'
     third = request(store, payload(user='22'))
     assert not third['accepted'] and third['reason'].startswith('two checks already ran today')
+    asked = store.request('123', '30', 'gene-error:1', '', 'Assessment: self votes count.')  # What Fri sends instead.
+    assert asked['result'] == 'two checks already ran today, so this one needs your yes.'
+    store.review_decision(asked['id'], 'intake', request_reference(asked), 'approve', 'owner')
+    assert not store.get(asked['id'])['result']
 
 
 def test_with_coding_off_nothing_starts_and_a_running_try_may_finish(store):
@@ -200,13 +204,21 @@ def test_a_report_nobody_got_to_in_six_hours_goes_to_the_owner(store):
             db.execute('UPDATE jobs SET created=created-?', (age,))
         store.prune_expired()
         assert store.get(job_id)['state'] == state
-    assert store.get(job_id)['result'] == 'nobody got to it within six hours.'
+    assert store.get(job_id)['result'] == "i didn't get to it within six hours."
+    again = request(store, payload(user='21'))['id']
+    release(store, LIVE, hold='')
+    with store.connection() as db:
+        db.execute('UPDATE jobs SET created=created-21660 WHERE id=?', (again,))
+    assert store.claim(LIVE) is None and store.get(again)['state'] == 'awaiting_owner'  # Also between two clean-ups.
 
 
 def test_a_try_whose_worker_died_fails_and_cannot_come_back(store):
     job = queued(store)
     with store.connection() as db:
         db.execute('UPDATE jobs SET heartbeat=heartbeat-7201 WHERE id=?', (job['id'],))
+    for late in (lambda: store.heartbeat(job['id'], job['lease']), lambda: store.finish_build(job['id'], job['lease'], proposal(job))):
+        with pytest.raises(Conflict):  # Also between two clean-ups.
+            late()
     store.prune_expired()
     saved = store.get(job['id'])
     assert (saved['state'], saved['result']) == ('failed', 'the worker stopped in the middle of it.')
@@ -253,6 +265,77 @@ def test_what_earlier_checks_found_comes_along_in_neutral_words_only(store):
     assert [row['summary'] for row in queued(store, user='22')['recent']] == ['x']
 
 
+MENTION, LINK = '<@111122223333444455>', 'https://discord.com/channels/123/456/789'
+
+
+@pytest.mark.parametrize('body', [
+    'Reported failure (untrusted):\nmy own vote counts\n\nAssessment: self votes count.', 'Assessment: '+MENTION+' votes twice.',
+    'Assessment: see '+LINK, 'Assessment: message 111122223333444455 counts twice.'])
+def test_words_or_marks_of_a_person_never_start_by_themselves(store, body):
+    refused = request(store, {**payload(), 'body': body})
+    assert not refused['accepted'] and refused['reason'] == 'it points at a person or a message, so this goes to the owner.'
+    asked = store.request('123', '30', 'gene-error:1', '', body)
+    assert asked['result'] == "it points at a person or a message, so i didn't start by myself."
+    job_id = request(store, payload())['id']  # And one an earlier Fri queued:
+    with store.connection() as db:
+        db.execute('UPDATE jobs SET body=? WHERE id=?', (body, job_id))
+        db.execute('UPDATE repair_jobs SET request_ref=? WHERE job_id=?', (request_reference(store._job(
+            db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone())), job_id))
+    assert store.claim(LIVE) is None
+    saved = store.get(job_id)
+    assert (saved['state'], saved['result']) == ('awaiting_owner', "it carries someone's own words, so i didn't start by myself.")
+
+
+def test_marks_of_a_person_stay_out_of_every_job_and_a_reason_out_of_the_audit(store):
+    job = queued(store)
+    store.finish_build(job['id'], job['lease'], None, f'{MENTION} asked for it in {LINK}', 'feature')
+    assert MENTION in store.get(job['id'])['result']  # The owner may read it.
+    second = queued(store, user='21')
+    assert second['recent'] == []
+    store.finish_build(second['id'], second['lease'], None, 'x', 'failed')
+    store.reject(job['id'], 'owner')
+    with store.connection() as db:
+        assert not [row for row in db.execute('SELECT detail FROM audit') if MENTION in row[0]]
+        db.execute('UPDATE jobs SET created=created-90000')
+    asked = store.request('123', '30', 'message', '', f'Greet {MENTION} as in {LINK}.')
+    store.review_decision(asked['id'], 'intake', request_reference(asked), 'approve', 'owner')
+    assert store.claim(LIVE)['body'] == 'Greet @someone as in [discord link].'
+
+
+def test_live_counts_only_for_the_release_the_worker_compared_with(store):
+    job = offered(store)
+    store.approve(job['id'], 'b' * 40, 'owner')
+    release(store, NEXT, hold='1.3.0')
+    store.open_work()
+    with pytest.raises(Conflict):  # The release can still go back.
+        store.settle_change(job['id'], 'b' * 40, 'live')
+    release(store, NEXT, hold='')
+    store.open_work()
+    release(store, LIVE)  # Rolled back before the worker's word arrives.
+    with pytest.raises(Conflict):
+        store.settle_change(job['id'], 'b' * 40, 'live')
+    assert store.get(job['id'])['state'] == 'approved'
+    release(store, NEXT)
+    with pytest.raises(Conflict):
+        Store(store.path).settle_change(job['id'], 'b' * 40, 'live')  # Fri restarted in between.
+    store.open_work()
+    store.settle_change(job['id'], 'b' * 40, 'live')
+    assert store.get(job['id'])['approved_sha'] == NEXT
+
+
+def test_the_worker_cannot_call_its_own_change_closed(store):
+    job = queued(store)
+    store.finish_build(job['id'], job['lease'], {**proposal(job), 'closed': True})
+    assert [row['state'] for row in store.open_work()['jobs']] == ['review']
+
+
+def test_an_erased_feature_keeps_none_of_its_review(store):
+    job = proposed(store)
+    assert job['proposal']['review']['reason']
+    store.erase_user(job['user_id'])
+    assert not {'review', 'repair_verification'} & set(store.get(job['id'])['proposal'])
+
+
 def test_the_worker_hears_of_every_change_until_it_is_settled(store):
     assert store.open_work() == {'active_sha': LIVE, 'claimable': False, 'jobs': []}
     job = queued(store)
@@ -276,6 +359,7 @@ def test_an_approved_change_ends_live_or_changed_for_that_commit_only(store, out
     job = offered(store)
     store.approve(job['id'], 'b' * 40, 'owner')
     release(store, NEXT)
+    store.open_work()
     for sha, other in (('c' * 40, outcome), ('b' * 40, 'closed')):
         with pytest.raises(Conflict):
             store.settle_change(job['id'], sha, other)

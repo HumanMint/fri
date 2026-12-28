@@ -14,7 +14,7 @@ from fri import fri_panel
 from fri.state.api import create_app
 from fri.state.config import Settings
 
-LATER = "ok, building it. i'll dm you when it's ready to check."
+NOW = "ok, building it. i'll dm you when it's ready to check."
 
 
 @pytest.fixture
@@ -84,7 +84,8 @@ def test_the_switch_answers_with_what_is_true_now(play, coding, on, off):
 
 @pytest.mark.parametrize('coding,text', [
     ('none', 'saved. a maintainer will build it, and going live still needs your yes.'),
-    ('off', "saved. coding is off, so i'll start when you turn it on."), ('waiting', LATER), ('on', LATER)])
+    ('off', "saved. coding is off, so i'll start when you turn it on."), ('on', NOW),
+    ('waiting', "ok. an update is going out, so i'll start right after. i'll dm you when it's ready to check.")])
 def test_a_request_is_built_only_after_the_owners_tap(play, coding, text):
     async def scenario(store, cog, event, said):
         job = store.request('guild', '10', 'message', '', 'Add a coin flip for the server')

@@ -40,6 +40,7 @@ class World:
         self.store.bootstrap(self.live)
         self.store.set_paused(False, OWNER)
         monkeypatch.setenv('GENE_WORKER_TOKEN', KEYS['worker'])
+        monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://127.0.0.1:9')  # Its default is where a live Fri listens.
         self.worker.api = ControllerClient('worker')
         self.worker.api.client = TestClient(self.app, headers={'Authorization': 'Bearer '+KEYS['worker']})
         self.stages = self.worker.docker.instead
