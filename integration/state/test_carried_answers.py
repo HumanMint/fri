@@ -59,3 +59,12 @@ def test_trimmed_middle_turn_preserves_answer_message_ancestry(store):
     assert replies(store, '40')[0]['reply'] == 'okay'
 
 
+
+
+def test_a_reply_an_older_version_retires_is_marked_at_once(store):
+    """Plain SQL, as a version that knows no mark would write it."""
+    save(store, 'A', user='20', reply_message_id='901')
+    with store.connection() as db:
+        assert db.execute('SELECT answer_retired FROM chat_turns').fetchone()[0] == 0
+        db.execute('UPDATE chat_turns SET reply=?,verbatim=0', (DRAWN,))
+        assert db.execute('SELECT answer_retired FROM chat_turns').fetchone()[0] == 1

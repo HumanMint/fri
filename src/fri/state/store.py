@@ -174,7 +174,9 @@ class Store:
                     allow_closing INTEGER NOT NULL DEFAULT 0, provenance TEXT NOT NULL DEFAULT '[]',
                     reply_message_id TEXT, verbatim INTEGER NOT NULL DEFAULT 0, speaker_revision INTEGER,
                     attributed INTEGER NOT NULL DEFAULT 0, audience TEXT NOT NULL DEFAULT 'conversation',
-                    summary_generation INTEGER, summary_dependencies TEXT, drew_on TEXT
+                    summary_generation INTEGER, summary_dependencies TEXT, drew_on TEXT,
+                    answer_retired INTEGER NOT NULL DEFAULT 0, answer_messages_unknown INTEGER NOT NULL DEFAULT 0,
+                    answer_key TEXT
                 );
                 -- A member's message withdrawn after Fri saved an exchange with it (gene #90): its id, never its words.
                 CREATE TABLE IF NOT EXISTS chat_turn_withdrawals (
