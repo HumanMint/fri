@@ -14,10 +14,11 @@ from .fri_chat import (
     claude_sdk,
     claude_usage,
     events,
-    usage,
+    openai_ended,
+    openai_failover,
 )
 from .fri_memory import CATEGORIES
-from .fri_provider import Failover, call, route
+from .fri_provider import Failover, call, keyed, route
 from .privacy import model_json
 from .subscription import RESOURCE, SubscriptionError
 
@@ -117,7 +118,7 @@ async def analyze(chat, instruction, data, model, effort, schema, *, images=(), 
             return await claude_analysis(chat, instruction, prepare_content, attempted_model, attempted_effort,
                                          schema, cleared)
         return await plan_analysis(chat, instruction, prepare_content, attempted_model, attempted_effort,
-                                   schema, headers, cleared)
+                                   schema, headers, cleared, keyed() and provider != 'chatgpt')  # Graders: the plan's.
 
     progress()
     try:
@@ -133,11 +134,11 @@ async def analyze(chat, instruction, data, model, effort, schema, *, images=(), 
     return (result.value, result.counters, result.status) if result is not None else ({}, {}, 'failed')
 
 
-async def plan_analysis(chat, instruction, prepare_content, model, effort, schema, headers, ready):
-    counters, parts, status = {}, {}, 'interrupted'
+async def plan_analysis(chat, instruction, prepare_content, model, effort, schema, headers, ready, paid):
+    counters, parts, status, cost = {}, {}, 'interrupted', None
     opened = False
     try:
-        headers = headers or await chat.headers()
+        headers = headers or await (chat.plan_headers() if keyed() and not paid else chat.headers())
     except SubscriptionError:
         raise Failover('auth') from None
     if not await ready():
@@ -150,9 +151,8 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
         async with httpx.AsyncClient(timeout=httpx.Timeout(120, connect=20), trust_env=False,
                                      transport=chat.transport, follow_redirects=False) as client:
             async with client.stream('POST', RESOURCE+'/responses', json=payload, headers=headers) as response:
-                if response.status_code == 429 or response.status_code >= 500:
-                    raise Failover('rate_limited' if response.status_code == 429 else 'overloaded',
-                                   Analysis({}, {}, 'failed'))
+                if reason := await openai_failover(chat, response, paid):
+                    raise Failover(reason, Analysis({}, {}, 'failed', model=model))
                 response.raise_for_status()
                 opened = True
                 async for event in events(response.aiter_lines()):
@@ -162,28 +162,26 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
                     elif event.get('type') == 'response.output_text.done':
                         parts[key] = event.get('text', '')
                     if sum(map(len, parts.values())) > 20000:
-                        return Analysis({}, counters, 'invalid_output')
-                    if event.get('type') in ('response.completed', 'response.failed', 'response.incomplete'):
-                        final = event.get('response', {})
-                        counters, status = usage(final), event['type'].split('.')[1]
+                        return Analysis({}, counters, 'invalid_output', model=model)
+                    if ended := openai_ended(chat, event, model, paid, parts, ('subscription_sharing_usage_limit_exceeded',)):
+                        counters, cost, limited = ended
+                        if limited:
+                            raise Failover('usage_limit', Analysis({}, counters, 'failed', cost, model))
+                        final, status = event.get('response', {}), event['type'].split('.')[1]
                         if status != 'completed':
-                            error = final.get('error')
-                            if (not parts and isinstance(error, dict) and
-                                    error.get('code') == 'subscription_sharing_usage_limit_exceeded'):
-                                raise Failover('usage_limit', Analysis({}, counters, status))
-                            return Analysis({}, counters, status)
+                            return Analysis({}, counters, status, cost, model)
                         text = ''.join(p.get('text', '') for item in final.get('output', [])
                                        if item.get('type') == 'message' for p in item.get('content', [])
                                        if p.get('type') == 'output_text') or ''.join(parts[k] for k in sorted(parts))
                         result = json.loads(text)
                         if not valid(result, schema):
-                            return Analysis({}, counters, 'invalid_output')
-                        return Analysis(result, counters, status)
+                            return Analysis({}, counters, 'invalid_output', cost, model)
+                        return Analysis(result, counters, status, cost, model)
     except (httpx.HTTPError, ValueError, KeyError) as exc:
         if not opened and isinstance(exc, httpx.TransportError):
-            raise Failover('connection', Analysis({}, counters, 'failed')) from None
+            raise Failover('connection', Analysis({}, counters, 'failed', model=model)) from None
         status = 'failed'
-    return Analysis({}, counters, status)
+    return Analysis({}, counters, status, cost, model)
 
 
 async def final_claude_message(stream):
