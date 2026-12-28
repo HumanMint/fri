@@ -36,7 +36,6 @@ RECORD = 'channel-withdrawals.json'
 SAVED = 'channel-withdrawals.saved'  # See ChannelWithdrawals.marker.
 KEPT_SECONDS = 90*86400  # As long as a note, the longest anything withdrawn here could otherwise be kept.
 SWEEP_MOST = 25  # Reads of channels missing from the cache in one sweep; the rest wait for the next.
-MOST = 100  # Channels and threads the controller takes at once.
 NAMED = 1000  # Accepted withdrawals whose channels are remembered (see touches); past that, every one counts.
 UNKNOWN_CHANNEL = 10003
 LOG = logging.getLogger('fri.agent')
@@ -45,7 +44,7 @@ LOG = logging.getLogger('fri.agent')
 class ChannelWithdrawals:
     def __init__(self, agent):
         self.agent = agent
-        self.loaded = None  # Channel ID -> {'guild_id', 'threads', 'queued_at'}, read from disk on first use.
+        self.loaded = None  # Channel ID -> {'guild_id', 'queued_at'}, read from disk on first use.
         # Recovering: a queue that couldn't be read, or wasn't written down: everything is held back until a sweep has
         # had every held channel answered, and the controller has taken whatever it found gone (see settle).
         self.recovering = False
@@ -162,17 +161,16 @@ class ChannelWithdrawals:
             self.persist()
         return self.recovering or bool(self.pending)
 
-    def withdraw(self, guild_id, channel_id, threads=(), send=True):
-        """A channel or thread deleted in Discord, with the threads under it Fri knows of: queued, written down, then
-        sent (see send). Only Fri's own server's."""
+    def withdraw(self, guild_id, channel_id, send=True):
+        """A channel or thread deleted in Discord: queued, written down, then sent (see send). Only Fri's own server's;
+        the controller takes the threads it knows are under it."""
         if guild_id is None or int(guild_id) != int(self.agent.fri.guild_id):
             return
         controller = getattr(self.agent.fri, 'controller', None)
         if controller is not None:
             from .state.api import ChannelWithdrawal
             from .state.fri_channel_withdrawal import withdraw
-            ids = [str(channel_id), *(str(thread) for thread in threads)]
-            body = ChannelWithdrawal(guild_id=str(guild_id), channel_ids=ids)
+            body = ChannelWithdrawal(guild_id=str(guild_id), channel_ids=[str(channel_id)])
             try:
                 answer = withdraw(controller.app.state.store, body.guild_id, body.channel_ids)
             except (sqlite3.Error, OSError) as exc:
@@ -180,9 +178,7 @@ class ChannelWithdrawals:
             else:
                 self.taken(answer.get('messages') or (), channels=body.channel_ids)
                 return
-        entry = self.pending.setdefault(str(channel_id), {'guild_id': str(guild_id), 'threads': [],
-                                                          'queued_at': time.time()})
-        entry['threads'] = sorted({*entry['threads'], *(str(thread) for thread in threads)}, key=int)
+        self.pending.setdefault(str(channel_id), {'guild_id': str(guild_id), 'queued_at': time.time()})
         self.persist()
         if send:
             self.kick()
@@ -195,13 +191,12 @@ class ChannelWithdrawals:
                 self.sending = None
 
     async def send(self):
-        """Each queued channel, with its threads, to the controller; what it took leaves the queue, and the messages it
-        says it took are taken back here too (see taken). A failure leaves the rest queued,
-        for the heartbeat to send again."""
+        """Each queued channel to the controller; what it took leaves the queue, and the messages it says it took are
+        taken back here too (see taken). A failure leaves the rest queued, for the heartbeat to send again."""
         for channel, entry in sorted(self.pending.items()):
             try:
                 answer = await self.agent.fri.api('POST', '/chat/channels/withdraw', {
-                    'guild_id': entry['guild_id'], 'channel_ids': [channel, *entry['threads']][:MOST]})
+                    'guild_id': entry['guild_id'], 'channel_ids': [channel]})
             except ControllerRejected:
                 LOG.warning('A channel withdrawal was refused; it stays queued and saved context stays held back')
                 return
@@ -209,7 +204,7 @@ class ChannelWithdrawals:
                     OSError) as exc:
                 LOG.warning('A channel withdrawal was not sent: %s; it stays queued', type(exc).__name__)
                 return
-            self.taken(answer['messages'], channels=[channel, *entry['threads']])
+            self.taken(answer['messages'], channels=[channel])
             if self.pending.get(channel) is entry:
                 del self.pending[channel]
                 self.persist()
@@ -350,19 +345,18 @@ def synced(directory):
 
 
 def entry_of(channel, entry, now):
-    """A queued entry as this writes it, or None: a channel ID, its server's ID, a list of thread IDs and a time, each
-    of its own type exactly, so a boolean (an int to Python) is none of them (Sol round 3 of #372)."""
+    """A queued entry as this writes it, or None: a channel ID, its server's ID and a time, each of its
+    own type exactly, so a boolean (an int to Python) is none of them (Sol round 3 of #372)."""
     if not (type(channel) is str and channel.isdigit() and type(entry) is dict):
         return None
-    guild, threads, queued = entry.get('guild_id'), entry.get('threads', []), entry.get('queued_at')
-    if not (type(guild) is str and guild.isdigit() and type(threads) is list and type(queued) in (int, float) and
-            all(type(thread) is str and thread.isdigit() for thread in threads)):
+    guild, queued = entry.get('guild_id'), entry.get('queued_at')
+    if not (type(guild) is str and guild.isdigit() and type(queued) in (int, float)):
         return None
     try:
         queued = when(queued, now)
     except OverflowError:  # An integer no float holds, 10**400 say (Sol round 4 of #372, B1).
         return None
-    return {'guild_id': guild, 'queued_at': queued, 'threads': threads}
+    return {'guild_id': guild, 'queued_at': queued}
 
 
 def when(value, now):
