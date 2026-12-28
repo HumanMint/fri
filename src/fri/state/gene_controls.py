@@ -9,9 +9,10 @@ COMMANDS = {
     'resume': ('pause', 'Audio', 'Resume playback if it is paused.'),
     'skip': ('skip', 'Audio', 'Skip the current track; normal DJ/vote checks apply.'),
     'stop': ('stop', 'Audio', 'Stop music; normal DJ checks apply.'),
-    'volume': ('volume', 'Audio', 'Set volume to an explicit number from 0 to 100.'),
-    'queue': ('queue', 'Audio', 'Read the current track and first ten queued tracks.'),
-    'now_playing': ('now', 'Audio', 'Read the current track.'),
+    'volume': ('volume', 'Audio', "Set volume, 1 to 100, never more. For louder, quieter or max, read now_playing, then set it, "
+               "10 or 20 a step. Offer a number as: say fri volume 80. Can't mute; offer pause."),
+    'queue': ('queue', 'Audio', 'Read the current track, volume and first ten queued tracks.'),
+    'now_playing': ('now', 'Audio', 'Read the current track and volume.'),
     'status': ('gene status', 'Gene', 'Read Gene status.'),
     'version': ('gene version', 'Gene', 'Read the active release and worker model.'),
 }
@@ -31,8 +32,8 @@ def arguments(action, value):
         elif re.search(r'^\s*(?:(?:list )?[./~]|sc |(?i:spotify|local|file|folder):)|/\t*[./~]|(?i:search:)', value):
             raise ValueError('Local files and source prefixes cannot be selected through Fri')
     elif action == 'volume':
-        if not re.fullmatch(r'\d{1,3}', value) or not 0 <= int(value) <= 100:
-            raise ValueError('Choose a volume from 0 to 100')
+        if not re.fullmatch(r'\d{1,3}', value) or not 1 <= int(value) <= 100:
+            raise ValueError('Choose a volume from 1 to 100')
     elif value:
         raise ValueError('This Gene action does not accept arguments')
     return value
@@ -58,7 +59,7 @@ def quick_control(text, *, music_context=False):
     if text in ALIASES:
         return {'action': ALIASES[text], 'argument': ''}
     if volume := re.fullmatch(r'volume (?:to )?(\d{1,3})', text):
-        return {'action': 'volume', 'argument': volume[1]} if int(volume[1]) <= 100 else None
+        return {'action': 'volume', 'argument': volume[1]} if 1 <= int(volume[1]) <= 100 else None
     if (match := MUSIC.fullmatch(text)) and (match[2] or music_context):
         # A bare verb needs a recent music receipt; a named object only fits its own verb ("skip song", not "skip music").
         if match[2] is None or (match[2] in ('song', 'track')) == (match[1] == 'skip'):

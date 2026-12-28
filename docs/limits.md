@@ -9,6 +9,7 @@ The numbers behind Fri's features. [operations.md](operations.md) explains how t
   notice. The owner has no limit.
 - **Operational requests**, such as pausing the music: 12 per member and server in 30 minutes, the owner
   included. Fri's own question about such a request can be answered once, within 5 minutes; that counts too.
+- **Volume** goes from 1 to 100. Fri can't mute, and offers to pause instead.
 - **A bare "stop", "pause", "resume" or "skip"** works only if this member used a music command in this
   conversation in the last 2 minutes. Otherwise they name the thing: "stop the music", "skip track".
 - **A burst** is at most 5 messages, 4,000 characters and 5 seconds. "fri play" and then the song within
@@ -19,7 +20,8 @@ The numbers behind Fri's features. [operations.md](operations.md) explains how t
   out are messages by webhooks, other bots and members with memory off, and ones from before their author
   last changed or removed a note, changed or cleared their summary, or erased their memory. In such a turn
   Fri can't save notes, drafts, saved work, posts, settings or tasks, and the only questions Fri keeps open
-  are which song and what volume.
+  are which song and what volume. Nor does Fri take a volume from that message. When everything shown is Fri's
+  own, Fri can still set 100, or 10 or 20 up or down from the volume just read.
 - **Follow-ups** work without "fri" for 120 seconds after a reply, or 300 seconds after Fri asked
   which song, what volume or what to look up. In the first case, two messages from other people end it
   sooner. A reaction or silence from
