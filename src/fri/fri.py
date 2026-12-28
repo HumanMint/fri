@@ -11,7 +11,6 @@ import time
 import uuid
 from pathlib import Path
 
-import aiohttp
 import discord
 import httpx
 from discord import app_commands
@@ -81,7 +80,7 @@ FIRST_HERE_ALONE = ('-# i kept a small note from this, something you like or are
                          'ask “what do you remember about me?” or say “forget me” any time.')
 MAX_PROVENANCE = 200
 MAX_DRAWN = 1000  # As many messages as the controller keeps for a turn (gene #141).
-ERROR_BODY = 5  # Seconds for a refusal's small body, well inside the watch's 10 s read.
+REFUSED = 'Controller rejected this request'
 CONTRACT_RETRY = 10  # Seconds between contract reads while the controller is down at startup.
 HEARD_SECONDS = 1800  # Longer than any message waits for its reply; ambient attention looks back 15 minutes.
 UNATTRIBUTED = ('Earlier reply-context check. Fetch current Discord evidence for follow-up details; '
@@ -231,14 +230,11 @@ async def patiently(fri, read):
     """A controller read Fri needs before joining the gateway, waited out while the controller is down.
 
     Discord's HTTP API already works here, so the watch still tells the owner when the controller is
-    what's down. A rejected or incompatible controller, or a page that isn't the controller's, still
-    stops startup at once: a wrong URL or a proxy's page isn't an outage that waiting fixes."""
+    what's down. A refusal still stops startup at once: it isn't an outage that waiting fixes."""
     while True:
         try:
             return await read()
-        except ControllerUnavailable as exc:
-            if exc.answered:
-                raise
+        except ControllerUnavailable:
             if fri.watcher.due():
                 LOG.warning('Controller unreachable at startup; waiting for it')
                 await fri.watcher.check()
@@ -278,7 +274,6 @@ class Fri(discord.Client):
         self.guild_id = int(env['GENE_GUILD_ID'])
         self.owner_id = int(env['GENE_OWNER_ID'])
         self.workshop_id = int(env['GENE_WORKSHOP_CHANNEL_ID'])
-        self.url = env.get('GENE_CONTROLLER_URL', 'http://controller:8787').rstrip('/')
         self.token = env['GENE_FRI_TOKEN']
         self.data = Path(env.get('FRI_DATA', '/data'))
         self.chat = Chat(Subscription(env.get('FRI_CHATGPT_AUTH', '/auth/session.json')))
@@ -290,7 +285,6 @@ class Fri(discord.Client):
         self.chat_slots = asyncio.Semaphore(2)
         self.noticed_refusal = None
         self.sign_in_notice = None
-        self.session = None
         self.agent = None
         self._controls_catalog = None  # (when, Gene's command catalog): kept 60 s, dropped when Fri's state is read.
         from .fri_watch import Watch
@@ -319,15 +313,10 @@ class Fri(discord.Client):
     def first_memory(self, saved):
         return '\n\n'+self.first_alone(saved)
 
-    async def _start_controller(self):
+    async def setup_hook(self):
         from .state.embed import Controller
         # Any failure here ends the cold start: Controller.start stops what it began, then close() runs.
-        self.session = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))  # For an external controller URL.
         self.controller = await Controller.start()
-        self.url = self.controller.url
-
-    async def setup_hook(self):
-        await Fri._start_controller(self)
         from .fri_agent import Agent
         self.agent = Agent(self)
         await patiently(self, self.agent.start)
@@ -387,41 +376,20 @@ class Fri(discord.Client):
     async def api(self, method, path, payload=None):
         headers = {'Authorization': 'Bearer ' + self.token, 'X-Fri-Contract': PROTOCOL}
         try:
-            controller = getattr(self, 'controller', None)
-            if controller is None:  # An external controller URL.
-                async with self.session.request(method, self.url + path, json=payload, headers=headers) as response:
-                    return await Fri.answer(method, path, response.status, response.json)
-            response = await controller.client.request(method, path, json=payload, headers=headers)
-
-            async def read():
-                if response.headers.get('content-type', '').split(';')[0] != 'application/json':
-                    raise aiohttp.ContentTypeError(None, ())  # The same refusal aiohttp's json() makes.
-                return response.json()
-            return await Fri.answer(method, path, response.status_code, read)
-        except (aiohttp.ClientError, httpx.HTTPError, TimeoutError):
+            response = await self.controller.client.request(method, path, json=payload, headers=headers)
+        except (httpx.HTTPError, TimeoutError):
             raise ControllerUnavailable(UNREACHABLE) from None
-
-    @staticmethod
-    async def answer(method, path, status, read):  # No self: a bare test fake calls Fri.api too.
-        foreign = False  # A reply that isn't JSON or was cut off may not be the controller's: a proxy's page, say.
-        try:
-            async with asyncio.timeout(ERROR_BODY if status >= 400 else None):
-                data = await read()
-        except Exception as exc:  # Not JSON, or cut off or stalled partway: a refusal is still a refusal.
-            if status < 400:
-                if isinstance(exc, aiohttp.ContentTypeError):  # Someone else's page, sent as a success.
-                    raise ControllerUnavailable(UNREACHABLE, answered=True) from None
-                raise
-            data, foreign = None, not isinstance(exc, (ValueError, RecursionError))  # A refusal keeps its status when its JSON can't be read.
-        detail = str(data.get('detail', 'Controller rejected this request')) if isinstance(data, dict) else (
-            'Controller rejected this request')
-        if 400 <= status < 500:
-            # Still a refusal, so startup stops; one that isn't the controller's has no status to act on.
-            raise ControllerRejected(detail, None if foreign else status)
-        if status >= 400:  # Its detail is a controller fault, for the log, not for members.
+        status = response.status_code
+        if status >= 500:  # Its detail is a controller fault, for the log, not for members.
             LOG.warning('Controller %s %s failed: HTTP %s', method, path.split('?')[0], status)
             raise ControllerUnavailable(UNREACHABLE)
-        return data
+        if status < 400:
+            return response.json()
+        try:
+            data = response.json()
+        except (ValueError, RecursionError):  # A refusal is still a refusal when its JSON can't be read.
+            data = None
+        raise ControllerRejected(str(data.get('detail', REFUSED)) if isinstance(data, dict) else REFUSED, status)
 
     def deliver_usage(self):
         """Send the receipts on disk in the background, held until it finishes so it isn't collected."""
@@ -1862,8 +1830,6 @@ class Fri(discord.Client):
             if self.sign_in_notice:
                 self.sign_in_notice.cancel()
             await sessions(self).close_all()
-            if self.session:
-                await self.session.close()
             try:
                 await super().close()  # The gateway first, so no event handler calls a stopped controller.
             finally:

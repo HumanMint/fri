@@ -38,7 +38,6 @@ class Runner(runtime.Fri):
         self.agent = SimpleNamespace(close=lambda: record('chat'))
         self.health = self.owner_reviews = SimpleNamespace(cancel=lambda: None)
         self.watching = self.sign_in_notice = None
-        self.session = SimpleNamespace(close=lambda: closed('http'))
     async def hang_up(self):
         await self.in_flight
         record('calls')
@@ -70,7 +69,7 @@ record('handler restored')
         assert process.returncode == 0, output
         assert marker.read_text().splitlines() == (
             (['calls', 'engine', 'reports'] if calling else [])
-            + ['chat', 'panels', 'http', 'handler restored'])
+            + ['chat', 'panels', 'handler restored'])
     finally:
         if process.poll() is None:
             process.kill()

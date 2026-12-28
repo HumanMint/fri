@@ -57,8 +57,6 @@ async def started(monkeypatch, tmp_path, jpcall=None):
     agent = SimpleNamespace(start=AsyncMock(), close=MagicMock(), member=AsyncMock(return_value=True),
                             allowed=lambda channel: getattr(channel, 'id', None) == CONFIGURED)
     monkeypatch.setattr('fri.fri_agent.Agent', lambda client: agent)
-    session = SimpleNamespace(close=AsyncMock())
-    monkeypatch.setattr(runtime.aiohttp, 'ClientSession', lambda **kwargs: session)
     bot._connection.user = discord.ClientUser(state=bot._connection, data={
         'id': str(BOT), 'username': 'fri', 'discriminator': '0', 'avatar': None, 'bot': True})
     await bot._async_setup_hook()

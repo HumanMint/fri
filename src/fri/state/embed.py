@@ -75,9 +75,9 @@ class Controller:
     """The controller's app: called in process by Fri, and one outside listener for Red (routes allowlisted)."""
 
     def __init__(self, app, settings):
-        self.app, self.settings, self.server, self.url, self.outside_port, self.signals = app, settings, None, 'http://local', 0, app.state.control_signals
+        self.app, self.settings, self.server, self.outside_port, self.signals = app, settings, None, 0, app.state.control_signals
         self.client = httpx.AsyncClient(transport=TimedASGITransport(app=app, raise_app_exceptions=False, timeout=20.0),
-                                        base_url=self.url, timeout=20.0)
+                                        base_url='http://local', timeout=20.0)
 
     @classmethod
     async def start(cls, env=os.environ, *, poll_wait=8.0):

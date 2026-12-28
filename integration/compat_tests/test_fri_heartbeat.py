@@ -11,7 +11,7 @@ import pytest
 
 from compat_tests.shared_helpers import actor, headers
 from compat_tests.test_fri_learning import dm_owner
-from compat_tests.test_split_contract import Session
+from compat_tests.test_split_contract import controller
 from fri.fri import SIGN_IN_NOTICE, Fri
 from fri.fri_agent import Agent
 from fri.state.fri_agent_store import DEFAULTS
@@ -176,7 +176,7 @@ def receipt(path, model, **changes):
 
 
 def usage_runtime(client, tmp_path, token='fri-'+'x'*32):
-    fri = SimpleNamespace(url='http://controller', token=token, session=Session(client), data=tmp_path,
+    fri = SimpleNamespace(token=token, controller=controller(client), data=tmp_path,
                           usage_lock=asyncio.Lock())
     fri.api = lambda method, path, payload=None: Fri.api(fri, method, path, payload)
     fri.set_aside = lambda path, cause: Fri.set_aside(fri, path, cause)

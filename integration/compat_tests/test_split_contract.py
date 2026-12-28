@@ -10,34 +10,23 @@ from fri.fri_errors import ControllerRejected
 from fri.fri_protocol import PROTOCOL, compatible, contract
 
 
-class Session:
-    def __init__(self, client, override=None):
-        self.client, self.override = client, override
-        self.calls=[]
-
-    def request(self, method, url, *, json=None, headers=None):
-        self.calls.append((method,url,headers))
-        response=self.client.request(method,url.replace('http://controller',''),json=json,headers=headers)
-        value=self.override if self.override is not None else response.json()
-        class Result:
-            status=response.status_code
-            async def json(self):
-                return value
-            async def __aenter__(self):
-                return self
-            async def __aexit__(self,*_):
-                pass
-        return Result()
+def controller(client):
+    """The controller Fri holds, answered by this test client."""
+    calls=[]
+    async def request(method, path, *, json=None, headers=None):
+        calls.append((method,path,headers))
+        return client.request(method,path,json=json,headers=headers)
+    return SimpleNamespace(client=SimpleNamespace(request=request),calls=calls)
 
 
 def test_runtime_client_handshake_and_wrong_service_actions(client):
     async def scenario():
-        runtime=SimpleNamespace(url='http://controller',token='fri-'+'x'*32,session=Session(client))
+        runtime=SimpleNamespace(token='fri-'+'x'*32,controller=controller(client))
         # Fri's own acceptance check, not equality: a newer Gene may offer optional capabilities Fri doesn't use
         # (gene #97's summary-generations, say), and Fri still requires every one it does.
         offered=await Fri.api(runtime,'GET','/fri/contract')
         assert compatible(offered) and offered['protocol']==contract()['protocol']
-        assert runtime.session.calls[0][2]['X-Fri-Contract']==PROTOCOL
+        assert runtime.controller.calls[0][2]['X-Fri-Contract']==PROTOCOL
         for path in ('/worker/claim','/deploy/claim'):
             with pytest.raises(ControllerRejected):
                 await Fri.api(runtime,'POST',path)

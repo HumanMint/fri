@@ -31,7 +31,7 @@ def environment(tmp_path, **more):
 
 class Caller(SimpleNamespace):
     """What Fri.api needs of a Fri: its controller and token."""
-    api, answer = runtime.Fri.api, runtime.Fri.answer
+    api = runtime.Fri.api
 
 
 @contextlib.asynccontextmanager
@@ -252,13 +252,13 @@ runtime.sessions = lambda client: SimpleNamespace(close_all=lambda: asyncio.slee
 class Runner(runtime.Fri):
     def __init__(self):
         discord.Client.__init__(self, intents=discord.Intents.none())
-        self.url, self.token = 'http://unused', os.environ['GENE_FRI_TOKEN']
+        self.token = os.environ['GENE_FRI_TOKEN']
         self.guild_id = 1
         self.tree = runtime.FriTree(self)
         self.tree.sync = lambda **k: asyncio.sleep(0)  # No Discord here.
         self.watcher = SimpleNamespace(due=lambda: False)
         self.health = self.owner_reviews = SimpleNamespace(cancel=lambda: None, start=lambda: None)
-        self.watching = self.sign_in_notice = self.agent = self.session = None
+        self.watching = self.sign_in_notice = self.agent = None
         self.jpcall_calls = self.jpcall_engine = self.jpcall_config = None
     def add_view(self, *a, **k): pass
     def add_dynamic_items(self, *a, **k): pass

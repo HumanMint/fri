@@ -62,7 +62,6 @@ async def running(tmp_path, monkeypatch, world):
     fri = Fri(env=env, jpcall=False)
     fri._connection.user = SimpleNamespace(id=BOT, display_name='Fri', bot=True, name='fri')
     fri.controller = await Controller.start(env)
-    fri.url = fri.controller.url
     real_connect = sqlite3.connect
 
     def connect(*args, **kwargs):  # Every controller connection reports its write statements, by the endpoint asked.
