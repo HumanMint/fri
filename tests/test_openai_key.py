@@ -678,6 +678,58 @@ def test_the_owner_hears_once_a_day_that_the_key_was_refused(bot, monkeypatch, r
     assert sent == [runtime.OPENAI_NOTICES[reason]] * 2
 
 
+@pytest.fixture
+def clock(monkeypatch):
+    """The wall clock the owner notices read, ten seconds before midnight UTC."""
+    now, gmtime = [NOON + DAY/2 - 10], time.gmtime
+    monkeypatch.setattr(runtime.time, 'gmtime', lambda at=None: gmtime(now[0] if at is None else at))
+    return now
+
+
+@pytest.mark.parametrize('earlier', [None, DAY])
+def test_a_refusal_just_before_midnight_is_told_just_after_it_and_once_that_day(bot, clock, earlier):  # noqa: F811
+    sent, day = listen(bot), runtime.OPENAI_NOTICES['auth']
+    if earlier:  # Told the day before, too.
+        bot.data.mkdir(parents=True, exist_ok=True)
+        (bot.data / 'openai-notice.json').write_text(json.dumps({'day': time.strftime('%Y-%m-%d', time.gmtime(clock[0] - earlier))}))
+    bot.chat.openai_refused = {'reason': 'auth', 'at': clock[0]}
+    clock[0] += 15
+    tick(bot)
+    assert sent == [day]
+    bot.chat.openai_refused = {'reason': 'auth', 'at': clock[0] + 60}  # Again, on the day it was told.
+    tick(bot)
+    assert sent == [day]
+    bot.chat.openai_refused = {'reason': 'auth', 'at': clock[0] + DAY}
+    clock[0] += DAY
+    tick(bot)
+    assert sent == [day] * 2
+
+
+@pytest.mark.parametrize('name', ['claude', 'openai'])
+def test_a_notice_whose_channel_opens_across_midnight_counts_for_the_day_it_was_sent(bot, clock, name):  # noqa: F811
+    sent = listen(bot)
+    owner = bot.get_user(None)
+    channel = owner.create_dm.return_value
+
+    async def slow():
+        clock[0] += 15
+        return channel
+    owner.create_dm = slow
+    bot.get_user = lambda _: owner
+    if name == 'claude':
+        bot.chat.claude_off = (time.monotonic() + 600, 'auth', clock[0])
+    else:
+        bot.chat.openai_refused = {'reason': 'auth', 'at': clock[0]}
+    tick(bot)
+    if name == 'openai':
+        bot.chat.openai_refused = {'reason': 'auth', 'at': clock[0]}
+    tick(bot)
+    assert len(sent) == 1
+    clock[0] += DAY
+    tick(bot)
+    assert len(sent) == (2 if name == 'claude' else 1)  # Claude still skipped is news each day, as before.
+
+
 def test_both_providers_notices_go_out_and_a_cleared_one_stays_quiet(bot, key):  # noqa: F811
     sent = listen(bot)
     tick(bot)

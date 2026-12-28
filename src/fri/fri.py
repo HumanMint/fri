@@ -1725,19 +1725,18 @@ class Fri(discord.Client):
                 channel = await owner.create_dm()  # Opened here, so a failure to open it retries next tick.
                 self.noticed_refusal = refused  # At most once: a send whose response was lost isn't repeated.
                 await channel.send(SIGN_IN_NOTICE, allowed_mentions=NO_MENTIONS)
-            day = time.strftime('%Y-%m-%d', time.gmtime())
             for name, trouble, texts in (('claude', self.chat.latched(), CLAUDE_NOTICES),
                                          ('openai', self.chat.openai_refused, OPENAI_NOTICES)):
                 notice = self.data / f'{name}-notice.json'  # The UTC day the owner last heard of it.
                 try:
-                    noticed = json.loads(notice.read_text()).get('day')
-                except (OSError, ValueError, AttributeError):
-                    noticed = None
-                # Once a day while it lasts, restarts too; a failure `at` an earlier day isn't news again.
-                if trouble and noticed != day and time.strftime('%Y-%m-%d', time.gmtime(trouble.get('at'))) == day:
+                    noticed = str(json.loads(notice.read_text())['day'])
+                except (OSError, ValueError, KeyError, TypeError):
+                    noticed = ''
+                # Once a day, restarts too, for a failure on a later day than the last notice (Claude's lasts: no `at`, so today).
+                if trouble and noticed < time.strftime('%Y-%m-%d', time.gmtime(trouble.get('at'))):
                     owner = self.get_user(self.owner_id) or await self.fetch_user(self.owner_id)
                     channel = await owner.create_dm()
-                    private_json(notice, {'day': day})
+                    private_json(notice, {'day': time.strftime('%Y-%m-%d', time.gmtime())})
                     text = texts[trouble['reason']]
                     await channel.send(text.replace('the chatgpt plan', 'the openai api') if keyed() else text,
                                        allowed_mentions=NO_MENTIONS)
