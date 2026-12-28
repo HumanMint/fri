@@ -286,11 +286,8 @@ class ChatUsage(BaseModel):
     status: Literal['completed', 'failed', 'incomplete', 'interrupted', 'invalid_output']
     counters: dict
     role: Literal['conversation', 'attention', 'summary', 'exploration_plan', 'meme', 'status', 'owner_settings', 'investigation', 'history', 'web_search', 'image_lookup', 'evaluation', 'reply_check'] = 'conversation'
-    # Narrows a role for reporting. Older controllers ignore it and count the role, so a receipt
-    # queued before a rollback still delivers.
-    purpose: Literal['reply_check'] | None = None
     # Which provider answered, its cost in integer micro-dollars and, on an attempt that handed over to the other
-    # provider, why. An older controller ignores all three (as purpose).
+    # provider, why.
     provider: Literal['chatgpt', 'claude'] | None = None
     cost_micros: int | None = Field(default=None, ge=0, le=1_000_000_000)
     failover: Literal['rate_limited', 'overloaded', 'billing', 'auth', 'connection', 'usage_limit', 'refusal'] | None = None
@@ -651,9 +648,9 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
 
     @app.post('/chat/usage/report', dependencies=[auth('fri')])
     def chat_usage_report(body: ChatUsage):
-        stored = store.add_chat_usage(body.attempt_id, body.model, body.effort, body.status, body.counters,
-                                      body.purpose or body.role, body.provider, body.cost_micros, body.failover)
-        return {'ok': True, 'metadata_stored': stored} if stored is not None else {'ok': True}
+        store.add_chat_usage(body.attempt_id, body.model, body.effort, body.status, body.counters,
+                             body.role, body.provider, body.cost_micros, body.failover)
+        return {'ok': True}
 
     @app.post('/chat/usage', dependencies=[auth('fri')])
     def chat_usage(body: Actor):

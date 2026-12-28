@@ -343,15 +343,15 @@ class Agent:
         for task in list(self.reflect_tasks):
             task.cancel()
 
-    def queue_usage(self, role, model, effort, counters, status, purpose=None, *, provider='chatgpt',
+    def queue_usage(self, role, model, effort, counters, status, *, provider='chatgpt',
                     cost_micros=None, failover=None):
         attempt = uuid.uuid4().hex
         save_receipt(self.fri.data/'usage', {'attempt_id': attempt,
-            'role': role, 'model': model, 'effort': effort, 'status': status, 'counters': counters,
-            **({'purpose': purpose} if purpose else {})}, provider, cost_micros, failover)
+            'role': role, 'model': model, 'effort': effort, 'status': status, 'counters': counters},
+            provider, cost_micros, failover)
 
-    async def record(self, role, model, effort, counters, status, purpose=None, deliver=True):
-        self.queue_usage(role, model, effort, counters, status, purpose)
+    async def record(self, role, model, effort, counters, status, deliver=True):
+        self.queue_usage(role, model, effort, counters, status)
         if not deliver:
             return  # The owner review loop delivers it.
         try:
@@ -359,7 +359,7 @@ class Agent:
         except Exception as exc:  # The receipt is on disk; the owner review loop retries delivery.
             LOG.warning('Agent usage queued for delivery: %s', type(exc).__name__)
 
-    async def analysis_options(self, role, *, ready=None, purpose=None):
+    async def analysis_options(self, role, *, ready=None):
         try:
             state = await self.fri.api('GET', '/agent/state')
         except (ControllerUnavailable, ControllerRejected):
@@ -386,7 +386,7 @@ class Agent:
         def record(provider, model, effort, attempt, failover):
             if attempt.status != ERASED or attempt.counters:
                 status = 'interrupted' if attempt.status == ERASED else attempt.status
-                self.queue_usage(role, model, effort, attempt.counters, status, purpose, provider=provider,
+                self.queue_usage(role, model, effort, attempt.counters, status, provider=provider,
                                  cost_micros=attempt.cost_micros, failover=failover)
 
         options = {'provider_config': routing, 'ready': cleared, 'record': record}
