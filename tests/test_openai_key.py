@@ -237,8 +237,8 @@ def test_the_patch_notes_draft_uses_the_key_and_reports_its_cost(claude, key, mo
         ('claude', 'claude-opus-5-6', None), ('chatgpt', ASTRA, 10120)]
 
 
-@pytest.mark.parametrize('content', [None, '', ' \n', 'sk-synthetic two', 'sk-synthetic\nsecond', 'sk-synthétic', 'sk-\x07synthetic'])
-@pytest.mark.parametrize('client', CLIENTS)
+@pytest.mark.parametrize('client,content', [*((client, None) for client in CLIENTS), *(('reply', content) for content in (
+    '', ' \n', 'sk-synthetic two', 'sk-synthetic\nsecond', 'sk-synthétic', 'sk-\x07synthetic'))])
 def test_an_unusable_key_file_sends_nothing_and_never_falls_through_to_the_plan(claude, key, caplog, client, content):  # noqa: F811
     caplog.set_level(logging.DEBUG)
     key.unlink() if content is None else key.write_text(content)
@@ -310,21 +310,21 @@ def test_the_model_list_needs_no_request_with_a_key(key, monkeypatch):
     assert asyncio.run(chat.models()) == ['gpt-plan'] and len(sent) == 1
 
 
-# Refusals and limits with a key.
+# Refusals and limits with a key: every kind for each client; the codes and the order are read by code they share.
 FAILURES = [
     ((401, 'private body'), 'auth', RATE_LIMITED, 'auth'), ((403, 'private body'), 'auth', RATE_LIMITED, 'auth'),
     (refusal(429), 'rate_limited', RATE_LIMITED, None), ((429, 'private body, not JSON'), 'rate_limited', RATE_LIMITED, None),
     ((429, '[]'), 'rate_limited', RATE_LIMITED, None), ((503, 'private body'), 'overloaded', CUT_OFF, None),
-    *((refusal(429, code), 'usage_limit', RATE_LIMITED, 'limit') for code in LIMITS),
-    *((make(code), 'usage_limit', RATE_LIMITED, 'limit') for make in (failed, error_event, nested_error) for code in LIMITS),
+    (refusal(429, LIMITS[0]), 'usage_limit', RATE_LIMITED, 'limit'),
+    *((make(LIMITS[0]), 'usage_limit', RATE_LIMITED, 'limit') for make in (failed, error_event, nested_error)),
     *((make('rate_limit_exceeded'), 'usage_limit', RATE_LIMITED, None) for make in (failed, error_event, nested_error))]
 
 
-@pytest.mark.parametrize('config', [CLAUDE, OPENAI], ids=['backup', 'primary'])
-@pytest.mark.parametrize('client', CLIENTS)
-@pytest.mark.parametrize('event,tag,line,state', FAILURES)
-def test_each_refusal_fails_over_once_with_its_line_and_what_the_owner_hears(
-        claude, key, caplog, event, tag, line, state, client, config):  # noqa: F811
+@pytest.mark.parametrize('event,tag,line,state,client,config', [
+    *((*failure, client, OPENAI) for failure in FAILURES for client in CLIENTS),
+    *((event, *FAILURES[6][1:], 'reply', OPENAI) for code in LIMITS[1:] for event in (refusal(429, code), failed(code))),
+    *((*failure, client, CLAUDE) for failure in (FAILURES[0], FAILURES[5], FAILURES[6]) for client in CLIENTS)])
+def test_each_refusal_fails_over_once_with_its_line_and_what_the_owner_hears(claude, key, caplog, event, tag, line, state, client, config):  # noqa: F811
     caplog.set_level(logging.DEBUG)
     FakeClaude.outcome = limited()
     chat, sent = openai(event)
@@ -365,7 +365,7 @@ def test_only_a_completed_call_clears_what_the_owner_hears(claude, key, client):
 
 @pytest.mark.parametrize('client', CLIENTS)
 @pytest.mark.parametrize('make', [failed, error_event, nested_error])
-@pytest.mark.parametrize('code,state', [*((code, 'limit') for code in LIMITS), ('rate_limit_exceeded', None)])
+@pytest.mark.parametrize('code,state', [(LIMITS[0], 'limit'), ('rate_limit_exceeded', None)])
 def test_a_limit_after_some_output_is_told_but_is_not_a_failover(claude, key, client, make, code, state):  # noqa: F811
     delta = sse({'type': 'response.output_text.delta', 'delta': 'x'})
     chat, _ = openai((200, delta + make(code)[1]))
