@@ -190,7 +190,7 @@ async def draft_from_controller(version, facts):
     import uuid
 
     from .fri_chat import Chat
-    from .fri_provider import SPOOL, metadata_stored, save_receipt
+    from .fri_provider import save_receipt
     from .state.embed import local_client
     from .subscription import Subscription
     headers = {'Authorization': 'Bearer '+os.environ['GENE_FRI_TOKEN']}
@@ -206,8 +206,7 @@ async def draft_from_controller(version, facts):
         def record(provider, model, effort, attempt, failover):
             report = {'attempt_id': uuid.uuid4().hex, 'model': model, 'effort': effort,
                       'status': attempt.status, 'counters': attempt.counters, 'role': 'evaluation'}
-            payload = save_receipt(usage, report, provider, attempt.cost_micros, failover)
-            receipts.append((report, payload))
+            receipts.append(save_receipt(usage, report, provider, attempt.cost_micros, failover))
 
         routing = {'provider_config': status, 'record': record} if 'provider' in status else {}
         text, counters, done = await draft(version, facts, chat=chat, model=status['chat_model'],
@@ -216,13 +215,10 @@ async def draft_from_controller(version, facts):
         if not receipts:
             from .fri_agent_model import Analysis
             record('chatgpt', status['chat_model'], status['chat_effort'], Analysis({}, counters, done), None)
-        for report, payload in receipts:
-            posted = await client.post('/chat/usage/report', json=payload)
+        for report in receipts:
+            posted = await client.post('/chat/usage/report', json=report)
             posted.raise_for_status()
-            name = report['attempt_id']+'.json'
-            (usage/name).unlink(missing_ok=True)
-            if payload is not report and metadata_stored(posted.json()):
-                (usage/SPOOL/name).unlink(missing_ok=True)
+            (usage/(report['attempt_id']+'.json')).unlink(missing_ok=True)
     return drafted(text, done)
 
 

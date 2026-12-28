@@ -1,6 +1,5 @@
 """chat_once's side of the provider seam: its full checks before a second provider (fri #418, #424), one
-receipt per attempt with provider fields kept apart for a controller that keeps them, usage delivered off the reply's
-path, and the Claude latch in fri health and the owner's DMs."""
+receipt per attempt, usage delivered off the reply's path, and the Claude latch in fri health and the owner's DMs."""
 
 import asyncio
 import json
@@ -30,8 +29,8 @@ def context(**extra):
     return {'model': 'gpt-6.1-sol', 'effort': 'high', 'facts': [], 'turns': [], **extra}
 
 
-def receipts(bot, where=()):
-    return sorted((json.loads(path.read_text()) for path in bot.data.joinpath('usage', *where).glob('*.json')),
+def receipts(bot):
+    return sorted((json.loads(path.read_text()) for path in (bot.data / 'usage').glob('*.json')),
                   key=lambda report: report['status'])
 
 
@@ -50,7 +49,7 @@ def fake_respond(bot, seen):
     bot.chat.respond = respond
 
 
-def test_each_attempt_spools_provider_fields(bot):
+def test_each_attempt_queues_one_receipt_with_its_provider_fields(bot):
     seen = {}
     fake_respond(bot, seen)
 
@@ -61,18 +60,13 @@ def test_each_attempt_spools_provider_fields(bot):
     bot.flush_usage = AsyncMock()
     assert asyncio.run(run()).reply == 'ok'
     bot.flush_usage.assert_awaited()
-    base = {'failed': {'model': 'gpt-6.1-sol', 'effort': 'high', 'status': 'failed', 'counters': {'input_tokens': 0}},
-            'completed': {'model': 'claude-opus-5-5', 'effort': 'high', 'status': 'completed',
-                          'counters': {'input_tokens': 5}}}
-    # The outbox holds what every Fri and controller reads; provider, cost and failover wait beside it.
     answered, failed = receipts(bot)
-    assert {k: v for k, v in failed.items() if k != 'attempt_id'} == base['failed']
-    assert {k: v for k, v in answered.items() if k != 'attempt_id'} == base['completed']
-    spooled = receipts(bot, ['provider'])
-    assert [{k: v for k, v in r.items() if k != 'attempt_id'} for r in spooled] == [
-        {**base['completed'], 'provider': 'claude', 'cost_micros': 42},
-        {**base['failed'], 'provider': 'chatgpt', 'cost_micros': None, 'failover': 'rate_limited'}]
-    assert [r['attempt_id'] for r in spooled] == [answered['attempt_id'], failed['attempt_id']]
+    assert answered.pop('attempt_id') != failed.pop('attempt_id')
+    assert answered == {'model': 'claude-opus-5-5', 'effort': 'high', 'status': 'completed',
+                        'counters': {'input_tokens': 5}, 'provider': 'claude', 'cost_micros': 42}
+    assert failed == {'model': 'gpt-6.1-sol', 'effort': 'high', 'status': 'failed', 'counters': {'input_tokens': 0},
+                      'provider': 'chatgpt', 'cost_micros': None, 'failover': 'rate_limited'}
+    assert not (bot.data / 'usage' / 'provider').exists()
     assert seen['context']['provider'] == 'claude'
 
 
@@ -110,66 +104,46 @@ def reports(bot):
     return [call.args[2] for call in bot.api.await_args_list if call.args[1] == '/chat/usage/report']
 
 
-async def main_flush(bot):
-    """main's flush_usage before the provider seam, verbatim but for set_aside: what an older Fri runs on these files."""
-    for path in sorted((bot.data / 'usage').glob('*.json')):
+def old_copies(bot):
+    """The same receipts as a version before 2026-12-28 left them: a plain copy, and the full one in usage/provider/."""
+    usage = bot.data / 'usage'
+    (usage / 'provider').mkdir()
+    for path in usage.glob('*.json'):
         report = json.loads(path.read_text())
-        await bot.api('POST', '/chat/usage/report', report)
-        path.unlink(missing_ok=True)
+        (usage / 'provider' / path.name).write_text(json.dumps(report))
+        path.write_text(json.dumps({k: v for k, v in report.items() if k not in ('provider', 'cost_micros', 'failover')}))
 
 
-@pytest.mark.parametrize('older', ['controller_rollback', 'fri_rollback'])
-def test_an_older_controller_or_fri_takes_the_counters_and_leaves_the_rest_for_later(bot, older):
-    """fri #424 round 1, B3: after a rollback the counters still go, provider fields stay in usage/provider/ for a
-    controller that keeps them, and that one's acknowledgment clears them."""
+@pytest.mark.parametrize('waiting', ['new', 'old'])
+def test_each_waiting_receipt_is_sent_once_with_its_provider_fields(bot, waiting):
     bot.flush_usage, deliver = AsyncMock(), bot.flush_usage
     queue(bot)
-    bot.flush_usage = deliver
-    asyncio.run(main_flush(bot) if older == 'fri_rollback' else bot.flush_usage())
-    posted = reports(bot)
-    spooled = receipts(bot, ['provider'])
-    base = [report for report in posted if 'provider' not in report]
-    assert receipts(bot) == [] and len(spooled) == len(base) == 2
-    assert {report['attempt_id'] for report in base} == {report['attempt_id'] for report in spooled}
-    if older == 'fri_rollback':
-        assert base == posted
-    bot.api.reset_mock()
-    bot.api.return_value = {'ok': True, 'metadata_stored': True}  # Gene upgraded, Fri hasn't restarted.
-    asyncio.run(bot.flush_usage())
-    posted = reports(bot)
-    assert sorted(posted, key=lambda report: report['status']) == spooled
-    assert receipts(bot) == receipts(bot, ['provider']) == []
-
-
-def test_a_capable_controller_takes_each_receipt_once_with_its_provider_fields(bot):
-    bot.flush_usage, deliver = AsyncMock(), bot.flush_usage
-    queue(bot)
-    bot.flush_usage = deliver
-    bot.api.return_value = {'ok': True, 'metadata_stored': True}
-    asyncio.run(bot.flush_usage())
-    posted = reports(bot)
-    assert sorted(report['provider'] for report in posted) == ['chatgpt', 'claude']
-    assert receipts(bot) == receipts(bot, ['provider']) == []
-
-
-@pytest.mark.parametrize('reply', [{'metadata_stored': False}, {'metadata_stored': 1}, {'metadata_stored': 'true'}])
-def test_only_the_enriched_post_can_acknowledge_metadata(bot, reply):
-    bot.flush_usage, deliver = AsyncMock(), bot.flush_usage
-    queue(bot)
-    bot.flush_usage = deliver
-    bot.api.side_effect = lambda _, path, report: reply if 'provider' in report else {'metadata_stored': True}
-    asyncio.run(bot.flush_usage())
-    assert receipts(bot) == [] and len(receipts(bot, ['provider'])) == 2
-
-
-def test_a_controller_outage_keeps_both_files(bot):
-    bot.flush_usage, deliver = AsyncMock(), bot.flush_usage
-    queue(bot)
-    bot.flush_usage = deliver
+    bot.flush_usage, expected = deliver, receipts(bot)
+    if waiting == 'old':
+        old_copies(bot)
     bot.api.side_effect = runtime.ControllerUnavailable('down')
     with pytest.raises(runtime.ControllerUnavailable):
         asyncio.run(bot.flush_usage())
-    assert len(receipts(bot)) == len(receipts(bot, ['provider'])) == 2
+    assert len(receipts(bot)) == 2  # An outage keeps them.
+    bot.api = AsyncMock(return_value={'ok': True})
+    asyncio.run(bot.flush_usage())
+    assert sorted(reports(bot), key=lambda report: report['status']) == expected
+    assert not list((bot.data / 'usage').rglob('*.json'))
+
+
+def test_a_refused_old_full_copy_still_leaves_the_counters_to_count(bot):
+    bot.flush_usage, deliver = AsyncMock(), bot.flush_usage
+    queue(bot)
+    bot.flush_usage = deliver
+    old_copies(bot)
+
+    async def api(_, path, report):
+        if 'provider' in report:
+            raise runtime.ControllerRejected('refused', 422)
+    bot.api = AsyncMock(side_effect=api)
+    asyncio.run(bot.flush_usage())
+    assert [('provider' in report) for report in reports(bot)] == [True, True, False, False]
+    assert receipts(bot) == [] and len(list((bot.data / 'usage' / 'provider' / 'rejected').glob('*.json'))) == 2
 
 
 def test_the_owner_hears_once_a_day_that_claude_is_skipped_across_restarts(bot, monkeypatch, tmp_path):
