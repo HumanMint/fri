@@ -41,13 +41,12 @@ def test_intake_approval_binds_the_complete_stored_request(store):
     assert store.get(job['id'])['state'] == 'awaiting_owner'
 
 
-def test_migration_holds_legacy_queued_jobs_without_intake_approval(store):
+def test_a_queued_job_without_intake_approval_is_held(store):
     job = submitted(store)
     with store.connection() as db:
         db.execute('UPDATE jobs SET state="queued" WHERE id=?', (job['id'],))
-    restarted = Store(store.path)
-    assert restarted.get(job['id'])['state'] == 'awaiting_owner'
-    assert restarted.claim() is None
+    assert store.claim() is None
+    assert store.get(job['id'])['state'] == 'awaiting_owner'
 
 
 def test_waiting_requests_count_toward_limit_and_erasure_cancels_them(store):

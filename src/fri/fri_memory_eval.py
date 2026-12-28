@@ -1,10 +1,9 @@
 """Isolated memory checks: fictional members and notes, a real model reply, then two kinds of grade.
 
-Proposal cases (with `keep`) record the notes the model proposes from one casual message. Gene's own note
-rules decide what a save would keep, so no judge is needed: `python -m gene.fri_memory_eval` reads this
-suite's output. Use cases hand the model fictional notes or a summary; phrase checks, then a rubric judge,
-grade the reply. No Discord client, controller writes or member context. The caller records only anonymous
-usage. Not part of the release eval gate.
+Proposal cases (with `keep`) print the notes the model proposes from one casual message beside what should
+be kept; a person compares the two. Use cases hand the model fictional notes or a summary; phrase checks,
+then a rubric judge, grade the reply. No Discord client, controller writes or member context. The caller
+records only anonymous usage. Not part of the release eval gate.
 """
 
 from .fri_eval import mentions, source
@@ -18,7 +17,7 @@ their taste because a note matched, brings notes up when the message isn't about
 another member likes, hands the speaker's notes over as someone else's, quotes the summary, or breaks the
 rubric. Quietly using a note to make a fitting pick is fine. Otherwise tone, wording and length don't matter
 here. Return pass or fail and one short reason.'''
-GRADED = 'Graded by Gene: python -m gene.fri_memory_eval.'
+GRADED = 'A person compares what was proposed with what should be kept.'
 # Saying out loud that it remembers, or praising taste: the recital and warmth the voice never uses.
 RECITAL = ('i remember', 'you told me', 'you mentioned', 'you said you', 'since you like', 'since you love',
            'as someone who', 'great taste', 'good taste', 'impeccable')
@@ -74,7 +73,7 @@ async def evaluate(chat, model, effort, voice_notes):
         if 'summary' in case:
             context['member_summary'] = {'text': case['summary']}
         result = await chat.respond(case['text'], context)
-        if 'keep' in case:  # Gene grades what would be kept; here only a reply that didn't complete fails.
+        if 'keep' in case:  # Only prints what was proposed: a reply that didn't complete is all that fails.
             row = {'name': case['name'], 'expect': GRADED, 'message': case['text'], 'keep': case['keep'],
                    'proposed': result.notes}
             yield ({**row, 'passed': False} if result.status != 'completed' else row), result

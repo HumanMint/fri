@@ -107,10 +107,6 @@ def initialize(db):
             DELETE FROM fri_member_summary_sources WHERE guild_id=OLD.guild_id AND user_id=OLD.user_id
                 AND through IS NOT NEW.through;
         END;
-        -- One left from before these, or kept by a database restored without them: swept at start.
-        DELETE FROM fri_member_summary_sources WHERE NOT EXISTS (SELECT 1 FROM fri_member_summaries s
-            WHERE s.guild_id=fri_member_summary_sources.guild_id AND s.user_id=fri_member_summary_sources.user_id
-            AND s.through=fri_member_summary_sources.through);
         -- A build in flight's claim names the member's messages, where each was said and when it was saved, and a
         -- rebuild's the earlier summary's too (HumanMint/fri#333). Any privacy change of theirs (forget me, memory
         -- off or on, cleared chats, an edit) moves their revision, which spends the claim, as finish then keeps
@@ -140,9 +136,6 @@ def initialize(db):
         WHEN NEW.through IS NOT OLD.through OR NEW.body IS NOT OLD.body BEGIN
             DELETE FROM fri_member_summary_rechecks WHERE guild_id=OLD.guild_id AND user_id=OLD.user_id;
         END;
-        DELETE FROM fri_member_summary_rechecks WHERE NOT EXISTS (SELECT 1 FROM fri_member_summaries s
-            WHERE s.guild_id=fri_member_summary_rechecks.guild_id AND s.user_id=fri_member_summary_rechecks.user_id
-            AND s.through=fri_member_summary_rechecks.through);
         -- Saved work and reminders that drew on their writer's own summary (HumanMint/fri#355):
         -- kept out of use while that summary is held back (see held_writes), but never retired when it goes, as the
         -- writer asked for them (gene #112), so they're kept apart from the dependencies, which retire. kind: the

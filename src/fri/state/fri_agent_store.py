@@ -77,15 +77,14 @@ def initialize(db):
             report_id TEXT PRIMARY KEY REFERENCES agent_reports(id) ON DELETE CASCADE,
             body TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS agent_summaries (
-            channel_id TEXT PRIMARY KEY, body TEXT NOT NULL, authors TEXT NOT NULL, at REAL NOT NULL);
+            channel_id TEXT PRIMARY KEY, body TEXT NOT NULL, authors TEXT NOT NULL, at REAL NOT NULL,
+            -- Authors' privacy revisions observed when the summary was made.
+            revisions TEXT NOT NULL DEFAULT '{}');
         CREATE TABLE IF NOT EXISTS agent_sessions (
             user_id TEXT NOT NULL, space TEXT NOT NULL, started REAL NOT NULL,
             turns INTEGER NOT NULL, until REAL NOT NULL, PRIMARY KEY(user_id,space));
         CREATE TABLE IF NOT EXISTS agent_usage_roles (attempt_id TEXT PRIMARY KEY, role TEXT NOT NULL);
     ''')
-    if 'revisions' not in {row[1] for row in db.execute('PRAGMA table_info(agent_summaries)')}:
-        # Authors' privacy revisions observed when the summary was made; older rows fail closed.
-        db.execute("ALTER TABLE agent_summaries ADD COLUMN revisions TEXT NOT NULL DEFAULT '{}'")
     ls.initialize(db)  # What each report and channel summary read (gene #244).
     # Archive exploration is gone: a claim it left holds members' words, and its settings mean nothing now.
     db.execute("DELETE FROM agent_state WHERE key='learning_claim' AND json_valid(value) "

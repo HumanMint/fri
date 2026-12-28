@@ -175,3 +175,24 @@ def test_a_start_cancels_tasks_an_older_controller_left_on_a_summary_that_went_w
     from fri.state.store import Store
     Store(store.path)
     assert task_row(store, item) == ('cancelled', '')
+
+
+@pytest.mark.parametrize('way', ['deleted', 'forget me'])
+def test_what_a_summary_drew_on_goes_with_it(world, way):
+    """Its messages' IDs and its last recheck, without a restart, whoever takes the summary."""
+    from fri.state.fri_member_summary import recheck
+    client, store = world
+    summarized(client, store)
+    assert recheck(client.app.state.agent, fresh=True)['summaries']
+
+    def kept():
+        with store.connection() as db:
+            return [db.execute(f"SELECT count(*) FROM fri_member_summary_{table} WHERE user_id='20'").fetchone()[0]
+                    for table in ('sources', 'rechecks')]
+    assert kept() == [1, 1]
+    if way == 'forget me':
+        store.erase_user('20')
+    else:
+        with store.connection() as db:
+            db.execute("DELETE FROM fri_member_summaries WHERE user_id='20'")
+    assert kept() == [0, 0]

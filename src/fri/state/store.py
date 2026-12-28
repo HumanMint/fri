@@ -111,7 +111,9 @@ class Store:
                     source_id TEXT NOT NULL UNIQUE, source_url TEXT NOT NULL, body TEXT NOT NULL,
                     state TEXT NOT NULL DEFAULT 'queued', created REAL NOT NULL, updated REAL NOT NULL,
                     lease TEXT, heartbeat REAL, proposal TEXT, result TEXT, approved_by TEXT,
-                    approved_sha TEXT, kind TEXT NOT NULL DEFAULT 'feature', model TEXT, effort TEXT
+                    approved_sha TEXT, kind TEXT NOT NULL DEFAULT 'feature', model TEXT, effort TEXT,
+                    intake_approved_by TEXT, intake_approved_ref TEXT, progress TEXT,
+                    provenance TEXT NOT NULL DEFAULT '[]', attributed INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS usage (
                     attempt_id TEXT PRIMARY KEY, job_id TEXT NOT NULL REFERENCES jobs(id),
@@ -159,15 +161,35 @@ class Store:
                     user_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS personal_notes (
-                    id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL,
+                    -- AUTOINCREMENT: a removed note's number is never used again, so an old button can't hit another.
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL,
                     user_id TEXT NOT NULL, category TEXT NOT NULL, evidence TEXT NOT NULL, at REAL NOT NULL,
-                    UNIQUE(guild_id,channel_id,user_id,category)
+                    -- Where a profile note was said, shown only to its member.
+                    origin TEXT,
+                    -- Other members whose words the saving turn drew on: a member's message can quote someone else.
+                    -- NULL is unknown: it stays where it was said.
+                    provenance TEXT,
+                    -- The Discord messages the note was learned from (gene #141), so it goes when one is withdrawn: a
+                    -- JSON list, [] for words the member typed in a memory control. NULL is unknown: such a note stays
+                    -- when a message is withdrawn (see _withdraw_notes).
+                    sources TEXT,
+                    -- The note's time when those sources were recorded (gene #145). A note whose time moved since has
+                    -- stale sources: it's judged as one of unknown source (see fri_memory_store's CURRENT).
+                    sources_at REAL,
+                    UNIQUE(guild_id,channel_id,user_id,category,evidence)
                 );
                 CREATE TABLE IF NOT EXISTS chat_turns (
                     id INTEGER PRIMARY KEY, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL,
                     user_id TEXT NOT NULL, input TEXT NOT NULL, reply TEXT NOT NULL,
                     model TEXT NOT NULL, effort TEXT NOT NULL, at REAL NOT NULL,
-                    input_tokens INTEGER, output_tokens INTEGER
+                    input_tokens INTEGER, output_tokens INTEGER, source TEXT NOT NULL DEFAULT '',
+                    burst TEXT NOT NULL DEFAULT '[]', response_kind TEXT NOT NULL DEFAULT 'reply', reaction TEXT,
+                    allow_closing INTEGER NOT NULL DEFAULT 0, provenance TEXT NOT NULL DEFAULT '[]',
+                    reply_message_id TEXT, verbatim INTEGER NOT NULL DEFAULT 0, speaker_revision INTEGER,
+                    attributed INTEGER NOT NULL DEFAULT 0, audience TEXT NOT NULL DEFAULT 'conversation',
+                    summary_generation INTEGER, summary_dependencies TEXT, drew_on TEXT,
+                    answer_retired INTEGER NOT NULL DEFAULT 0, answer_messages_unknown INTEGER NOT NULL DEFAULT 0,
+                    answer_key TEXT
                 );
                 -- A member's message withdrawn after Fri saved an exchange with it (gene #90): its id, never its words.
                 CREATE TABLE IF NOT EXISTS chat_turn_withdrawals (
@@ -199,34 +221,13 @@ class Store:
             maintenance.initialize(db)
             from .runtime_state import initialize as initialize_runtime_state
             initialize_runtime_state(db)
-            def ensure_columns(table, specs):
-                existing = {row['name'] for row in db.execute(f'PRAGMA table_info({table})')}
-                for name, definition in specs:
-                    if name not in existing:
-                        db.execute(f'ALTER TABLE {table} ADD COLUMN {name} {definition}')
-
-            ensure_columns('jobs', (
-                ('model', 'TEXT'), ('effort', 'TEXT'), ('intake_approved_by', 'TEXT'),
-                ('intake_approved_ref', 'TEXT'), ('progress', 'TEXT'),
-                ('provenance', "TEXT NOT NULL DEFAULT '[]'"), ('attributed', 'INTEGER NOT NULL DEFAULT 0'),
-            ))
             db.execute('CREATE INDEX IF NOT EXISTS jobs_requester ON jobs(guild_id, user_id, updated)')
-            ensure_columns('chat_turns', (('source', "TEXT NOT NULL DEFAULT ''"),))
             from .fri_memory_store import initialize as initialize_personal_notes
             initialize_personal_notes(db)
             from .fri_member_summary import initialize as initialize_summaries
             initialize_summaries(db)
-            ensure_columns('chat_turns', (
-                ('burst', "TEXT NOT NULL DEFAULT '[]'"), ('response_kind', "TEXT NOT NULL DEFAULT 'reply'"),
-                ('reaction', 'TEXT'), ('allow_closing', 'INTEGER NOT NULL DEFAULT 0'),
-                ('provenance', "TEXT NOT NULL DEFAULT '[]'"), ('reply_message_id', 'TEXT'),
-                ('verbatim', 'INTEGER NOT NULL DEFAULT 0'), ('speaker_revision', 'INTEGER'),
-                ('attributed', 'INTEGER NOT NULL DEFAULT 0'), ('audience', "TEXT NOT NULL DEFAULT 'conversation'"),
-                ('summary_generation', 'INTEGER'), ('summary_dependencies', 'TEXT'), ('drew_on', 'TEXT'),
-            ))
             from .saved_answers import initialize as initialize_answers
             initialize_answers(db)
-            ensure_columns('chat_turn_deletions', (('user_id', 'TEXT'), ('revision', 'INTEGER')))
             from .fri_member_summary import erasure_triggers, expiry_triggers, summary_triggers
             from .fri_member_summary import settle as settle_summaries
             erasure_triggers(db)  # They act on later revision moves, an older controller's too; settling moves none.
@@ -240,10 +241,6 @@ class Store:
             task_triggers(db)  # Tasks' own, once everything they name exists: they act for an older controller too.
             from .fri_memory_search import initialize as initialize_memory_search
             initialize_memory_search(db)  # Additive search indexes, lore and self-model: last, over every table.
-            # Existing queued requests have never received intake approval. Fail closed
-            # during migration; completed/running jobs and release approvals retain their history.
-            db.execute('UPDATE jobs SET state="awaiting_owner" WHERE state="queued" '
-                       'AND intake_approved_ref IS NULL AND kind!="repair"')
         path.chmod(0o600)
 
     @contextmanager

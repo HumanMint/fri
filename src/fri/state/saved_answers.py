@@ -25,18 +25,8 @@ def retirement_markers():
 
 
 def initialize(db):
-    columns = {r['name'] for r in db.execute('PRAGMA table_info(chat_turns)')}
-    if 'answer_retired' not in columns:
-        db.execute('ALTER TABLE chat_turns ADD COLUMN answer_retired INTEGER NOT NULL DEFAULT 0')
-    db.execute('UPDATE chat_turns SET answer_retired=1 WHERE answer_retired=0 AND verbatim=0 '
-               'AND reply IN (?,?,?)', retirement_markers())
-    if 'answer_messages_unknown' not in columns:
-        db.execute('ALTER TABLE chat_turns ADD COLUMN answer_messages_unknown INTEGER NOT NULL DEFAULT 0')
     db.execute('CREATE TRIGGER IF NOT EXISTS chat_answer_retired AFTER UPDATE OF reply ON chat_turns BEGIN '
                'UPDATE chat_turns SET answer_retired=1 WHERE id=NEW.id; END')
-    if 'answer_key' not in columns:
-        db.execute('ALTER TABLE chat_turns ADD COLUMN answer_key TEXT')
-    db.execute("UPDATE chat_turns SET answer_key='turn:'||lower(hex(randomblob(16))) WHERE answer_key IS NULL")
     db.execute("CREATE TRIGGER IF NOT EXISTS chat_answer_key AFTER INSERT ON chat_turns "
                "WHEN NEW.answer_key IS NULL BEGIN UPDATE chat_turns SET answer_key='turn:'||lower(hex(randomblob(16))) "
                "WHERE id=NEW.id; END")
@@ -63,12 +53,6 @@ def initialize(db):
                    "THEN NEW.drew_on ELSE '[]' END) WHERE type='text'; END")
     db.execute('CREATE TRIGGER IF NOT EXISTS chat_drawn_cleanup AFTER DELETE ON chat_turns BEGIN '
                'DELETE FROM chat_drawn_messages WHERE turn_id=OLD.id; END')
-    # Once, including pre-contract saves; triggers keep old-controller writes indexed during rollback.
-    if db.execute("SELECT 1 FROM settings WHERE key='saved_answers_indexed'").fetchone() is None:
-        db.execute('INSERT OR IGNORE INTO chat_drawn_messages SELECT t.guild_id,j.value,t.id '
-                   "FROM chat_turns t,json_each(CASE WHEN json_valid(t.drew_on) THEN t.drew_on ELSE '[]' END) j "
-                   "WHERE j.type='text'")
-        db.execute("INSERT INTO settings(key,value) VALUES ('saved_answers_indexed','true')")
 
     db.execute('CREATE TABLE IF NOT EXISTS chat_answer_messages ('
                'guild_id TEXT NOT NULL,message_id TEXT NOT NULL,turn_id INTEGER NOT NULL,'
