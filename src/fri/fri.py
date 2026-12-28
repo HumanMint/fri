@@ -458,7 +458,7 @@ class Fri(discord.Client):
 
     def set_aside(self, path, cause):
         """A receipt the controller refuses can never succeed; keep it for inspection without blocking later ones."""
-        rejected = path.parent / 'rejected'
+        rejected = self.data / 'usage' / 'rejected'
         try:
             rejected.mkdir(mode=0o700, exist_ok=True)
             path.replace(rejected / path.name)

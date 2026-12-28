@@ -143,7 +143,7 @@ def test_a_refused_old_full_copy_still_leaves_the_counters_to_count(bot):
     bot.api = AsyncMock(side_effect=api)
     asyncio.run(bot.flush_usage())
     assert [('provider' in report) for report in reports(bot)] == [True, True, False, False]
-    assert receipts(bot) == [] and len(list((bot.data / 'usage' / 'provider' / 'rejected').glob('*.json'))) == 2
+    assert receipts(bot) == [] and len(list((bot.data / 'usage' / 'rejected').glob('*.json'))) == 2
 
 
 def test_the_owner_hears_once_a_day_that_claude_is_skipped_across_restarts(bot, monkeypatch, tmp_path):
