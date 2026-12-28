@@ -20,7 +20,7 @@ def test_every_suites_case_list_builds():
     assert fri_eval.image_cases() and fri_eval.link_cases()
 
 
-def controller_for(status, posted, stored):
+def controller_for(status, posted):
     def controller(request):
         if request.url.path == '/status':
             return httpx.Response(200, json={'chat_model': 'gpt-6.1-sol', 'chat_effort': 'high', 'provider': 'chatgpt', **status})
@@ -28,16 +28,16 @@ def controller_for(status, posted, stored):
             return httpx.Response(200, json={'config': {'voice_notes': ''}})
         assert request.url.path == '/chat/usage/report'
         posted.append(json.loads(request.content))
-        return httpx.Response(200, json={'ok': True, **({'metadata_stored': True} if stored else {})})
+        return httpx.Response(200, json={'ok': True})
     return controller
 
 
 def run_main(monkeypatch, tmp_path, respond=None, suite='sass', status=None, analyzer=None, key='fictional-key',
-             chat=None, stored=True, **options):
-    """One offline fri_eval.main: its outcomes, its exit text and the receipts it posted. `stored`: they are acknowledged."""
+             chat=None, **options):
+    """One offline fri_eval.main: its outcomes, its exit text and the receipts it posted."""
     chat = chat or SimpleNamespace(force_provider=None, claude_chat_model='', respond=respond)
     client_type, posted = httpx.AsyncClient, []
-    transport = httpx.MockTransport(controller_for(status or {}, posted, stored))
+    transport = httpx.MockTransport(controller_for(status or {}, posted))
     monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://fictional-controller.test')
     monkeypatch.setenv('GENE_FRI_TOKEN', 'fictional-token')
     monkeypatch.setenv('FRI_DATA', str(tmp_path))

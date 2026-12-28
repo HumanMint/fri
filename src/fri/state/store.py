@@ -719,13 +719,9 @@ class Store:
             db.execute('INSERT OR IGNORE INTO chat_usage VALUES (?,?,?,?,?,?,?,?,?)',
                        (attempt_id, model, effort, status, time.time(), *(counters.get(k) for k in keys)))
             db.execute('INSERT OR IGNORE INTO agent_usage_roles VALUES (?,?)', (attempt_id, role))
-            if not (provider or cost_micros is not None or failover):
-                return None
-            metadata = (provider or 'chatgpt', cost_micros, failover and clean(failover, 40))
-            db.execute('INSERT OR IGNORE INTO chat_usage_cost VALUES (?,?,?,?)', (attempt_id, *metadata))
-            stored = db.execute('SELECT provider,cost_micros,failover FROM chat_usage_cost WHERE attempt_id=?',
-                                (attempt_id,)).fetchone()
-            return tuple(stored) == metadata
+            if provider or cost_micros is not None or failover:
+                db.execute('INSERT OR IGNORE INTO chat_usage_cost VALUES (?,?,?,?)',
+                           (attempt_id, provider or 'chatgpt', cost_micros, failover and clean(failover, 40)))
 
     def chat_usage(self):
         with self.connection() as db:

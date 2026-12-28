@@ -25,23 +25,19 @@ def test_the_claude_model_flag_refuses_an_unknown_model(capsys):
 @pytest.mark.parametrize('status,flag,expected', [
     ({'provider': 'claude', 'claude_chat_model': 'claude-sonnet-5-5'}, None, 'claude'),
     ({'provider': 'claude', 'claude_chat_model': ''}, 'chatgpt', 'chatgpt')])
-@pytest.mark.parametrize('acknowledged', [False, True])
-def test_each_line_names_its_provider_and_time(monkeypatch, tmp_path, capsys, status, flag, expected, acknowledged):
+def test_each_line_names_its_provider_and_time(monkeypatch, tmp_path, capsys, status, flag, expected):
     async def respond(text, context):
         return ChatResult(status='completed', reply='sure.', provider='claude', elapsed_ms=1234, cost_micros=7,
                           model='claude-opus-5-5')
     chat = SimpleNamespace(force_provider=None, claude_chat_model='', respond=respond)
-    _, _, posted = run_main(monkeypatch, tmp_path, None, 'pronouns', status, chat=chat, stored=acknowledged, provider=flag)
+    _, _, posted = run_main(monkeypatch, tmp_path, None, 'pronouns', status, chat=chat, provider=flag)
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert rows and all(row['provider'] == 'claude' and row['elapsed_ms'] == 1234 for row in rows)
     assert chat.force_provider == expected and chat.claude_chat_model == status.get('claude_chat_model', '')
     assert len(posted) == len(rows)
     assert all((report['provider'], report['cost_micros'], report['role']) == ('claude', 7, 'evaluation')
                for report in posted)
-    usage = tmp_path / 'usage'
-    assert not list(usage.glob('*.json'))
-    queued = {path.stem for path in (usage / 'provider').glob('*.json')}
-    assert queued == (set() if acknowledged else {report['attempt_id'] for report in posted})
+    assert not list((tmp_path / 'usage').rglob('*.json'))
 
 
 @pytest.mark.parametrize('flag', [None, 'claude'])

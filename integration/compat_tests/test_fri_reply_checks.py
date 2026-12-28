@@ -57,8 +57,8 @@ def test_a_flagged_follow_up_becomes_a_labelled_finding(controller, monkeypatch)
     assert calls[:2] == ['sign-in', '/agent/reply-checks/claim']
     name, effort, schema, data = seen[0]
     assert (name, effort, schema) == ('gpt-6-luna', 'low', SCHEMA)
-    agent.record.assert_awaited_once_with('attention', 'gpt-6-luna', 'low', {'input_tokens': 9}, 'completed',
-                                          'reply_check', deliver=False)
+    agent.record.assert_awaited_once_with('reply_check', 'gpt-6-luna', 'low', {'input_tokens': 9}, 'completed',
+                                         deliver=False)
     assert data['pairs'][0]['earlier']['member'] == 'whats the best class for the new raid'
     assert '"20"' not in json.dumps(data) and 'public:1' not in json.dumps(data)
     overview = client.post('/agent/reply-checks/overview', headers=headers('fri'),

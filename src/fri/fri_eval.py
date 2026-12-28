@@ -14,7 +14,7 @@ from .fri_agent_model import analyze
 from .fri_chat import Chat, ChatResult, claude_key
 from .fri_image_eval import cases as image_cases
 from .fri_image_eval import link_cases
-from .fri_provider import SPOOL, TIERS, metadata_stored, save_receipt
+from .fri_provider import TIERS, save_receipt
 from .fri_request_eval import VERDICT
 from .privacy import model_json
 from .state.embed import local_client
@@ -719,12 +719,10 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
                     'effort': result.effort or case.get('effort', status['chat_effort']),
                     'status': result.status, 'counters': result.counters, 'role': 'evaluation'}
                 usage = Path(os.getenv('FRI_DATA', '/data'))/'usage'
-                payload = save_receipt(usage, report, result.provider or 'chatgpt', result.cost_micros, result.failover)
-                posted = await client.post('/chat/usage/report', json=payload)
+                report = save_receipt(usage, report, result.provider or 'chatgpt', result.cost_micros, result.failover)
+                posted = await client.post('/chat/usage/report', json=report)
                 posted.raise_for_status()
                 (usage/(attempt+'.json')).unlink(missing_ok=True)  # The live outbox may have delivered it.
-                if payload is not report and metadata_stored(posted.json()):
-                    (usage/SPOOL/(attempt+'.json')).unlink(missing_ok=True)
             print(json.dumps({'case': case['name'], 'expect': case['expect'], 'reply': result.reply,
                 'action': result.action, 'draft': result.draft, 'status': result.status,
                 'response_kind': result.response_kind, 'reaction': result.reaction,

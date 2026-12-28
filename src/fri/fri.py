@@ -49,7 +49,7 @@ from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_outcomes import fallback
 from .fri_panel import HomeView, authorized, card, reply, sessions
 from .fri_protocol import PROTOCOL
-from .fri_provider import SPOOL, metadata_stored, save_receipt
+from .fri_provider import save_receipt
 from .fri_reports import ReportButton
 from .fri_requests import DraftView
 from .fri_reviews import ReviewButton, notify_owner
@@ -435,39 +435,30 @@ class Fri(discord.Client):
         task.add_done_callback(self.usage_deliveries.discard)
 
     async def flush_usage(self):
-        async def post(path, *, enriched=False):
-            """Post one receipt and return True once the controller has acknowledged its contents."""
-            try:
-                report = json.loads(path.read_text())
-            except FileNotFoundError:
-                return False  # An isolated evaluation process may have delivered this receipt.
-            except (ValueError, RecursionError):  # Deeply nested JSON raises RecursionError.
-                self.set_aside(path, 'unreadable')
-                return False
-            try:
-                response = await self.api('POST', '/chat/usage/report', report)
-            except ControllerRejected as exc:
-                if exc.status not in (400, 422):
-                    raise  # Credentials or contract: every receipt would fail alike, so all stay queued.
-                if not enriched:
-                    self.set_aside(path, f'HTTP {exc.status}')
-                return False
-            if enriched and not metadata_stored(response):
-                return False
-            path.unlink(missing_ok=True)
-            return True
-
         async with self.usage_lock:
             usage = self.data / 'usage'
-            for path in sorted((usage / SPOOL).glob('*.json')):
-                if await post(path, enriched=True):
-                    (usage / path.name).unlink(missing_ok=True)
-            for path in sorted(usage.glob('*.json')):
-                await post(path)
+            # Older versions also kept a full copy in usage/provider/: it goes first and takes the plain one with it.
+            for path in [*sorted((usage / 'provider').glob('*.json')), *sorted(usage.glob('*.json'))]:
+                try:
+                    report = json.loads(path.read_text())
+                except FileNotFoundError:
+                    continue  # Sent with its full copy, or an isolated evaluation process delivered it.
+                except (ValueError, RecursionError):  # Deeply nested JSON raises RecursionError.
+                    self.set_aside(path, 'unreadable')
+                    continue
+                try:
+                    await self.api('POST', '/chat/usage/report', report)
+                except ControllerRejected as exc:
+                    if exc.status not in (400, 422):
+                        raise  # Credentials or contract: every receipt would fail alike, so all stay queued.
+                    self.set_aside(path, f'HTTP {exc.status}')
+                    continue
+                path.unlink(missing_ok=True)
+                (usage / path.name).unlink(missing_ok=True)
 
     def set_aside(self, path, cause):
         """A receipt the controller refuses can never succeed; keep it for inspection without blocking later ones."""
-        rejected = path.parent / 'rejected'
+        rejected = self.data / 'usage' / 'rejected'
         try:
             rejected.mkdir(mode=0o700, exist_ok=True)
             path.replace(rejected / path.name)

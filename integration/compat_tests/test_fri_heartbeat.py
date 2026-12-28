@@ -185,7 +185,7 @@ def usage_runtime(client, tmp_path, token='fri-'+'x'*32):
 
 def test_refused_usage_receipts_are_set_aside_and_later_ones_still_deliver(client, tmp_path):
     usage = tmp_path/'usage'
-    receipt(usage/('1'*32+'.json'), 'gpt-6-luna', purpose='reply_check')
+    receipt(usage/('1'*32+'.json'), 'gpt-6-luna', role='reply_check')
     (usage/('0'*32+'.json')).write_text('['*1100 + '0' + ']'*1100)  # Parsing it raises RecursionError, not ValueError.
     receipt(usage/('2'*32+'.json'), 'gpt-6-luna', role='not-a-role')  # 422: a newer Fri role.
     receipt(usage/('3'*32+'.json'), 'gpt-6-luna', counters={'input_tokens': -1})  # 400: a bad counter.

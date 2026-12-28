@@ -65,15 +65,14 @@ async def check(agent):
                     return False
                 return checked.get('ready') is True
 
-            routing = await agent.analysis_options('attention', ready=ready, purpose='reply_check')
+            routing = await agent.analysis_options('reply_check', ready=ready)
         result, counters, status = await analyze(agent.fri.chat, INSTRUCTION, {'pairs': claim['pairs']},
                                                  claim['model'], claim['effort'], SCHEMA, headers=headers, **routing)
         if status == 'erased':
             status = 'failed'
-    # An existing role, so a receipt still queued when Fri and the controller roll back is accepted.
     # Saved, not delivered here: a slow usage backlog mustn't outlast the claim and waste the call.
     if not routed:
-        await agent.record('attention', claim['model'], claim['effort'], counters, status, 'reply_check', deliver=False)
+        await agent.record('reply_check', claim['model'], claim['effort'], counters, status, deliver=False)
     findings = result.get('findings', [])[:20] if status == 'completed' else []
     try:
         return await agent.fri.api('POST', f"/agent/reply-checks/{claim['id']}/finish",

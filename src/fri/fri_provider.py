@@ -11,28 +11,17 @@ PRICES = {'claude-opus-5-6': (4.0, 20.0, 0.20, 5.0), 'claude-sonnet-5-6': (2.0, 
           'claude-haiku-5-5': (0.10, 0.50, 0.01, 0.125)}
 WEB_SEARCH_MICROS = 10_000
 MAX_COST_MICROS = 1_000_000_000  # The most one receipt may carry.
-SPOOL = 'provider'  # usage/provider/: receipts with their provider, cost and failover (see save_receipt).
 
 
 def save_receipt(usage, report, provider, cost_micros, failover=None):
-    """Queue the base receipt and return the richest payload to post for this attempt."""
-    name = report['attempt_id'] + '.json'
-    payload = report
+    """Queue one attempt's receipt and return it, with its provider, cost and failover when there is a cost to tell."""
     if provider == 'claude' or failover:
-        # The legacy Responses receipt schema uses the same tag for plan and keyed requests.
-        receipt_provider = 'chatgpt' if provider == 'openai' else provider
-        payload = {**report, 'provider': receipt_provider, 'cost_micros': cost_micros}
+        # The receipt schema uses the same tag for plan and keyed requests.
+        report = {**report, 'provider': 'chatgpt' if provider == 'openai' else provider, 'cost_micros': cost_micros}
         if failover:
-            payload['failover'] = failover
-        # Write first so an interruption between the writes still leaves every field on disk.
-        private_json(usage / SPOOL / name, payload)
-    private_json(usage / name, report)
-    return payload
-
-
-def metadata_stored(response):
-    """A legacy controller can accept a receipt while dropping its metadata."""
-    return isinstance(response, dict) and response.get('metadata_stored') is True
+            report['failover'] = failover
+    private_json(usage / (report['attempt_id'] + '.json'), report)
+    return report
 
 
 class Failover(Exception):
