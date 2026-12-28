@@ -36,9 +36,8 @@ def run_main(monkeypatch, tmp_path, respond=None, suite='sass', status=None, ana
              chat=None, **options):
     """One offline fri_eval.main: its outcomes, its exit text and the receipts it posted."""
     chat = chat or SimpleNamespace(force_provider=None, claude_chat_model='', respond=respond)
-    client_type, posted = httpx.AsyncClient, []
+    posted = []
     transport = httpx.MockTransport(controller_for(status or {}, posted))
-    monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://fictional-controller.test')
     monkeypatch.setenv('GENE_FRI_TOKEN', 'fictional-token')
     monkeypatch.setenv('FRI_DATA', str(tmp_path))
     monkeypatch.setattr(fri_eval, 'claude_key', lambda: key)
@@ -47,8 +46,7 @@ def run_main(monkeypatch, tmp_path, respond=None, suite='sass', status=None, ana
     exit_text, judged, outcomes = None, {}, b.outcomes
     with patch.object(b, 'outcomes', lambda *args: judged.update(outcomes(*args)) or judged), patch.object(
             fri_eval, 'Chat', return_value=chat), patch.object(
-            httpx, 'AsyncClient',
-            side_effect=lambda **kw: client_type(**{'transport': transport, **kw})):
+            fri_eval, 'local_client', lambda headers: httpx.AsyncClient(transport=transport, base_url='http://local')):
         try:
             asyncio.run(fri_eval.main(suite, **options))
         except SystemExit as stopped:

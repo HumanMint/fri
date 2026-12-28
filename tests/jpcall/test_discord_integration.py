@@ -69,9 +69,8 @@ def fri_bot(monkeypatch, tmp_path, cfg, *, load=None):
     module(monkeypatch, 'fri.fri_agent', Agent=lambda client: agent)
     monkeypatch.setattr(runtime, 'persistent_buttons', lambda: ())
     monkeypatch.setattr(runtime, 'HomeView', lambda client: discord.ui.View())
-    session = SimpleNamespace(close=AsyncMock())
-    monkeypatch.setattr(runtime.aiohttp, 'ClientSession', lambda **kwargs: session)
     monkeypatch.setattr(runtime, 'sessions', lambda client: SimpleNamespace(close_all=AsyncMock()))
+    monkeypatch.setattr('fri.state.embed.Controller.stop', AsyncMock())
     return bot
 
 
@@ -111,7 +110,7 @@ def test_fri_lifecycle_registers_before_sync_only_when_enabled(monkeypatch, tmp_
             engine.open.assert_not_awaited()
         await bot.close()
         assert events == (['construct', 'open', 'sync', 'engine close'] if enabled else ['sync'])
-        bot.session.close.assert_awaited_once()
+        bot.controller.stop.assert_awaited_once()
     asyncio.run(run())
 
 
@@ -198,7 +197,7 @@ def test_fri_closes_engine_on_sync_failure(monkeypatch, tmp_path):
             await bot.setup_hook()
         await bot.close()
         assert engine.close.await_count >= 1
-        bot.session.close.assert_awaited_once()
+        bot.controller.stop.assert_awaited_once()
     asyncio.run(run())
 
 
@@ -213,7 +212,7 @@ def test_fri_closes_engine_and_existing_resources_when_call_cleanup_fails(monkey
         with pytest.raises(RuntimeError):
             await bot.close()
         engine.close.assert_awaited_once()
-        bot.session.close.assert_awaited_once()
+        bot.controller.stop.assert_awaited_once()
         assert bot.is_closed()
     asyncio.run(run())
 
@@ -365,7 +364,7 @@ def test_malformed_jpcall_config_keeps_fri_starting(monkeypatch, tmp_path, caplo
         assert all(record.exc_info is None for record in caplog.records)
         await bot.close()
         engine.close.assert_not_awaited()
-        bot.session.close.assert_awaited_once()
+        bot.controller.stop.assert_awaited_once()
     asyncio.run(run())
 
 
@@ -402,7 +401,7 @@ def test_jpcall_open_failure_disables_only_jpcall(monkeypatch, tmp_path, caplog,
         assert all(record.exc_info is None for record in caplog.records)
         await bot.close()
         engine.close.assert_awaited_once()
-        bot.session.close.assert_awaited_once()
+        bot.controller.stop.assert_awaited_once()
     asyncio.run(run())
 
 

@@ -19,14 +19,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-import aiohttp
 import discord
 import httpx
 from fastapi.testclient import TestClient
 
 from fri.fri_actions import Actions
 from fri.fri_chat import Chat
-from fri.fri_protocol import compatible
 from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore
@@ -35,7 +33,6 @@ from fri.state.fri_mentions import BREADCRUMB_REPLY
 GUILD, OWNER, FRI = 123, 10, 99
 WORKSHOP, CONFIGURED, GAMING, OUTSIDE = 456, 1, 2, 8
 TOKEN = 'fri-' + 'x' * 32
-BASE = 'http://controller.replay'
 ADMISSION = ('/agent/admit', '/chat/mentions/admit', '/chat/operations/admit')
 NAMES = {OWNER: 'owner', 20: 'bo', 30: 'ash', 40: 'kit'}
 START = dt.datetime(2026, 6, 15, 12, tzinfo=dt.timezone.utc).timestamp()
@@ -299,41 +296,27 @@ class ModelTransport(httpx.AsyncBaseTransport):
         return {kind: len(rows) for kind, rows in self.script.items() if rows}
 
 
-class _Response:
-    def __init__(self, response):
-        self.status, self._response = response.status_code, response
+class ControllerClient:
+    """The replayed Fri's controller: its client, answered by a test client, with each exchange noted on its step."""
 
-    async def json(self):
-        try:
-            return self._response.json()
-        except ValueError:
-            raise aiohttp.ClientError('non-JSON controller response') from None
-
-
-class ControllerSession:
     def __init__(self, client, steps):
         self.client, self.steps = client, steps
 
-    @contextlib.asynccontextmanager
-    async def _exchange(self, method, url, payload, headers):
-        path = url.removeprefix(BASE)
-        response = self.client.request(method, path, json=payload, headers=headers)
+    async def request(self, method, path, *, json=None, headers=None):
+        response = self.client.request(method, path, json=json, headers=headers)
         call = Call(method, path, response.status_code)
         body = response.json() if response.headers.get('content-type', '').startswith('application/json') else {}
         if path in ADMISSION and isinstance(body, dict):
             call.allowed = body.get('allowed')
-        if path == '/chat/turn' and payload and response.status_code >= 400:
+        if path == '/chat/turn' and json and response.status_code >= 400:
             call.rejected = True
-        elif path == '/chat/turn' and payload:
-            call.saved = {'model': payload.get('model') or '', 'clarification': payload.get('clarification'),
-                          'retained': self._retained(payload)}
-        if path == '/chat/usage/report' and payload:
-            call.inference = payload.get('status') or 'unknown'
+        elif path == '/chat/turn' and json:
+            call.saved = {'model': json.get('model') or '', 'clarification': json.get('clarification'),
+                          'retained': self._retained(json)}
+        if path == '/chat/usage/report' and json:
+            call.inference = json.get('status') or 'unknown'
         self.steps[-1].controller.append(call)
-        yield _Response(response)
-
-    def request(self, method, url, *, json=None, headers=None):
-        return self._exchange(method, url, json, headers)
+        return response
 
     def _retained(self, payload):
         try:
@@ -344,9 +327,6 @@ class ControllerSession:
         source = (payload.get('source') or {}).get('id')
         turn = next((t for t in reversed(turns) if source and (t.get('source') or {}).get('id') == source), None)
         return {'reply': turn['reply'], 'response_kind': turn.get('response_kind', 'reply')} if turn else None
-
-    async def close(self):
-        pass
 
 
 class Overwrites:
@@ -552,7 +532,7 @@ class Replay:
 
         environment = {'GENE_GUILD_ID': str(GUILD), 'GENE_OWNER_ID': str(OWNER),
                        'GENE_WORKSHOP_CHANNEL_ID': str(WORKSHOP), 'GENE_FRI_TOKEN': TOKEN,
-                       'GENE_CONTROLLER_URL': BASE, 'FRI_DATA': str(self.root/'data'),
+                       'FRI_DATA': str(self.root/'data'),
                        'FRI_CHATGPT_AUTH': str(self.root/'unused-session.json'), 'FRI_PRESENCE': 'invisible',
                        'GENE_BOT_ID': '0', 'FRI_CHAT_CHANNEL_ID': '0',
                        'FRI_ANTHROPIC_KEY_FILE': str(self.root/'no-claude-key')}
@@ -590,13 +570,10 @@ class Replay:
         AgentStore(self.store, settings).update({'enabled': True, 'learning_enabled': False}, 0, str(OWNER))
         self.fri = fri = Fri()
         fri._connection.user = SimpleNamespace(id=FRI, display_name='Fri', bot=True, name='fri')
-        fri.session = ControllerSession(self.client, self.steps)
+        fri.controller = SimpleNamespace(client=ControllerClient(self.client, self.steps), app=self.client.app, stop=AsyncMock())
         fri.chat = Chat(self.subscription, self.transport)
         self.world = World(fri, clock, self.steps)
         try:
-            contract = await fri.api('GET', '/fri/contract')
-            if not compatible(contract):
-                raise RuntimeError('synthetic controller contract is incompatible')
             self.agent = fri.agent = Agent(fri)
             self.agent.state = await fri.api('GET', '/agent/state')
             for index, action in enumerate(self.scenario.steps, 1):

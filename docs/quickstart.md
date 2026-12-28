@@ -87,9 +87,8 @@ container paths (`/auth/anthropic-key`, `/auth/session.json`) that don't exist o
 
 The embedded controller uses the same IDs and tokens from this file; no separate Gene controller
 is needed. `GENE_DB` is required at startup, and its directory and Fri's data directory (`FRI_DATA`) must be
-separate, neither inside the other. `GENE_CONTROLLER_URL` from the template is ignored: Fri calls its
-controller in process. `FRI_CONTROLLER_LISTEN` is the one outside listener, which serves only the routes
-Gene's Red bot needs; `127.0.0.1:0` picks a free local port.
+separate, neither inside the other. `FRI_CONTROLLER_LISTEN` is the one outside listener, which serves only
+the routes Gene's Red bot needs; `127.0.0.1:0` picks a free local port.
 
 Optional extras: `FRI_TIMEZONE` (an IANA zone for reminders, default `America/Los_Angeles`),
 `FRI_CHAT_CHANNEL_ID` (a channel where every message counts as talking to Fri), `FRI_WEB_SEARCH_ENABLED=true`

@@ -13,7 +13,6 @@ from .config import Settings
 from .fri_context import ChatSource
 from .fri_conversation import SourceText
 from .fri_pending import Clarification
-from .fri_protocol import PROTOCOL, contract
 from .fri_research import ResearchReceipt
 from .store import Conflict, Held, Store
 
@@ -320,12 +319,9 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         # Read from the request: as Header parameters, FastAPI would build two validators again for each of 129 routes.
         def verify(request: HTTPRequest):
             authorization = request.headers.get('authorization', '')
-            x_fri_contract = request.headers.get('x-fri-contract', '')
             tokens = [getattr(settings, f'{role}_token') for role in roles]
             if not any(token and hmac.compare_digest(authorization, 'Bearer '+token) for token in tokens):
                 raise HTTPException(401, 'Invalid service credentials')
-            if x_fri_contract and x_fri_contract != PROTOCOL:
-                raise HTTPException(409, 'Unsupported Fri controller contract')
         return Depends(verify)
 
     actor = functools.partial(check_actor, settings)
@@ -361,10 +357,6 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
     def health():
         store.status()
         return {'ok': True, 'service': 'gene-controller'}
-
-    @app.get('/fri/contract', dependencies=[auth('fri')])
-    def fri_contract():
-        return contract()
 
     @app.get('/status', dependencies=[auth('runtime', 'fri')])
     def status():

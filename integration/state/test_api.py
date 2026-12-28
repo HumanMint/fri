@@ -1,7 +1,5 @@
 import pytest
 
-from fri.state.fri_protocol import PROTOCOL
-
 
 def headers(role):
     return {'Authorization': 'Bearer ' + role + '-' + 'x' * 32}
@@ -53,13 +51,9 @@ def test_owner_can_pause_without_model_or_worker(client):
     assert result.json()['paused'] is True
 
 
-def test_a_route_checks_the_token_then_the_contract(client):
+def test_a_fri_route_takes_only_fris_token(client):
     def status(**headers):
-        return client.get('/fri/contract', headers=headers).status_code
-    token = 'Bearer fri-' + 'x' * 32
+        return client.get('/agent/state', headers=headers).status_code
     assert status() == 401
     assert status(authorization='Bearer worker-' + 'x' * 32) == 401  # Another service's token.
-    assert status(**{'X-Fri-Contract': 'gene-fri/0'}) == 401
-    assert status(authorization=token, **{'X-Fri-Contract': 'gene-fri/0'}) == 409
-    assert status(authorization=token, **{'X-Fri-Contract': PROTOCOL}) == 200
-    assert status(authorization=token) == 200
+    assert status(authorization='Bearer fri-' + 'x' * 32) == 200

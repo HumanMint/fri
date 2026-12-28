@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import discord
+import httpx
 import pytest
 
 from compat_tests.fri_actions_helpers import harness
@@ -242,22 +243,24 @@ def test_reply_path_controller_failures_share_the_one_notice_and_never_show_its_
     asyncio.run(scenario())
 
 
+def answering(fri, status, **body):
+    """Fri's controller, answering every request like this. Returns the requests it got."""
+    calls = []
+    async def request(method, path, **_):
+        calls.append(path)
+        return httpx.Response(status, **body)
+    fri.controller = SimpleNamespace(client=SimpleNamespace(request=request), stop=AsyncMock())
+    return calls
+
+
 def test_controller_5xx_detail_stays_in_the_log(monkeypatch):
-    class Response:
-        status = 500
-        async def json(self):
-            return {'detail': 'sqlite3.OperationalError: database is locked'}
-        async def __aenter__(self):
-            return self
-        async def __aexit__(self, *exc):
-            return False
     async def scenario():
         fri = configured(monkeypatch)
-        fri.session = SimpleNamespace(request=lambda *a, **k: Response())
+        answering(fri, 500, json={'detail': 'sqlite3.OperationalError: database is locked'})
         with pytest.raises(ControllerUnavailable) as caught:
-            await fri.api('GET', '/fri/contract')
+            await fri.api('GET', '/status')
         assert str(caught.value) == UNREACHABLE
-        fri.session = None
+        assert await fri.watcher.read() == ('unreachable', {})
         await fri.close()
     asyncio.run(scenario())
 
@@ -318,50 +321,15 @@ def test_health_report_stays_out_of_channels_and_other_members(monkeypatch, tmp_
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('status,body', [(401, 'text'), (404, 'garbled'), (401, 'cut off'),
-                                         (403, 'stalled'), (502, 'html'), (200, 'html')])
-def test_a_refusal_that_isnt_json_is_still_a_refusal(monkeypatch, tmp_path, status, body):
-    """A proxy's or a wrong URL's own error page: the status decides, never the body."""
-    import aiohttp
-    class Response:
-        def __init__(self):
-            self.status = status
-        async def json(self):
-            if body == 'garbled':
-                raise json.JSONDecodeError('Expecting value', '<', 0)
-            if body == 'cut off':
-                raise aiohttp.ClientPayloadError('Response payload is not completed')
-            if body == 'stalled':
-                raise TimeoutError
-            raise aiohttp.ContentTypeError(SimpleNamespace(real_url='http://controller/fri/contract'), (),
-                                           message=f'unexpected mimetype: text/{body}')
-        async def __aenter__(self):
-            return self
-        async def __aexit__(self, *exc):
-            return False
+@pytest.mark.parametrize('content', [b'{"garbled', b'not json', b'['*1100])
+def test_a_refusal_that_cant_be_read_is_still_a_refusal(monkeypatch, tmp_path, content):
     async def scenario():
         fri = configured(monkeypatch)
         fri.data = tmp_path
-        fri.session = request = SimpleNamespace(calls=0)
-        def start(*args, **kwargs):
-            request.calls += 1
-            return Response()
-        request.request = start
-        try:
-            if 400 <= status < 500:
-                with pytest.raises(ControllerRejected) as caught:  # Startup stops at once, as on any rejection.
-                    await asyncio.wait_for(patiently(fri, lambda: fri.api('GET', '/fri/contract')), 5)
-                # A page that isn't the controller's has no status to act on, such as setting a usage receipt aside.
-                assert caught.value.status == (status if body == 'garbled' else None) and request.calls == 1
-                assert await fri.watcher.read() == ('rejected', {})
-            elif status == 200:  # Not the controller at all, so startup stops instead of waiting it out.
-                with pytest.raises(ControllerUnavailable) as caught:
-                    await asyncio.wait_for(patiently(fri, lambda: fri.api('GET', '/fri/contract')), 5)
-                assert caught.value.answered and request.calls == 1
-                assert await fri.watcher.read() == ('unreachable', {})
-            else:
-                assert await fri.watcher.read() == ('unreachable', {})
-        finally:
-            fri.session = None
-            await fri.close()
+        calls = answering(fri, 401, content=content)
+        with pytest.raises(ControllerRejected) as caught:  # Startup stops at once, as on any rejection.
+            await asyncio.wait_for(patiently(fri, lambda: fri.api('GET', '/status')), 5)
+        assert caught.value.status == 401 and len(calls) == 1
+        assert await fri.watcher.read() == ('rejected', {})
+        await fri.close()
     asyncio.run(scenario())

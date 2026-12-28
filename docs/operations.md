@@ -7,8 +7,7 @@ Fri process: Fri calls it in process through an ASGI transport (`TimedASGITransp
 `http://local`), and the one outside listener (`FRI_CONTROLLER_LISTEN`) is a default-deny allowlist that
 passes unauthenticated `/health` plus Red's six authenticated routes (`/status`, `/privacy/erase`,
 `/runtime/health`, `/runtime/controls/poll`, `/runtime/controls/<id>/start|finish`). `GENE_DB` (required) holds the database in
-its own directory, apart from `FRI_DATA`. The legacy mode, a separately deployed controller reached over
-`GENE_CONTROLLER_URL`, remains for evals and patch notes. Replies go to Claude first (key file
+its own directory, apart from `FRI_DATA`. Evals and patch notes open the same database. Replies go to Claude first (key file
 `FRI_ANTHROPIC_KEY_FILE`) with the ChatGPT plan as the fallback; the model uses native tools, and members'
 one-shot tasks are delivered by the heartbeat's `tasks` stage. [architecture.md](architecture.md) has the
 diagram.
@@ -583,8 +582,9 @@ server-wide note edit. "Forget me", memory off and Forget my chats wipe it.
 ## Reply checks
 
 Off until the owner applies `reply_check_enabled` through the usual settings preview (“enable reply
-checks”). [limits.md](limits.md#reply-checks) has the limits and the settings. Gene's operations guide
-describes export and the rollback purge.
+checks”). [limits.md](limits.md#reply-checks) has the limits and the settings. A maintainer
+reads the anonymized digest, without starting anything, with
+`python -m fri.state.fri_reply_checks export <database> [days]` (7 days unless given, 30 at most).
 
 On the heartbeat, Fri waits for its background model slot and signs in to the subscription, then
 claims at most one batch of up to 20 pairs and sends it straight away, so nothing erased before the
@@ -964,10 +964,8 @@ as needing a reconnect. Each refusal sends the owner one DM; a token that works 
 between, even briefly, makes the next refusal a new one.
 Network, rate-limit, provider and disk failures, including a malformed renewal
 response, ask members to retry. A renewal that can't be saved still keeps a rotated
-refresh token. A controller 4xx whose JSON body can't be read keeps its status. A 4xx that
-isn't JSON at all, such as a proxy's HTML or text page, or whose body is cut off or stalls (5 s), is
-still a refusal (startup stops, and the watch reports a rejection, not an outage), but with no
-status, so no receipt is set aside.
+refresh token. A controller 4xx whose body can't be read is still a refusal and keeps its status:
+startup stops, and the watch reports a rejection, not an outage.
 
 ## New installations
 

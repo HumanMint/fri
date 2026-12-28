@@ -195,7 +195,7 @@ async def draft_from_controller(version, facts):
     from .subscription import Subscription
     headers = {'Authorization': 'Bearer '+os.environ['GENE_FRI_TOKEN']}
     chat = Chat(Subscription(os.getenv('FRI_CHATGPT_AUTH', '/auth/session.json')))
-    async with local_client(headers, default_url='http://controller:8787') as client:
+    async with local_client(headers) as client:
         status, settings = await client.get('/status'), await client.get('/agent/state')
         status.raise_for_status()
         settings.raise_for_status()

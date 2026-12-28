@@ -2,18 +2,19 @@
 
 Chat text never leaves the controller. Fri's model reads recent reply/follow-up pairs and labels the
 unhappy ones from fixed lists; only those labels, fenced by every member's privacy revision, are kept.
-Export for maintainers: python -m gene.fri_reply_checks export <database> [days]
+Export for maintainers: python -m fri.state.fri_reply_checks export <database> [days]
 """
 
 import hashlib
 import json
 import re
 import sqlite3
+import sys
 import time
 import uuid
+from collections import Counter
 from pathlib import Path
 
-from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 CATEGORIES = ('wrong_info', 'misunderstood', 'ignored_request', 'failed_action', 'too_long', 'vague',
@@ -40,8 +41,6 @@ MARKUP = ((re.compile(r'<@!?\d+>'), '@someone'), (re.compile(r'<@&\d+>'), '@role
           (re.compile(r'</([\w -]+):\d+>'), r'/\1'), (re.compile(r'<a?:(\w+):\d+>'), r':\1:'),
           (re.compile(r'https?://(?:[\w-]+\.)?discord(?:app)?\.com/channels/[\w@/]+', re.I), '[discord link]'),
           (re.compile(r'\d{15,}'), '[id]'))
-STATE = ('reply_check_since', 'reply_check_cursor', 'reply_check_retry', 'reply_check_claim',
-         'reply_check_budget', 'next_reply_check')
 
 
 def initialize(db):
@@ -169,10 +168,7 @@ def summarize(db, days):
 
 
 def _counts(findings, key):
-    counts = {}
-    for row in findings:
-        counts[row[key]] = counts.get(row[key], 0)+1
-    return dict(sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+    return dict(sorted(Counter(row[key] for row in findings).items(), key=lambda item: (-item[1], item[0])))
 
 
 class Finding(BaseModel):
@@ -268,8 +264,6 @@ class ReplyChecks:
             if limit <= 0:
                 put(db, 'next_reply_check', (day+1)*86400)
                 return None
-            if get(db, 'reply_check_since') is None:  # State purged or never started: start now.
-                start(db, put)
             since, retry = get(db, 'reply_check_since'), get(db, 'reply_check_retry')
             after = get(db, 'reply_check_cursor') or [since, 0]
             pairs, through, drained = self._pairs(db, after, since, config, limit, retry and retry['through'])
@@ -390,6 +384,13 @@ def register(app, agent, auth, actor, Identity):
 
     @app.post('/agent/reply-checks/{claim_id}/finish', dependencies=[auth('fri')])
     def finish(claim_id: str, body: Finish):
-        if not re.fullmatch(r'[a-f0-9]{32}', claim_id):
-            raise HTTPException(404, 'Reply check not found')
         return checks.finish(claim_id, [f.model_dump() for f in body.findings], body.status)
+
+
+if __name__ == '__main__':
+    if sys.argv[1:2] != ['export'] or len(sys.argv) not in (3, 4):
+        sys.exit('usage: python -m fri.state.fri_reply_checks export <database> [days]')
+    days = sys.argv[3] if len(sys.argv) == 4 else '7'
+    if days not in map(str, range(1, 31)):  # Findings go after 30 days.
+        sys.exit('days must be between 1 and 30')
+    print(json.dumps(export(sys.argv[2], int(days)), indent=2))

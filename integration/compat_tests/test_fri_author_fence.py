@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from compat_tests.mention_helpers import model
 from compat_tests.shared_helpers import headers
-from compat_tests.test_split_contract import Session
+from compat_tests.test_split_contract import controller
 from fri.fri import Fri
 from fri.fri_agent import Agent
 from fri.fri_errors import UNREACHABLE, ControllerRejected, ControllerUnavailable
@@ -34,7 +34,7 @@ class World:
                             'deploy-'+'x'*32, fri_token='fri-'+'x'*32, workshop_channel_id='456',
                             agent_channels='456')
         self.client = TestClient(create_app(settings))
-        runtime = SimpleNamespace(url='http://controller', token='fri-'+'x'*32, session=Session(self.client))
+        runtime = SimpleNamespace(token='fri-'+'x'*32, controller=controller(self.client))
         self.where = SimpleNamespace(id=70, parent_id=456) if thread else SimpleNamespace(id=456)
         self.fri = SimpleNamespace(owner_id=10, guild_id=123, workshop_id=456, get_channel=lambda _: self.where)
         self.requests, self.calls, self.rechecks = [], [], []

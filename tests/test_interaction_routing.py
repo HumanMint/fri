@@ -16,7 +16,6 @@ import pytest
 from discord_gateway import COMMAND, COMPONENT, deliver, interaction, recorded
 
 from fri import fri as runtime
-from fri.fri_protocol import contract
 from fri.fri_requests import DraftView
 from fri.jpcall.contract import Limits
 
@@ -49,7 +48,7 @@ async def started(monkeypatch, tmp_path, jpcall=None):
         engine.JpcallEngine = lambda cfg: SimpleNamespace(open=AsyncMock(), close=AsyncMock())
         monkeypatch.setitem(sys.modules, 'fri.jpcall.engine', engine)
     bot = runtime.Fri()
-    bot.api = AsyncMock(side_effect=lambda method, path, payload=None: contract() if path == '/fri/contract' else {})
+    bot.api = AsyncMock(return_value={})
     bot.health = SimpleNamespace(start=MagicMock(), cancel=MagicMock())
     bot.owner_reviews = SimpleNamespace(start=MagicMock(), cancel=MagicMock())
     bot.keep_watch = AsyncMock()
@@ -57,8 +56,6 @@ async def started(monkeypatch, tmp_path, jpcall=None):
     agent = SimpleNamespace(start=AsyncMock(), close=MagicMock(), member=AsyncMock(return_value=True),
                             allowed=lambda channel: getattr(channel, 'id', None) == CONFIGURED)
     monkeypatch.setattr('fri.fri_agent.Agent', lambda client: agent)
-    session = SimpleNamespace(close=AsyncMock())
-    monkeypatch.setattr(runtime.aiohttp, 'ClientSession', lambda **kwargs: session)
     bot._connection.user = discord.ClientUser(state=bot._connection, data={
         'id': str(BOT), 'username': 'fri', 'discriminator': '0', 'avatar': None, 'bot': True})
     await bot._async_setup_hook()
@@ -76,7 +73,7 @@ def fri_command(channel, guild=GUILD, user=MEMBER):
 
 
 def paths(bot):
-    return [call.args[1] for call in bot.api.await_args_list if call.args[1] != '/fri/contract']
+    return [call.args[1] for call in bot.api.await_args_list]
 
 
 def test_fri_command_opens_in_its_channels_and_says_where_elsewhere(monkeypatch, tmp_path):

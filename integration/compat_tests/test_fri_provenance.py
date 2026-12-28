@@ -140,12 +140,10 @@ def test_evaluation_has_no_actions_or_memory_and_only_records_usage(monkeypatch,
         body = json.loads(request.content)
         assert body['role'] == 'evaluation' and 'user_id' not in body and 'input' not in body
         return httpx.Response(200, json={'ok': True})
-    client_type = httpx.AsyncClient
-    monkeypatch.setenv('GENE_CONTROLLER_URL', 'http://controller.test')
     monkeypatch.setenv('GENE_FRI_TOKEN', 'test-service-token')
     monkeypatch.setenv('FRI_DATA', str(tmp_path))
-    with patch.object(fri_eval, 'Chat', return_value=fake_chat), patch.object(httpx, 'AsyncClient',
-            side_effect=lambda **kw: client_type(transport=httpx.MockTransport(handle), **kw)):
+    with patch.object(fri_eval, 'Chat', return_value=fake_chat), patch.object(fri_eval, 'local_client',
+            lambda headers: httpx.AsyncClient(transport=httpx.MockTransport(handle), base_url='http://local')):
         asyncio.run(fri_eval.main())
     assert len(paths) == 8 and not list((tmp_path/'usage').glob('*'))
     assert len(capsys.readouterr().out.splitlines()) == 6
