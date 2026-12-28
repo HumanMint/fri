@@ -138,7 +138,7 @@ class InputModal(discord.ui.Modal):
             payload.update(source_id=str(interaction.id), channel_id=str(channel), provenance=[])
             job = await self.cog.api('POST', '/requests', payload)
             await reply(self.cog, interaction, f"Request `{job['id']}` is awaiting owner review. "
-                        'Coding starts only after the owner allows it. Use **Requests** to follow its progress.')
+                        'If they allow it, a maintainer will build and release it. Use **Requests** to see its state.')
 
     async def on_error(self, interaction, error):
         await ScopedView.on_error(self, interaction, error, None)
@@ -193,10 +193,11 @@ async def show_requests(cog, interaction):
                 await cog.api('POST', f"/requests/{job['id']}/review", {
                     **actor(approval_event), 'phase': 'intake', 'reference': request_reference(job),
                     'decision': 'approve'})
-                await reply(cog, approval_event, 'Coding allowed. Deployment still needs approval of the tested commit.')
+                await reply(cog, approval_event, 'Coding allowed. The request is saved, and a maintainer will build it. '
+                            'Going live still needs your yes.')
             allow.callback = allow_coding
             controls.add_item(allow)
-            description += '\n\nNo coding has started. Allow coding to prepare a tested proposal.'
+            description += '\n\nNo coding has started. If you allow it, the request is saved for a maintainer to build and release.'
         proposal = job.get('proposal')
         if proposal:
             description += f"\n\n{proposal.get('summary', '')[:800]}\n\nCommit: `{proposal['sha']}`"
@@ -204,7 +205,7 @@ async def show_requests(cog, interaction):
             if url.startswith('https://github.com/HumanMint/gene/'):
                 controls.add_item(discord.ui.Button(label='View code changes', url=url))
             if job['state'] == 'review' and not job.get('proposal_current', True):
-                description += '\n\nA newer release is live. This saved proposal needs rebuilding before approval.'
+                description += '\n\nA newer release is live. A maintainer needs to rebuild this saved proposal before it can be approved.'
             if job['state'] == 'review' and job.get('proposal_current', True) and await cog.is_owner(event.user):
                 approve = discord.ui.Button(label='Review release approval', style=discord.ButtonStyle.primary)
 
@@ -213,7 +214,7 @@ async def show_requests(cog, interaction):
                         return
                     await reply(cog, approval_event, embed=card('Approve this exact commit?',
                         f"Request `{job['id']}`\n\n`{proposal['sha']}`\n\nApprove only after reviewing the code changes. "
-                        'Fri will back up state, check the release, and restore the previous code if health checks fail.'),
+                        'A maintainer will release it.'),
                         view=ApprovalView(cog, event.user.id, job['id'], proposal['sha']))
                 approve.callback = review
                 controls.add_item(approve)
@@ -246,7 +247,7 @@ class ApprovalView(ScopedView):
         await defer_panel(interaction)
         await self.cog.api('POST', f'/requests/{self.job_id}/approve', {**actor(interaction), 'sha': self.sha})
         button.disabled = True
-        await reply(self.cog, interaction, 'Approved this commit. Follow the release from **Requests**.', view=self)
+        await reply(self.cog, interaction, 'Approved this commit. A maintainer will release it.', view=self)
 
 
 async def show_models(cog, interaction, *, refresh=False, page=0):

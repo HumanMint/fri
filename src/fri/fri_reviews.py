@@ -48,11 +48,10 @@ class ReviewButton(discord.ui.DynamicItem[discord.ui.Button], template=REVIEW_ID
         if self.decision == 'x':
             text = f'Request `{self.job_id}` rejected.'
         elif self.phase == 'i':
-            text = (f'Coding allowed for `{self.job_id}`. The worker will prepare a tested proposal. '
-                    'Deployment still needs your approval of its exact commit.')
+            text = (f'Coding allowed for `{self.job_id}`. The request is saved, and a maintainer will build it. '
+                    'Going live still needs your yes.')
         else:
-            text = (f'Approved `{self.reference}` for request `{self.job_id}`. '
-                    'Deployment will run health checks and restore the previous release on failure.')
+            text = f'Approved `{self.reference}` for request `{self.job_id}`. A maintainer will release it.'
         await interaction.edit_original_response(content=notice_text(text), embed=None, view=None,
                                                   allowed_mentions=NO_MENTIONS)
 
@@ -63,17 +62,17 @@ def review_message(notice, tell=False):
     if phase == 'status':
         state = job['state'].replace('_', ' ')
         description = job.get('result') or job.get('progress') or {
-            'queued': 'Development approved; waiting for the worker.',
-            'building': 'The worker is preparing a proposal.',
-            'approved': 'This exact commit is approved; waiting for deployment.',
-            'deploying': 'Deployment is running health checks.',
+            'queued': 'Coding allowed. A maintainer will build and release it.',
+            'building': 'A maintainer is building it.',
+            'approved': 'This exact commit is approved. A maintainer will release it.',
+            'deploying': 'A maintainer is releasing it.',
             'deployed': 'The release passed its health checks.',
             'rejected': 'This request was rejected.'}.get(job['state'], 'Open Fri’s Requests panel for details.')
         if job.get('kind') == 'repair' and not job.get('result') and not job.get('progress'):
-            description = {'queued': 'Checking a reported fault under your existing-feature repair policy. No owner action needed.',
-                'building': 'Verifying the fault and preparing a bounded repair.',
-                'approved': 'The fault was reproduced; its fix passed tests and independent review. Waiting for deployment.'}.get(job['state'], description)
-        label = 'Automatic repair' if job.get('kind') == 'repair' else 'Request'
+            description = {'queued': 'This reported fault is saved. A maintainer will check it, then build and release a fix.',
+                'building': 'A maintainer is checking the fault and building a fix.',
+                'approved': 'The fault was reproduced; its fix passed tests and independent review. A maintainer will release it.'}.get(job['state'], description)
+        label = 'Repair' if job.get('kind') == 'repair' else 'Request'
         embed = discord.Embed(title=f"{label} {job['id']} · {state}", description=description[:3800], colour=0x5865F2)
         if job.get('model'):
             model, effort = job['model'], job.get('effort') or 'model default'
@@ -89,7 +88,7 @@ def review_message(notice, tell=False):
     if phase == 'stale':
         embed = discord.Embed(title='Saved proposal needs a rebuild', description=
             f"Request `{job['id']}` finished, but a newer maintainer release is now live. "
-            'The proposal is preserved and has not been deployed. It needs rebuilding against the current release before approval.', colour=0x5865F2)
+            'The proposal is preserved and has not been deployed. A maintainer needs to rebuild it on the current release before you can approve it.', colour=0x5865F2)
         if job.get('source_id', '').startswith('gene-error:'):
             embed.add_field(name='Reported by', value='Fri · detected an error from Gene')
         view = discord.ui.View(timeout=None)
@@ -99,12 +98,13 @@ def review_message(notice, tell=False):
         return embed, discord.File(io.BytesIO(job['body'].encode()), filename=f"request-{job['id']}.txt"), view
     intake = phase == 'intake'
     title = 'Allow this feature or fix to be developed?' if intake else 'Approve this tested release?'
-    explanation = ('No coding has started. Allowing coding does not approve a live release.' if intake else
+    explanation = ('No coding has started. If you allow it, the request is saved for a maintainer to build and release. '
+                   'Allowing coding does not approve a live release.' if intake else
                    'Review the code diff before approving this exact commit. Tests alone do not prove a change is safe.')
     if job.get('source_id', '').startswith('repair:'):
         title = 'This repair needs your review' if intake else 'Review this repair before release'
-        explanation = ('The automatic repair checks did not authorize a release. ' + (job.get('result') or '') +
-                       ('\nAllow coding to continue through the normal owner-approved workflow.' if intake else ''))[:1200]
+        explanation = ('This repair was not approved automatically. ' + (job.get('result') or '') +
+                       ('\nIf you allow coding, it is saved for a maintainer to build and release.' if intake else ''))[:1200]
     preview = discord.utils.escape_markdown(discord.utils.escape_mentions(job['body']))[:2200]
     embed = discord.Embed(title=title, description=explanation + '\n\n**Submitted request (untrusted)**\n' + preview,
                           colour=0x5865F2)
