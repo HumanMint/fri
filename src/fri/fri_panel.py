@@ -368,8 +368,8 @@ class HomeView(ScopedView):
         from .fri_reports import privacy_change
         with privacy_change(getattr(self.cog, 'agent', None)):  # It deletes any pending report too (fri #385, #390).
             await self.cog.api('POST', '/chat/clear', actor(interaction))
-        await reply(self.cog, interaction, 'Recent chat context cleared. Personal notes stay in My memory; '
-                    'say “fri forget me” to clear those too and stop remembering. Discord posts and backups are separate.')
+        await reply(self.cog, interaction, 'i cleared our saved chats and my summary. your notes stay in My memory. '
+                    '“fri forget me” turns memory off and also erases your notes, saved work, reminders, plans, plan votes and scheduled tasks. discord posts and backups stay.')
 
     @discord.ui.button(label='My memory', custom_id='fri:home:memory', row=2)
     async def my_memory(self, interaction, button):
