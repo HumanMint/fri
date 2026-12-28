@@ -395,7 +395,7 @@ class Actions:
             if (original.author.id != self.user or original.webhook_id or original.content != self.event.content):
                 return {'blocked': 'Your current request changed. Send a fresh complete request.'}
             value['question'] = ('what song do you want?' if value['goal'] == 'play'
-                                 else 'what volume from 0 to 100?')
+                                 else 'what volume from 1 to 100?')
         if (value['goal'] == 'web' and public_query(value['topic'], self.message) or
                 value['goal'] in ('play', 'volume') and not value['topic']):
             return {'clarification': value}
@@ -626,7 +626,7 @@ class Actions:
         if continued and not burst and not await self.pending_unchanged():
             return {'blocked': 'The earlier music request changed. Ask again with the song included.'}
         # A command receipt outlives erasure and returns as context, so it may hold only the
-        # member's own words. A 0-100 volume carries none of anyone's, except from read evidence.
+        # member's own words. A 1-100 volume carries none of anyone's, except from read evidence.
         if argument and not continued and not own_words(argument, self.message) and (
                 self.private_evidence or (verb == 'play' and self.derived())):
             return {'blocked': 'Name the song or volume in your own message; words from other people or earlier '

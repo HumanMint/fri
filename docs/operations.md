@@ -264,7 +264,7 @@ advertises it, so the controller must be released first.
 - **Other stores take only the member's own words.** Command receipts, saved public work and
   game-night cards don't track provenance, so another member's words never enter them. A song
   argument must use only words from the member's message or verified clarification answer whenever
-  other members' words are in context. Case, accents and punctuation may differ. A 0-100 volume is exempt unless it came from read evidence.
+  other members' words are in context. Case, accents and punctuation may differ. A 1-100 volume is exempt unless it came from read evidence.
 - **Gene's errors.** Gene's error text can quote whoever ran the command, and there's no way to
   attribute it. Conversations see only that Gene posted an error. The owner's repair investigation
   still reads the full text.

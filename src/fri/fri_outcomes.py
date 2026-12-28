@@ -121,6 +121,8 @@ def one(last):
         lines = [line for line in clean(str(last['output']), 1600).splitlines() if line.strip()]
         if lines[:1] == ['Track Enqueued'] and len(lines) >= 2:
             return f'queued {lines[1]} ({lines[2]}).' if len(lines) > 2 else f'queued {lines[1]}.'
+        if last.get('action') == 'volume' and lines[:1] == ['Volume:'] and len(lines) >= 2:
+            return ' '.join([f"volume's at {lines[1]} now.", *lines[2:3]]).lower()
         return 'gene returned:\n'+clean(str(last['output']), 1600)
     if kind == 'work_save':
         return f"saved your work at version {last.get('version', 'confirmed')} ({last.get('state', 'saved')})."

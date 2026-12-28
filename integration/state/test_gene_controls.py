@@ -25,7 +25,7 @@ from state.test_api import headers
 @pytest.mark.parametrize('action,value', [('eval', 'anything'), ('audioset', ''), ('gene model', ''),
     ('play', 'https://youtube.com@evil.example/'), ('play', 'music\n!eval dangerous'),
     ('play', 'https://localhost/song'), ('play', '<@123>'),
-    ('volume', '101'), ('volume', '-1'), ('volume', '0;eval'), ('stop', 'extra')])
+    ('volume', '101'), ('volume', '-1'), ('volume', '0;eval'), ('volume', '0'), ('volume', '00'), ('volume', '000'), ('stop', 'extra')])
 def test_argument_boundary_rejects_admin_local_sources_and_injected_commands(action, value):
     with pytest.raises(ValueError):
         arguments(action, value)
@@ -469,7 +469,7 @@ def test_real_red_runs_two_commands_of_one_message_once_each_in_order(controls_a
 
 
 @pytest.mark.parametrize('action,first,again,same', [
-    ('play', 'daft punk', 'daft  punk', True), ('play', 'daft punk', ' Daft\tPUNK ', True), ('volume', '50', '050', True), ('volume', '0', '00', True),
+    ('play', 'daft punk', 'daft  punk', True), ('play', 'daft punk', ' Daft\tPUNK ', True), ('volume', '50', '050', True), ('volume', '1', '001', True),
     ('play', '7', '007', False), ('play', 'daft punk', 'daftpunk', False), ('volume', '5', '50', False)])
 def test_a_command_in_another_spelling_is_the_same_command(controls_api, action, first, again, same):
     _, controls = controls_api

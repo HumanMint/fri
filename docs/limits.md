@@ -9,6 +9,7 @@ The numbers behind Fri's features. [operations.md](operations.md) explains how t
   notice. The owner has no limit.
 - **Operational requests**, such as pausing the music: 12 per member and server in 30 minutes, the owner
   included. Fri's own question about such a request can be answered once, within 5 minutes; that counts too.
+- **Volume** goes from 1 to 100. Fri can't mute, and offers to pause instead.
 - **A bare "stop", "pause", "resume" or "skip"** works only if this member used a music command in this
   conversation in the last 2 minutes. Otherwise they name the thing: "stop the music", "skip track".
 - **A burst** is at most 5 messages, 4,000 characters and 5 seconds. "fri play" and then the song within
