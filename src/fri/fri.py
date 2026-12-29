@@ -1060,9 +1060,9 @@ class Fri(discord.Client):
                         result = force_text(result)
                     if not invitation:  # A ping's is its last check before sending.
                         await require_current_images(context, event)
-                    receipt = receipts[-1]
+                    from .fri_outcomes import last_run, unrecorded
+                    receipt = last_run(receipts)
                     action_kind = receipt['kind']
-                    from .fri_outcomes import unrecorded
                     try:
                         current = await self.api('POST', '/chat/context', scope)
                     except (commands.UserFeedbackCheckFailure, TimeoutError):

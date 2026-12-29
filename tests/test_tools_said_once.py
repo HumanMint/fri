@@ -3,9 +3,11 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from test_claude_fallback import (  # noqa: F401 (claude is a fixture)
+    REPLY,
     FakeClaude,
     chat,
     claude,
@@ -13,15 +15,25 @@ from test_claude_fallback import (  # noqa: F401 (claude is a fixture)
     completed,
     context,
     message,
+    sse,
     tool_stream,
     tool_use,
 )
 from test_friend_memory import run as in_a_turn
-from test_tool_executor import CHANNEL, Actions, everything, old_reminder, red_side, talk, tasks
+from test_tool_executor import (
+    CHANNEL,
+    Actions,
+    everything,
+    old_reminder,
+    red_side,
+    saved,
+    talk,
+    tasks,
+)
 
 from fri import fri_runner
 from fri.agent.tools import TOOLS
-from fri.fri_outcomes import fallback
+from fri.fri_outcomes import fallback, last_run
 
 READ = ('read_recent', {'channel_id': '', 'window': 'recent'})
 SEARCH = ('history_search', {**dict.fromkeys(('query', 'author', 'after', 'before', 'has', 'cursor'), ''),
@@ -29,17 +41,18 @@ SEARCH = ('history_search', {**dict.fromkeys(('query', 'author', 'after', 'befor
 WITHDRAWN = sorted(name for name, spec in TOOLS.items() if spec.persistent_write or spec.revoked_after_private_read)
 SECRET = 'words-from-a-private-read'
 END = None  # The model's plain reply.
+BROKEN = 'not a tool call'  # One nobody can read.
 
 
 def plan_answers(*steps):
-    return [(200, completed() if step is END else tool_stream(step[0], json.dumps(step[1]))) for step in steps]
+    return [(200, sse() if step is BROKEN else completed() if step is END else tool_stream(step[0], json.dumps(step[1]))) for step in steps]
 
 
 def answers(provider, *steps, calls):
     """A real Chat whose model gives these answers, a (tool, arguments) or END, and what it was sent."""
     if provider == 'chatgpt':
         return chat(*plan_answers(*steps), calls=calls), calls
-    FakeClaude.outcome = [message() if step is END else claude_message(tool_use(step[0], **step[1])) for step in steps]
+    FakeClaude.outcome = [message('{') if step is BROKEN else message() if step is END else claude_message(tool_use(step[0], **step[1])) for step in steps]
     return chat(calls=calls), FakeClaude.requests
 
 
@@ -166,3 +179,38 @@ def test_a_reminder_is_never_cancelled_after_a_private_read(tmp_path, monkeypatc
         assert result_of(calls[-1])['receipt'] == {'blocked': fri_runner.UNAVAILABLE, 'kind': 'cancel_task', 'outcome': 'rejected'}
         assert all(call['tools'] == calls[0]['tools'] for call in calls)
     in_a_turn(tmp_path, monkeypatch, scenario, text='fri skip this and see what they said')
+
+
+@pytest.mark.parametrize('kind, answer, saved_as', [
+    ('read_recent', {'channel_id': '999', 'messages': []}, 'Earlier check: read_recent in channel 999. '),
+    ('list_tasks', {'items': []}, None),
+    ('web_sources', {'query': 'q', 'answer': 'a', 'checked_at': 'now', 'sources': ['https://real.example/']}, None)])
+def test_a_withdrawn_last_step_never_stands_for_the_one_that_ran(tmp_path, monkeypatch, kind, answer, saved_as):
+    async def execute(self, action):
+        self.private_evidence = True  # What withdraws cancel_task.
+        return dict(answer)
+    monkeypatch.setattr('fri.fri_actions.Actions.execute', execute)
+    monkeypatch.setattr('fri.fri_actions.Actions.available', AsyncMock(return_value={kind: {}, 'cancel_task': {}}))
+    words = 'see [this](<https://real.example/>) and [that](<https://made-up.example/>)'
+
+    async def scenario(env):
+        arguments = {'read_recent': READ[1], 'list_tasks': {'include_recent': False}, 'web_sources': {'query': ''}}[kind]
+        first, second = plan_answers((kind, arguments), ('cancel_task', {'task_id': 'a'*32}))
+        env.fri.chat = chat(first, second, (200, completed({**REPLY, 'reply': words})))
+        env.fri.chat.force_provider = 'chatgpt'
+        result = await talk(env)
+        assert ('made-up.example' in result.reply) is (kind != 'web_sources') and 'real.example' in result.reply
+        await env.fri.record_turn(result)
+        (stored,), _ = saved(env)
+        assert stored.startswith(saved_as) if saved_as else stored == result.reply
+    in_a_turn(tmp_path, monkeypatch, scenario, text='fri look at this')
+
+
+@both
+def test_a_web_answer_is_still_told_when_the_request_after_a_withdrawn_call_fails(claude, provider):  # noqa: F811
+    found = {'query': 'q', 'answer': 'It is in March.', 'sources': ['https://a.example/'], 'checked_at': 'now'}
+    sink = SimpleNamespace(answers=[{'messages': []}, found], private=('read_recent',))
+    done = turn(provider, everything(), READ, ('web_search', {'query': 'q'}), ('cancel_task', {'task_id': 'a'*32}), BROKEN, **vars(sink))
+    assert done.ran == ['read_recent', 'web_search'] and [r['outcome'] for r in done.receipts] == ['completed', 'completed', 'rejected']
+    assert done.result.reply.startswith('lookup: It is in March.\ncancel: that step was rejected: ')
+    assert last_run(done.receipts)['kind'] == 'web_search' and last_run(done.receipts[2:])['kind'] == 'cancel_task'
