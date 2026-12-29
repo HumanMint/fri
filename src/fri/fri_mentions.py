@@ -1,5 +1,6 @@
 """One live ping invites bounded evidence, never ambient collection or new tools."""
 
+import asyncio
 import datetime as dt
 import hashlib
 import time
@@ -207,8 +208,10 @@ class Invitation:
         # Current role permissions matter as well as fresh channel overwrites.
         parent = with_roles(parent, await guild.fetch_roles())
         self.fetched = parent  # Whether everyone can read it is judged from this read too (see Fri.talk).
-        for user in (event.author.id, self.fri.user.id):
-            member = await guild.fetch_member(user)
+        users = event.author.id, self.fri.user.id  # Together, and only now: the author's answer is no older than one by one.
+        for user, member in zip(users, await asyncio.gather(*map(guild.fetch_member, users), return_exceptions=True)):
+            if isinstance(member, BaseException):
+                raise member
             if member.id != user or (user == event.author.id and member.bot):
                 return self.refuse('member changed')
             permissions = parent.permissions_for(member)

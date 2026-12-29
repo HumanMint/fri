@@ -8,7 +8,6 @@ import json
 import logging
 import os
 import re
-import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -485,7 +484,8 @@ async def claude_sdk(chat):
         chat.claude_off = (time.monotonic() + CLAUDE_LATCH, 'auth', time.time())
         raise Failover('auth')
     try:  # Only when it's needed (the SDK costs memory), and off the event loop: the first import takes ~0.4 s.
-        sdk = sys.modules.get('anthropic') or await asyncio.to_thread(importlib.import_module, 'anthropic')
+        # Never straight from sys.modules: one a start is still loading is there half done, and this waits for it.
+        sdk = await asyncio.to_thread(importlib.import_module, 'anthropic')
     except Exception:
         raise Failover('connection') from None
     return sdk, key

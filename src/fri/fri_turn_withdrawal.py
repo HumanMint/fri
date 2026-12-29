@@ -393,12 +393,12 @@ class SavedTurns:
         self.withdraw(i for i in ids if i not in deleted and (agent.withdrawn.get(str(i), 0) >= wall or
                                                               agent.revised.get(i, 0) >= wall))
 
-    def immediate(self, i, entry):
+    def immediate(self, batch):
         controller = getattr(self.agent.fri, 'controller', None)
         if controller is None:
             return False
         from .state.api import SavedWithdrawal, TurnWithdrawal
-        path, body = self.request([(str(i), entry)])
+        path, body = self.request(batch)
         try:
             if path == '/chat/turn/withdraw':
                 controller.app.state.withdraw_turn(TurnWithdrawal(**body))
@@ -426,7 +426,7 @@ class SavedTurns:
         now on (see withhold). A change to a queued one is a new entry (see drain)."""
         authors = {int(i): str(user) for i, user in (authors or {}).items() if str(user).isdigit()}
         ids = [int(i) for i in ids]
-        queued, now = False, time.time()
+        queued, now, by_id = False, time.time(), []
         just_edited = fresh(edited_at, now)
         for i in ids:
             known = self.pending.get(str(i), {})
@@ -439,8 +439,8 @@ class SavedTurns:
                           if i in sources), key=lambda row: row[2] if type(row[2]) is int else -1, default=None)
             entry = active or self.saved.pop(i, None)
             if entry is not None:
-                if known and active and not self.immediate(
-                        i, {'scope': active[1], 'revision': active[2], 'deleted': deleted}) and not known.get('hold'):
+                if known and active and not self.immediate([(str(i), {
+                        'scope': active[1], 'revision': active[2], 'deleted': deleted})]) and not known.get('hold'):
                     self.pending[str(i)] = self.entry(scope=active[1], revision=active[2],
                         restored=known.get('restored'), deleted=deleted or known.get('deleted') is True,
                         since=known.get('queued_at'))
@@ -463,15 +463,25 @@ class SavedTurns:
             else:
                 continue  # Nothing Fri saves could hold it.
             candidate = self.pending.get(str(i))
-            if not known and candidate and self.immediate(i, candidate):
-                del self.pending[str(i)]
-                queued = queued_before
+            if not known and candidate:
+                if 'server' in candidate:  # Asked about below, ten at a time.
+                    by_id.append((str(i), candidate))
+                    queued = queued_before
+                elif self.immediate([(str(i), candidate)]):
+                    del self.pending[str(i)]
+                    queued = queued_before
             self.marked.pop(str(i), None)
             self.marked[str(i)] = now
             # Its author, where known: named, the member whose exchange it was, or as it was queued before.
             if author := (authors.get(i) or (entry[1].get('user_id') if entry is not None else None)
                           or (known.get('scope') or {}).get('user_id') or known.get('user_id')):
                 self.marked_by[str(i)] = str(author)
+        for start in range(0, len(by_id), BATCH):
+            if self.immediate(batch := by_id[start:start+BATCH]):
+                for i, _ in batch:
+                    del self.pending[i]
+            else:
+                queued = True
         if deleted:  # Fri's replies in view that carried them go too (gene #141), and count as taken back.
             for mid in self.agent.withdrawn_from(ids):
                 self.marked.pop(mid, None)

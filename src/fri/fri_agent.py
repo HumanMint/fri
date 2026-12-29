@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime as dt
+import importlib
 import io
 import json
 import logging
@@ -337,6 +338,9 @@ class Agent:
         if background:
             self.saved_turns.retry()  # Withdrawals the controller hadn't taken before a restart (fri #215).
             self.heartbeat.start()
+            if self.state.get('model_provider') == 'claude':  # A reply loads it itself if this fails (see claude_sdk).
+                loading = asyncio.get_running_loop().run_in_executor(None, importlib.import_module, 'anthropic')
+                loading.add_done_callback(lambda done: done.cancelled() or done.exception())
 
     def close(self):
         self.heartbeat.cancel()

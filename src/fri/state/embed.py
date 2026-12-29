@@ -47,11 +47,14 @@ class TimedASGITransport(httpx.ASGITransport):
 
     def __init__(self, *args, timeout=None, **kwargs):
         super().__init__(*args, **kwargs)
-        self.timeout = timeout
+        self.timeout, self.store = timeout, self.app.state.store
 
     async def handle_async_request(self, request):
         async with asyncio.timeout(self.timeout):
             return await super().handle_async_request(request)
+
+    async def aclose(self):  # With its client: a controller's, or local_client's.
+        self.store.close()
 
 
 def local_client(headers, *, env=os.environ, timeout=30.0):
