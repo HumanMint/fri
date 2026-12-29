@@ -8,7 +8,9 @@ saved still, is asked about by ID, which drops only an exchange that holds it.
 import asyncio
 import copy
 import datetime as dt
+import json
 import logging
+import sqlite3
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -17,6 +19,8 @@ import pytest
 
 from compat_tests.test_fri_turn_withdrawal import MARKER, WITHDRAW, saved, settled
 from compat_tests.test_fri_turn_withdrawal import world as world
+from fri.state.api import create_app
+from fri.state.config import Settings
 
 SAVED = '/chat/turn/withdraw/saved'
 
@@ -164,6 +168,44 @@ def test_a_bulk_delete_asks_ten_at_a_time(monkeypatch, tmp_path):
             await w.fri.close()
     asyncio.run(scenario())
 
+
+
+def test_a_bulk_delete_in_process_goes_in_tens_and_only_a_failed_ten_waits(monkeypatch, tmp_path):
+    async def scenario():
+        w = await world(monkeypatch, tmp_path)
+        placed = w.said('fri explain '+MARKER)
+        await w.agent.handle(placed)  # One Fri saved this run, among 25 it can't place.
+        app = create_app(Settings(w.store.path, '123', '10', *(name+'x'*32 for name in ('runtime-', 'worker-', 'deploy-')),
+                                  fri_token='fri-'+'x'*32, workshop_channel_id='456', agent_channels='1'))
+        turns, sent = w.agent.saved_turns, []
+        real = app.state.withdraw_saved
+
+        def second_fails(body):
+            sent.append(list(body.message_ids))
+            if len(sent) == 2:
+                raise sqlite3.OperationalError('database is locked')
+            return real(body)
+        monkeypatch.setattr(app.state, 'withdraw_saved', second_fails)
+        w.fri.controller = SimpleNamespace(app=app)
+        monkeypatch.setattr(turns, 'kick', lambda: None)  # The retry, held back to look first.
+        def fenced():
+            with w.store.connection() as db:
+                return {row[0] for row in db.execute('SELECT message_id FROM chat_message_fences WHERE deleted=1')}
+        try:
+            unplaced = [placed.id+1000+i for i in range(25)]
+            await w.fri.on_raw_bulk_message_delete(
+                SimpleNamespace(channel_id=1, guild_id=123, message_ids={placed.id, *unplaced}))
+            assert [len(batch) for batch in sent] == [10, 10, 5]
+            assert sorted(turns.pending) == sorted(sent[1]) and MARKER not in saved(w)
+            assert fenced() >= {*sent[0], *sent[2]} and not fenced() & set(sent[1])
+            assert set(json.loads((tmp_path/'withdrawals.json').read_text())['pending']) == set(sent[1])
+            assert turns.withheld(map(str, unplaced)) == set(map(str, unplaced))  # All held back meanwhile.
+            await turns.drain()
+            assert not turns.pending and fenced() >= set(map(str, unplaced))
+        finally:
+            w.fri.controller = None
+            await w.fri.close()
+    asyncio.run(scenario())
 
 
 def test_a_failed_ask_is_logged_without_words(monkeypatch, tmp_path, caplog):
