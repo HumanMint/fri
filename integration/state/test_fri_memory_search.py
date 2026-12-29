@@ -613,6 +613,8 @@ def test_a_hidden_reply_never_changes_a_search_on_a_long_legacy_history(world, m
         sql(store, "UPDATE chat_turns SET reply=? WHERE input='anchor chatter 8'", hidden)
         sql(store, 'UPDATE chat_turns SET verbatim=1, answer_retired=0, answer_messages_unknown=0')
         restarted = Store(store.path)  # A controller restart settles nothing here.
+        with restarted.connection():
+            pass  # The first call to end empties the -wal file that opening left, the first store still open; the search below writes nothing.
         watcher = sqlite3.connect(store.path)
         try:
             before = watcher.execute('PRAGMA data_version').fetchone()[0]

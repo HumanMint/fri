@@ -269,7 +269,7 @@ class Store:
         db = sqlite3.connect(self.path, timeout=30, check_same_thread=False, factory=Kept)  # Another thread may close it.
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
-        db.execute('PRAGMA synchronous=FULL')  # A commit is on disk, as when each call closed and so checkpointed.
+        db.execute('PRAGMA synchronous=NORMAL')  # The checkpoint after the last block syncs both files.
         return db
 
     @cached_property
@@ -279,7 +279,8 @@ class Store:
     @contextmanager
     def connection(self):
         """One transaction, on the connection this thread keeps: opening one reads the whole schema. A block inside
-        another gets its own, so it never commits or rolls back the outer one."""
+        another gets its own, so it never commits or rolls back the outer one. The last to end empties the -wal file,
+        as its close did with a connection per call: nothing erased stays there."""
         kept, file = self._kept, (self.path, self.path.exists() and self.path.stat().st_ino)
         with kept.lock:
             db = getattr(kept.mine, 'db', None)
@@ -305,8 +306,18 @@ class Store:
                 cursor.close()
             with kept.lock:
                 db.busy = False
+                if not any(other.busy for other in kept.all):  # New blocks wait at the lock, as an open did for that close.
+                    self._empty_wal(db)
                 if kept.closed or db.file is None:
                     db.close()
+
+    def _empty_wal(self, db):
+        """Doesn't wait for another process reading. While the file isn't empty, each last block to end tries again."""
+        try:
+            if Path(f'{self.path}-wal').stat().st_size:
+                db.executescript('PRAGMA busy_timeout=0; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA busy_timeout=30000;')
+        except (OSError, sqlite3.Error):  # Not the call's failure: what it wrote is committed.
+            db.file = None
 
     def close(self):
         """Closes every kept connection, one in use once its call ends. A later call opens and closes its own."""

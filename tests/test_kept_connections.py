@@ -5,6 +5,7 @@ import os
 import sqlite3
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -61,12 +62,153 @@ def test_a_thread_keeps_its_connection_and_each_block_commits(store):
     assert rows(store.path) == [1]
     with store.connection() as second:
         assert second is first and second.execute('PRAGMA foreign_keys').fetchone()[0] == 1
-        assert second.execute('PRAGMA synchronous').fetchone()[0] == 2  # FULL: on disk once committed.
+        assert second.execute('PRAGMA synchronous').fetchone()[0] == 1  # NORMAL, as before: the checkpoint syncs.
     with ThreadPoolExecutor(1) as other:
         def elsewhere():
             with store.connection() as db:
                 return db
         assert other.submit(elsewhere).result() is not first
+
+
+WORD = b'zanzibarquokka'  # In no other row.
+DELETIONS = {
+    'single': lambda store: store.withdraw_saved('1', [message(0)], deleted=True),
+    'bulk': lambda store: store.withdraw_saved('1', [message(n) for n in range(6)], deleted=True),
+    'edit': lambda store: store.withdraw_saved('1', [message(0)]),
+    'clear': lambda store: store.clear_chats('5'),
+    'forget me': lambda store: store.erase_user('5'),
+}
+
+
+class OnePerCall(Store):
+    """The connection of `main` before this change: opened and closed for each block."""
+    @contextlib.contextmanager
+    def connection(self):
+        db = sqlite3.connect(self.path, timeout=30)
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA foreign_keys=ON')
+        db.execute('PRAGMA synchronous=NORMAL')
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+
+def message(n):
+    return str(((int(time.time()) - 600 - 1420070400) * 1000 << 22) // 10**12 * 10**12 + n)
+
+
+def holding(store):
+    """The database's files (itself, -wal, -shm, a journal) that hold the word."""
+    return {file.name.removeprefix(store.path.name) for file in store.path.parent.glob(store.path.name + '*') if WORD in file.read_bytes()}
+
+
+def written(kind, folder):
+    """A store with the word in six saved exchanges of member 5, their notes and search index. IDs and clock fixed."""
+    folder.mkdir()
+    made = kind(folder / 'state.sqlite3')
+    for n in range(6):
+        said = f'{WORD.decode()} number {n}'
+        made.save_chat('1', 'public:3', '5', 0, said, f'you said {said}', 'model', 'high', provenance=[],
+                       source={'kind': 'discord_message', 'id': message(n), 'user_id': '5', 'channel_id': '3', 'guild_id': '1', 'display_name': 'm'})
+    with made.connection() as db:
+        assert db.execute('SELECT count(*) FROM chat_turns WHERE input LIKE ?', (f'%{WORD.decode()}%',)).fetchone()[0] == 6
+    return made
+
+
+@pytest.mark.parametrize('how', DELETIONS)
+def test_erased_words_are_in_no_file_they_would_not_be_in_with_a_connection_per_call(tmp_path, how):
+    left = {}
+    for kind in (OnePerCall, Store):
+        store = written(kind, tmp_path / kind.__name__)
+        assert holding(store) == {''}  # Saved: in the database alone.
+        DELETIONS[how](store)
+        left[kind] = holding(store)
+        store.close()
+    # The database itself may keep freed text (`PRAGMA secure_delete` is off here), on both alike.
+    assert left[Store] <= left[OnePerCall] <= {''}
+
+
+@pytest.mark.parametrize('how', DELETIONS)
+@pytest.mark.parametrize('reader', ['thread', 'process'])
+def test_a_slow_reader_delays_no_call_and_the_words_leave_once_it_ends(tmp_path, how, reader):
+    store = written(Store, tmp_path / 'state')
+    reading, go = threading.Event(), threading.Event()
+
+    def read():
+        with store.connection() if reader == 'thread' else contextlib.closing(sqlite3.connect(store.path)) as db:
+            db.execute('BEGIN')
+            db.execute('SELECT count(*) FROM chat_turns').fetchone()
+            reading.set()
+            go.wait(20)
+    with ThreadPoolExecutor(1) as pool:
+        running = pool.submit(read)
+        assert reading.wait(10)
+        began = time.monotonic()
+        DELETIONS[how](store)
+        with store.connection() as db:
+            db.execute("UPDATE settings SET value='x' WHERE key='models_error'")
+            assert db.execute('PRAGMA busy_timeout').fetchone()[0] == 30000  # Still what a write waits for another one.
+        assert time.monotonic() - began < 5 and '-wal' in {f.name.removeprefix(store.path.name) for f in store.path.parent.iterdir() if f.stat().st_size}
+        go.set()
+        running.result()
+    if reader == 'process':  # Nothing here noticed it end: the next call does, a read included.
+        with store.connection() as db:
+            db.execute('SELECT 1').fetchone()
+    assert (store.path.parent / (store.path.name + '-wal')).stat().st_size == 0
+    assert holding(store) <= {''}
+    store.close()
+
+
+def test_a_failed_checkpoint_is_not_the_calls_failure_and_is_tried_again(store, monkeypatch):
+    def broken(self, script):
+        raise sqlite3.OperationalError('synthetic')
+    journal = store.path.parent / (store.path.name + '-wal')
+    with contextlib.closing(sqlite3.connect(store.path)) as other:  # So a close doesn't empty it.
+        other.execute('SELECT 1 FROM kept_test').fetchall()
+        with monkeypatch.context() as patch:
+            patch.setattr('fri.state.store.Kept.executescript', broken, raising=False)
+            with store.connection() as db:
+                db.execute('INSERT INTO kept_test VALUES (1)')
+        assert journal.stat().st_size and rows(store.path) == [1]
+        with store.connection() as again:
+            assert again.execute('SELECT count(*) FROM kept_test').fetchone()[0] == 1
+        assert again is not db and journal.stat().st_size == 0
+
+
+def test_a_block_starts_only_once_a_running_checkpoint_is_over(store, monkeypatch):
+    """One that had read and then wrote beside it would be refused at once: SQLite doesn't wait there."""
+    folding, go, started, order = threading.Event(), threading.Event(), threading.Event(), []
+    real = Store._empty_wal
+
+    def slow(self, db):
+        if not folding.is_set():
+            folding.set()
+            go.wait(10)
+            order.append('emptied')
+        real(self, db)
+
+    def write():
+        with store.connection() as db:
+            db.execute('INSERT INTO kept_test VALUES (1)')
+
+    def later():
+        started.set()
+        with store.connection() as db:
+            order.append('began')
+            db.execute('SELECT count(*) FROM kept_test').fetchone()
+            db.execute('INSERT INTO kept_test VALUES (2)')
+    with ThreadPoolExecutor(2) as pool:
+        monkeypatch.setattr(Store, '_empty_wal', slow)
+        first = pool.submit(write)
+        assert folding.wait(10)
+        second = pool.submit(later)
+        assert started.wait(10)
+        time.sleep(0.2)  # Time enough to begin, if nothing held it.
+        go.set()
+        first.result(), second.result()
+    assert order == ['emptied', 'began'] and rows(store.path) == [1, 2]
 
 
 def test_a_block_inside_a_write_neither_commits_nor_rolls_back_the_outer_one(store):
