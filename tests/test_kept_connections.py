@@ -380,8 +380,9 @@ def test_a_reply_waits_for_an_sdk_still_loading(monkeypatch, tmp_path):
         while 'anthropic' not in sys.modules:
             await asyncio.sleep(0.01)
         sdk, _ = await fri_chat.claude_sdk(SimpleNamespace(latched=lambda: None))
+        ready = getattr(sdk, 'ready', False)  # As it came back, before the first import is waited for.
         await loading
-        return sdk.ready
+        return ready
     try:
         assert asyncio.run(go())
     finally:
