@@ -190,13 +190,14 @@ def test_what_do_you_remember_shows_it_in_dms_and_only_names_it_in_public(monkey
     async def scenario():
         w = world(monkeypatch, tmp_path)
         try:
+            before, _, _ = await w.say(STAFF, 'what do you remember about me')
             await summarize(monkeypatch, w)
             dm, _, _ = await w.say(DM, 'what do you remember about me')
             assert '**what we’ve talked about lately**' in dm.reply and SUMMARY in dm.reply
             public, _, _ = await w.say(GAMING, 'what do you remember about me')
             assert SUMMARY not in public.reply and 'short summary of what we’ve talked about lately' in public.reply
             staff, _, _ = await w.say(STAFF, 'what do you remember about me')
-            assert 'summary' not in staff.reply
+            assert staff.reply == before.reply  # The warning names summaries even when there isn't one.
             await w.say(GENERAL, 'forget me')
             assert summarized(w) is None
             dm, _, _ = await w.say(DM, 'what do you remember about me')

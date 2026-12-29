@@ -172,12 +172,11 @@ def describe_profile(enabled, groups, private, summary=None):
         return 'memory’s off, so i’m not keeping anything. say “remember me again” to turn it back on.'
     footer = ('\n\nserver stuff follows you everywhere in the server, the rest stays where you said it, what you’re '
               'working on included. notes last '
-              '90 days, recent chats a week. My memory edits or removes one. “forget me” wipes all of it and turns '
-              'memory off.' if private else
+              '90 days, recent chats a week. My memory edits or removes one. ' if private else
               '\n\nwhat you tell me in channels everyone here can read follows you around the server and into DMs, '
               'except what you’re working on. '
               'DMs, the /fri panel and restricted channels stay where they were said. ask in DMs or /fri for the full list. '
-              '“forget me” wipes all of it and turns memory off.')
+    ) + '“forget me” turns memory off and erases our saved chats, my summary, your notes, saved work, reminders, plans, plan votes and scheduled tasks.'
     if summary:
         footer = ('\n\n**what we’ve talked about lately** (my own summary, from channels everyone here can read, '
                   'gone 30 days after i last update it)\n'+summary if private else

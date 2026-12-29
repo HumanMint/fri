@@ -79,9 +79,9 @@ OPENAI_NOTICES = {  # By Chat.openai_refused's reason.
     'limit': ('heads up: openai’s api says my key is out of credit or over its limit, so i’ve got no openai backup '
               'until that changes. check the credit and the spending limits in openai’s console.')}
 FIRST_PROFILE_ALONE = ('-# i kept a small note from this, and it follows you around the server. what you’re working '
-                            'on stays where you said it. ask “what do you remember about me?” or say “forget me” any time.')
+                            'on stays where you said it. ask “what do you remember about me?” to edit or remove it.')
 FIRST_HERE_ALONE = ('-# i kept a small note from this, something you like or are working on, just for this chat. '
-                         'ask “what do you remember about me?” or say “forget me” any time.')
+                         'ask “what do you remember about me?” to edit or remove it.')
 MAX_PROVENANCE = 200
 MAX_DRAWN = 1000  # As many messages as the controller keeps for a turn (gene #141).
 REFUSED = 'Controller rejected this request'
@@ -762,7 +762,7 @@ class Fri(discord.Client):
             if self.agent:
                 self.agent.forget(user_id, erased=intent == 'disable')
                 self.agent.carried_out(user_id, event, intent)
-            text = ('done. i erased our saved chats and personal notes, and turned memory off. '
+            text = ('done. i erased our saved chats, my summary, your notes, saved work, reminders, plans, plan votes and scheduled tasks. memory’s off. '
                     'say “remember me again” if you change your mind. discord messages and backups are separate.'
                     if intent == 'disable' else 'memory’s back on. i’ll pick up small preferences as we talk.')
             return ChatResult(reply=text, status='completed')

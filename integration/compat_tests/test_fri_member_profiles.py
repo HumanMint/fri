@@ -12,21 +12,28 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from state.test_fri_social import task, task_due, task_rows
+from state.test_fri_workspace import SCOPE, saved
 
 from compat_tests.mention_helpers import TextChannel, environment
+from compat_tests.panel_helpers import panel, shown
 from compat_tests.shared_helpers import CONTEXT, headers
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_runtime import configured
+from compat_tests.test_fri_social import PUBLIC, confirmed, due, published, source
 from fri.fri import FIRST_HERE_ALONE, FIRST_PROFILE_ALONE, Fri
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_context import discord_source
 from fri.fri_errors import ControllerRejected
-from fri.fri_memory import profiled, server_wide
+from fri.fri_memory import describe_profile, profiled, server_wide, units
 from fri.fri_memory_panel import SHOWN, EditMemory, MemoryView, show
+from fri.fri_panel import HomeView
+from fri.state import fri_explore_store, fri_social_store, fri_workspace_store
 from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore
+from fri.state.fri_member_summary import LENGTH
 from fri.state.fri_memory_store import edit, entries, save
 
 GENERAL, GAMING, STAFF, SPICY, DM, THREAD, SECRET = 1, 2, 5, 6, 900, 70, 71
@@ -351,6 +358,54 @@ def test_a_channel_closed_while_fri_replies_keeps_the_note_there(monkeypatch, tm
         finally:
             await w.fri.close()
     run(scenario)
+
+
+def test_forget_me_names_what_goes_even_with_a_full_memory_list(monkeypatch, tmp_path):
+    # Direct member data deleted alongside chats and notes. Social events are internal receipts.
+    db = Mock()
+    for module in (fri_explore_store, fri_workspace_store, fri_social_store):
+        module.erase(db, '20')
+    tables = {call.args[0].split()[2] for call in db.execute.call_args_list} - {'fri_social_events'}
+    labels = {'fri_work': 'saved work', 'fri_tasks': 'scheduled tasks', 'fri_explore_notes': 'notes'}
+    kinds = {labels.get(table, table.removeprefix('fri_').replace('_', ' ')) for table in tables}
+
+    async def scenario():
+        w = world(monkeypatch, tmp_path)
+        try:
+            social, work = fri_social_store.Social(w.store), fri_workspace_store.Workspace(w.store)
+            await w.say(GENERAL, 'fri I like Minecraft', notes=note('I like Minecraft'), user=10)
+            draft, plan = saved(work), published(social)
+            reminder, scheduled = confirmed(social, 10), task(social, 12, kind='agent_task')
+            interaction = panel(w.fri)
+            interaction.user.id = 10
+            await HomeView(w.fri).forget_chats.callback(interaction)
+            cleared, extra = shown(interaction).split('“fri forget me”')
+            assert 'cleared our saved chats and my summary, and cancelled your reminders and scheduled tasks' in cleared
+            assert 'your notes stay' in cleared and 'discord posts and backups stay' in extra
+            assert {kind for kind in kinds if kind in extra} == kinds - {'reminders', 'scheduled tasks'}
+            due(w.store, reminder['id'])
+            task_due(w.store, scheduled['id'])
+            assert social.reminder_claim() is None and social.task_claim() is None
+            assert social.reminder_read(reminder['id'], SCOPE)['state'] == 'cancelled'
+            assert task_rows(w.store)[scheduled['id']]['state'] == 'cancelled'
+            assert entries(w.store, '123', 'private:999', '10')['entries'][0]['evidence'] == 'I like Minecraft'
+            assert work.read(SCOPE, draft['id'])['body'] == draft['body']
+            click = source(13, public=True, interaction=True)
+            assert social.plan_decide(plan['id'], PUBLIC, click, 1, 'final0', '777')['state'] == 'finalized'
+            done, _, _ = await w.say(GAMING, 'forget me', user=10)
+            assert all(kind in done.reply for kind in kinds | {'saved chats', 'summary', 'backups'})
+        finally:
+            await w.fri.close()
+    run(scenario)
+
+    for private in (True, False):
+        text = describe_profile(True, [('only here', ['🎵'*50]*50)], private, '🎮'*LENGTH if private else True)
+        assert units(text) <= 2000 and 'more in My memory' in text
+        assert ('🎮' in text) == private
+        warning = text.split('“forget me”')[1]
+        assert all(kind in warning for kind in kinds | {'saved chats', 'summary', 'memory off'})
+    for notice in (FIRST_HERE_ALONE, FIRST_PROFILE_ALONE):
+        assert 'remove it' in notice and 'forget me' not in notice
 
 
 def test_memory_overview_lists_everything_in_dms_and_only_whats_visible_in_public(monkeypatch, tmp_path):
