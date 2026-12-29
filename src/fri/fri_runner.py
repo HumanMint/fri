@@ -83,7 +83,7 @@ async def _run(fri, actions, text, context, result, progress):
             refused = refused or ASK_IN_REPLY
         if kind == 'forget' and any(step.get('task_kind') for step in steps):
             refused = refused or 'Forgetting now would cancel the task just set.'
-        if refused and (brief or not steps):
+        if refused and (not steps or brief and any(step['kind'] == kind for step in steps)):
             if steps:
                 return ChatResult(reply=fallback(steps), status='completed'), steps, research
             raise commands.UserFeedbackCheckFailure(UNAVAILABLE)
@@ -130,7 +130,7 @@ async def _run(fri, actions, text, context, result, progress):
         if receipt.get('clarification'):
             return ChatResult(reply=fallback(steps, receipt['clarification']['question']), status='completed',
                               clarification=receipt['clarification']), steps, research
-        if kind == 'preview_voice':
+        if kind == 'preview_voice' and not refused:
             preview = receipt.get('settings_preview')
             return ChatResult(reply=fallback(steps, 'Voice settings preview prepared. Nothing is saved until you click Apply.' if preview
                 else '', 'voice settings: '), status='completed', settings_preview=preview, steps=steps), steps, research
@@ -153,7 +153,7 @@ async def _run(fri, actions, text, context, result, progress):
                 offered = {}  # An own-DM search is the turn's only step.
         if (spec and spec.terminal) or (brief and (kind in ACTIONS and kind != 'work_save' or receipt['outcome'] != Outcome.COMPLETED)):
             offered = {}
-        if refused:
+        if refused and not brief:
             offered = kept
         # Reading private member evidence cannot become a persistent draft or a public post.
         if actions.private_evidence:

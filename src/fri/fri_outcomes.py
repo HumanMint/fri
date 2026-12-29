@@ -3,6 +3,7 @@
 import re
 from enum import Enum
 
+from .agent.tools.executor import UNAVAILABLE
 from .fri_links import EMPTY, SPACE, link_posts, linked
 from .fri_memory import clip, units
 from .fri_notices import notice_text
@@ -61,9 +62,14 @@ def queued_ack(receipts):
     )
 
 
+def last_run(receipts):
+    """The last step that wasn't refused unrun (withdrawn or a repeat), or the last if all were."""
+    return next((r for r in reversed(receipts) if r.get('blocked') != UNAVAILABLE), receipts[-1])
+
+
 def report(receipts, say):
-    """What `say` says of each action and of the last step, in order, each named once there are several."""
-    told = [r for r in receipts if r['kind'] in ACTIONS or r is receipts[-1]]
+    """What `say` says of each action, the last step and the last that ran, in order, each named once there are several."""
+    told = [r for r in receipts if r['kind'] in ACTIONS or r is receipts[-1] or r is last_run(receipts)]
     if len(told) == 1:
         return [say(told[0])]
     names = [r['kind'] == 'gene_command' and r.get('action') in COMMANDS and r['action'] or
