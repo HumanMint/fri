@@ -13,7 +13,7 @@ from .fri_errors import AuthorErased, ControllerUnavailable
 from .fri_images import details, lookable, started_a_thread, stills
 from .fri_meme_media import gif_previews, sources, unsigned
 from .fri_memes import reacted
-from .fri_scope import with_roles
+from .fri_scope import ahead, with_roles
 from .privacy import clean
 
 NEARBY_SECONDS = 6 * 3600  # "The memes above" in a slow channel can be hours old; MAX_MESSAGES still bounds it.
@@ -192,7 +192,13 @@ class Invitation:
         event, guild = self.event, self.event.guild
         if not control and not self.agent.config['enabled']:
             return self.refuse('fri disabled')
-        channel = await guild.fetch_channel(event.channel.id)
+        users = event.author.id, self.fri.user.id
+        async with ahead(guild.fetch_channel(event.channel.id), guild.fetch_roles(),
+                         *map(guild.fetch_member, users)) as (channel, roles, *members):
+            return await self._access(await channel, roles, zip(users, members))
+
+    async def _access(self, channel, roles, members):
+        event, guild = self.event, self.event.guild
         if channel.id != event.channel.id or channel.guild.id != guild.id:
             return self.refuse('channel changed')
         thread = isinstance(channel, discord.Thread)
@@ -205,10 +211,10 @@ class Invitation:
         if getattr(parent, 'nsfw', False):
             return self.refuse('nsfw channel')
         # Current role permissions matter as well as fresh channel overwrites.
-        parent = with_roles(parent, await guild.fetch_roles())
+        parent = with_roles(parent, await roles)
         self.fetched = parent  # Whether everyone can read it is judged from this read too (see Fri.talk).
-        for user in (event.author.id, self.fri.user.id):
-            member = await guild.fetch_member(user)
+        for user, member in members:
+            member = await member
             if member.id != user or (user == event.author.id and member.bot):
                 return self.refuse('member changed')
             permissions = parent.permissions_for(member)

@@ -1,10 +1,25 @@
 """Public channel readability for profile privacy and channel selection."""
 
+import asyncio
+import contextlib
 import copy
 
 import discord
 
 PUBLIC_THREADS = (discord.ChannelType.public_thread, discord.ChannelType.news_thread)
+
+
+@contextlib.asynccontextmanager
+async def ahead(*reads):
+    """Independent reads started at once, each still awaited where its answer counts, so the first refusal or error is
+    the one that came first one by one. None outlives the block, however it ends."""
+    tasks = [asyncio.ensure_future(read) for read in reads]
+    try:
+        yield tasks
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def with_roles(channel, roles):
