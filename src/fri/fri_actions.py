@@ -25,7 +25,7 @@ from .fri_errors import (
 from .fri_history_search import HistorySearch, valid_action
 from .fri_images import details, image_context, look, lookable, media, started_a_thread
 from .fri_memes import carried, reacted
-from .fri_scope import ahead, with_roles
+from .fri_scope import with_roles
 from .fri_turn_withdrawal import exchange
 from .fri_web import lookup
 from .fri_workspace import taken_back
@@ -262,23 +262,19 @@ class Actions:
 
         read = sorted(self.sources & channels.keys())
         guild = channels[read[0]].guild  # channels() keeps only this server's channels
-        async def fetch(channel_id):
-            channel = await guild.fetch_channel(int(channel_id))
-            if isinstance(channel, discord.Thread) and channel.archived is True:  # Reads take active threads.
-                return None
-            return await guild.fetch_channel(channel.parent_id) if isinstance(channel, discord.Thread) else channel
         try:
-            async with ahead(guild.fetch_roles(), *map(fetch, read)) as (roles, *parents):
-                roles = await roles
-                for channel_id, parent in zip(read, parents):
-                    if (parent := await parent) is None:
-                        del channels[channel_id]
-                        continue
-                    parent = with_roles(parent, roles)
-                    permissions = parent.permissions_for(member)
-                    if (not (permissions.view_channel and permissions.read_message_history) or age_restricted(parent) or
-                            (elsewhere(channels[channel_id]) and not server_wide(parent))):
-                        del channels[channel_id]
+            roles = await guild.fetch_roles()
+            for channel_id in read:
+                channel = await guild.fetch_channel(int(channel_id))
+                if isinstance(channel, discord.Thread) and channel.archived is True:  # Reads take active threads.
+                    del channels[channel_id]
+                    continue
+                parent = await guild.fetch_channel(channel.parent_id) if isinstance(channel, discord.Thread) else channel
+                parent = with_roles(parent, roles)
+                permissions = parent.permissions_for(member)
+                if (not (permissions.view_channel and permissions.read_message_history) or age_restricted(parent) or
+                        (elsewhere(channels[channel_id]) and not server_wide(parent))):
+                    del channels[channel_id]
         except discord.HTTPException:
             return {key: value for key, value in channels.items() if key not in self.sources}
         return channels

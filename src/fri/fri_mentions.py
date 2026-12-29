@@ -1,5 +1,6 @@
 """One live ping invites bounded evidence, never ambient collection or new tools."""
 
+import asyncio
 import datetime as dt
 import hashlib
 import time
@@ -13,7 +14,7 @@ from .fri_errors import AuthorErased, ControllerUnavailable
 from .fri_images import details, lookable, started_a_thread, stills
 from .fri_meme_media import gif_previews, sources, unsigned
 from .fri_memes import reacted
-from .fri_scope import ahead, with_roles
+from .fri_scope import with_roles
 from .privacy import clean
 
 NEARBY_SECONDS = 6 * 3600  # "The memes above" in a slow channel can be hours old; MAX_MESSAGES still bounds it.
@@ -192,11 +193,7 @@ class Invitation:
         event, guild = self.event, self.event.guild
         if not control and not self.agent.config['enabled']:
             return self.refuse('fri disabled')
-        async with ahead(guild.fetch_channel(event.channel.id), guild.fetch_roles()) as (channel, roles):
-            return await self._access(await channel, roles)
-
-    async def _access(self, channel, roles):
-        event, guild = self.event, self.event.guild
+        channel = await guild.fetch_channel(event.channel.id)
         if channel.id != event.channel.id or channel.guild.id != guild.id:
             return self.refuse('channel changed')
         thread = isinstance(channel, discord.Thread)
@@ -209,18 +206,18 @@ class Invitation:
         if getattr(parent, 'nsfw', False):
             return self.refuse('nsfw channel')
         # Current role permissions matter as well as fresh channel overwrites.
-        parent = with_roles(parent, await roles)
+        parent = with_roles(parent, await guild.fetch_roles())
         self.fetched = parent  # Whether everyone can read it is judged from this read too (see Fri.talk).
-        users = event.author.id, self.fri.user.id
-        async with ahead(*map(guild.fetch_member, users)) as members:  # Only now, so the author's answer is no older.
-            for user, member in zip(users, members):
-                member = await member
-                if member.id != user or (user == event.author.id and member.bot):
-                    return self.refuse('member changed')
-                permissions = parent.permissions_for(member)
-                if not (permissions.view_channel and permissions.read_message_history and
-                        (permissions.send_messages_in_threads if thread else permissions.send_messages)):
-                    return self.refuse('missing permissions')
+        users = event.author.id, self.fri.user.id  # Together, and only now: the author's answer is no older than one by one.
+        for user, member in zip(users, await asyncio.gather(*map(guild.fetch_member, users), return_exceptions=True)):
+            if isinstance(member, BaseException):
+                raise member
+            if member.id != user or (user == event.author.id and member.bot):
+                return self.refuse('member changed')
+            permissions = parent.permissions_for(member)
+            if not (permissions.view_channel and permissions.read_message_history and
+                    (permissions.send_messages_in_threads if thread else permissions.send_messages)):
+                return self.refuse('missing permissions')
         return True
 
     def unchanged(self, current):

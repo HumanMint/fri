@@ -50,7 +50,7 @@ from .fri_outcomes import fallback
 from .fri_provider import Failover, keyed, save_receipt
 from .fri_reports import report_message
 from .fri_requests import DraftView
-from .fri_scope import ahead, with_roles
+from .fri_scope import with_roles
 from .fri_turn_withdrawal import SavedTurns
 from .fri_turns import Arrivals, Turns
 from .fri_usage import usage_requested
@@ -1357,13 +1357,12 @@ class Agent:
         cached channel can lag (see Invitation.access). If so, that channel (a thread's parent) as fetched,
         so whether everyone can is judged from the same read (see fri_scope.server_wide); else None."""
         guild = message.guild
-        async with ahead(guild.fetch_channel(message.channel.id), guild.fetch_roles()) as (channel, roles):
-            try:
-                channel = await channel
-                parent = await guild.fetch_channel(channel.parent_id) if isinstance(channel, discord.Thread) else channel
-                parent = with_roles(parent, await roles)
-            except discord.HTTPException:
-                return None
+        try:
+            channel = await guild.fetch_channel(message.channel.id)
+            parent = await guild.fetch_channel(channel.parent_id) if isinstance(channel, discord.Thread) else channel
+            parent = with_roles(parent, await guild.fetch_roles())
+        except discord.HTTPException:
+            return None
         permissions = parent.permissions_for(member)
         return parent if permissions.view_channel and permissions.read_message_history else None
 

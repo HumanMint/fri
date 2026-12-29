@@ -1,14 +1,14 @@
-"""The access checks ask Discord about separate things at the same time. Nothing else about them changes: each still
-runs where it did, asks no more than before, refuses for the reason that came first one by one, and leaves nothing
-running once it ends."""
+"""What the access checks may ask at the same time, and what they may not: an answer that is judged is never asked for
+earlier, relative to the others, than one by one. Otherwise it ages while a slower one is awaited, and access lost
+meanwhile is missed."""
 import asyncio
+import contextlib
 import copy
 from types import MethodType, SimpleNamespace
 
 import discord
 import pytest
 
-from compat_tests.fri_actions_helpers import harness
 from compat_tests.fri_read_fences_helpers import model
 from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_member_profiles import GAMING, GENERAL, world
@@ -16,7 +16,6 @@ from fri.fri import Fri
 from fri.fri_actions import Actions
 from fri.fri_errors import GateClosed
 from fri.fri_mentions import Invitation
-from fri.fri_scope import ahead
 
 DENIED = discord.Permissions.none()
 
@@ -25,57 +24,36 @@ def failure(kind=discord.Forbidden, status=403):
     return kind(SimpleNamespace(status=status, reason='synthetic'), 'synthetic')
 
 
-def together(guild, count):
-    """Each read of this guild answers only once `count` of them wait at once: one by one, they never would."""
-    waiting, asked = [], []
+def slowed(guild, name, then, *only):
+    """This read of the guild (for these arguments) takes a while, and `then` happens before its answer."""
+    real = getattr(guild, name)
 
-    def held(name):
-        real = getattr(guild, name)
+    async def fetch(*args):
+        if not only or args == only:
+            await asyncio.sleep(0.02)  # Anything asked beside it has its answer by now.
+            answer = await real(*args)
+            then()
+            return answer
+        return await real(*args)
+    fetch.real = real
+    setattr(guild, name, fetch)
 
-        async def fetch(*args):
-            asked.append((name, *args))
-            waiting.append(gate := asyncio.Event())
-            if len(waiting) == count:
-                for event in waiting:
-                    event.set()
-                waiting.clear()
-            await asyncio.wait_for(gate.wait(), 2)
-            return await real(*args)
-        setattr(guild, name, fetch)
-    for name in ('fetch_channel', 'fetch_roles', 'fetch_member'):
-        if hasattr(guild, name):
-            held(name)
-    return asked
+
+def by_roles(channel):
+    """The channel as only members of a server with no role 7 can read it: what the fetched roles say decides."""
+    kind = type('ByRoles', (type(channel),), {'permissions_for': lambda self, who: (
+        DENIED if 7 in getattr(self.guild, '_roles', {}) else discord.Permissions.all())})
+    return kind(**{key: value for key, value in vars(channel).items() if key != 'permissions_for'})
+
+
+def lose_role(guild):
+    async def fetch_roles():
+        return [SimpleNamespace(id=7)]
+    guild.fetch_roles = fetch_roles
 
 
 def leftover():
     return [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
-
-
-def test_the_first_error_in_order_wins_and_nothing_outlives_the_block():
-    async def fail(delay, error):
-        await asyncio.sleep(delay)
-        raise error
-
-    async def scenario():
-        with pytest.raises(KeyError):  # Though the second failed long before it.
-            async with ahead(fail(0.02, KeyError()), fail(0, ValueError()), asyncio.sleep(60)) as (first, second, _):
-                await first
-                await second
-        assert not leftover()
-
-        async def turn():
-            async with ahead(asyncio.sleep(60), asyncio.sleep(60)) as (first, _):
-                await first
-        running = asyncio.create_task(turn())
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
-        assert len(leftover()) == 3
-        running.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await running
-        assert not leftover()
-    asyncio.run(scenario())
 
 
 @pytest.fixture
@@ -85,13 +63,63 @@ def ping(monkeypatch, tmp_path):
                            invitation=Invitation(agent, message('<@99> hi', user=20)))
 
 
-def test_a_pings_access_asks_two_things_at_once_twice(ping):
+def test_a_pings_access_asks_for_both_members_at_once_and_only_after_the_rest(ping):
     async def scenario():
-        asked = together(ping.guild, 2)
+        guild, asked, both = ping.guild, [], asyncio.Event()
+
+        def noted(name):
+            real = getattr(guild, name)
+
+            async def fetch(*args):
+                asked.append((name, *args))
+                if name == 'fetch_member':
+                    if len(asked) == 4:
+                        both.set()
+                    await asyncio.wait_for(both.wait(), 2)  # One by one, the second would never be asked.
+                return await real(*args)
+            setattr(guild, name, fetch)
+        for name in ('fetch_channel', 'fetch_roles', 'fetch_member'):
+            noted(name)
         assert await ping.invitation.access()
-        assert sorted(asked[:2]) == [('fetch_channel', 8), ('fetch_roles',)]
-        assert sorted(asked[2:]) == [('fetch_member', 20), ('fetch_member', 99)]
-        assert not leftover()
+        assert asked == [('fetch_channel', 8), ('fetch_roles',), ('fetch_member', 20), ('fetch_member', 99)]
+        await ping.fri.close()
+    asyncio.run(scenario())
+
+
+def test_a_ping_cancelled_at_the_members_leaves_no_request_running(ping):
+    async def scenario():
+        running = []
+
+        async def never(user):
+            running.append(user)
+            try:
+                await asyncio.Event().wait()
+            finally:
+                running.remove(user)
+        ping.guild.fetch_member = never
+        check = asyncio.create_task(ping.invitation.current(check_evidence=False))
+        async with asyncio.timeout(5):
+            while len(running) < 2:
+                await asyncio.sleep(0.01)
+        check.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await check
+        assert not running and not leftover()
+        await ping.fri.close()
+    asyncio.run(scenario())
+
+
+def test_a_role_lost_while_a_pings_channel_is_looked_up_gets_no_answer(ping):
+    async def scenario():
+        guild, channel = ping.guild, by_roles(ping.channel)
+
+        async def fetch_channel(_):
+            return channel
+        guild.fetch_channel = fetch_channel
+        assert await ping.invitation.current(check_evidence=False)
+        slowed(guild, 'fetch_channel', lambda: lose_role(guild))
+        assert not await ping.invitation.current(check_evidence=False)
+        assert ping.invitation.refusal == 'missing permissions'
         await ping.fri.close()
     asyncio.run(scenario())
 
@@ -99,18 +127,13 @@ def test_a_pings_access_asks_two_things_at_once_twice(ping):
 @pytest.mark.parametrize('slow', ['fetch_channel', 'fetch_roles'])
 def test_a_member_who_leaves_while_the_channel_is_looked_up_gets_no_answer(ping, slow):
     async def scenario():
-        guild, left, real, member = ping.guild, [], getattr(ping.guild, slow), ping.guild.fetch_member
-
-        async def wait(*args):
-            await asyncio.sleep(0.02)  # Anything asked beside it has its answer by now.
-            left.append(20)
-            return await real(*args)
+        guild, left, member = ping.guild, [], ping.guild.fetch_member
 
         async def fetch_member(user):
             if user in left:
                 raise failure(discord.NotFound, 404)
             return await member(user)
-        setattr(guild, slow, wait)
+        slowed(guild, slow, lambda: left.append(20))
         guild.fetch_member = fetch_member
         assert not await ping.invitation.current(check_evidence=False)
         assert ping.invitation.refusal == 'check failed: NotFound' and not leftover()
@@ -123,6 +146,8 @@ def test_a_member_who_leaves_while_the_channel_is_looked_up_gets_no_answer(ping,
     ({'roles': True, 'members': True}, 'check failed: Forbidden'),
     ({'channel': True, 'roles': True, 'members': True}, 'check failed: NotFound'),
     ({'bot': True}, 'member changed'),
+    ({'bot': True, 'fri': True}, 'member changed'),
+    ({'fri': True}, 'check failed: Forbidden'),
 ])
 def test_a_ping_is_refused_for_what_came_first(ping, broken, reason):
     async def scenario():
@@ -143,7 +168,10 @@ def test_a_ping_is_refused_for_what_came_first(ping, broken, reason):
         async def fetch_member(user):
             if 'members' in broken:
                 raise failure(discord.DiscordServerError, 500)
-            return SimpleNamespace(id=user, bot=True)
+            if user == 99 and 'fri' in broken:
+                raise failure()  # Fri's own answer is the first in, the author's the first to count.
+            await asyncio.sleep(0.02)
+            return SimpleNamespace(id=user, bot='bot' in broken)
         guild.fetch_channel, guild.fetch_roles, guild.fetch_member = fetch_channel, fetch_roles, fetch_member
         assert not await ping.invitation.current(check_evidence=False)
         assert ping.invitation.refusal == reason and not leftover()
@@ -155,29 +183,26 @@ def ask(w, text='fri hi'):
     return w.fri.talk(123, GENERAL, 20, text, 'public', event=w.message(GENERAL, text))
 
 
-def test_the_authors_gate_asks_for_the_channel_and_roles_at_once_after_the_member(monkeypatch, tmp_path):
+@pytest.mark.parametrize('lost', [False, True])
+def test_a_role_lost_while_the_gate_looks_up_the_channel_never_reaches_the_model(monkeypatch, tmp_path, lost):
     async def scenario():
         w = world(monkeypatch, tmp_path)
         w.fri.chat_once = MethodType(Fri.chat_once, w.fri)
-        gates = []
+        guild, sent = w.channels[GENERAL].guild, []
+        real, channel = model(sent, GENERAL, 'hi'), by_roles(w.channels[GENERAL])
+
+        async def fetch_channel(_):
+            return channel
 
         async def respond(text, context, ready=None):
-            guild, order = w.channels[GENERAL].guild, []
-            member = guild.fetch_member
-            asked = together(guild, 2)
-
-            async def fetch_member(user):
-                order.append(list(asked))
-                return await member(user)
-            guild.fetch_member = fetch_member
-            await asyncio.wait_for(ready(), 5)
-            gates.append((order, sorted(asked)))
-            raise asyncio.CancelledError  # The gate is what's under test.
+            guild.fetch_channel = fetch_channel
+            slowed(guild, 'fetch_channel', lambda: lose_role(guild) if lost else None)
+            return await real.respond(text, context, ready=ready)
         w.fri.chat = SimpleNamespace(respond=respond)
         try:
-            with pytest.raises(asyncio.CancelledError):
+            with pytest.raises(GateClosed) if lost else contextlib.nullcontext():
                 await ask(w)
-            assert gates == [([[]], [('fetch_channel', GENERAL), ('fetch_roles',)])]
+            assert bool(sent) is not lost
         finally:
             await w.fri.close()
     asyncio.run(scenario())
@@ -209,59 +234,20 @@ def test_a_channel_closed_while_the_gate_looks_up_the_member_never_reaches_the_m
     asyncio.run(scenario())
 
 
-def test_a_turn_cancelled_at_its_gate_leaves_no_request_running(monkeypatch, tmp_path):
+@pytest.mark.parametrize('slow', [('fetch_channel', GENERAL), ('fetch_roles',)], ids=['another channel', 'roles'])
+@pytest.mark.parametrize('closes', [False, True])
+def test_a_channel_closed_while_the_recheck_waits_for_another_answer_is_dropped(monkeypatch, tmp_path, slow, closes):
     async def scenario():
         w = world(monkeypatch, tmp_path)
-        w.fri.chat_once = MethodType(Fri.chat_once, w.fri)
-        guild, running = w.channels[GENERAL].guild, []
-
-        async def never(*_):
-            running.append(1)
-            try:
-                await asyncio.Event().wait()
-            finally:
-                running.pop()
-
-        async def respond(text, context, ready=None):
-            guild.fetch_channel = guild.fetch_roles = never
-            await ready()
-        w.fri.chat = SimpleNamespace(respond=respond)
-        turn = asyncio.create_task(ask(w))
+        actions, lost = Actions(w.fri.agent, 20, GENERAL, True), GAMING if len(slow) == 2 else GENERAL
+        actions.sources = {str(GENERAL), str(GAMING)}
+        assert sorted(actions.sources)[0] == str(GENERAL)  # The first it asks about.
+        slowed(w.channels[GENERAL].guild, slow[0], lambda: lose(w, lost) if closes else None, *slow[1:])
         try:
-            async with asyncio.timeout(5):
-                while len(running) < 2:
-                    await asyncio.sleep(0.01)
-            turn.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await turn
-            assert not running and not leftover()
+            left = set(await actions.channels(fresh=True, around=True))
+            assert actions.sources - left == ({str(lost)} if closes else set())
         finally:
             await w.fri.close()
-    asyncio.run(scenario())
-
-
-def test_the_recheck_reads_every_channel_at_once(monkeypatch, tmp_path):
-    async def scenario():
-        fri, agent, channels, _ = harness(monkeypatch, tmp_path)
-        actions = Actions(agent, 20, 999, False)
-        actions.sources = {'1', '2'}
-        guild = channels[1].guild
-        try:
-            asked = together(guild, 3)
-            assert {'1', '2'} <= set(await actions.channels(fresh=True))
-            assert sorted(asked) == [('fetch_channel', 1), ('fetch_channel', 2), ('fetch_roles',)]
-
-            async def fetch(cid):
-                if cid == 2:
-                    raise failure()
-                return channels[cid]
-            guild.fetch_channel = fetch
-            guild.fetch_roles = lambda: asyncio.sleep(0, [])
-            left = await actions.channels(fresh=True)
-            assert not {'1', '2'} & set(left) and left  # One unreadable answer drops all it read, as before.
-            assert not leftover()
-        finally:
-            await fri.close()
     asyncio.run(scenario())
 
 
@@ -308,7 +294,7 @@ def lose(w, cid):
     closed = copy.copy(w.channels[cid])
     closed.permissions_for = lambda who: DENIED if getattr(who, 'id', 0) == 20 else discord.Permissions.all()
     guild = w.channels[cid].guild
-    guild.fetch_channel.side_effect = lambda asked: closed if asked == cid else w.channels[asked]
+    vars(guild.fetch_channel).get('real', guild.fetch_channel).side_effect = lambda asked: closed if asked == cid else w.channels[asked]
 
 
 @pytest.mark.parametrize('lost', [None, GENERAL, GAMING])
