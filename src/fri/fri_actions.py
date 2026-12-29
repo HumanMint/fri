@@ -509,10 +509,13 @@ class Actions:
         # A catch-up stops at the speaker's last message before anyone else spoke. Messages
         # they sent just before asking, or that only bots answered, are them coming back, not leaving.
         returned, others, left, full = asked-RETURN_SECONDS, False, None, False
-        records, scanned, profiles, shown, size, posts, newest = [], 0, {}, {}, 0, [], 0
+        records, scanned, shown, size, posts, newest = [], 0, {}, 0, [], 0
         notes = {} if catch_up else self.agent.ensure_memes().notes()  # Memes Fri reacted to lately.
         stale = []  # Notes on posts edited, or by members whose privacy changed, since Fri reacted.
-        async for message in (channel.pins(limit=PINS) if pins else channel.history(**options)):
+        messages = [message async for message in (channel.pins(limit=PINS) if pins else channel.history(**options))]
+        profiles = await self.agent.profiles(scope, [message.author.id for message in messages if not (
+            message.author.bot or message.webhook_id)])
+        for message in messages:
             scanned, newest = scanned+1, max(newest, message.id)
             if (message.author.bot or message.webhook_id or started_a_thread(message) or
                     (floor and message.created_at.timestamp() < floor)):
@@ -527,9 +530,7 @@ class Actions:
             carries = media(message)
             if not message.content.strip() and not carries:
                 continue
-            if user not in profiles:
-                profiles[user] = await self.agent.profile(scope, user)
-            profile = profiles[user]
+            profile = profiles[str(user)]
             if not profile['enabled'] or before_removal(message.id, profile):
                 continue
             if catch_up:  # Up to 100 rows, so drop the links and keep each line short.
@@ -801,9 +802,10 @@ class Actions:
             if not channels or not (self.sources <= set(channels) or
                                     self.sources <= set(await self.channels(fresh=True, around=True))):
                 return False
-            for (scope, user), revision in self.revisions.items():
-                profile = await self.agent.profile(scope, user)
-                if not profile['enabled'] or profile['revision'] != revision:
+            for scope in dict.fromkeys(scope for scope, _ in self.revisions):
+                read = [(str(user), revision) for (at, user), revision in self.revisions.items() if at == scope]
+                profiles = await self.agent.profiles(scope, [user for user, _ in read])
+                if any(not profiles[user]['enabled'] or profiles[user]['revision'] != revision for user, revision in read):
                     return False
             if self.overview is not None:
                 latest = self.scoped_overview(await self.fri.api('POST', '/agent/learning/overview',
