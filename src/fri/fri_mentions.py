@@ -192,12 +192,10 @@ class Invitation:
         event, guild = self.event, self.event.guild
         if not control and not self.agent.config['enabled']:
             return self.refuse('fri disabled')
-        users = event.author.id, self.fri.user.id
-        async with ahead(guild.fetch_channel(event.channel.id), guild.fetch_roles(),
-                         *map(guild.fetch_member, users)) as (channel, roles, *members):
-            return await self._access(await channel, roles, zip(users, members))
+        async with ahead(guild.fetch_channel(event.channel.id), guild.fetch_roles()) as (channel, roles):
+            return await self._access(await channel, roles)
 
-    async def _access(self, channel, roles, members):
+    async def _access(self, channel, roles):
         event, guild = self.event, self.event.guild
         if channel.id != event.channel.id or channel.guild.id != guild.id:
             return self.refuse('channel changed')
@@ -213,14 +211,16 @@ class Invitation:
         # Current role permissions matter as well as fresh channel overwrites.
         parent = with_roles(parent, await roles)
         self.fetched = parent  # Whether everyone can read it is judged from this read too (see Fri.talk).
-        for user, member in members:
-            member = await member
-            if member.id != user or (user == event.author.id and member.bot):
-                return self.refuse('member changed')
-            permissions = parent.permissions_for(member)
-            if not (permissions.view_channel and permissions.read_message_history and
-                    (permissions.send_messages_in_threads if thread else permissions.send_messages)):
-                return self.refuse('missing permissions')
+        users = event.author.id, self.fri.user.id
+        async with ahead(*map(guild.fetch_member, users)) as members:  # Only now, so the author's answer is no older.
+            for user, member in zip(users, members):
+                member = await member
+                if member.id != user or (user == event.author.id and member.bot):
+                    return self.refuse('member changed')
+                permissions = parent.permissions_for(member)
+                if not (permissions.view_channel and permissions.read_message_history and
+                        (permissions.send_messages_in_threads if thread else permissions.send_messages)):
+                    return self.refuse('missing permissions')
         return True
 
     def unchanged(self, current):

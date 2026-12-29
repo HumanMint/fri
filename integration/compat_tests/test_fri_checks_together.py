@@ -14,6 +14,7 @@ from compat_tests.mention_helpers import environment
 from compat_tests.test_fri_member_profiles import GAMING, GENERAL, world
 from fri.fri import Fri
 from fri.fri_actions import Actions
+from fri.fri_errors import GateClosed
 from fri.fri_mentions import Invitation
 from fri.fri_scope import ahead
 
@@ -84,12 +85,35 @@ def ping(monkeypatch, tmp_path):
                            invitation=Invitation(agent, message('<@99> hi', user=20)))
 
 
-def test_a_pings_access_asks_four_things_at_once(ping):
+def test_a_pings_access_asks_two_things_at_once_twice(ping):
     async def scenario():
-        asked = together(ping.guild, 4)
+        asked = together(ping.guild, 2)
         assert await ping.invitation.access()
-        assert sorted(asked) == [('fetch_channel', 8), ('fetch_member', 20), ('fetch_member', 99), ('fetch_roles',)]
+        assert sorted(asked[:2]) == [('fetch_channel', 8), ('fetch_roles',)]
+        assert sorted(asked[2:]) == [('fetch_member', 20), ('fetch_member', 99)]
         assert not leftover()
+        await ping.fri.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('slow', ['fetch_channel', 'fetch_roles'])
+def test_a_member_who_leaves_while_the_channel_is_looked_up_gets_no_answer(ping, slow):
+    async def scenario():
+        guild, left, real, member = ping.guild, [], getattr(ping.guild, slow), ping.guild.fetch_member
+
+        async def wait(*args):
+            await asyncio.sleep(0.02)  # Anything asked beside it has its answer by now.
+            left.append(20)
+            return await real(*args)
+
+        async def fetch_member(user):
+            if user in left:
+                raise failure(discord.NotFound, 404)
+            return await member(user)
+        setattr(guild, slow, wait)
+        guild.fetch_member = fetch_member
+        assert not await ping.invitation.current(check_evidence=False)
+        assert ping.invitation.refusal == 'check failed: NotFound' and not leftover()
         await ping.fri.close()
     asyncio.run(scenario())
 
@@ -131,22 +155,55 @@ def ask(w, text='fri hi'):
     return w.fri.talk(123, GENERAL, 20, text, 'public', event=w.message(GENERAL, text))
 
 
-def test_the_authors_gate_asks_three_things_at_once(monkeypatch, tmp_path):
+def test_the_authors_gate_asks_for_the_channel_and_roles_at_once_after_the_member(monkeypatch, tmp_path):
     async def scenario():
         w = world(monkeypatch, tmp_path)
         w.fri.chat_once = MethodType(Fri.chat_once, w.fri)
         gates = []
 
         async def respond(text, context, ready=None):
-            asked = together(w.channels[GENERAL].guild, 3)
+            guild, order = w.channels[GENERAL].guild, []
+            member = guild.fetch_member
+            asked = together(guild, 2)
+
+            async def fetch_member(user):
+                order.append(list(asked))
+                return await member(user)
+            guild.fetch_member = fetch_member
             await asyncio.wait_for(ready(), 5)
-            gates.append(sorted(asked))
+            gates.append((order, sorted(asked)))
             raise asyncio.CancelledError  # The gate is what's under test.
         w.fri.chat = SimpleNamespace(respond=respond)
         try:
             with pytest.raises(asyncio.CancelledError):
                 await ask(w)
-            assert gates == [[('fetch_channel', GENERAL), ('fetch_member', 20), ('fetch_roles',)]]
+            assert gates == [([[]], [('fetch_channel', GENERAL), ('fetch_roles',)])]
+        finally:
+            await w.fri.close()
+    asyncio.run(scenario())
+
+
+def test_a_channel_closed_while_the_gate_looks_up_the_member_never_reaches_the_model(monkeypatch, tmp_path):
+    async def scenario():
+        w = world(monkeypatch, tmp_path)
+        w.fri.chat_once = MethodType(Fri.chat_once, w.fri)
+        guild, sent = w.channels[GENERAL].guild, []
+        real = model(sent, GENERAL, 'hi')
+        member = guild.fetch_member
+
+        async def slow(user):
+            await asyncio.sleep(0.02)  # Anything asked beside it has its answer by now.
+            lose(w, GENERAL)
+            return await member(user)
+
+        async def respond(text, context, ready=None):
+            guild.fetch_member = slow
+            return await real.respond(text, context, ready=ready)
+        w.fri.chat = SimpleNamespace(respond=respond)
+        try:
+            with pytest.raises(GateClosed):
+                await ask(w)
+            assert not sent
         finally:
             await w.fri.close()
     asyncio.run(scenario())
@@ -166,13 +223,13 @@ def test_a_turn_cancelled_at_its_gate_leaves_no_request_running(monkeypatch, tmp
                 running.pop()
 
         async def respond(text, context, ready=None):
-            guild.fetch_channel = guild.fetch_roles = guild.fetch_member = never
+            guild.fetch_channel = guild.fetch_roles = never
             await ready()
         w.fri.chat = SimpleNamespace(respond=respond)
         turn = asyncio.create_task(ask(w))
         try:
             async with asyncio.timeout(5):
-                while len(running) < 3:
+                while len(running) < 2:
                     await asyncio.sleep(0.01)
             turn.cancel()
             with pytest.raises(asyncio.CancelledError):
@@ -208,29 +265,25 @@ def test_the_recheck_reads_every_channel_at_once(monkeypatch, tmp_path):
     asyncio.run(scenario())
 
 
-@pytest.mark.parametrize('sources, reads', [({'1'}, [False]), ({'1', '2'}, [False, True])])
-def test_valid_makes_both_reads_at_once_and_only_where_it_made_two(monkeypatch, tmp_path, sources, reads):
+def test_a_channel_closed_during_the_last_checks_first_read_is_seen_by_the_wider_one(monkeypatch, tmp_path):
     async def scenario():
-        fri, agent, channels, _ = harness(monkeypatch, tmp_path)
-        actions = Actions(agent, 20, 1, True)
-        actions.sources, asked, both = set(sources), [], asyncio.Event()
+        w = world(monkeypatch, tmp_path)
+        actions, asked = Actions(w.fri.agent, 20, GENERAL, True), []
+        actions.sources, real = {str(GENERAL), str(GAMING)}, actions.channels
 
         async def look(fresh=False, around=False, memes=True):
             asked.append(around)
-            if len(asked) == len(reads):
-                both.set()
-            await asyncio.wait_for(both.wait(), 2)
-            return {'1': channels[1], **({'2': channels[2]} if around else {})}
-        actions.channels = look
+            result = await real(fresh=fresh, around=around, memes=memes)
+            if not around:
+                await asyncio.sleep(0.02)  # A slow answer: a read beside it would be over by now.
+                lose(w, GAMING)
+            return result
         try:
-            assert await actions.valid() and asked == reads
-            # Neither read can stand in for the other.
-            for here, around in (({}, {'1': 1, '2': 2}), ({'1': 1}, {'1': 1})):
-                asked.clear()
-                actions.channels = lambda fresh, around=False, answers=(here, around): asyncio.sleep(0, answers[around])
-                assert await actions.valid() is (bool(here) and sources == {'1'})
+            assert await actions.valid()  # While both are open.
+            actions.channels = look
+            assert not await actions.valid() and asked == [False, True]
         finally:
-            await fri.close()
+            await w.fri.close()
     asyncio.run(scenario())
 
 

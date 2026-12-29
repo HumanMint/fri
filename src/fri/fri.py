@@ -51,7 +51,6 @@ from .fri_provider import keyed, save_receipt
 from .fri_reports import ReportButton
 from .fri_requests import DraftView
 from .fri_reviews import ReviewButton, notify_owner
-from .fri_scope import ahead
 from .fri_turn_withdrawal import exchange, held, unreadable
 from .fri_usage import (
     claude_month_to_date,
@@ -1029,9 +1028,9 @@ class Fri(discord.Client):
                         if invitation:
                             fetched = invitation.fetched
                         else:
-                            async with ahead(self.agent.member(user_id, fresh=True, guild_id=guild_id)) as (member,):
-                                if not (fetched := await self.agent.can_read(event, member)) or not await member:
-                                    raise GateClosed('member changed')
+                            member = await self.agent.member(user_id, fresh=True, guild_id=guild_id)
+                            if not member or not (fetched := await self.agent.can_read(event, member)):
+                                raise GateClosed('member changed')
                         if not server_wide(event.channel, fetched):
                             context['fence']['restricted'] = True  # For the rest of the turn (see audience).
                     context['fence']['gate'] = gate

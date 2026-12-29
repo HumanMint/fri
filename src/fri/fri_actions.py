@@ -802,14 +802,10 @@ class Actions:
             if self.history.evidence and not await self.history.valid(await self.channels(around=True)):
                 return False
             # Access after those Discord waits, so a channel restricted during the refetches still counts.
-            # Both reads, at once where the first alone can't cover what was read: in public it names only this channel.
-            beyond = self.public and self.sources - {str(self.channel)}
-            async with ahead(self.channels(fresh=True), *([self.channels(fresh=True, around=True)] if beyond else [])
-                             ) as (here, *around):
-                channels = await here
-                if not channels or not (self.sources <= set(channels) or self.sources <= set(
-                        await (around[0] if around else self.channels(fresh=True, around=True)))):
-                    return False
+            channels = await self.channels(fresh=True)
+            if not channels or not (self.sources <= set(channels) or
+                                    self.sources <= set(await self.channels(fresh=True, around=True))):
+                return False
             for scope in dict.fromkeys(scope for scope, _ in self.revisions):
                 read = [(str(user), revision) for (at, user), revision in self.revisions.items() if at == scope]
                 profiles = await self.agent.profiles(scope, [user for user, _ in read])
