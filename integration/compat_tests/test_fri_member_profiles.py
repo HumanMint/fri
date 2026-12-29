@@ -12,12 +12,15 @@ import discord
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from state.test_fri_social import task, task_due, task_rows
+from state.test_fri_workspace import SCOPE, saved
 
 from compat_tests.mention_helpers import TextChannel, environment
 from compat_tests.panel_helpers import panel, shown
 from compat_tests.shared_helpers import CONTEXT, headers
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_runtime import configured
+from compat_tests.test_fri_social import PUBLIC, confirmed, due, published, source
 from fri.fri import FIRST_HERE_ALONE, FIRST_PROFILE_ALONE, Fri
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat, ChatResult
@@ -369,13 +372,28 @@ def test_forget_me_names_what_goes_even_with_a_full_memory_list(monkeypatch, tmp
     async def scenario():
         w = world(monkeypatch, tmp_path)
         try:
+            social, work = fri_social_store.Social(w.store), fri_workspace_store.Workspace(w.store)
+            await w.say(GENERAL, 'fri I like Minecraft', notes=note('I like Minecraft'), user=10)
+            draft, plan = saved(work), published(social)
+            reminder, scheduled = confirmed(social, 10), task(social, 12, kind='agent_task')
             interaction = panel(w.fri)
+            interaction.user.id = 10
             await HomeView(w.fri).forget_chats.callback(interaction)
-            cleared = shown(interaction)
-            assert 'your notes stay' in cleared and '“fri forget me”' in cleared
-            done, _, _ = await w.say(GAMING, 'forget me')
-            for text in (cleared, done.reply):
-                assert all(kind in text for kind in kinds | {'saved chats', 'summary', 'backups'})
+            cleared, extra = shown(interaction).split('“fri forget me”')
+            assert 'cleared our saved chats and my summary, and cancelled your reminders and scheduled tasks' in cleared
+            assert 'your notes stay' in cleared and 'discord posts and backups stay' in extra
+            assert {kind for kind in kinds if kind in extra} == kinds - {'reminders', 'scheduled tasks'}
+            due(w.store, reminder['id'])
+            task_due(w.store, scheduled['id'])
+            assert social.reminder_claim() is None and social.task_claim() is None
+            assert social.reminder_read(reminder['id'], SCOPE)['state'] == 'cancelled'
+            assert task_rows(w.store)[scheduled['id']]['state'] == 'cancelled'
+            assert entries(w.store, '123', 'private:999', '10')['entries'][0]['evidence'] == 'I like Minecraft'
+            assert work.read(SCOPE, draft['id'])['body'] == draft['body']
+            click = source(13, public=True, interaction=True)
+            assert social.plan_decide(plan['id'], PUBLIC, click, 1, 'final0', '777')['state'] == 'finalized'
+            done, _, _ = await w.say(GAMING, 'forget me', user=10)
+            assert all(kind in done.reply for kind in kinds | {'saved chats', 'summary', 'backups'})
         finally:
             await w.fri.close()
     run(scenario)
