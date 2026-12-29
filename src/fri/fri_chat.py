@@ -321,8 +321,11 @@ def parse_tool_call(result, name, args, call_id, context):
     try:
         if isinstance(args, str):
             args = json.loads(args)
-        spec = TOOLS.get(name)
-        if spec is None or name not in context.get('actions', {}):
+        spec, offered = TOOLS.get(name), context.get('actions', {})
+        if offered and name not in offered and name in tool_names(context)[0]:  # Withdrawn since: the runner refuses it as a step.
+            result.action, result.tool_call_id, result.status, result.error = {'kind': name}, call_id, 'completed', ''
+            return result
+        if spec is None or name not in offered:
             raise Refused('Invalid or unavailable action')
         try:
             action = {'kind': name, **validate_args(spec, args, context)}
@@ -379,15 +382,14 @@ def claude_reply_schema(schema):
 
 
 def tool_names(context):
-    """The tools a request carries and how the model may use them. Every tool call in the turn so far keeps its
-    definition (the APIs require it); with nothing offered any more the turn's first tools stay too, only barred
-    from use, so the tools, system text and history ahead of the turn's own steps are the cache's bytes again."""
+    """The tools a request carries and how the model may use them. The turn's first tools and every one called since
+    (the APIs require it) stay, so the tools, system text and history ahead of the turn's own steps are the cache's
+    bytes again. available_actions names those still offered; with none left, all are barred from use."""
     offered, trace = set(context.get('actions') or ()) & set(TOOLS), context.get('tool_trace') or ()
-    used = {step['name'] for step in trace} & set(TOOLS)
+    kept = {*(context.get('initial_tools') or ()), *(step['name'] for step in trace)} & set(TOOLS)
     if offered:
-        return offered | used, 'auto'
-    initial = (set(context.get('initial_tools') or ()) & set(TOOLS)) | used
-    return (initial, 'none') if trace and initial else (set(), None)
+        return offered | kept, 'auto'
+    return (kept, 'none') if trace and kept else (set(), None)
 
 
 def tool_id(step, index):
@@ -531,7 +533,10 @@ def legacy_turn(text, context):
         'with_you_elsewhere_untrusted': [{'channel': row['channel'], 'minutes_ago': row['minutes_ago'],
                                           'message': row['input'][:300]} for row in context.get('elsewhere', [])],
         'meme_attention': context.get('meme_attention', {}),
-        'available_actions': context.get('initial_actions', context.get('actions', {})),
+        # The tool list carries each tool's standing description: only a different one is said here.
+        'available_actions': {name: {k: v for k, v in offer.items() if k != 'description' or name not in TOOLS
+                                     or v != TOOLS[name].description}
+                              for name, offer in context.get('initial_actions', context.get('actions', {})).items()},
         'response_options': {'quiet': acknowledgment_allowed(context),
                              'reactions': list(REACTIONS) if acknowledgment_allowed(context) else []},
         'pending_request': context.get('pending'),
