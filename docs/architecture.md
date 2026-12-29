@@ -127,7 +127,7 @@ See the [README's layout table](../README.md#whats-where) for which module does 
 
 ## The embedded controller (`src/fri/state/`)
 
-A FastAPI app with SQLite (WAL mode, `synchronous=NORMAL`, foreign keys on). `Fri.setup_hook()` starts it
+A FastAPI app with SQLite (WAL mode, `synchronous=FULL`, foreign keys on, one connection kept per thread). `Fri.setup_hook()` starts it
 through `state/embed.py`, and it is the authority for everything Fri may remember or do:
 
 - conversations (a short window of recent turns), notes, member profiles and summaries, each tied to

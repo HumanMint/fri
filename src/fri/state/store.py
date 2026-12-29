@@ -4,10 +4,14 @@ import calendar
 import json
 import re
 import sqlite3
+import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from functools import cached_property
 from pathlib import Path
+from types import SimpleNamespace
+from weakref import WeakSet, finalize
 
 from . import maintenance
 from .fri_agent_store import initialize
@@ -67,12 +71,22 @@ class Held(Conflict):
     conflict's 409, so Fri can tell the two apart (a delivery isn't recorded as failed)."""
 
 
+class Kept(sqlite3.Connection):
+    """A connection a thread keeps. It knows its live cursors: one left half read would hold its read position open."""
+    cursors = cached_property(lambda self: WeakSet())
+    busy, file = True, None  # file: the database it's kept for, if it is.
+
+    def execute(self, *args):
+        self.cursors.add(cursor := super().execute(*args))
+        return cursor
+
+
 class Store:
     def __init__(self, path: Path, worker=True):
         self.path, self.worker = path, worker  # worker: a coding worker can reach this controller.
         self.compared = None  # The live release the worker last got to compare its changes with.
         path.parent.mkdir(parents=True, exist_ok=True)
-        with self.connection() as db:
+        with closing(self._open()) as db, db:
             initialize(db)
             from .control_store import initialize as initialize_controls
             initialize_controls(db)
@@ -251,17 +265,55 @@ class Store:
             initialize_memory_search(db)  # Additive search indexes, lore and self-model: last, over every table.
         path.chmod(0o600)
 
-    @contextmanager
-    def connection(self):
-        db = sqlite3.connect(self.path, timeout=30)
+    def _open(self):
+        db = sqlite3.connect(self.path, timeout=30, check_same_thread=False, factory=Kept)  # Another thread may close it.
         db.row_factory = sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON')
-        db.execute('PRAGMA synchronous=NORMAL')
+        db.execute('PRAGMA synchronous=FULL')  # A commit is on disk, as when each call closed and so checkpointed.
+        return db
+
+    @cached_property
+    def _kept(self):  # Not in __init__, which tests replace. mine: this thread's connection.
+        return SimpleNamespace(mine=threading.local(), all=WeakSet(), lock=threading.Lock(), closed=False)
+
+    @contextmanager
+    def connection(self):
+        """One transaction, on the connection this thread keeps: opening one reads the whole schema. A block inside
+        another gets its own, so it never commits or rolls back the outer one."""
+        kept, file = self._kept, (self.path, self.path.exists() and self.path.stat().st_ino)
+        with kept.lock:
+            db = getattr(kept.mine, 'db', None)
+            nested = db is not None and db.busy
+            if reuse := not kept.closed and not nested and db is not None and db.file == file:
+                db.busy = True
+        if not reuse:
+            db = self._open()
+            if not nested:
+                with kept.lock:
+                    db.file, kept.mine.db = file, db
+                    kept.all.add(db)
+                kept.mine.end = end = set()  # Goes with its thread, or once replaced, and closes this then.
+                finalize(end, db.close)
         try:
             with db:
                 yield db
+        except sqlite3.Error:
+            db.file = None  # The next call starts afresh.
+            raise
         finally:
-            db.close()
+            for cursor in list(db.cursors):
+                cursor.close()
+            with kept.lock:
+                db.busy = False
+                if kept.closed or db.file is None:
+                    db.close()
+
+    def close(self):
+        """Closes every kept connection, one in use once its call ends. A later call opens and closes its own."""
+        with self._kept.lock:
+            self._kept.closed = True
+            for db in [db for db in self._kept.all if not db.busy]:
+                db.close()
 
     @staticmethod
     def _audit(db, actor, action, target='', detail=''):
