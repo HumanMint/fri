@@ -110,6 +110,7 @@ boundaries.
 | `src/fri/fri_memory.py`, `fri_memory_tools.py`, `fri_memory_panel.py`, `fri_member_summary.py`, `privacy.py` | Notes, `search_memory`/`remember`/`forget`, server lore and self-model, member memory controls |
 | `src/fri/fri_panel.py`, `fri_requests.py`, `fri_reviews.py`, `previews.py` | The `/fri` panel, member requests, owner reviews |
 | `src/fri/fri_social.py`, `fri_workspace.py`, `fri_times.py` | Scheduled tasks (`schedule_task`, `list_tasks`, `cancel_task`), game-night cards, saved work and owner-DM post previews, Discord timestamps |
+| `src/fri/fri_server.py` | The server look, and threads, polls and pins on request |
 | `src/fri/fri_memes.py`, `fri_presence.py`, `state/fri_responses.py`, `fri_reply_checks.py` | Reactions, status, conversation endings, reply checks |
 | `src/fri/gene_controls.py`, `fri_watch.py`, `fri_fixes.py` | Gene's command catalog, watching Gene, following up on fixes |
 | `src/fri/fri_protocol.py`, `subscription.py`, `fri_errors.py` | The controller contract, the ChatGPT sign-in, failure categories |

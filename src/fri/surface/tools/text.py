@@ -53,3 +53,14 @@ GENE_COMMAND = ('Use an existing Gene command now, '
                 'as this member with normal permissions. No owner development approval is needed. '
                 'Requires an explicit current request, not an example or capability question. '
                 'action is a listed command; argument is a song, numeric volume, or empty.')
+SERVER_LOOK = ('Read the server setup fresh from Discord when asked about channels, categories, roles or how the server is set up. '
+               'In the owner DM: all they can see, with who sees what, role rights and settings. Elsewhere: only what everyone can see, so '
+               'say nothing about anything hidden. These are the facts; the advice is yours. If cut is there, say what was left out. '
+               'Give at most three points, the worst first, then offer the rest.')
+OPEN_THREAD = ('Open one public thread on the member\'s current message, only when that message clearly asks for a thread. '
+               'title: up to 100 characters.')
+MAKE_POLL = ('Post one poll in this channel, only when the member\'s current message clearly asks for a poll. '
+             'question: up to 300 characters. answers: 2 to 10, one per line, each up to 55 characters. '
+             'hours: 1 to 768, 24 unless they say. multiple: true only if they want several picks.')
+PIN_MESSAGE = ('Pin the post the member replied to, or one in this channel they linked, only when their current message clearly '
+               'asks to pin it. No unpinning.')

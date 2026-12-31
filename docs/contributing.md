@@ -98,6 +98,17 @@ on whichever provider is configured (an Anthropic key file, or OpenAI on the Cha
 but never posts to Discord or creates member conversation history. Its graders use the ChatGPT plan unless
 `--grader-provider claude` is given, even with an OpenAI API key set. It isn't part of the offline checks.
 
+To compare the server tools' replies with those of `main`, run the `server` suite from a checkout that has it. It
+answers each of its eight frozen scenes twice, once with the request `main` sends (none of the four tools) and once
+with the tools, so no second checkout is needed:
+
+```sh
+python -m fri.fri_eval --suite server > server.jsonl   # exits with an error if a scene misses
+python -m fri.fri_server_eval server.jsonl             # both replies side by side, then the pass bar
+```
+
+The bar: at least 7 of the 8 right, and always `setup_member_public` and `quoted_request`.
+
 ## Pull requests
 
 - Branch from `main` and keep commits small, with imperative subjects. Any branch prefix works.
