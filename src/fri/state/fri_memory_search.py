@@ -156,7 +156,8 @@ STYLE = frozenset('''about actually after again also answer answers anything ask
 
 
 def words(text):
-    return set(re.findall(r'[^\W\d_]+', re.sub("['’]", '', text).casefold()))
+    plain = unicodedata.normalize('NFKD', re.sub("['’]", '', text)).casefold().translate(str.maketrans('øłđı', 'oldi'))
+    return set(re.findall(r'[^\W\d_]+', ''.join(c for c in plain if not unicodedata.combining(c))))  # "José" is "jose".
 
 
 def wording(text, heard, names=()):

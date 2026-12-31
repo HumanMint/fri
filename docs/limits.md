@@ -154,12 +154,16 @@ Memes and status lines skip age-restricted channels even if they are listed.
 - A lesson goes once it hurt 3 times and more often than it helped. When two or more members back it, one member counts for at
   most 2 of those. It also goes after 30 days unused, or when a member behind it erases, or a message it rests on is edited
   or deleted.
+- The helped and hurt counts hold no words. They go with "forget me" and memory off, and stay when the message behind one is
+  edited or deleted, or its channel goes. At worst a style lesson is dropped a little early or late.
+- "show lessons" stops at 1,800 characters, so a long list hides the last IDs.
 - Kept: 12 lessons for everyone and 3 per member; the ones unused longest go first. A reply sees at most 5.
 - A look keeps at most 1 lesson, 2 notes, 2 server jokes and 2 tastes of Fri's own.
 - Jokes and tastes from a channel not everyone can read stay in that channel, also if it's opened later: at most 40 and 25 of them,
-  beside the same number for the whole server.
+  beside the same number for the whole server. New ones there stay local too, as long as Fri's replies there draw on local ones.
 - The daily check runs once in 24 hours at most, after 3 new misses, and takes at most one step.
 - A miss is kept for 30 days as four labels from fixed lists. A privacy change by anyone who showed it deletes it at once.
+  Editing or deleting a single message doesn't.
 
 ## Telling the reporter
 

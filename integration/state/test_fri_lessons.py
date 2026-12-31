@@ -67,6 +67,14 @@ def test_a_lesson_with_a_name_a_number_the_chats_words_or_an_instruction_is_refu
     assert done['lesson'] == 'refused' and kept(client) == {}
 
 
+@pytest.mark.parametrize(('name', 'text'), [
+    ('José', 'Never tease Jose about it.'), ('Jose\u0301', 'Never tease Jose about it.'), ('Dánny Q', 'Joke less with Danny.'), ('Søren', 'Joke less with Soren.'),
+    ('𝓙𝓸𝓼𝓮', 'Never tease Jose about it.')])
+def test_a_name_or_chat_word_with_accents_is_refused_without_them_too(name, text):
+    assert fms.wording(text, ()) == text
+    assert not fms.wording(text, (), [name]) and not fms.wording(text, fms.words(name+' was here'))
+
+
 def test_plain_style_words_pass_even_when_the_chat_used_them(world):
     client, store = world
     assert look(client, store, '20', lesson=add('Answer the question first, then joke.'), heard=['answer my question first', 'then joke'])['lesson'] == 'add'
