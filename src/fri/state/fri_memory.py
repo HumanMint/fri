@@ -393,23 +393,35 @@ def own_words_grounded(evidence, request_text):  # Every word beyond the framing
     return any(len(w) >= 2 or not w.isascii() for w in need) and all(w in said for w in need)
 
 
-def copied(note, text, asked=False):
-    """Whether a note is one whole sentence of theirs, word for word. Only filler words may stand beside it, and before one they asked for, the asking."""
+# One sentence. It goes on past "5.9", "a.m.", "..." and into a next one that opens by limiting it ("not", "only on halloween").
+WHOLE = re.compile(r"(?is)\S.*?(?:(?:\n|(?<!\.)(?<!\b[a-z])(?<!\b[dm]r)(?:\.(?!\.)|[!?]+)(?=\s|$))"
+                      r"(?!\s*(?:not|no|nah|nope|if|unless|when|only|except|but|until|or)\b)|$)")
+QUOTE = re.compile(r'(?m)^[ \t]*>.*$|["“«][^"”»\n]*\s[^"”»\n]*["”»]')
+JOKE = re.compile(r"(?i)\b(?:jk|j/k|sike|(?<!not )kidding)\b|(?:^|\s)/s\b")
+CALL = r"(?:[\s,]|<@!?\d+>|\b(?:hey|hi|yo|ok|okay|please|pls|plz|fri(?!'|\s+(?:is|was|has|and)\b))\b)*"
+ASK = (rf"(?:(?:(?!\b(?:if|unless|when|whenever|until|once|while)\b).)*(?:,|\band)\s+(?=(?:please\s+)?remember\b))?{CALL}(?:(?:and|so|also|just|always|btw|(?:can|could|would|will) "
+       rf"(?:you|u)|i want you to|you should|make sure (?:you|to))\b{CALL})*(?:remember|don['’]?t forget|keep in mind|note|(?:save|add|write down)(?=\s+that\b|\s*:))\b(?!\s+to\b)[\s,:]*(?:that\b\s*)?")
+CLOSE = r"(?:(?:,|\band|\bso)\s*(?:please\s+|pls\s+)?(?:remember|don['’]?t forget)(?:\s+(?:that|it|this))?(?:\s+(?:please|pls|thanks|thx))?|,\s*(?:please|pls|plz|thanks|thx|ty)|\s*<@!?\d+>)+$"
+
+
+def asked_for(note, text):
+    """What to keep when they ask: their own sentence, whole, without the asking words. The model's note only says which one. None: not theirs, or a joke."""
+    best, wanted = (0, None), set(re.findall(r"[\w'’]+", note.casefold())) - FRAMING
+    for said in WHOLE.finditer(text):
+        whole = ' '.join(said[0].split()).strip(' .!?')
+        asked = re.sub(rf"(?i)^(?:{ASK}|{CALL})", '', re.sub(rf"(?i){CLOSE}", '', whole)).strip()
+        if not (any(quote.start() < said.end() and said.start() < quote.end() for quote in QUOTE.finditer(text)) or JOKE.search(asked+' '+text[said.end():])
+                or REPORT.search(re.sub(rf"(?i)\bi(?:['’]\w+)?(?: \w+)? (?:{INFLECTED})\b", '', whole))):
+            best = max(best, *((len(wanted & set(re.findall(r"[\w'’]+", kept.casefold()))), kept) for kept in (asked, whole)), key=lambda found: found[0])
+    return best[1]
+
+
+def noticed(category, note, text):
+    """Whether a note nobody asked for is an exact copy of one whole sentence the member said about themselves, with nothing PRIVATE in it."""
     straight = [re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", said) for said in (note.strip(' .!?'), text)]
     beside = rf"(?:[ \t,]|<@!?\d+>|\b(?:{SAID}|ngl|pls|plz|please|thanks|thx|ty|thank (?:you|u)|(?:and )?(?:remember|don'?t forget)(?: (?:that|it|this))?)\b(?!'))*"
-    asking = (r"(?:[^.!;\n]*(?:,|\band)[ \t]+(?=(?:please[ \t]+)?remember\b))?(?:[ \t,:]|<@!?\d+>|\b(?:" + SAID + r"|hi|pls|plz|please|now|(?:can|could|would|will) (?:you|u)|"
-              r"i want you to|you should|make sure (?:you|to)|for next time|don'?t forget|remember|note|save|add|write|down|this|that)\b(?!'))*")
-    return bool(re.search(rf"(?i)(?:^|\n|[.!;]\s){asking if asked else beside}{re.escape(straight[0])}{beside}"
-                          rf"(?:$|\n|[.!;{'?' if asked else ''}]+(?:$|\s))(?!\s*(?:not|no|if|unless|when)\b)", straight[1]))
-
-
-def asked_for(note, text):  # Kept on their word: a copy of what they asked to keep, with a word of theirs in it, and no report, condition or joke.
-    return own_words_grounded(note, text) and copied(note, text, asked=True) and not (FRAMED.search(text) or RETRACTED.search(text))
-
-
-def noticed(category, note, text):  # Kept though nobody asked: a copy of what they said about themselves, with nothing PRIVATE in it.
-    about = re.match(r"(?i)(?:i|i['’]?m|i['’]?ve|my)\b", note) and not PRIVATE.search(note)
-    return bool(about and copied(note, text) and personal_note({'category': category, 'evidence': note}, text, anyhow=True))
+    whole = rf"(?i)(?:^|\n|[.!;]\s){beside}(?=(?:i|i'?m|i'?ve|my)\b){re.escape(straight[0])}{beside}(?:$|\n|[.!;]+(?:$|\s))(?!\s*(?:not|no|if|unless|when)\b)"
+    return bool(not PRIVATE.search(note) and re.search(whole, straight[1]) and personal_note({'category': category, 'evidence': note}, text, anyhow=True))
 
 
 # An emoji is no word, break or quote of the member's: Unicode ones with their skin tones, joiners and variation

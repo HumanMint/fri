@@ -165,7 +165,7 @@ def test_a_reply_may_save_the_members_own_new_words_and_never_the_quoted_ones(tm
             for kind in sorted(lasting):
                 assert 'blocked' in await actions.execute({'kind': kind, 'note': 'no spoilers', 'category': ''}), kind
             got['quoted'] = await actions.execute({**NOTE, 'note': 'cat is named miso'})
-            got['own'] = await actions.execute(NOTE)
+            got['own'] = await actions.execute({**NOTE, 'note': 'spoilers'})  # Cut short: their own sentence is kept all the same.
             got['counts'] = context['note_counts']
         await env.talk(work)
         assert 'own words' in got['quoted']['blocked'] and got['own']['saved'] is True

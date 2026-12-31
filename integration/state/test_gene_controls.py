@@ -325,7 +325,7 @@ def test_a_replayed_message_gets_its_recorded_commands_and_queues_nothing(contro
 @pytest.mark.parametrize('kind', ['work_save', 'prepare_post', 'plan_prepare', 'remember', 'forget', 'schedule_task', 'cancel_task', 'turn'])
 def test_a_command_and_another_write_of_the_same_message_both_go_through(controls_api, kind, command_first):
     client, controls = controls_api
-    text = 'fri forget that I prefer short answers' if kind == 'forget' else 'fri skip this, remember that I prefer short answers. remind me to stretch, plan a game night and save my draft'
+    text = 'fri forget that I prefer short answers' if kind == 'forget' else 'fri skip this, remember that I prefer short answers, remind me to stretch, plan a game night and save my draft'
 
     def message():
         body = control_body(request_text=text, turn=TURN)
