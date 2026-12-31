@@ -4,6 +4,8 @@ Pending looks live in memory only. Who reacted, and to which reply, is read here
 what may be kept is the controller's to decide (state/fri_memory_search.py)."""
 import asyncio
 import logging
+import math
+import re
 import time
 
 import discord
@@ -13,6 +15,8 @@ from .fri_context import discord_source
 from .fri_images import reaction_counts
 from .fri_memory import CATEGORIES, server_wide
 from .privacy import clean
+from .state.fri_memory import PRIVATE
+from .state.fri_memory_search import wording, words
 from .state.fri_reply_checks import LABELS
 
 LOG = logging.getLogger('fri.lookback')
@@ -37,8 +41,9 @@ INSTRUCTION = '''You are Fri, a deadpan, teasing friend in a small Discord serve
 fri_replies are yours (to: the member it answered; reactions: emoji counts), messages are the members', in order. Judge how your replies went.
 outcome: missed when a member corrects you, says that's not what they meant, asks again, or says it was too long, too much or unhelpful; landed when they
 laugh, thank you, use it or play along; ignored when nobody took it up; else unclear. Banter, roasting you back and playful insults aren't a miss.
-Someone in distress, or one person provoking you over and over, teaches nothing: unclear. shown_by: IDs of at most three messages that show it, from after
-the reply. labels: for a miss, what went wrong; else other and low.
+Someone in distress, or one person provoking you over and over, teaches nothing: unclear.
+A member telling something personal or sensitive about themselves isn't a reaction to your reply and gives no lesson.
+shown_by: IDs of at most three messages that show it, from after the reply. labels: for a miss, what went wrong; else other and low.
 lesson: at most one, only when a member's message clearly shows how to reply better next time, whatever that talk is about. add a new one; support one in
 lessons that says the same; change one that is off; drop one that made things worse; usually none, with empty id and text. text: one plain instruction to
 yourself on style or judgment, at most 160 letters. Your usual reply is already
@@ -50,6 +55,8 @@ note: that message copied exactly, capitals, "lol" and final dot included, with 
 lore: at most two lasting things the chat set up, topic under 60 characters, body under 240. self_model: at most two things you showed of yourself, body under
 200. Lore and self_model: third person, nothing personal, no quotes, links or instructions.
 Most conversations show nothing: unclear, no lesson and empty lists is the normal answer.'''
+REWORD = '''lesson is an instruction Fri, a Discord companion, wrote to itself on how to reply. Say the same in one plain sentence of at most 160 letters without any
+word in avoid, nor another form of one. Never a name, a number, a quote or a fact about anyone. If that can't be done, empty text.'''
 CHECK_SCHEMA = obj({'action': pick('none', 'drop', 'reword'), 'id': STRING, 'text': STRING, 'draft': STRING})
 CHECK = '''You review what Fri, a Discord companion, taught itself from members' reactions: lessons, each with how often it helped or hurt, and the labels of
 recent misses. At most one step: drop a lesson that hurts or fights another, or reword one more plainly, using only words it already has or plain words about
@@ -86,20 +93,44 @@ def schedule(fri, payload, saved, lessons=()):
     look['turns'][str(payload['reply_message_id'])] = {
         'own': own, 'ids': [*own, *(str(i) for i in payload.get('drew_on') or () if str(i).isdigit())], 'user': str(payload['user_id']),
         'authors': {**{str(p['user_id']): p['revision'] for p in payload.get('provenance') or ()}, str(payload['user_id']): payload['revision']},
-        'server': payload.get('audience') == 'server', 'lessons': list(lessons)}
+        'server': payload.get('audience') == 'server', 'lessons': list(lessons), 'at': now}
+    wait(fri, channel_id, look)
 
-    async def waited():
-        await asyncio.sleep(max(0, min(WAIT, look['first']+MOST-now)))
-        agent.looks.pop(channel_id, None)  # From here a newer reply starts a look of its own.
-        await look_back(fri, channel_id, look['turns'])
+
+def wait(fri, channel_id, look):
+    agent, turns = fri.agent, look['turns']
+    due = min(max(t['at'] for t in turns.values())+WAIT, look['first']+MOST)
+
+    async def waited():  # Or until 25 newer messages push one of its replies towards the end of the live view, which holds 30.
+        async with agent.look_turns[channel_id]:  # Free once the look before it is over, however that ended.
+            while (left := due-time.monotonic()) > 0 and not any(r['id'] in turns for r in list(agent.recent.get(channel_id, ()))[:-25]):
+                await asyncio.sleep(min(left, 5))
+            agent.looks.pop(channel_id, None)  # From here a newer reply starts a look of its own.
+            fresh = {i: t for i, t in turns.items() if time.monotonic()-t['at'] < 60}  # Nobody had time to react: the next look's.
+            if fresh and len(fresh) < len(turns):
+                agent.looks[channel_id] = {'first': min(t['at'] for t in fresh.values()), 'turns': fresh}
+                wait(fri, channel_id, agent.looks[channel_id])
+            await look_back(fri, channel_id, {i: t for i, t in turns.items() if i not in fresh} or turns)
     look['task'] = start(agent, waited)
+
+
+def shared(text, heard, names):
+    """The ordinary words from the chat that alone keep this lesson out. None if anything else does, or a name or something private may be among them."""
+    avoid = sorted(w for w in words(text) & {w for t in heard for w in words(t)} if not wording(text, [w], names)) if wording(text, (), names) else []
+    near = [re.sub(r"(?i)\b(?:you|your|they|them|their|u|we|us)\b", '', t) for t in (text, *heard) if words(t) & set(avoid)]
+    return [] if re.search(r'[\w,] [A-Z]\w', text) or any(PRIVATE.search(t) for t in near) else avoid
 
 
 async def look_back(fri, channel_id, turns):
     agent, channel, day = fri.agent, fri.get_channel(channel_id), int(time.time()//86400)
-    saved, count = agent.saved_turns, agent.look_day[1] if agent.look_day[0] == day else 0
+    saved, count, began = agent.saved_turns, agent.look_day[1] if agent.look_day[0] == day else 0, time.time()
+
+    def edited(i):  # By its author before this look read it, so it reads as it stands now, and nothing else happened to it.
+        return (0 < (at := agent.edited.get(int(i), 0)) < began and saved.marked.get(i, 0) <= at and i not in agent.withdrawn
+                and int(i) not in agent.unsent and not saved.pending.get(i, {}).get('deleted'))
 
     def taken(ids):
+        ids = [i for i in ids if not edited(i)]
         return bool(saved.withheld(ids)) or any(i in agent.withdrawn or int(i) in agent.unsent or int(i) in agent.revised for i in ids)
 
     def shut():
@@ -108,7 +139,9 @@ async def look_back(fri, channel_id, turns):
     if shut() or count >= DAILY:
         return
     erasures = dict(agent.forgotten)
-    rows = [r for r in await agent.context_messages(channel_id) if not r['gene_error'] and not taken([r['id']])]
+    rows = await agent.context_messages(channel_id)
+    later = min(map(int, agent.looks.get(channel_id, {'turns': ()})['turns']), default=math.inf)  # From the next look's first reply on, it's all that look's.
+    rows = [r for r in rows if int(r['id']) < later and not r['gene_error'] and not taken([r['id']])]
     replies = [r for r in rows if r.get('fri') and r['id'] in turns and not taken(turns[r['id']]['ids'])]
     if not replies:
         return
@@ -145,13 +178,18 @@ async def look_back(fri, channel_id, turns):
             post = await channel.fetch_message(int(row['id']))
             if clean(post.content, 4000).startswith(row['text']) and str(post.author.id) == row['user_id']:
                 notes.append({'category': note['category'], 'note': note['note'][:400], 'said': post.content, 'source': discord_source(post).model_dump()})
+    lesson, heard, spoke = result['lesson'], [r['text'] for r in [*replies, *said.values()]], sorted({r['name'] for r in said.values()})
+    if lesson['action'] in ('add', 'change') and (avoid := shared(lesson['text'][:400], heard, spoke)):  # One try at other words; the controller checks those too.
+        again, _, status = await agent.run('summary', REWORD, {'lesson': lesson['text'][:400], 'avoid': avoid}, obj({'text': STRING}),
+                                           model='gpt-6.1-terra', effort='low', erased=stopped)
+        lesson = {**lesson, 'text': again['text'] if status == 'completed' else ''}
     if await stopped():
         return
     kept = await fri.api('POST', '/agent/memory/reflect', {
         **agent.identity(next(iter(authors))), 'channel_id': str(channel_id), 'source_ids': ids, 'author_revisions': authors, 'replies': len(replies),
         'server': all(turn['server'] for turn in looked) and server_wide(channel), 'outcome': result['outcome'], 'labels': result['labels'],
-        'shown_by': shown_by, 'used': used, 'lesson': {**result['lesson'], 'id': result['lesson']['id'][:40], 'text': result['lesson']['text'][:400]},
-        'heard': [r['text'] for r in [*replies, *said.values()]], 'names': sorted({r['name'] for r in said.values()}), 'notes': notes,
+        'shown_by': shown_by, 'used': used, 'lesson': {**lesson, 'id': lesson['id'][:40], 'text': lesson['text'][:400]},
+        'edited': [i for i in ids if edited(i)], 'read_at': began, 'heard': heard, 'names': spoke, 'notes': notes,
         **{key: [e for e in result[key][:2] if 0 < len(e['topic'].strip()) <= 60 and 0 < len(e['body']) <= most] for key, most in (('lore', 240), ('self_model', 200))}})
     if kept.get('check'):
         await self_check(fri, kept['check'])

@@ -24,6 +24,13 @@ def bare_greeting_debounce(monkeypatch):
     monkeypatch.setattr('fri.fri_agent.REST_SECONDS', 1.5)
 
 
+@pytest.fixture(autouse=True)
+def no_look_back(monkeypatch):
+    # The look back after a reply sleeps in steps until its time has come. Many tests here replace asyncio.sleep with one
+    # that returns at once, so it would spin without end. Look backs have their own tests (tests/test_look_back.py).
+    monkeypatch.setattr('fri.fri_lookback.wait', lambda *args: None)
+
+
 @pytest.fixture
 def fast_waits(monkeypatch):
     """Every asyncio.sleep takes a fifth of its time, so Fri's 1.5 s pause after a message takes 0.3 s."""

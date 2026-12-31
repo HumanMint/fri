@@ -599,13 +599,15 @@ model and judges how its replies landed. [limits.md](limits.md#looking-back) has
 
 Code, not the model, says who reacted and to which reply, and which lessons that reply had used. Before the model reads
 anything, and again before anything is kept, every author's privacy revision, the channel and each message are checked. A lesson
-rests on the messages and members that showed it, and goes with them like server lore does. While an older release runs on the
+rests on the messages and members that showed it, and goes with them like server lore does. An edit from before the look
+[doesn't count](limits.md#looking-back). While an older release runs on the
 same database, a deleted message and "forget me" still take their lessons along. An edit then does so only if the message is in a
 saved exchange or behind a saved note; otherwise the lesson stays, also once this version is back. That older release never
 shows a joke or taste kept for one channel, but counts them in its own limits, 40 jokes and 25 tastes in all, so it may drop
 some of either kind.
 
-How often a lesson helped or hurt is kept as bare counts per member. They go with "forget me" and memory off, but
+How a lesson helped or hurt is kept as one bare balance per member, from 2 helped to 2 hurt; a miss first takes back a good
+reaction, and a good reaction a miss. It goes with "forget me" and memory off, but
 [not with a single message](limits.md#looking-back).
 
 After three new misses, at most once a day, a stronger model reads the lessons and the labels, never chat text. It may drop or
@@ -615,8 +617,8 @@ reword one lesson, or DM the owner a short draft about something no lesson can f
 learned, no lesson is used, the daily check doesn't run, and requests are the same as without lessons. Lessons stay stored and apply again
 once it's on; the time off doesn't count as unused. Server jokes, tastes and notes already kept are used either way.
 
-**The owner**, by DM, with learning on or off: "show lessons" (with their IDs, who they're for, and how often each helped or hurt; at most 1,800 characters),
-"clear lesson <ID>", "clear lessons", and "undo lesson <ID>" for the wording before the last change. "Show reply checks" counts the labels of
+**The owner**, by DM, with learning on or off: "show lessons" (all of them, those for everyone first, each with a short ID, who it's for, and how it did lately),
+"clear lesson <ID>" (short or whole; one that fits two is refused), "clear lessons", and "undo lesson <ID>" for the wording before the last change. "Show reply checks" counts the labels of
 the last seven days. A maintainer reads that digest with `python -m fri.state.fri_reply_checks export <database> [days]` (7 days
 unless given, 30 at most).
 
