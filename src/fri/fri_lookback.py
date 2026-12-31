@@ -4,6 +4,7 @@ Pending looks live in memory only. Who reacted, and to which reply, is read here
 what may be kept is the controller's to decide (state/fri_memory_search.py)."""
 import asyncio
 import logging
+import math
 import re
 import time
 
@@ -101,14 +102,15 @@ def wait(fri, channel_id, look):
     due = min(max(t['at'] for t in turns.values())+WAIT, look['first']+MOST)
 
     async def waited():  # Or until 25 newer messages push one of its replies towards the end of the live view, which holds 30.
-        while (left := due-time.monotonic()) > 0 and not any(r['id'] in turns for r in list(agent.recent.get(channel_id, ()))[:-25]):
-            await asyncio.sleep(min(left, 5))
-        agent.looks.pop(channel_id, None)  # From here a newer reply starts a look of its own.
-        fresh = {i: t for i, t in turns.items() if time.monotonic()-t['at'] < 60}  # Nobody had time to react: the next look's.
-        if fresh and len(fresh) < len(turns):
-            agent.looks[channel_id] = {'first': min(t['at'] for t in fresh.values()), 'turns': fresh}
-            wait(fri, channel_id, agent.looks[channel_id])
-        await look_back(fri, channel_id, {i: t for i, t in turns.items() if i not in fresh} or turns)
+        async with agent.look_turns[channel_id]:  # Free once the look before it is over, however that ended.
+            while (left := due-time.monotonic()) > 0 and not any(r['id'] in turns for r in list(agent.recent.get(channel_id, ()))[:-25]):
+                await asyncio.sleep(min(left, 5))
+            agent.looks.pop(channel_id, None)  # From here a newer reply starts a look of its own.
+            fresh = {i: t for i, t in turns.items() if time.monotonic()-t['at'] < 60}  # Nobody had time to react: the next look's.
+            if fresh and len(fresh) < len(turns):
+                agent.looks[channel_id] = {'first': min(t['at'] for t in fresh.values()), 'turns': fresh}
+                wait(fri, channel_id, agent.looks[channel_id])
+            await look_back(fri, channel_id, {i: t for i, t in turns.items() if i not in fresh} or turns)
     look['task'] = start(agent, waited)
 
 
@@ -137,7 +139,9 @@ async def look_back(fri, channel_id, turns):
     if shut() or count >= DAILY:
         return
     erasures = dict(agent.forgotten)
-    rows = [r for r in await agent.context_messages(channel_id) if not r['gene_error'] and not taken([r['id']])]
+    rows = await agent.context_messages(channel_id)
+    later = min(map(int, agent.looks.get(channel_id, {'turns': ()})['turns']), default=math.inf)  # From the next look's first reply on, it's all that look's.
+    rows = [r for r in rows if int(r['id']) < later and not r['gene_error'] and not taken([r['id']])]
     replies = [r for r in rows if r.get('fri') and r['id'] in turns and not taken(turns[r['id']]['ids'])]
     if not replies:
         return

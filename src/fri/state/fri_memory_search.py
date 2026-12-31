@@ -47,7 +47,7 @@ WITHDRAWN = ('EXISTS (SELECT 1 FROM chat_channel_withdrawals w WHERE w.guild_id=
 # included; fri_memory_places has the real one. A lesson belongs to no channel: its places are all those its sources are from.
 LOCAL = 'local'
 PLACE = '(SELECT l.channel_id FROM fri_memory_places l WHERE l.item_id=id)'
-# {at}: an edit from before it, which a look knew of (see reflect), doesn't count. A deletion always does.
+# {at}: an edit from before it, which a look knew of (see reflect), doesn't count, for a lesson. A deletion always does.
 FENCED = '(' + ' OR '.join(f'EXISTS (SELECT 1 FROM {t} x WHERE x.guild_id={{g}} AND x.message_id={{m}}{at})' for t, at in (
     ('chat_turn_withdrawals', ' AND x.at>={at}'), ('chat_turn_deletions', ''), ('chat_message_fences', ''))) + ')'
 AUTHOR = ('EXISTS (SELECT 1 FROM personal_preferences f WHERE f.user_id={u} AND f.enabled=0) OR EXISTS (SELECT 1 FROM personal_erasures e '
@@ -55,7 +55,7 @@ AUTHOR = ('EXISTS (SELECT 1 FROM personal_preferences f WHERE f.user_id={u} AND 
 GONE = {t: ' OR '.join((
     WITHDRAWN.format(g=f'{t}.guild_id', c=f'{t}.channel_id'),
     f'EXISTS (SELECT 1 FROM fri_memory_places l WHERE l.item_id={t}.id AND ' + WITHDRAWN.format(g='l.guild_id', c='l.channel_id') + ')',
-    f'EXISTS (SELECT 1 FROM {t}_sources s WHERE s.item_id={t}.id AND ' + FENCED.format(g='s.guild_id', m='s.message_id', at=f'{t}.updated') + ')',
+    f'EXISTS (SELECT 1 FROM {t}_sources s WHERE s.item_id={t}.id AND ' + FENCED.format(g='s.guild_id', m='s.message_id', at=f'{t}.updated' if t == TABLES['lesson'] else 0) + ')',
     f'EXISTS (SELECT 1 FROM {t}_authors a WHERE a.item_id={t}.id AND (' + AUTHOR.format(u='a.user_id', r='a.revision', t=t) + '))')) for t in TABLES.values()}
 SWEEP = '; '.join(f'DELETE FROM {table} WHERE {gone}' for table, gone in GONE.items()) + (
     '; DELETE FROM fri_lesson_marks WHERE EXISTS (SELECT 1 FROM personal_preferences f WHERE f.user_id=fri_lesson_marks.user_id AND f.enabled=0) '
@@ -135,8 +135,8 @@ BACKERS = '(SELECT count(*) FROM fri_lessons_authors a WHERE a.item_id=fri_lesso
 BACKS = 'EXISTS (SELECT 1 FROM fri_lessons_authors a WHERE a.item_id=fri_lessons.id AND a.user_id=?)'
 HELPED = '(SELECT coalesce(sum(helped), 0) FROM fri_lesson_marks m WHERE m.item_id=fri_lessons.id)'
 HURT = '(SELECT coalesce(sum(hurt), 0) FROM fri_lesson_marks m WHERE m.item_id=fri_lessons.id)'
-# A member's say runs from 2 for to 2 against: a laugh takes back a miss, and a miss a laugh. One member at 2 against ends a
-# lesson with one backer; it takes two for everyone's, however many others laughed.
+# A member's say is one balance from 2 for (helped) to 2 against (hurt), so never both: a miss first takes back a laugh, and a laugh a
+# miss. One member at 2 against ends a lesson with one backer; it takes two for everyone's, however many others laughed.
 DROPPED = f'(SELECT count(*) FROM fri_lesson_marks m WHERE m.item_id=fri_lessons.id AND hurt>=2)>=min({BACKERS}, 2)'
 
 
@@ -150,7 +150,7 @@ def lessons(db, guild, user=None):
 
 
 # The only words of four letters or more a lesson may share with the chat it came from.
-STYLE = frozenset('''about actually after again also answer answers anything asked asking asks back before being better both brief briefly bullet bullets casual chat check choices choose clear clearly concise concrete correct could detail details direct directly does doing done dont
+STYLE = frozenset('''about actual actually after again also answer answers anything asked asking asks back before being better both brief briefly bullet bullets casual chat check choices choose clear clearly concise concrete correct could detail details direct directly does doing done dont
     down each easy else emoji emojis even every example examples explain extra fewer filler first follow formal from full fully funny gentle gets give given gives goes going good have here into ideas instead joke
     jokes joking just keep keeps kind know lead lecture least less lets like line lines link links list lists long longer look made make makes many maybe mean means meant message messages more most much
     must need needs never next nice nothing offer okay once only option options other over paragraph paragraphs part pick plain plainly point question questions quick quickly rambling rather read really repeat reply replies request response right roast same
@@ -378,7 +378,7 @@ def judged(db, body, now):
         for item, users in body.used.items():
             if db.execute('SELECT 1 FROM fri_lessons WHERE id=? AND guild_id=?', (item, body.guild_id)).fetchone():
                 db.executemany('INSERT INTO fri_lesson_marks VALUES (?,?,?,?,?) ON CONFLICT(item_id,user_id) DO UPDATE SET '
-                               'helped=max(0, min(2, helped+excluded.helped-excluded.hurt)),hurt=max(0, min(2, hurt+excluded.hurt-excluded.helped))', [(item, u, body.author_revisions[u], landed, not landed) for u in set(users)])
+                               'helped=max(0, min(2, helped-hurt+excluded.helped-excluded.hurt)),hurt=max(0, min(2, hurt-helped+excluded.hurt-excluded.helped))', [(item, u, body.author_revisions[u], landed, not landed) for u in set(users)])
         db.execute(f'DELETE FROM fri_lessons WHERE guild_id=? AND {DROPPED}', (body.guild_id,))
     missed = body.outcome == 'missed' and people and all(body.labels.get(key) in allowed for key, allowed in LABELS.items())
     if missed:
@@ -411,11 +411,11 @@ def reflect(store, settings, body):
             raise Conflict('A message it rests on was edited or deleted')
         if any(store._privacy_state(db, user) != (revision, True) for user, revision in body.author_revisions.items()):
             raise Conflict('Someone in that context changed their privacy settings')
-        done = {'ok': True, 'lore': keep(db, TABLES['lore'], body, body.lore, now), 'self_model': keep(db, TABLES['self_model'], body, body.self_model, now)}
+        done = {'ok': True, **{key: keep(db, TABLES[key], body, [] if body.edited else getattr(body, key), now) for key in ('lore', 'self_model')}}  # Only a lesson may rest on an edited message.
         if body.outcome:
             done['lesson'] = judged(db, body, now)
             done['notes'] = [fri_memory_store.keep_noticed(db, guild, 'public:'+body.channel_id, n.source.user_id, n.category, n.note, n.said, n.source.model_dump(),
-                                          audience='server' if body.server else 'conversation') for n in body.notes]
+                                          audience='server' if body.server else 'conversation') for n in body.notes if n.source.id not in body.edited]
             done['check'] = due(db, guild, now)
     return done
 

@@ -163,12 +163,14 @@ def test_a_reply_under_a_minute_old_waits_for_the_next_look(tmp_path, monkeypatc
         look = talk.env.agent.looks[CHANNEL]
         look['turns'][str(first.id)]['at'] -= 700
         look['first'] -= 720
+        look['task'].cancel()
         fri_lookback.wait(talk.env.fri, CHANNEL, look)
         await real(0.1)
         assert [[r['text'] for r in seen.data['fri_replies']] for seen in talk.looks] == [['boil it']]
         later = talk.env.agent.looks[CHANNEL]
         assert list(later['turns']) == [str(second.id)] and later['first'] == later['turns'][str(second.id)]['at']
         later['turns'][str(second.id)]['at'] -= 300
+        later['task'].cancel()
         fri_lookback.wait(talk.env.fri, CHANNEL, later)
         await real(0.1)
         assert [r['text'] for r in talk.looks[-1].data['fri_replies']] == ['steam it'] and not talk.env.agent.looks
@@ -203,6 +205,115 @@ def test_a_ping_may_save_the_members_own_new_words_and_never_the_quoted_ones(tmp
 def test_the_rule_keeps_a_warning_in_a_short_answer():
     from fri.persona.rules import LESSONS_RULE
     assert 'every warning that prevents harm or damage\nstays, also about what a method would ruin.' in LESSONS_RULE and MEANT not in LESSONS_RULE
+
+
+@pytest.mark.parametrize('busy', [False, True])
+def test_one_reaction_marks_once_and_only_the_lessons_of_the_reply_before_it(tmp_path, monkeypatch, busy):
+    """The second reply is left for the next look, at the longest wait or in a busy chat: what came after it is that look's alone."""
+    async def scenario(talk):
+        real, running, most = asyncio.sleep, [], []
+        for member, text in ((OTHER, SHORT), (THIRD, MEANT)):
+            await miss(talk, member, 'fri how do i cook pasta', 'nah', add(text))
+        ids = {row['body']: row['id'] for row in await talk.lessons()}
+        talk.looks.clear()
+        monkeypatch.setattr(fri_lookback.asyncio, 'sleep', lambda seconds, *args: real(0.01 if seconds <= 5 else seconds, *args))
+        monkeypatch.setattr(fri_lookback, 'WAIT', 300)
+
+        async def answer(data):
+            if 'misses' in data:  # The daily check, after a third miss.
+                return {'action': 'none', 'id': '', 'text': '', 'draft': ''}
+            running.append(1)
+            most.append(len(running))
+            await real(0.05)
+            running.pop()
+            return found(shown_by=[said] if said in {m['id'] for m in data['messages']} else [])
+        talk.answer = answer
+        first = await talk.fri_answers(talk.says(SPEAKER, 'fri how do i cook rice'), lambda data: 'boil it')
+        second = await talk.fri_answers(talk.says(SPEAKER, 'fri how do i cook soup'), lambda data: 'stir it')
+        said = talk.says(SPEAKER, 'nah')
+        for n in range(24 if busy else 0):
+            talk.says(OTHER, f'football {n}')
+        look = talk.env.agent.looks[CHANNEL]
+        for reply, text, ago in ((first, SHORT, 90 if busy else 720), (second, MEANT, 40 if busy else 30)):
+            look['turns'][str(reply.id)].update(lessons=[ids[text]], at=time.monotonic()-ago)
+        look['first'] = time.monotonic()-(90 if busy else 720)
+        look['task'].cancel()
+        fri_lookback.wait(talk.env.fri, CHANNEL, look)
+        await real(0.3)
+        if not busy:
+            assert len(talk.looks) == 1
+            later = talk.env.agent.looks[CHANNEL]
+            later['turns'][str(second.id)]['at'] -= 300
+            later['task'].cancel()
+            fri_lookback.wait(talk.env.fri, CHANNEL, later)
+        await talk.look()
+        looks = [seen.data for seen in talk.looks if 'messages' in seen.data]
+        assert most == [1, 1] and [[r['text'] for r in data['fri_replies']] for data in looks] == [['boil it'], ['stir it']]
+        assert [said in {m['id'] for m in data['messages']} for data in looks] == [False, True]
+        assert {row['body']: row['hurt'] for row in await talk.lessons()} == {SHORT: 0, MEANT: 1}
+    chat(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('ends', ['well', 'interrupted', 'breaks'])
+def test_replies_saved_while_a_look_runs_wait_for_its_end_and_never_stop_it(tmp_path, monkeypatch, ends):
+    async def scenario(talk):
+        go, done = asyncio.Event(), []
+
+        async def answer(data):
+            if done:
+                return found('unclear')
+            done.append('started')
+            await go.wait()
+            done.append('ended')
+            if ends == 'breaks':
+                raise RuntimeError
+            return (found(shown_by=[last_words(data)], lesson=add(SHORT)), {}, 'completed' if ends == 'well' else 'interrupted')
+        talk.answer = answer
+        monkeypatch.setattr(fri_lookback, 'WAIT', 0.01)
+        await talk.fri_answers(talk.says(SPEAKER, 'fri how do i cook pasta'), lambda data: 'boil it')
+        talk.says(SPEAKER, 'way too long')
+        await asyncio.sleep(0.1)
+        for text in ('stir it', 'bake it'):  # The second joins the first, whose wait hasn't begun.
+            await talk.fri_answers(talk.says(SPEAKER, 'fri and then'), lambda data, text=text: text)
+            await asyncio.sleep(0.05)
+        assert len(talk.looks) == 1 and done == ['started']
+        go.set()
+        await talk.look()
+        assert done == ['started', 'ended'] and [[r['text'] for r in seen.data['fri_replies']] for seen in talk.looks] == [['boil it'], ['stir it', 'bake it']]
+        assert [row['body'] for row in await talk.lessons()] == ([SHORT] if ends == 'well' else [])
+    chat(tmp_path, monkeypatch, scenario)
+
+
+def test_an_edit_before_a_look_hides_nobody_elses_summary(tmp_path, monkeypatch):
+    """What a mark withholds for an hour is what rests on that message. So a look that read an edited one keeps a lesson, but no joke, taste or note from it."""
+    async def scenario(talk):
+        async def look(edit):
+            talk.monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
+            asked = talk.says(SPEAKER, 'i play bass in a band')
+            await talk.fri_answers(asked)
+            told = talk.says(OTHER, 'i play drums in a band')
+            talk.answer = lambda data: found('landed', [told], lesson=add(SHORT), lore=[{'kind': 'inside_joke', 'topic': 'bunker', 'body': 'the bunker bit'}],
+                                             self_model=[{'kind': 'taste', 'topic': 'tea', 'body': 'likes tea'}],
+                                             notes=[{'message_id': i, 'category': 'hobbies', 'note': talk.posts[int(i)].content} for i in (asked, told)])
+            if edit:
+                fixes(talk, asked, 'i play bass in a bandd')
+            await talk.look()
+
+        async def seen(user):
+            return await talk.env.fri.api('POST', '/chat/context', {
+                'guild_id': str(GUILD), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}', 'user_id': str(user)})
+        await look(True)
+        context, saved = await seen(OTHER), talk.env.agent.saved_turns
+        assert [row['body'] for row in await talk.lessons()] == [SHORT] and saved.withholding()
+        state = {'entries': [], 'summary': {'text': 'likes puzzles', 'origins': [f'public:{CHANNEL}'], 'refreshed': time.time()}}
+        assert saved.screen(context, state, str(OTHER))['summary'] == state['summary']
+        assert 'server_lore' not in context and 'self_model' not in context
+        assert notes_of(context) == {('hobbies', 'i play drums in a band')} and notes_of(await seen(SPEAKER)) == set()
+        talk.env.agent.recent[CHANNEL].clear()
+        await look(False)  # Once no reply looked at has read the edited one, all of it stays.
+        context = await seen(SPEAKER)
+        assert context['server_lore'] and context['self_model'] and notes_of(context) == {('hobbies', 'i play bass in a band')}
+    chat(tmp_path, monkeypatch, scenario)
 
 
 REAL, PLAIN = 'Offer a couple of real, proper options before joking.', 'Offer a couple of named options before joking.'

@@ -163,7 +163,7 @@ async def scene(chat, case):
                 answer.raise_for_status()
                 return answer.json()
             agent = SimpleNamespace(
-                config={'enabled': True, 'learning_enabled': True}, look_day=(0, 0), withdrawn=set(), unsent={}, revised={}, edited={}, forgotten={}, run=run, context_messages=found,
+                config={'enabled': True, 'learning_enabled': True}, look_day=(0, 0), looks={}, withdrawn=set(), unsent={}, revised={}, edited={}, forgotten={}, run=run, context_messages=found,
                 saved_turns=SimpleNamespace(withheld=lambda ids: set(), closed=lambda: False), allowed=lambda _: True, saw=lambda ids: None,
                 identity=lambda user: {'guild_id': str(GUILD), 'user_id': str(user)})
             await fri_lookback.look_back(SimpleNamespace(agent=agent, api=api, get_channel=lambda _: channel, guild_id=GUILD, owner_id=OWNER), place, turns)

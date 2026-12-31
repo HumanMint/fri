@@ -244,6 +244,7 @@ class Agent:
         self.recording = {}  # (channel, member): set once a delivered reply is recorded.
         self.forgotten = {}  # member: how many times forget() ran, so waiting messages notice.
         self.looks, self.looking, self.look_day = {}, set(), (0, 0)  # Channel -> its waiting look back; its tasks; the day's count (see fri_lookback).
+        self.look_turns = defaultdict(asyncio.Lock)  # Channel -> held by the look that waits or runs, so one at a time.
         self.erased = {}  # member: how many of those erased their chats ("forget me"), not just a cache reset.
         self.privacy_controls = 0  # How many went through here, of anyone (see privacy_control_taken).
         self.privacy_pending = 0  # How many are on their way to the controller now (see privacy_change).

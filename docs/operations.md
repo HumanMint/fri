@@ -606,8 +606,8 @@ saved exchange or behind a saved note; otherwise the lesson stays, also once thi
 shows a joke or taste kept for one channel, but counts them in its own limits, 40 jokes and 25 tastes in all, so it may drop
 some of either kind.
 
-How a lesson helped or hurt is kept as two bare counts per member, each at most 2; a good reaction takes back a miss, and a miss a
-good reaction. They go with "forget me" and memory off, but
+How a lesson helped or hurt is kept as one bare balance per member, from 2 helped to 2 hurt; a miss first takes back a good
+reaction, and a good reaction a miss. It goes with "forget me" and memory off, but
 [not with a single message](limits.md#looking-back).
 
 After three new misses, at most once a day, a stronger model reads the lessons and the labels, never chat text. It may drop or

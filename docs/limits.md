@@ -154,9 +154,12 @@ Memes and status lines skip age-restricted channels even if they are listed.
   to say the lesson without them. A lesson with a name, or anything that may be private, gets no second try.
 - One member's reaction changes how Fri answers that member. A second member showing the same makes it everyone's.
 - A member can add or change 2 lessons a day. Nobody changes or drops one that somebody else also backs, unless they both do.
-- A lesson goes once a member it was used for showed twice that it hurts; a good reaction in between takes one of those back.
-  One for everyone needs that from two members, so one member alone never drops it. How often it helped before doesn't matter. It also goes after 30 days unused, or when a member behind it erases, or a message it rests on is edited or deleted.
-- A message edited before the look reads it counts as it stands then. One edited while the look runs, or deleted at any time, or
+- Each member's say on a lesson is one balance from 2 for it to 2 against. A miss takes one away, a good reaction gives one back.
+  A lesson goes once a member is at 2 against: after two misses if nothing was counted before, after four from its best. One for
+  everyone needs that from two members, so one member alone never drops it, and one member's good reactions don't cancel another's
+  misses. It also goes after 30 days unused, or when a member behind it erases, or a message it rests on is edited or deleted.
+- A message edited before the look reads it counts as it stands then, but only for a lesson: that look keeps no joke or taste, and
+  no note from that message. One edited while the look runs, or deleted at any time, or
   one Fri was still answering when it was edited: that look keeps nothing. An edit from before the look that reaches the
   controller only after the lesson was kept takes the lesson along.
 - The helped and hurt counts hold no words. They go with "forget me" and memory off, and stay when the message behind one is

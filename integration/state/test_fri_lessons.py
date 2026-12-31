@@ -83,6 +83,7 @@ def test_a_chat_word_with_accents_or_symbols_is_refused_without_them_too(said):
 
 def test_plain_style_words_pass_even_when_the_chat_used_them(world):
     client, store = world
+    assert fms.wording('Answer the actual question before joking.', fms.words('bro answer my actual question'))
     assert look(client, store, '20', lesson=add('Answer the question first, then joke.'), heard=['answer my question first', 'then joke'])['lesson'] == 'add'
     assert fms.wording('Be brief '+'a'*151, ()) and not fms.wording('Be brief '+'a'*152, ())
 
@@ -141,12 +142,27 @@ def test_clear_misses_from_two_members_drop_everyones_lesson_however_often_it_la
     item = kept(client)[SHORT]['id']
     for n in range(30):
         look(client, store, laughing[n % len(laughing)], outcome='landed', used=[item])
-    for _ in range(10):  # One member alone never drops it, and a miss by anyone else, once, doesn't either.
+    for _ in range(10):  # One member alone never drops it, nor do too few misses of a second.
         look(client, store, '20', used=[item])
-    look(client, store, '21', used=[item])
+    for _ in range(3 if '21' in laughing else 1):  # From their best it takes a member four.
+        look(client, store, '21', used=[item])
     assert list(kept(client)) == [SHORT]
     look(client, store, '21', used=[item])
     assert kept(client) == {}
+
+
+def test_a_lesson_at_its_best_goes_at_the_fourth_miss_and_a_good_reaction_takes_one_back(world):
+    client, store = world
+    look(client, store, '20', lesson=add(SHORT))
+    item = kept(client)[SHORT]['id']
+
+    def after(*outcomes):
+        for outcome in outcomes:
+            look(client, store, '20', outcome=outcome, used=[item])
+        return [(row['helped'], row['hurt']) for row in kept(client).values()]
+    assert after(*['landed']*5) == [(2, 0)]
+    assert after('missed') == [(1, 0)] and after('missed') == [(0, 0)] and after('missed') == [(0, 1)]
+    assert after('landed') == [(0, 0)] and after('missed') == [(0, 1)] and after('missed') == []
 
 
 def test_one_unlucky_miss_never_drops_a_lesson(world):
