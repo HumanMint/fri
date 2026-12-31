@@ -16,9 +16,15 @@ def available(actions):
     if (not isinstance(actions.event, discord.Message) or actions.guild != actions.fri.guild_id or getattr(actions.invitation, 'outside', False)
             or not (actions.turn_context or {}).get('personal_memory', {}).get('enabled')):
         return {}
-    tools = {} if actions.agent.saved_turns.closed() else {'search_memory': {}}
-    if not (actions.private_evidence or (actions.conversation or {}).get('reply_target') or getattr(actions.event, 'reference', None)):
+    tools, ctx = {} if actions.agent.saved_turns.closed() else {'search_memory': {}}, actions.turn_context
+    listed = {r['channel_id'] for r in ctx.get('gene_receipts', ())}  # Every turn starts with these in its sources.
+    replying = (actions.conversation or {}).get('reply_target') or getattr(actions.event, 'reference', None)
+    if not (actions.private_evidence or replying):
         tools.update(remember={}, forget={})
+    elif replying and not (ctx.get('invited_context') or actions.reads or actions.sources - listed or actions.revisions or actions.overview
+                           or actions.history.evidence):  # A Reply is private_evidence from the start, so this asks what was read since.
+        tools.update(remember={})
+    ctx.setdefault('note_counts', ['offered'] if 'remember' in tools else [])
     return tools
 
 
@@ -29,13 +35,15 @@ async def execute(actions, action):
     actions.private_evidence |= kind == 'search_memory'  # Before any wait: what it reads can't be copied into a write.
     original = await actions.event.channel.fetch_message(actions.event.id)
     if original.author.id != actions.user or original.webhook_id or original.content != actions.event.content or (
-            kind != 'search_memory' and original.reference is not None):
+            kind == 'forget' and original.reference is not None):
         return {'blocked': CHANGED}
     if kind == 'search_memory':
         return await search(actions, action, ctx['fence'])
     try:
         return {'blocked': CHANGED} if taken_back(actions) else await (remember if kind == 'remember' else forget)(actions, action, original, ctx)
     except ControllerRejected as exc:
+        if kind == 'remember':
+            ctx['note_counts'].append('refused_words' if 'your own words' in str(exc) else 'refused_other')
         return {'blocked': str(exc)}
 
 
@@ -106,6 +114,7 @@ async def remember(actions, action, original, ctx):
     server = actions.public and server_wide(actions.event.channel) and ctx.get('audience') == 'server' and not ctx['fence'].get('restricted')
     saved = await actions.fri.api('POST', '/chat/memory/remember', {**actions.scope, 'source': discord_source(actions.event).model_dump(), 'revision': actions.revision,
         'category': action['category'], 'note': action['note'], 'request_text': original.content, 'audience': 'server' if server else 'conversation', **actions.summary_generation()})
+    ctx['note_counts'].append('saved')
     return {'kind': 'remember', **saved, 'saved': True}
 
 

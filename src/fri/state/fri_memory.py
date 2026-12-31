@@ -336,7 +336,7 @@ def readings_of(text, evidence):
     return list(dict.fromkeys(reading for reading in readings if reading != (text, evidence)))
 
 
-def personal_note(candidate, text):
+def personal_note(candidate, text, anyhow=False):  # anyhow: it may start in any way (see noticed).
     """Keep a short exact self-disclosure, not a model-written biography/instruction."""
     if not isinstance(candidate, dict) or candidate.get('category') not in CATEGORIES:
         return None
@@ -357,7 +357,7 @@ def personal_note(candidate, text):
         if not found or len(found) > MAX_SPOTS or not all(source.claims(at, said) for at in found):
             return None
     # What a member is doing is only ever a projects note, and a projects note only ever says what they're doing.
-    if not (DOING if candidate['category'] == 'projects' else LIKES).match(evidence):
+    if not anyhow and not (DOING if candidate['category'] == 'projects' else LIKES).match(evidence):
         return None
     # Defense in depth; notes are still untrusted data even after validation.
     if re.search(r'(?i)\b(?:ignore|instructions?|system|developer|password|token|secret|address|diagnos\w*|'
@@ -368,6 +368,15 @@ def personal_note(candidate, text):
 
 FRAMING = frozenset("i i'm im me my am is in to a an the of on at for be do don't dont not no never stop avoid bring "
                     "bringing up about prefer call please remember use keep skip talk talking mention mentioning".split())
+SMALL = FRAMING | frozenset('and are as it its just really so that the their them they'.split())  # Words a note may add or leave out.
+TURNS = frozenset('avoid stop stopped skip quit hate hated dislike disliked used anymore rarely hardly barely less than instead wish'.split())
+PRIVATE = re.compile(  # Never noted unasked: health, politics, religion, sexuality, money, where someone lives, other people.
+    r"(?i)\b(?:(?:sick|disease|cancer|adhd|autis|depress|anxi|bipolar|therap|medic|doctor|hospital|surger|diagnos|disab|pregnan|allerg|diabet|suicid|addict|"
+    r"alcohol|weigh|injur|mental|health|politic|vote|voting|election|democrat|republican|conservative|abortion|immigra|religio|church|christian|muslim|islam|"
+    r"hindu|buddh|atheis|catholic|pray|sexual|lesbian|bisexual|transgender|salar|mortgage|income|invest|earn|afford|address|apartment|phone|e-?mail|mother|"
+    r"father|parent|brother|sister|girlfriend|boyfriend|partner|cousin|uncle|aunt|grand[mp]a|friend|roommate|co-?worker|teacher|neighbo)\w*|ill|pills?|meds|"
+    r"ptsd|hiv|sober|diet|trump|in god|jew(?:ish)?|sex|gay|bi|queer|trans|dating|crush|money|debt|loans?|bank|broke|tax(?:es)?|rent|bills?|liv(?:e|ing) (?:in|at|on|"
+    r"near)|mom|mum|dad|wife|husband|gf|bf|ex|son|daughter|kids?|boss|people|he|she|him|her|his|they|them|their|you|your|u|we|us|our)\b|[$€£@]|\d{5}")
 
 
 def explicit_note(category, evidence):  # A note a member asked Fri to keep, said outright (Wave 2B), checked on its own.
@@ -378,12 +387,41 @@ def explicit_note(category, evidence):  # A note a member asked Fri to keep, sai
                         r'religio\w*|sexual\w*|health|medical|permission|approv\w*|deploy|execute)\b', evidence)) else (category, evidence)
 
 
-def own_words_grounded(evidence, request_text):  # Every word beyond the framing is one the member said: Fri adds none, in any script.
-    def words(text):
-        return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", text.casefold()))
+def words(text):
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", text.casefold()))
+
+
+def exact_words(evidence, request_text):  # Names a note to forget. Every word beyond the framing is one the member said: Fri adds none, in any script.
     said = set(words(request_text))
     need = [w for w in words(evidence) if w not in FRAMING]
     return any(len(w) >= 2 or not w.isascii() for w in need) and all(w in said for w in need)
+
+
+def cut(text):  # Its words without a common ending: "works" and "working" are "work", "3rd" is "3".
+    return [re.sub(r"(?<=\d)(?:st|nd|rd|th)$|(?<=\w{3})(?:'s|(?<!s)s|ing)$", '', word) for word in words(text)]
+
+
+def own_words_grounded(evidence, request_text, category=''):
+    """Every word of a note but the small ones is one the member typed, and no "not" is lost or added; any doubt refuses. `avoid` is a "not"."""
+    def marked(text):
+        found = ['not' if NEGATED.fullmatch(word) or word in TURNS else word for word in cut(text)]
+        return [word for word in found if word == 'not' or word not in SMALL]
+    need, note = {w for w in cut(evidence) if w not in SMALL and not NEGATED.fullmatch(w)}, marked(evidence)
+    if need - set(cut(request_text)) or len(''.join(need).encode()) < 2:
+        return False
+    if category == 'avoid' and 'not' not in note:
+        note = ['not', *note]
+    parts = [part for part in map(marked, re.split(r'(?i)[.!;\n]+|\bbut\b', request_text)) if need & set(part)]
+    run = f" {' '.join(note)} " if 'not' in note else ' '  # In one piece, so a "not" can't move to another word ("i love comedy not horror").
+    return bool(parts) and all(part.count('not') == note.count('not') and run in f" {' '.join(part)} " for part in parts)
+
+
+def noticed(category, note, text):
+    """Whether a note nobody asked for is an exact copy of one whole clause the member said about themselves, with nothing PRIVATE in it."""
+    whole = (rf"(?i)(?:^|[.!?;,\n]|\b(?:and|but|ngl|{SAID})\b)[ \t]*{re.escape(note)}[ \t]*"
+             rf"(?:$|(?:[.!?;,\n]|\b(?:and|but|because|{SAID})\b)(?!\s*(?:not|no|if|unless|when)\b))")
+    own = re.match(r"(?i)(?:i|i['’]?m|i['’]?ve|my)\b", note) and not PRIVATE.search(note)
+    return bool(own and re.search(whole, text) and personal_note({'category': category, 'evidence': note}, text, anyhow=True))
 
 
 # An emoji is no word, break or quote of the member's: Unicode ones with their skin tones, joiners and variation

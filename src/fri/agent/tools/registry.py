@@ -143,7 +143,7 @@ for _spec in (
     ToolSpec('search_memory', text.SEARCH_MEMORY, {**QUERY, 'scope': {'type': 'string', 'enum': ['all', 'turns', 'notes', 'summary']}},
              surface.of('memory', 'search_memory'), module('memory'), required=('query',), validate=within(query=120), read_only_after_history=True),
     ToolSpec('remember', text.REMEMBER, {'category': {'type': 'string', 'enum': list(CATEGORIES)}, 'note': STRING}, surface.of('memory', 'remember'),
-             module('memory'), validate=within(note=180), persistent_write=True, revoked_after_private_read=True),
+             module('memory'), validate=within(note=180), revoked_after_private_read=True),
     ToolSpec('forget', text.FORGET, {'note': STRING, 'category': {'type': 'string', 'enum': ['', *CATEGORIES]}}, surface.of('memory', 'forget'),
              module('memory'), required=('note',), validate=within(note=180), revoked_after_private_read=True),
 ):

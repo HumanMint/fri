@@ -387,6 +387,7 @@ class Store:
                 **self._providers(db),
                 'jobs': {r['state']: r['n'] for r in db.execute(
                     'SELECT state, count(*) AS n FROM jobs GROUP BY state')},
+                'notes': dict(db.execute('SELECT word,sum(n) FROM personal_note_counts GROUP BY word').fetchall()),
             }
 
     def prune_expired(self):
@@ -1380,7 +1381,7 @@ class Store:
                   notes=(), source=None, web_receipt=None, clarification=None,
                   *, response_kind='reply', reaction=None, allow_closing=False, burst=(), provenance=None,
                   reply_message_id=None, verbatim=False, audience='conversation', summary_generation=None,
-                  summary_dependencies=(), drew_on=(), carried_answers=(), parent=None):
+                  summary_dependencies=(), drew_on=(), carried_answers=(), parent=None, note_counts=()):
         # None: a legacy companion that doesn't track sources. A list, even empty, is complete attribution.
         attributed = provenance is not None
         if audience not in ('server', 'conversation') or (audience == 'server' and not channel_id.startswith('public:')):
@@ -1427,7 +1428,8 @@ class Store:
             # after it (a queued message), can't bring them back: like memory off, the turn keeps nothing, and says
             # so (HumanMint/fri#331). Nor can a message of theirs withdrawn before this save landed (gene #90): its
             # exchange went, and this would be it again.
-            from .fri_memory_store import before_erasure, predates
+            from .fri_memory_store import before_erasure, count, predates
+            count(db, *note_counts)
             first = ChatSource.model_validate(burst[0]['source']) if burst else source  # A burst's earliest.
             own = [*([source.id] if source else []), *(row['source']['id'] for row in burst)]
             fenced = self.taken_back(db, guild_id, user_id, own) or self.deleted_anywhere(db, guild_id, own)
@@ -1516,6 +1518,10 @@ class Store:
                        'AND id NOT IN (SELECT id FROM chat_turns WHERE guild_id=? AND channel_id=? '
                        'AND user_id=? ORDER BY id DESC LIMIT 6)',
                        (guild_id, channel_id, user_id, guild_id, channel_id, user_id))
+            if response_kind == 'reply':  # And the one Fri noticed since, told once, where it shows.
+                fresh.update(row[0] for row in db.execute(
+                    'DELETE FROM personal_note_notices WHERE note_id IN (SELECT id FROM personal_notes WHERE guild_id=? AND user_id=? AND channel_id IN (?,?)) '
+                    'RETURNING (SELECT channel_id FROM personal_notes WHERE id=note_id)', (guild_id, user_id, SERVER, channel_id)).fetchall())
             shown = SERVER if SERVER in fresh else channel_id if fresh else scope  # The notice names the wider.
             return {'ok': True, 'first_memory': bool(fresh),
                     'memory_scope': 'server' if shown == SERVER else 'conversation'}
