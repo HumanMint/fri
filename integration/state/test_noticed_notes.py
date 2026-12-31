@@ -31,14 +31,19 @@ KEPT = {
     'remember i like pineapple except on pizza': 'i like pineapple except on pizza', 'remember i like horror. only on halloween': 'i like horror. only on halloween',
     'remember i like horror... not': 'i like horror... not', "i don't\nlike horror": "i don't like horror", 'i like horror? hell no, remember that': 'i like horror? hell no',
     'do i like horror? remember that': 'do i like horror?', 'fri loves jazz, remember that': 'fri loves jazz', 'ok computer is my favorite album, remember that': 'ok computer is my favorite album',
+    'my boss told me i work nights now, remember that': 'my boss told me i work nights now', 'remember people say i hate dogs': 'people say i hate dogs',
+    'fri remember i work nights, my girlfriend thinks its dumb': 'i work nights, my girlfriend thinks its dumb',
+    'remember i work nights, i asked for days but they said no': 'i work nights, i asked for days but they said no',
     'just my sister calls me dan, remember that': 'just my sister calls me dan', "remember that's my cat": "that's my cat", 'remember not to spoil movies': 'not to spoil movies'}
 KEPT |= {said: said for said in (  # No asking words at an end: all of it, "remember" too.
     'on weekends, remember i work nights', 'jake was like, remember i love mondays', 'horror movies tonight? remember i hate them', "i don't eat meat, remember i like tofu",
     'fri skip this, remember that i prefer short answers', 'if i win, remember to call me champ', "i don't remember i like horror", "i eat meat, don't remember that", "please don't bring up league",
+    'you said you would remember i work nights', 'my teacher told me to get glasses, remember i wear glasses', 'kev keeps asking me to raid, remember i hate raids',
+    'everyone says champ, so call me champ', 'people think i love horror, remember i hate it', 'my brother said remember i love mondays',
     'i overslept. remember i work nights. what a day', 'my birthday is march 3 and remember it', 'note taking is my hobby', 'i hate the words sorry and please', 'my cats are kev, ash, fri')}
-REFUSED = [  # Someone else's words, a joke, or nothing the note is about.
-    ('i love mondays', 'jake said "i love mondays"'), ('i love mondays', 'kev: "i love mondays a lot"'), ('i love mondays', 'my brother said remember i love mondays'),
-    ('i hate dogs', 'remember people say i hate dogs'), ('i hate mondays', '> i hate mondays\nfri remember that'), ('i love mondays', 'i love mondays jk'),
+REFUSED = [  # A quote, a joke, or nothing the note is about.
+    ('i love mondays', 'jake said "i love mondays"'), ('i love mondays', 'kev: "i love mondays a lot"'),
+    ('i hate mondays', '> i hate mondays\nfri remember that'), ('i love mondays', 'i love mondays jk'),
     ('i work nights', 'remember i work nights. lol jk'), ('no pineapple', 'please remember no spoilers for me'), ('please remember', 'please remember no spoilers'),
     ('no spoilеrs', 'please remember no spoilers'), (MISO, 'fri remember that'), (MISO, 'fri remember this')]  # A Cyrillic е.
 NOTICED = [

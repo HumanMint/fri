@@ -404,13 +404,12 @@ CLOSE = re.compile(rf"(?i)(?:(?:\s*[,.;!]+|(?<=\?))\s*(?:(?:(?:and|so|also|fri|{
 
 
 def asked_for(note, text):
-    """What to keep when they ask: their whole message, without the asking words at its ends. None: a joke, someone else's words, or not what the note is about."""
+    """What to keep when they ask: their whole message, without the asking words at its ends. None: a joke, a quote, or not what the note is about."""
     if len(said := ' '.join(text.split())) > ROOM:
         return said
     kept = ASK.sub('', CLOSE.sub('', said)).strip(' .!')
     about = (set(re.findall(r"[\w'’]+", words.casefold())) - FRAMING for words in (note, kept))
-    others = NOT_SAID.search(text) or REPORT.search(re.sub(rf"(?i)\bi(?:['’]\w+)?(?: \w+)? (?:{INFLECTED})\b", '', said))
-    return kept if set.intersection(*about) and not others else None
+    return kept if set.intersection(*about) and not NOT_SAID.search(text) else None
 
 
 def noticed(category, note, text):
