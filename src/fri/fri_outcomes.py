@@ -15,6 +15,11 @@ LIMIT = 1800  # UTF-16 units, as Discord counts a message's length.
 ACTIONS = {'work_save': 'saved work', 'schedule_task': 'reminder', 'cancel_task': 'cancel', 'remember': 'note', 'forget': 'forget',
            'gene_command': 'command'}
 GAP, WORD = re.compile(f'[{SPACE}]'), re.compile(f'[^{SPACE}]*')
+# What a cut never splits. Only a code block (group 1) may be cut, at a line's end, and is closed again.
+WHOLE = re.compile(r'(```).*?(?:```|\Z)|\|\|[^|]+\|\||`[^`\n]+`|\[[^\]\n]*\]\([^)\n]*\)|<[^<>\n]{1,100}>|https?://\S+', re.S)
+EDGE = re.compile(f'(?=[{SPACE}])|(?<=[。！？])')
+SENTENCE = re.compile(r'(?<!\be\.g)(?<!\bi\.e)[.!?…。！？][)"\'”’*_~\]]*$')
+HEADING = re.compile(r'#+ .*|(\d+\. )?\*\*[^*]+\*\*|.*:\**|\W*\d+\.')  # Or a list's bare number: no place to end.
 
 
 class Outcome(str, Enum):
@@ -110,6 +115,23 @@ def fit(text, evidence, limit=LIMIT):
             cut = start  # A word holding a link goes whole.
         text, budget = link_posts(text[:cut].rstrip(), evidence), budget-2
     return text
+
+
+def shorten(text, limit=LIMIT):
+    """The model's words in at most `limit` UTF-16 units: up to the last line or sentence that fits, or the last word if
+    that would lose over half. An endless word is cut; '' when only part of a link or code line would fit."""
+    if units(text) <= limit:
+        return text
+    room, held, best = len(clip(text, limit)), list(WHOLE.finditer(text)), (False, 0, '')
+    for cut in (edge.start() for edge in EDGE.finditer(text, 0, room+1)):
+        kept, inside = text[:cut].rstrip(), next((m for m in held if m.start() < cut < m.end()), None)
+        if inside and not (inside[1] and text[cut] == '\n' and '\n' in kept[inside.start():]):
+            continue
+        good = (cut >= room//2 and not HEADING.fullmatch(kept.rsplit('\n', 1)[-1])
+                and (text[cut] == '\n' or bool(SENTENCE.search(kept[-8:]))))
+        kept += '\n```' if inside else ''
+        best = max(best, (good, cut, kept)) if units(kept) <= limit else best
+    return best[2] or text[:next((m.start() for m in held if m.start() < room < m.end()), room)]
 
 
 def one(last):
