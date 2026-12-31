@@ -336,7 +336,7 @@ def readings_of(text, evidence):
     return list(dict.fromkeys(reading for reading in readings if reading != (text, evidence)))
 
 
-def personal_note(candidate, text):
+def personal_note(candidate, text, anyhow=False):  # anyhow: it may start in any way (see noticed).
     """Keep a short exact self-disclosure, not a model-written biography/instruction."""
     if not isinstance(candidate, dict) or candidate.get('category') not in CATEGORIES:
         return None
@@ -357,7 +357,7 @@ def personal_note(candidate, text):
         if not found or len(found) > MAX_SPOTS or not all(source.claims(at, said) for at in found):
             return None
     # What a member is doing is only ever a projects note, and a projects note only ever says what they're doing.
-    if not (DOING if candidate['category'] == 'projects' else LIKES).match(evidence):
+    if not anyhow and not (DOING if candidate['category'] == 'projects' else LIKES).match(evidence):
         return None
     # Defense in depth; notes are still untrusted data even after validation.
     if re.search(r'(?i)\b(?:ignore|instructions?|system|developer|password|token|secret|address|diagnos\w*|'
@@ -368,6 +368,13 @@ def personal_note(candidate, text):
 
 FRAMING = frozenset("i i'm im me my am is in to a an the of on at for be do don't dont not no never stop avoid bring "
                     "bringing up about prefer call please remember use keep skip talk talking mention mentioning".split())
+PRIVATE = re.compile(  # Never noted unasked: health, politics, religion, sexuality, money, where someone lives, other people.
+    r"(?i)\b(?:(?:sick|disease|cancer|adhd|autis|depress|anxi|bipolar|therap|medic|doctor|hospital|surger|diagnos|disab|pregnan|allerg|diabet|suicid|addict|"
+    r"alcohol|weigh|injur|mental|health|politic|vote|voting|election|democrat|republican|conservative|abortion|immigra|religio|church|christian|muslim|islam|"
+    r"hindu|buddh|atheis|catholic|pray|sexual|lesbian|bisexual|transgender|salar|mortgage|income|invest|earn|afford|address|apartment|phone|e-?mail|mother|"
+    r"father|parent|brother|sister|girlfriend|boyfriend|partner|cousin|uncle|aunt|grand[mp]a|friend|roommate|co-?worker|teacher|neighbo)\w*|ill|pills?|meds|"
+    r"ptsd|hiv|sober|diet|trump|in god|jew(?:ish)?|sex|gay|bi|queer|trans|dating|crush|money|debt|loans?|bank|broke|tax(?:es)?|rent|bills?|liv(?:e|ing) (?:in|at|on|"
+    r"near)|mom|mum|dad|wife|husband|gf|bf|ex|son|daughter|kids?|boss|people|he|she|him|her|his|they|them|their|you|your|u|we|us|our)\b|[$€£@]|\d{5}")
 
 
 def explicit_note(category, evidence):  # A note a member asked Fri to keep, said outright (Wave 2B), checked on its own.
@@ -384,6 +391,13 @@ def own_words_grounded(evidence, request_text):  # Every word beyond the framing
     said = set(words(request_text))
     need = [w for w in words(evidence) if w not in FRAMING]
     return any(len(w) >= 2 or not w.isascii() for w in need) and all(w in said for w in need)
+
+
+def noticed(category, note, text):
+    """Whether a note nobody asked for is the member's whole message, exactly: one sentence about themselves with nothing PRIVATE, no quote, question or joke."""
+    return (note == text.strip() and len(note) <= 180 and re.match(r"(?i)(?:fri\b[\s,]*)?(?:i|i['’]?m|i['’]?ve|my)\b", note) is not None and not PRIVATE.search(note)
+            and not re.search(r'(?i)["“”«»?]|[.!;…]\s|\b(?:jk|j/k|sike|kidding)\b|\s/s\b', note)
+            and personal_note({'category': category, 'evidence': note}, text, anyhow=True) is not None)
 
 
 # An emoji is no word, break or quote of the member's: Unicode ones with their skin tones, joiners and variation

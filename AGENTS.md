@@ -6,6 +6,23 @@ and, once it has a token, Gene's coding worker.
 Gene remains the only deployment authority. The companion has no shell, SSH, Docker, GitHub or
 deployment credentials.
 
+## What Fri is for
+
+The owner's words, 2026-12-31: "ai-agent-powered, helpful discord bot, that acts as a friend on the side. it should be
+able to smartly navigate around discord to solve problems with the info fri has access to, apply smartly to gene/the
+runtime, and continuously self audit and improve based on the verbal reactions from the members as fri observes."
+
+Before any work, say which of these it moves:
+
+1. **Solves problems:** looks around Discord by itself and finishes the job.
+2. **Acts on Gene and the runtime:** uses Gene well, notices faults, tries fixes, says honestly what happened.
+3. **Gets better by itself:** watches how members react to it, in words, checks its own work, changes.
+4. **Is a friend:** knows people, keeps it short, sassy, helpful, joins in when it fits.
+
+Fri serves a private server of friends. The code is public only so others can host their own.
+
+## Working here
+
 - Python 3.11; `uv sync --frozen`, `uv run pytest`, `uv run ruff check .`.
 - Full offline verification (unit, state, integration and replay against the in-repo controller, red, ruff):
   `scripts/offline-checks.sh setup` once, then `scripts/offline-checks.sh`. Only the red leg (tests marked
