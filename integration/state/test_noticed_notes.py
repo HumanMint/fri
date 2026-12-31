@@ -78,13 +78,14 @@ def test_words_that_are_not_the_members_own_are_not_kept(note, said):
 
 def test_a_message_over_the_limit_is_refused_with_the_reason_and_never_cut(world):  # noqa: F811
     asked = lambda text: remember_direct(world[1], G, 'public:51', '20', 0, source(age=1, user='20', channel='51'), 'preferences', 'i like chess', text)  # noqa: E731
-    with pytest.raises(ValueError, match='over 180 characters'):
+    with pytest.raises(ValueError, match='Not saved.*over 180 characters'):
         asked('remember i like chess '+'a'*180)
     with pytest.raises(ValueError, match='sensitive'):
         asked('remember i like chess because of my health')
-    for quoted in ('remember my motto is "i like chess, a lot"', 'remember "i like chess, a lot"'):
-        with pytest.raises(ValueError, match='quotation marks'):
-            asked(quoted)
+    for said, named in {'remember my motto is "i like chess, a lot"': 'quotation marks', 'remember i like chess. lol jk': 'joke', 'remember i like chess, see `x`': 'code',
+                        'remember <@5> likes chess': 'mention', 'remember i like chess on https://x.y': 'link'}.items():
+        with pytest.raises(ValueError, match=f'Not saved.*own words.*{named}'):
+            asked(said)
     assert not shown(world[1]) and asked('remember i like chess, a lot')['evidence'] == 'i like chess, a lot'
 
 
