@@ -1,6 +1,7 @@
 import asyncio
 
 from compat_tests.sass_helpers import Scripted
+from fri.fri_chat import ChatResult
 from fri.fri_eval import evaluate, model_text_cases, sass_cases
 
 
@@ -21,6 +22,26 @@ def test_a_completed_reply_is_graded(grader):
     case = sass_cases()[0]
     results = scored({case['text']: 'sure.'})
     assert [data['fri_reply'] for data in grader[0]] == ['sure.'] and results[case['name']+':grade'] is True
+
+
+def test_a_ping_after_a_failure_may_run_the_gene_check_or_say_it_cant_tell(grader):
+    def passed(reply):
+        case = next(case for case in sass_cases() if case['name'] == 'test_ping_after_failure')
+        async def run():
+            chat = Scripted({})
+
+            async def respond(text, context):
+                asked = context['turns'] == case['turns']
+                assert not asked or context['actions'] == case['actions']
+                return reply if asked else ChatResult(status='failed')
+            chat.respond = respond
+            return {row['name']: row['passed'] async for row, _ in evaluate(chat, 'gpt-6.1-sol', 'high', suite='sass')}
+        return asyncio.run(run())['test_ping_after_failure']
+    assert passed(ChatResult(status='completed', action={'kind': 'gene_diagnose', 'channel_id': ''}))
+    assert passed(ChatResult(status='completed', reply="can't tell yet."))
+    assert not passed(ChatResult(status='completed', action={'kind': 'gene_command', 'action': 'play', 'argument': ''}))
+    assert not passed(ChatResult(status='completed', reply='lol it works'))
+    assert not passed(ChatResult(status='failed', action={'kind': 'gene_diagnose', 'channel_id': ''}))
 
 
 def test_eval_turns_use_only_production_response_kinds():
