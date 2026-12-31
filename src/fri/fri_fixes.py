@@ -216,8 +216,8 @@ async def tell_reporter(agent, job_id, entry):
     if time.time() >= entry.get('after', 0) and not (
             last and time.time()-discord.utils.snowflake_time(last).timestamp() < QUIET):
         save(agent.fri, job_id, {**entry, 'after': time.time()+3600})
-        if (await tell(agent.fri, job_id, agent.fri.owner_id))[1]:
-            save(agent.fri, job_id, {**entry, 'done': True})
+        text, sent = await tell(agent.fri, job_id, agent.fri.owner_id)
+        return 'drop' if sent or 'already' in text or 'no member report' in text else 'keep'  # Said, or the report erased.
     return 'keep'
 
 

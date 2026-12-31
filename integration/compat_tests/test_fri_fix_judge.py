@@ -437,6 +437,10 @@ def reported_and_live(world, monkeypatch, works='!highlights'):
     return report, job_id, messages
 
 
+def watching(world):
+    return json.loads((world.fri.data/'gene-fixes.json').read_text())
+
+
 def later(world):
     """An hour on, for the next try."""
     path = world.fri.data/'gene-fixes.json'
@@ -463,6 +467,7 @@ def test_a_reporter_hears_it_once_without_a_tap(world, monkeypatch, works, body)
         later(world)
     [reply] = world.sent
     assert reply['body'] == body and reply['reply_to'] == report.id
+    assert watching(world) == {}  # Nothing left of where they reported it.
     report.add_reaction.assert_not_awaited()  # The 🔧 is for Gene's own errors.
     with world.store.connection() as db:
         assert db.execute('SELECT actor FROM audit WHERE action="requester_notice"').fetchall()[0][0] == 'policy:existing-features-v1'
@@ -498,7 +503,29 @@ def test_a_reporter_hears_it_at_most_once_wherever_fri_stops(world, monkeypatch,
         later(world)
         asyncio.run(step())
     # A claim whose answer was lost may have posted, so that one stays silent.
-    assert len(world.sent) == (0 if stopped == 'after_the_claim' else 1)
+    assert len(world.sent) == (0 if stopped == 'after_the_claim' else 1) and watching(world) == {}
+
+
+def test_a_dm_sent_again_after_the_reply_leaves_no_entry(world, monkeypatch):
+    """Fri stopped before it noted the DM, and the reply went out before the DM's next try."""
+    reported_and_live(world, monkeypatch)
+    asyncio.run(notify_owner(world.fri))
+    asyncio.run(check(world.agent))
+    with world.store.connection() as db:
+        db.execute('UPDATE review_notices SET delivered=0')
+    asyncio.run(notify_owner(world.fri))
+    assert watching(world)
+    asyncio.run(check(world.agent))
+    assert len(world.sent) == 1 and watching(world) == {}
+
+
+def test_an_erased_report_leaves_no_entry_once_the_dm_is_edited(world, monkeypatch):
+    reported_and_live(world, monkeypatch)
+    asyncio.run(notify_owner(world.fri))
+    assert watching(world)
+    world.store.erase_user(str(fixes.MEMBER))
+    asyncio.run(notify_owner(world.fri))
+    assert watching(world) == {} and not world.sent
 
 
 @pytest.mark.parametrize('change', ['left', 'deleted', 'proactive_off', 'erased', 'newer_release', 'expired'])
@@ -522,8 +549,8 @@ def test_a_reporter_who_should_not_hear_it_does_not(world, monkeypatch, change):
     reads = world.room.fetch_message.await_count
     asyncio.run(check(world.agent))
     assert not world.sent and world.room.fetch_message.await_count == reads  # Not tried again before an hour is over.
-    if change == 'expired':
-        assert json.loads((world.fri.data/'gene-fixes.json').read_text()) == {}
+    if change in ('expired', 'erased'):  # Erased: also when no DM had to change for it.
+        assert watching(world) == {}
 
 
 def test_a_refused_reply_is_tried_again_an_hour_later(world, monkeypatch):

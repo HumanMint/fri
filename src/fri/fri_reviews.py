@@ -152,12 +152,12 @@ async def deliver_review(cog, notice):
             previous = await channel.fetch_message(int(notice['message_id']))
         except discord.NotFound:
             pass
-    from .fri_fixes import SOURCE, offers_tell, save, watched
+    from .fri_fixes import SOURCE, offers_tell, save
     job, tell = notice['job'], offers_tell(cog, notice)
     outcome = notice['phase'] in OUTCOMES
-    if outcome and tell and job['id'] not in watched(cog):  # Fri tells the reporter itself (see fri_fixes).
-        source = SOURCE.fullmatch(job['source_url'])
-        save(cog, job['id'], {'channel_id': source['channel'], 'message_id': source['message'], 'marked': True, 'tell': True})
+    if outcome and (tell or job['source_id'].startswith('erased:')):  # Fri tells the reporter itself (see fri_fixes).
+        source = SOURCE.fullmatch(job['source_url'])  # None once erased, which ends the watch.
+        save(cog, job['id'], source and {'channel_id': source['channel'], 'message_id': source['message'], 'marked': True, 'tell': True})
     news = not notice['told'] if outcome else notice['phase'] != 'status' or (
         job['state'] in ('deployed', 'closed', 'failed', 'needs_attention') and not job['source_id'].startswith('erased:'))
     embed, attachment, view = review_message(notice, tell=tell)
