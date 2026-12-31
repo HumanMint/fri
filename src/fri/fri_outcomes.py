@@ -125,7 +125,7 @@ def shorten(text, limit=LIMIT):
         return text
     room, held, best = len(clip(text, limit)), list(WHOLE.finditer(text, 0, limit+2400)), (False, 0, '')  # Past the longest link.
     plain = WHOLE.sub(lambda m: ' '*len(m[0]), text[:limit+2400])+text[limit+2400:]  # Bars in code open no spoiler.
-    for cut in (edge.start() for edge in EDGE.finditer(text, 0, room+1)):
+    for cut in (edge.start() for edge in EDGE.finditer(text, 0, room+1) if edge.start() <= room):
         kept, inside = text[:cut].rstrip(), next((m for m in held if m.start() < cut < m.end()), None)
         if inside and not (inside[1] and text[cut] == '\n' and '\n' in kept[inside.start():]):
             continue

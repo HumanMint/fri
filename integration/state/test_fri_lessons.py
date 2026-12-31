@@ -184,13 +184,24 @@ def test_plain_words_of_feedback_pass_though_the_chat_said_them_and_a_name_still
     assert not fms.wording(text, said, [sorted(said-fms.STOP)[0]])
 
 
+@pytest.mark.parametrize('text, posts, keeps', [
+    ('Offer a couple of real options to pick from.', ['give me a couple of real options'], True), ('Give a proper, honest answer first.', ['i want a proper honest answer'], True),
+    ('Skip the banter and spoilers.', ['skip the banter and spoilers'], True), ("I'd rather be brief, and Fri stays OK.", ['be brief fri'], True),
+    ('Be short with sam.', ['sam hates long replies'], False), ('Joke less about dad.', ['my dad said so'], False), ('Go easy on the divorce.', ['the divorce is hard'], False),
+    ('Say "sure thing" first.', ['ok'], False), ('Keep it short for Marcus.', ['ok'], False), ('Be brief (Marcus asked).', ['ok'], False),
+    ('You never answer my question just joke.', ['you never answer my question just joke'], False), ('Answer my question, then joke.', ['you never answer my question just joke'], True)])
+def test_plain_words_pass_and_names_quotes_and_private_nouns_dont(world, text, posts, keeps):
+    client, store = world
+    assert look(client, store, '20', lesson=add(text), heard=posts)['lesson'] == ('add' if keeps else 'refused')
+
+
 @pytest.mark.parametrize('name', ['Couple', 'Pick', 'Ideas', 'offer.options', 'Suggest'])
 def test_a_member_named_like_a_style_word_still_keeps_a_lesson_out(name):
     text = 'Suggest or offer a couple of ideas or options to pick from.'
     assert fms.wording(text, fms.words(text)) == text and not fms.wording(text, (), [name])
 
 
-@pytest.mark.parametrize('word', ['couple', 'boring', 'real', 'honest', 'sarcastic', 'sassy', 'preachy'])
+@pytest.mark.parametrize('word', ['couple', 'boring', 'sarcastic', 'sassy', 'preachy'])
 def test_a_word_that_could_describe_someone_is_still_refused_from_the_chat(word):
     assert fms.wording(f'Be less {word}.', ()) and not fms.wording(f'Be less {word}.', [word])
 

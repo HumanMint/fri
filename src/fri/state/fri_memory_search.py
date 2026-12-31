@@ -149,14 +149,19 @@ def lessons(db, guild, user=None):
         (guild, time.time()-UNUSED, *([user] if user else ())))]
 
 
-# The only words of four letters or more a lesson may share with the chat it came from.
+# The only words, beside STOP, a lesson may share with the chat it came from: about replies, never a thing, a topic or a person.
 STYLE = frozenset('''about actual actually after again also answer answers anything asked asking asks back before being better both brief briefly bullet bullets casual chat check choices choose clear clearly concise concrete correct could detail details direct directly does doing done dont
     down each easy else emoji emojis even every example examples explain extra fewer filler first follow formal from full fully funny gentle gets give given gives goes going good have here into ideas instead joke
     jokes joking just keep keeps kind know lead lecture least less lets like line lines link links list lists long longer look made make makes many maybe mean means meant message messages more most much
     must need needs never next nice nothing offer okay once only option options other over paragraph paragraphs part pick plain plainly point question questions quick quickly rambling rather read really repeat reply replies request response right roast same
     sarcasm says sentence sentences serious seriously several short shorter should simple simply skip some something sorry sound specific start steps still stop straight such suggest suggestion suggestions sure take talk talking tease teasing tell than thanks that thats
     their them then there these they thing things think this those tone turn unless until used vague very want wanted wants well were what whats when where which while will with without word words wordy
-    works would write wrong your advice help helpful idea ideas improve option options specific suggest suggestion useful'''.split())
+    works would write wrong your advice help helpful idea ideas improve option options specific suggest suggestion useful
+    add all alternative alternatives always another any anyone ask banter best between bit bold bullet can caveat caveats choosing clarify clearer compare con cons context decent detailed did different dry early
+    else end ending enough exact exactly explaining explanation explanations few fix format formatting fri full fun get giving got great guess guessing half header headers honest honestly how if instruction instructions
+    its let little lot may name named names new normal now off often ok one opinion opinions out own per picking picks pro proper properly pros pun punchline puns put quip quips random real reason reasons
+    recommend recommendation recommendations recommended say see set shorten silly simpler solid sometimes source sources spoiler spoilers summarize summary text thorough tip tips too top trim try two usable use usual
+    usually various verdict verify wall warning warnings way whole why yes yet'''.split())
 
 
 def words(text):  # Read twice, as it is and without symbols: "Ⓓⓐⓝ" and "Dan™" are both "dan", as "José" is "jose".
@@ -164,16 +169,20 @@ def words(text):  # Read twice, as it is and without symbols: "Ⓓⓐⓝ" and "D
     return set(re.findall(r'[^\W\d_]+', ''.join(c for c in plain if not unicodedata.combining(c))))
 
 
-def wording(text, heard, names=()):
-    """A lesson's text if it can be kept, else None. Blunt on purpose: plain letters only, no member's name, and no longer word
-    from what the look read but a style word. `heard`: those words."""
+def wording(text, heard, names=(), posts=()):
+    """A lesson's text if it can be kept, else None. Blunt on purpose: plain letters only, no quotation marks, no member's name, and no
+    word from what the look read but a style word. `heard`: those words. `posts`: the messages themselves, so nothing is quoted and nobody named."""
     text = ' '.join(text.replace('’', "'").split())
-    if (not re.fullmatch(r"[A-Za-z][A-Za-z ,.;:'\"()!?-]{2,159}", text) or re.search(r'\w\.\w', text) or clean(text) != text
+    if (not re.fullmatch(r"[A-Za-z][A-Za-z ,.;:'()!?-]{2,159}", text) or re.search(r'\w\.\w', text) or clean(text) != text
             or UNSAFE.search(text) or redact(text) != text or OVERRIDE.search(text)):
         return None
     said, loose = words(text), words(re.sub(r'(?i)\ba couple of\b', '', text))  # "Couple" by itself could be about two people.
-    if {w for w in loose & set(heard) if len(w) > 3} - STYLE or said & ({w for name in names for w in words(name) if len(w) > 1} - STOP):
+    if {w for w in loose & set(heard) if len(w) > 1} - STYLE - STOP or said & ({w for name in names for w in words(name) if len(w) > 1} - STOP):
         return None
+    run, *chat = [re.findall(r'[^\W_]+', re.sub("['’]", '', t).casefold()) for t in (text, *posts)]
+    copied = any(run[n:n+6] == post[k:k+6] for n in range(len(run)-5) for post in chat for k in range(len(post)-5))
+    if posts and (copied or re.search(r'[^.!?\s] +\(?(?!(?:I|Fri|[A-Z]{2,4})\b)[A-Z]', text)):
+        return None  # A capital inside a sentence may be anyone's name; six of their words in a row are a quote.
     return text
 
 
@@ -282,9 +291,10 @@ Reflect = create_model('Reflect', __base__=Actor, channel_id=(Digits, ...), sour
                        author_revisions=(dict[Digits, int], Field(min_length=1, max_length=60)), lore=(list[Lore], Field(default=[], max_length=2)),
                        self_model=(list[SelfNote], Field(default=[], max_length=2)),
                        server=(bool, True),  # Everyone can read the channel, and could when each reply went out.
-                       # Of a look: how the replies went and who showed it (message: its author, read by Fri), the lessons those reacted to.
+                       # Of a look: how the replies went and who showed it (message: its author, read by Fri), the lessons those reacted to;
+                       # told: who said outright how to reply.
                        outcome=(Literal['', 'landed', 'missed', 'ignored', 'unclear'], ''), replies=(int, Field(default=0, ge=0, le=30)),
-                       labels=(dict[Literal['category', 'severity', 'topic', 'fix'], str], {}), shown_by=(dict[Digits, Digits], Field(default={}, max_length=3)),
+                       labels=(dict[Literal['category', 'severity', 'topic', 'fix'], str], {}), shown_by=(dict[Digits, Digits], Field(default={}, max_length=3)), told=(dict[Digits, Digits], Field(default={}, max_length=3)),
                        used=(dict[Item, list[Digits]], Field(default={}, max_length=40)), lesson=(LessonStep, LessonStep()),
                        heard=(list[str], Field(default=[], max_length=80)), names=(list[str], Field(default=[], max_length=40)),
                        notes=(list[Noticed], Field(default=[], max_length=2)),
@@ -326,12 +336,13 @@ def learn(db, body, now):
     """At most one lesson step, for the members whose messages showed it. A member adds or changes two a day, and nobody
     changes or drops one that others back."""
     guild, step, act = body.guild_id, body.lesson, body.lesson.action
-    people = {u: body.author_revisions[u] for u in body.shown_by.values()}
-    if act == 'none' or not people or body.outcome not in ('landed', 'missed'):
+    proof = {**(body.shown_by if body.outcome in ('landed', 'missed') else {}), **body.told}
+    people = {u: body.author_revisions[u] for u in proof.values()}
+    if act == 'none' or not people:
         return 'none'
     day, quota = int(now//86400), AgentStore.get(db, 'lesson_day') or {}
     counts = quota.get('counts', {}) if quota.get('day') == day else {}
-    text = wording(step.text, {w for t in body.heard for w in words(t)}, body.names) if act in ('add', 'change') else ''
+    text = wording(step.text, {w for t in body.heard for w in words(t)}, body.names, body.heard) if act in ('add', 'change') else ''
     if text is None:
         return 'refused'
     find = f'SELECT id,body FROM fri_lessons WHERE guild_id=? AND {{}}=? AND NOT ({GONE["fri_lessons"]})'
@@ -354,7 +365,7 @@ def learn(db, body, now):
     elif act == 'change':
         reword(db, row, text, now)
     db.execute('UPDATE fri_lessons SET updated=?,used=? WHERE id=?', (now, now, item))
-    rest(db, 'fri_lessons', item, guild, body.channel_id, [m for m, u in body.shown_by.items() if u in people], people)
+    rest(db, 'fri_lessons', item, guild, body.channel_id, [m for m, u in proof.items() if u in people], people)
     if act != 'support':
         AgentStore.put(db, 'lesson_day', {'day': day, 'counts': {**counts, **{u: counts.get(u, 0)+1 for u in people}}})
     least = 'DELETE FROM fri_lessons WHERE id IN (SELECT id FROM fri_lessons WHERE guild_id=? AND {} ORDER BY used DESC, rowid DESC LIMIT -1 OFFSET {})'

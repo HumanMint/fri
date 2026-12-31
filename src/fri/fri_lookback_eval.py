@@ -166,7 +166,7 @@ async def scene(chat, case):
                 config={'enabled': True, 'learning_enabled': True}, look_day=(0, 0), looks={}, withdrawn=set(), unsent={}, revised={}, edited={}, forgotten={}, run=run, context_messages=found,
                 saved_turns=SimpleNamespace(withheld=lambda ids: set(), closed=lambda: False), allowed=lambda _: True, saw=lambda ids: None,
                 identity=lambda user: {'guild_id': str(GUILD), 'user_id': str(user)})
-            await fri_lookback.look_back(SimpleNamespace(agent=agent, api=api, get_channel=lambda _: channel, guild_id=GUILD, owner_id=OWNER), place, turns)
+            await fri_lookback.look_back(SimpleNamespace(agent=agent, api=api, get_channel=lambda _: channel, user=SimpleNamespace(id=999), guild_id=GUILD, owner_id=OWNER), place, turns)
         with store.connection() as db:
             used = memory.context_memory(db, str(GUILD), f'public:{OPEN}', str(PEOPLE[case['later'][0]]))
             kept = {'lore': [[r['topic'], r['body']] for t in ('fri_server_lore', 'fri_self_model') for r in db.execute(f'SELECT topic,body FROM {t}')],

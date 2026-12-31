@@ -1,0 +1,120 @@
+"""What members tell Fri outright, or hours later, teaches; only the lesson a reaction was about is marked; plain words don't cost a lesson.
+On the real embedded controller with Discord and the model stubbed (the harness of test_look_back)."""
+import time
+from types import SimpleNamespace
+
+import discord
+import pytest
+from test_friend_memory import GUILD, OTHER, SPEAKER
+from test_look_back import MEANT, SHORT, add, chat, found, last_words, miss
+from test_turn_latency import BOT, CHANNEL
+
+from fri import fri_lookback
+
+OPTIONS = 'Offer a couple of real options to pick from.'
+
+
+def heard(outcome='unclear', told=(), relevant=(), **rest):
+    return {**found(outcome, **rest), 'told': list(told), 'relevant_lessons': list(relevant)}
+
+
+def test_direct_feedback_fri_just_answered_teaches_and_marks_nothing(tmp_path, monkeypatch):
+    async def scenario(talk):
+        await miss(talk, SPEAKER, 'fri how do i cook pasta', 'way too long', add(SHORT))
+        mid = talk.says(SPEAKER, 'fri next time give me a couple of real options')
+        talk.answer = lambda data: heard(told=[mid], relevant=data['fri_replies'][0]['lessons_used'], lesson=add(OPTIONS))
+        await talk.fri_answers(mid, lambda data: 'got it')
+        await talk.look()
+        assert talk.looks[-1].data['fri_replies'][0]['lessons_used']
+        assert {row['body']: (row['backers'], row['helped'], row['hurt']) for row in await talk.lessons()} == {SHORT: (1, 0, 0), OPTIONS: (1, 0, 0)}
+        await talk.fri_answers(talk.says(OTHER, 'fri what should i watch'))
+        assert talk.seen[-1].lessons == []  # Theirs alone.
+        await talk.look()
+        await talk.fri_answers(talk.says(SPEAKER, 'fri what should i watch'))
+        assert set(talk.seen[-1].lessons) == {SHORT, OPTIONS}
+        await talk.unlooked()
+        with talk.env.fri.controller.app.state.store.connection() as db:
+            assert db.execute('SELECT message_id FROM fri_lessons_sources s JOIN fri_lessons l ON l.id=s.item_id WHERE l.body=?', (OPTIONS,)).fetchone()[0] == mid
+        await talk.forget(SPEAKER)
+        assert await talk.lessons() == []
+    chat(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('told', [(), ('question',), ('reply', '5')])
+def test_only_a_members_message_the_look_calls_feedback_teaches(tmp_path, monkeypatch, told):
+    async def scenario(talk):
+        mid = talk.says(SPEAKER, 'fri how do i cook pasta')
+        talk.answer = lambda data: heard('missed', shown_by=[mid], told=[{'question': mid, 'reply': data['fri_replies'][0]['id']}.get(i, i) for i in told], lesson=add(SHORT))
+        await talk.fri_answers(mid)
+        await talk.look()
+        assert [row['body'] for row in await talk.lessons()] == ([SHORT] if told == ('question',) else [])
+    chat(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('then', ['stays', 'deleted', 'erased'])
+def test_a_reply_to_an_old_post_teaches_with_that_post_in_view(tmp_path, monkeypatch, then):
+    async def scenario(talk):
+        env = talk.env
+        may = SimpleNamespace(view_channel=True, read_message_history=True, send_messages=True, add_reactions=True)
+        env.post.channel.permissions_for = lambda _: may
+        monkeypatch.setattr(fri_lookback, 'WAIT', 3600)
+        old = await talk.fri_answers(talk.says(SPEAKER, 'fri how do i cook pasta'), lambda data: 'a very long story about pasta')
+        old.author.id = BOT
+        await talk.unlooked()
+        env.agent.recent[CHANNEL].clear()  # Hours later: gone from the live view.
+        mid = talk.says(SPEAKER, 'that was way too long')
+        talk.posts[int(mid)].reference = SimpleNamespace(message_id=old.id, channel_id=CHANNEL, guild_id=GUILD, resolved=old, cached_message=None,
+                                                         type=discord.MessageReferenceType.reply)
+        talk.answer = lambda data: heard(told=[mid], lesson=add(SHORT))
+        monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
+        await talk.fri_answers(mid, lambda data: 'my bad')
+        if then == 'deleted':
+            env.agent.unsent[old.id] = time.monotonic()
+        elif then == 'erased':
+            await talk.forget(SPEAKER)
+        await talk.look()
+        if then != 'stays':
+            assert not talk.looks and await talk.lessons() == []
+            return
+        assert talk.looks[0].data['messages'] == [{'id': mid, 'by': 'member 1', 'text': 'that was way too long', 'replied_to': 'a very long story about pasta'}]
+        assert [row['body'] for row in await talk.lessons()] == [SHORT]
+    chat(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('outcome', ['missed', 'landed'])
+def test_only_the_lesson_the_reaction_was_about_is_marked(tmp_path, monkeypatch, outcome):
+    async def scenario(talk):
+        for text in (SHORT, MEANT):
+            await miss(talk, SPEAKER, 'fri how do i cook pasta', 'nah', add(text))
+        ids = {row['body']: row['id'] for row in await talk.lessons()}
+        before = {row['body']: (row['helped'], row['hurt']) for row in await talk.lessons()}
+        for relevant in ([], [ids[SHORT]]):  # First a miss over something else, such as a wrong fact.
+            talk.answer = lambda data, relevant=relevant: ({'action': 'none', 'id': '', 'text': '', 'draft': ''} if 'misses' in data  # The daily check.
+                                                           else heard(outcome, shown_by=[last_words(data)], relevant=relevant))
+            await talk.fri_answers(talk.says(SPEAKER, 'fri when was rome founded'))
+            talk.says(SPEAKER, 'thats the wrong year')
+            await talk.look()
+            assert set([look for look in talk.looks if 'fri_replies' in look.data][-1].data['fri_replies'][0]['lessons_used']) == set(ids.values())
+            after = {row['body']: (row['helped'], row['hurt']) for row in await talk.lessons()}
+            assert after[MEANT] == before[MEANT] and (after == before) == (not relevant)
+    chat(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('ping', [f'<@{BOT}>', f'<@!{BOT}>', '@Fri'])
+def test_a_ping_of_fri_itself_leaves_the_second_try_open(tmp_path, monkeypatch, ping):
+    async def scenario(talk):
+        plain = 'Give a straight answer, less dry.'
+        mid = talk.says(SPEAKER, ping+' stop being so sarcastic')
+        monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
+        talk.answer = lambda data: {'text': plain} if 'avoid' in data else heard(told=[mid], lesson=add('Be less sarcastic in replies.'))
+        await talk.fri_answers(mid)
+        await talk.look()
+        assert talk.looks[-1].data['avoid'] == ['sarcastic'] and [row['body'] for row in await talk.lessons()] == [plain]
+        looks = len(talk.looks)
+        for other in (f'<@{OTHER}> says stop being so sarcastic', 'fri call 55512345 and stop being so sarcastic'):  # Anyone else's still closes it.
+            mid = talk.says(OTHER, other)
+            talk.answer = lambda data, mid=mid: heard(told=[mid], lesson=add('Be less sarcastic in replies.'))
+            await talk.fri_answers(mid)
+            await talk.look()
+        assert len(talk.looks) == looks+2 and len(await talk.lessons()) == 1
+    chat(tmp_path, monkeypatch, scenario)
