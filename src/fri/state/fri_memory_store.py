@@ -541,7 +541,7 @@ def remember_direct(store, guild, conversation, user, revision, source, category
     with store.connection() as db:
         source = checked(store, db, guild, conversation, user, revision, source)
         valid = fri_memory.explicit_note(category, note)
-        if not valid or not fri_memory.own_words_grounded(valid[1], request_text):
+        if not valid or not fri_memory.own_words_grounded(valid[1], request_text, category):
             raise ValueError('Say the note in your own words, briefly, with no links or sensitive details')
         stale(store, db, guild, conversation, user, source, parent)
         store._summary_unchanged(db, guild, user, summary_generation)
@@ -556,12 +556,30 @@ def remember_direct(store, guild, conversation, user, revision, source, category
                                  (guild, target, user, *valid)).fetchone()[0], 'category': valid[0], 'evidence': valid[1], 'scope': 'server' if shared else 'here'}
 
 
+def keep_noticed(db, guild, conversation, user, category, note, said, source, *, audience='conversation'):
+    """A fact Fri noticed the member say about themselves, kept as their note. Returns 'saved', 'refused_words' or 'refused_other'. In the caller's
+    transaction, which has checked their privacy and that the message stands. It never pushes another note out."""
+    from .store import Store
+    try:
+        source = ChatSource.model_validate(source).check(guild, conversation, user)
+        if (not conversation.startswith('public:') or source.kind != 'discord_message' or Store.someone_elses_in(db, source.id, user) or
+                predates(db, guild, conversation, user, source) or before_erasure(db, user, source)):
+            return 'refused_other'
+        if not (valid := fri_memory.explicit_note(category, note)) or not fri_memory.noticed(*valid, said):
+            return 'refused_words'
+        target = SERVER if audience == 'server' and category not in fri_memory.CONVERSATION_ONLY else conversation
+        moved(db, guild, target, user, dict(zip(('category', 'evidence'), valid)), 'Their list')
+    except ValueError:
+        return 'refused_other'
+    return 'saved' if save(db, guild, target, user, valid, time.time(), conversation if target == SERVER else None, (), [source.id]) else 'refused_other'
+
+
 def forget_direct(store, guild, conversation, user, revision, source, query, category='', request_text='', parent=None):
     """The one note the member named, removed as My memory's Remove does; none or several changes nothing. They must ask in their own words."""
     if category not in ('', *CATEGORIES):
         raise ValueError('Unknown note category')
     if not (re.search(r"(?i)\b(?:forget|remove|delete|drop|clear|stop|don['’]?t|dont|no\s+longer|never\s+bring|not\s+anymore)\b", request_text)
-            and fri_memory.own_words_grounded(query, request_text)):
+            and fri_memory.exact_words(query, request_text)):
         raise ValueError('Ask directly in your own words to forget that note')
     with store.connection() as db:
         source = checked(store, db, guild, conversation, user, revision, source)

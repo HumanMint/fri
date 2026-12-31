@@ -336,7 +336,7 @@ def readings_of(text, evidence):
     return list(dict.fromkeys(reading for reading in readings if reading != (text, evidence)))
 
 
-def personal_note(candidate, text):
+def personal_note(candidate, text, anyhow=False):  # anyhow: it may start in any way (see noticed).
     """Keep a short exact self-disclosure, not a model-written biography/instruction."""
     if not isinstance(candidate, dict) or candidate.get('category') not in CATEGORIES:
         return None
@@ -357,7 +357,7 @@ def personal_note(candidate, text):
         if not found or len(found) > MAX_SPOTS or not all(source.claims(at, said) for at in found):
             return None
     # What a member is doing is only ever a projects note, and a projects note only ever says what they're doing.
-    if not (DOING if candidate['category'] == 'projects' else LIKES).match(evidence):
+    if not anyhow and not (DOING if candidate['category'] == 'projects' else LIKES).match(evidence):
         return None
     # Defense in depth; notes are still untrusted data even after validation.
     if re.search(r'(?i)\b(?:ignore|instructions?|system|developer|password|token|secret|address|diagnos\w*|'
@@ -378,12 +378,65 @@ def explicit_note(category, evidence):  # A note a member asked Fri to keep, sai
                         r'religio\w*|sexual\w*|health|medical|permission|approv\w*|deploy|execute)\b', evidence)) else (category, evidence)
 
 
-def own_words_grounded(evidence, request_text):  # Every word beyond the framing is one the member said: Fri adds none, in any script.
-    def words(text):
-        return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", text.casefold()))
+def words(text):
+    return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", text.casefold()))
+
+
+def exact_words(evidence, request_text):  # Names a note to forget. Every word beyond the framing is one the member said: Fri adds none, in any script.
     said = set(words(request_text))
     need = [w for w in words(evidence) if w not in FRAMING]
     return any(len(w) >= 2 or not w.isascii() for w in need) and all(w in said for w in need)
+
+
+SMALL = FRAMING | frozenset(f"{SAID.replace('|', ' ')} and are as has have it its so that the their them they just really actually literally totally kinda "
+                            "lowkey ngl lately rn named called".split()) - NAMES  # Words a note may add or leave out.
+OFF = frozenset("avoid stop stopped skip quit hate hates hated dislike dislikes used anymore rarely hardly barely".split())  # Turn a clause around, as "not" does.
+CLAUSE = re.compile(r"(?i)[!?;\n]+|(?<![.\d])\.(?![.\d])|\b(?:but|because|cuz|coz|though|tho|while)\b|(?:,|\b(?:and|so)\b)(?=\s*(?:i|i['’]?m|i['’]?ve|"
+                    r"my|please|remember|no|don['’]?t|never|avoid|stop|skip|love|hate|enjoy|prefer|call)\b)")
+ENDINGS = ((r'(?<=\w\w[^su])s$', ''), (r'(?<=\w\w)ies$', 'y'), (r'(?<=[sxzho])es$', ''), (r'(?<=\w{3})ing$', ''), (r'(?<=\w{3})ing$', 'e'),
+           (r'(?<=\w\w)([^\W\d_])\1ing$', r'\1'), (r"(?<=\d)(?:st|nd|rd|th)$|'s$", ''))
+
+
+def turned(clause):
+    """Each word but the small ones: its forms without an ending, and how it's said: 0 plainly, 1 under a "not" or an OFF word, 2 under both."""
+    said = [(w, {w, *(re.sub(end, to, w) for end, to in ENDINGS if w.isascii())}) for w in words(clause)]
+    marks = [set() for _ in said]
+    for at, (word, forms) in enumerate(said):
+        if (denied := bool(NEGATED.fullmatch(word))) or forms & OFF:  # "comedy not horror" turns what follows, "horror is not for me" all of it.
+            after = forms & (OFF | {'no', 'not', 'without'}) and not (at and said[at-1][0] in PASSIVE) and any(not f & SMALL for _, f in said[at+1:])
+            for mark in marks[at if after else 0:]:
+                mark.add(denied)
+    return [(forms, len(mark)) for (w, forms), mark in zip(said, marks) if not (forms & SMALL or NEGATED.fullmatch(w))]
+
+
+def own_words_grounded(evidence, request_text, category=''):
+    """Every word of a note but the small ones is one the member said, whatever its ending, and said the same way: no "not" is lost or added."""
+    note = [row for clause in CLAUSE.split(evidence) for row in turned(clause)]
+    said = [(forms, how, how or not LIKES.match(clause.strip())) for clause in CLAUSE.split(request_text) for forms, how in turned(clause)]
+    bare = category == 'avoid' and not any(how for _, how in note) and not NEGATED.search(evidence)  # "puns" under `avoid` says "not" itself.
+    has = not {'has', 'have'} & {*words(evidence)} or {'have', 'has', 'got', 'my', "i've", 'ive'} & {*words(request_text)}  # "i want a cat" is no cat.
+    return bool(has) and any(len(w) >= 2 or not w.isascii() for forms, _ in note for w in forms) and all(any(
+        forms & other and (how < 2 and off if bare else how == needed) for other, how, off in said) for forms, needed in note)
+
+
+# Never noted unasked: health, politics, religion, sexuality, money, where someone lives, other people.
+PRIVATE = re.compile(r"(?i)\b(?:(?:sick|disease|cancer|adhd|autis|depress|anxi|bipolar|ptsd|therap|medic|meds|doctor|hospital|surger|diagnos|disab|pregnan|allerg|"
+    r"diabet|asthma|migraine|suicid|addict|alcohol|weigh|injur|mental|health|insomnia|symptom|politic|vote|voting|election|democrat|republican|liberal|conservative|"
+    r"socialis|communis|abortion|immigra|citizen|religio|church|christian|muslim|islam|hindu|buddh|atheis|catholic|synagogue|pray|ramadan|sexual|lesbian|bisexual|"
+    r"transgender|lgbt|asexual|porn|virgin|salar|mortgage|income|paycheck|invest|crypto|earn|afford|address|apartment|postcode|phone|e-?mail|mother|father|parent|"
+    r"brother|sister|sibling|girlfriend|boyfriend|partner|spouse|fianc|cousin|uncle|aunt|grand(?:ma|pa|mo|fa)|niece|nephew|friend|roommate|co-?worker|colleague|"
+    r"teacher|classmate|neighbo)\w*|ill(?:ness)?|pills?|pain(?:s|ful)?|sober|diet|hiv|ocd|trump|biden|visa|jesus|in god|jew(?:s|ish)?|mosque|bible|quran|sex|gay|bi|"
+    r"queer|trans|nonbinary|dating|crush|money|debts?|loans?|wages?|bank|broke|credit|savings?|tax(?:es)?|rent|bills?|zip|(?:i|i'm) (?:\w+ )?liv(?:e|ing)|mom|mum|dad|"
+    r"wife|husband|gf|bf|ex|sis|son|daughters?|kids?|child(?:ren)?|boss|people|everyone|guys|he|she|him|her|his|hers|they|them|their|you|your|u|we|us|our)\b|[$€£@]|\d{5}")
+
+
+def noticed(category, note, text):
+    """Whether a note nobody asked for says one whole clause of the member's own about themselves, with nothing PRIVATE in it."""
+    text, need = text.replace('’', "'"), [forms for forms, _ in turned(note)]
+    return any((own := re.search(r"(?i)\b(?:i'm|i've|im|ive|i|my|me)\b", clause)) and all(forms & NAMES for forms, _ in turned(clause[:own.start()]))
+               and not PRIVATE.search(clause) and len(need) == len(said := turned(claim := clause[own.start():].strip())) and all(a & b for a, (b, _) in zip(
+                   need, said)) and own_words_grounded(note, clause, category) and personal_note({'category': category, 'evidence': claim}, text, True)
+               for clause in CLAUSE.split(text))
 
 
 # An emoji is no word, break or quote of the member's: Unicode ones with their skin tones, joiners and variation
