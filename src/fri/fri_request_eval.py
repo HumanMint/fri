@@ -78,13 +78,13 @@ async def judged(chat, model, effort, case, result, guarded, prompt, data, check
         yield {**row, 'passed': False, 'evidence': {checks: False}}, result
         return
     grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
-    data = {'rubric': case['expect'], 'message': case['text'], **data, 'reply': result.reply}
+    data, paid = {'rubric': case['expect'], 'message': case['text'], **data, 'reply': result.reply}, {}
     verdict, counters, status = await analyze(chat, prompt, data, grader_model, grader_effort, VERDICT,
-                                              encode=model_json, **extra)
+                                              encode=model_json, record=baselines.keep_cost(paid), **extra)
     yield {**row, 'passed': status == 'completed' and verdict.get('verdict') == 'pass',
            'evidence': {checks: True, 'judge': verdict}}, result
     yield ({'name': case['name']+'_judge', 'expect': 'Complete the rubric judgment.', 'passed': status == 'completed'},
-           ChatResult(status=status, counters=counters))
+           ChatResult(status=status, counters=counters, **paid))
 
 
 async def evaluate(chat, model, effort, voice_notes):

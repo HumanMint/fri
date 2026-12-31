@@ -95,8 +95,9 @@ GitHub Actions ([`checks.yml`](../.github/workflows/checks.yml)) runs on pull re
 the real model about fictional conversations and scores the answers. It reads the same controller settings as Fri
 (from the database at `GENE_DB`), makes real model calls
 on whichever provider is configured (an Anthropic key file, or OpenAI on the ChatGPT plan or an API key) and records their usage,
-but never posts to Discord or creates member conversation history. Its graders use the ChatGPT plan unless
-`--grader-provider claude` is given, even with an OpenAI API key set. It isn't part of the offline checks.
+but never posts to Discord or creates member conversation history. Its graders use OpenAI unless
+`--grader-provider claude` is given: with an OpenAI API key set they use it too, and nothing uses the ChatGPT plan;
+without one they use the plan. The `lookback` suite's judge is always Claude. It isn't part of the offline checks.
 
 To compare the server tools' replies with those of `main`, run the `server` suite from a checkout that has it. It
 answers each of its eight frozen scenes twice, once with the request `main` sends (none of the four tools) and once

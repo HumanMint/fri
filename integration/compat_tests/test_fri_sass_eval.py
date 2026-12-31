@@ -17,6 +17,12 @@ def test_every_sass_case_is_scored_and_a_failed_call_fails(grader):
     assert len(results) == len(sass_cases()) and not any(results.values()) and not grader[0]
 
 
+def test_a_completed_reply_is_graded(grader):
+    case = sass_cases()[0]
+    results = scored({case['text']: 'sure.'})
+    assert [data['fri_reply'] for data in grader[0]] == ['sure.'] and results[case['name']+':grade'] is True
+
+
 def test_eval_turns_use_only_production_response_kinds():
     from fri.state.fri_responses import KINDS
     turns = [turn for case in model_text_cases()+sass_cases() for turn in case.get('turns', [])]

@@ -29,6 +29,7 @@ from fri.fri_errors import AuthorErased, ControllerUnavailable
 from fri.fri_provider import BACKUPS, TIERS, cost_micros, route, save_receipt
 from fri.fri_usage import claude_month_to_date
 from fri.fri_web import lookup
+from fri.state.api import ChatUsage
 
 KEY = 'sk-synthetic-openai-key'
 ASTRA, SOL, TERRA = 'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra'
@@ -253,17 +254,85 @@ def test_an_unusable_key_file_sends_nothing_and_never_falls_through_to_the_plan(
     assert 'synth' not in caplog.text + repr(result) + repr(seen) + repr(chat.openai_refused)
 
 
-def test_graders_stay_on_the_plan_and_never_touch_the_keys_state(key):
-    down = {'reason': 'limit', 'at': 1.0}
-    for reply, status, state in ((answer('background'), 'completed', down), ((401, ''), 'failed', None),
-                                 (refusal(429, LIMITS[0]), 'failed', None), (failed(LIMITS[0]), 'failed', None)):
-        chat, sent = openai(reply, token=lambda: 'plan-token')
-        chat.openai_refused, recorded = state, []
-        value = asyncio.run(analyze(chat, 'Grade.', {}, SOL, 'high', SCHEMA, provider='chatgpt',
+def test_graders_use_the_key_with_their_own_model_and_effort_and_never_the_plan(claude, key):  # noqa: F811
+    for model, effort in ((SOL, 'high'), ('gpt-6.1-sol', 'medium'), (TERRA, 'low')):
+        chat, sent = openai(answer('background'))
+        chat.openai_refused, recorded = {'reason': 'limit', 'at': 1.0}, []
+        value = asyncio.run(analyze(chat, 'Grade.', {}, model, effort, SCHEMA, provider='chatgpt',
                                     record=lambda *attempt: recorded.append(attempt)))
-        assert value[2] == status and chat.openai_refused is state
-        assert [(r.headers['authorization'], body(r)['model']) for r in sent] == [('Bearer plan-token', SOL)]
-        assert recorded[0][3].cost_micros is None
+        assert value[2] == 'completed' and chat.openai_refused is None
+        assert [(r.headers['authorization'], body(r)['model'], body(r)['reasoning']) for r in sent] == [
+            ('Bearer ' + KEY, model, {'effort': effort})]
+        assert [(a[:3], a[4]) for a in recorded] == [(('chatgpt', model, effort), None)]
+    assert FakeClaude.requests == []
+
+
+GRADED = {'sass': ':grade', 'requests': '_judge'}  # A suite per judge, and what its rows' names end with.
+VERDICT = 200, sse({'type': 'response.completed', 'response': {'usage': USAGE, 'output': [
+    {'type': 'message', 'content': [{'type': 'output_text', 'text': '{"verdict": "pass", "reason": "fine"}'}]}]}})
+
+
+def graded_run(monkeypatch, tmp_path, suite, *answers, token=no_plan, **options):
+    """An eval whose replies are canned and whose graders are real: the graders' requests, outcomes and receipts."""
+    chat, sent = openai(*answers, token=token)
+
+    async def reply(text, context):
+        return ChatResult(status='completed', reply='sure.', provider='claude', model='claude-opus-5-6')
+    chat.respond = reply
+    cases, _, posted = run_main(monkeypatch, tmp_path, suite=suite, chat=chat, status=CLAUDE, **options)
+    receipts = [report for report in posted if report.get('provider') != 'claude']
+    grades = {name: case for name, case in cases.items() if name.endswith(GRADED[suite])}
+    assert len(grades) == len(receipts) > 5
+    return sent, grades, cases, receipts
+
+
+@pytest.mark.parametrize('suite', GRADED)
+def test_a_grades_request_is_the_same_with_and_without_a_key(claude, key, monkeypatch, tmp_path, suite):  # noqa: F811
+    keyed, *_ = graded_run(monkeypatch, tmp_path, suite, VERDICT)
+    monkeypatch.delenv('FRI_OPENAI_KEY_FILE')
+    plan, *_ = graded_run(monkeypatch, tmp_path, suite, VERDICT, token=lambda: 'plan-token')
+    assert {r.headers['authorization'] for r in keyed} == {'Bearer ' + KEY}
+    assert {r.headers['authorization'] for r in plan} == {'Bearer plan-token'}
+    assert [r.content for r in keyed] == [r.content for r in plan]
+    assert {(body(r)['model'], body(r)['reasoning']['effort']) for r in keyed} == {('gpt-6.1-sol', 'high')}
+
+
+@pytest.mark.parametrize('suite', GRADED)
+def test_a_keyed_grades_cost_reaches_its_receipt(claude, key, monkeypatch, tmp_path, suite):  # noqa: F811
+    _, grades, _, receipts = graded_run(monkeypatch, tmp_path, suite, VERDICT, grader={'model': TERRA, 'effort': 'low'})
+    assert {case['outcome'] for case in grades.values()} == {'pass'}
+    assert {(r['provider'], r['model'], r['effort'], r['cost_micros'], r['status'], r['role']) for r in receipts} == {
+        ('chatgpt', TERRA, 'low', 1265, 'completed', 'evaluation')}
+    assert all(ChatUsage(**r).cost_micros == 1265 for r in receipts)  # The controller takes it.
+
+
+@pytest.mark.parametrize('suite', GRADED)
+def test_without_a_key_the_plan_grades_and_the_receipt_has_no_cost(claude, monkeypatch, tmp_path, suite):  # noqa: F811
+    sent, _, _, receipts = graded_run(monkeypatch, tmp_path, suite, VERDICT, token=lambda: 'plan-token')
+    assert {r.headers['authorization'] for r in sent} == {'Bearer plan-token'}
+    for report in receipts:
+        assert report == {'attempt_id': report['attempt_id'], 'model': 'gpt-6.1-sol', 'effort': 'high', 'role': 'evaluation',
+                          'status': 'completed', 'counters': {'input_tokens': 1000, 'output_tokens': 100,
+                                                              'cached_input_tokens': 300, 'reasoning_output_tokens': None}}
+
+
+def test_a_claude_graders_receipt_is_unchanged(claude, key, monkeypatch, tmp_path):  # noqa: F811
+    FakeClaude.outcome = message('{"verdict": "pass", "reason": "fine"}')
+    sent, _, _, receipts = graded_run(monkeypatch, tmp_path, 'sass', VERDICT, grader={'provider': 'claude'})
+    assert sent == [] and FakeClaude.requests and not [r for r in receipts if 'provider' in r or 'cost_micros' in r]
+
+
+@pytest.mark.parametrize('suite', GRADED)
+@pytest.mark.parametrize('refused', [None, (401, ''), refusal(429, LIMITS[0]), failed(LIMITS[0])])
+def test_a_refused_or_missing_key_leaves_the_grade_unresolved(claude, key, monkeypatch, tmp_path, suite, refused):  # noqa: F811
+    if refused is None:
+        key.unlink()
+    sent, grades, cases, receipts = graded_run(monkeypatch, tmp_path, suite, refused or VERDICT)
+    assert {r.headers['authorization'] for r in sent} == ({'Bearer ' + KEY} if refused else set())
+    assert {(case['outcome'], case['reason']) for case in grades.values()} == {('unresolved', 'grader_failed')}
+    assert suite != 'requests' or {case['outcome'] for case in cases.values()} == {'unresolved'}
+    assert {r['status'] for r in receipts} == {'failed'} and not [r for r in receipts if 'cost_micros' in r]
+    assert FakeClaude.requests == []
 
 
 # Without a key.

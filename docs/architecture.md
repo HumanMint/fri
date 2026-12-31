@@ -109,13 +109,14 @@ A Python 3.11 package with one process per installation (`fri`, or `python -m fr
   as the fallback, on the ChatGPT plan (`subscription.py`, `FRI_CHATGPT_AUTH`). A billing or auth failure on
   Claude fails over to OpenAI, skips Claude for 15 minutes and tells the owner once a day. A monthly soft spend
   guard also moves traffic to OpenAI. Model tiers map between providers in `fri_provider.py`.
-- **OpenAI API key (optional).** With `FRI_OPENAI_KEY_FILE` set, every OpenAI call except the evals' plan
-  graders uses the key in that file and never the plan, even when the key is missing or refused. While Claude
+- **OpenAI API key (optional).** With `FRI_OPENAI_KEY_FILE` set, every OpenAI call, the evals' graders
+  included, uses the key in that file and never the plan, even when the key is missing or refused. While Claude
   is the chosen provider, the backup follows the Claude model chosen for the call: an Opus model is backed up
   by `gpt-6.3-astra` at the call's own effort, a Sonnet model by `gpt-6.2-sol` at medium, a Haiku model by
   `gpt-6.1-terra` at medium. When OpenAI is the chosen provider, the stored OpenAI model and effort are used.
   Each call's cost is recorded, and a refused key, or one out of credit or over its limit, is told to the owner
-  once a day. Without the setting the plan is used, with the stored model and effort.
+  once a day. The graders keep their own model and effort. Without the setting the plan is used, by the graders too, with
+  the stored model and effort.
 - **Voice.** `src/fri/persona/` (`core.py`, `assemble.py`, `rules.py`) defines the persona: casual,
   lowercase, deadpan, sassy; earnest and result-first when someone is working on a project; serious when
   the moment is. `fri_chat.py` re-exports `VOICE` and `INSTRUCTIONS`. The owner can add voice notes as a

@@ -16,13 +16,23 @@ SUITES |= {'requests': ('fri_request_eval', 'cases'), 'loops': ('fri_loops_eval'
 
 def grader_for(chat, model, effort):
     """(model, effort, analyze keyword arguments) for a judge call: the run's grader when main set one, else
-    the ChatGPT plan at the reply's model and effort, as before. Claude grading goes through analyze's own
-    provider seam; provider_config only names the model, since route() would otherwise pick from its tier map."""
+    OpenAI (the API key when one is set, else the ChatGPT plan) at the reply's model and effort. Claude grading goes
+    through analyze's own provider seam; provider_config only names the model, since route() would otherwise pick
+    from its tier map."""
     grader = getattr(chat, 'grader', None) or {'provider': 'chatgpt', 'model': model, 'effort': effort}
     extra = {'provider': grader['provider']}
     if grader['provider'] == 'claude':
         extra['provider_config'] = {'claude_chat_model': grader['model']}
     return grader['model'], grader['effort'], extra
+
+
+def keep_cost(paid):
+    """analyze's `record` for a judge call: fills `paid` with what the judge's own ChatResult says of an answer
+    billed to the OpenAI API key. The plan has no cost, so its receipt stays bare; so does a Claude grader's."""
+    def record(provider, model, effort, attempt, failover):
+        if provider == 'chatgpt' and attempt.cost_micros is not None:
+            paid.update(provider=provider, model=model, effort=effort, cost_micros=attempt.cost_micros)
+    return record
 
 
 def outcomes(entries, responder):

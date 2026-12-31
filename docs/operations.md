@@ -1013,8 +1013,9 @@ place an OpenAI API key in another such file and point `FRI_OPENAI_KEY_FILE` at 
 obtain subscription authorization on a trusted machine only if supported for the account and
 transfer the entire identity/session bundle securely. Adapt all paths/network names to the installation; do not expose controller access publicly.
 
-With `FRI_OPENAI_KEY_FILE` set, Fri uses that key for its OpenAI calls and never the subscription, even when the
-file is missing or the key is refused; only the evals' plan graders still sign in with the subscription. The key is
+With `FRI_OPENAI_KEY_FILE` set, Fri uses that key for its OpenAI calls, the evals' graders included, and never the
+subscription, even when the file is missing or the key is refused. Without it, the graders use the subscription too. A
+grade the key couldn't pay for or sign in to is unresolved, never a miss. The key is
 read on every call, so a replaced file needs no restart. OpenAI stops calls at a spending limit only when
 "Enforce a hard limit" is on, or when the key itself has a hard limit, and spend can go slightly over it before
 they stop. Fri DMs the owner, at most once per UTC day, when the key is missing or refused (401 or 403) or its credit or
