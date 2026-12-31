@@ -544,8 +544,10 @@ def remember_direct(store, guild, conversation, user, revision, source, category
     with store.connection() as db:
         source = checked(store, db, guild, conversation, user, revision, source)
         valid = fri_memory.explicit_note(category, note)
-        if not valid or not fri_memory.own_words_grounded(valid[1], request_text, category):
+        if not valid:
             raise ValueError('Say the note in your own words, briefly, with no links or sensitive details')
+        if not fri_memory.asked_for(valid[1], request_text):
+            raise ValueError('Not their own words: copy the whole sentence after the asking words exactly, to its end, and try once more')
         stale(store, db, guild, conversation, user, source, parent)
         store._summary_unchanged(db, guild, user, summary_generation)
         store._dependencies_unchanged(db, guild, summary_dependencies)
@@ -589,7 +591,7 @@ def forget_direct(store, guild, conversation, user, revision, source, query, cat
     if category not in ('', *CATEGORIES):
         raise ValueError('Unknown note category')
     if not (re.search(r"(?i)\b(?:forget|remove|delete|drop|clear|stop|don['’]?t|dont|no\s+longer|never\s+bring|not\s+anymore)\b", request_text)
-            and fri_memory.exact_words(query, request_text)):
+            and fri_memory.own_words_grounded(query, request_text)):
         raise ValueError('Ask directly in your own words to forget that note')
     with store.connection() as db:
         source = checked(store, db, guild, conversation, user, revision, source)

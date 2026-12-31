@@ -57,7 +57,7 @@ async def execute(actions, action):
         return {'blocked': CHANGED} if taken_back(actions) else await (remember if kind == 'remember' else forget)(actions, action, original, ctx)
     except ControllerRejected as exc:
         if kind == 'remember':
-            ctx['note_counts'].append('refused_words' if 'your own words' in str(exc) else 'refused_other')
+            ctx['note_counts'].append('refused_words' if 'own words' in str(exc) else 'refused_other')
         return {'blocked': str(exc)}
 
 

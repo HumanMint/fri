@@ -271,7 +271,7 @@ def test_an_older_controller_writing_in_a_rollback_window_leaves_the_indexes_rig
         db.execute("INSERT INTO fri_turns_fts(fri_turns_fts, rank) VALUES ('integrity-check', 1)")
 
 
-def remembered(store, category='preferences', note='no spoilers', text='please remember no spoilers for me', conv='public:51',
+def remembered(store, category='preferences', note='no spoilers', text='please remember no spoilers', conv='public:51',
                **extra):
     return remember_direct(store, G, conv, '20', 0, source(age=1, user='20', channel=conv[7:]), category, note, text, **extra)
 
@@ -288,13 +288,13 @@ def test_preferences_and_avoid_are_kept_in_the_members_own_words(world):
     assert not own_words_grounded('please remember', 'please remember no spoilers for me')  # Framing alone says nothing.
     here = remembered(store)
     assert (here['scope'], here['evidence']) == ('here', 'no spoilers')
-    shared = remembered(store, 'avoid', 'puns', 'avoid puns with me', audience='server')
+    shared = remembered(store, 'avoid', 'puns', 'note puns', audience='server')
     assert shared['scope'] == 'server'
     kept = {row['evidence']: row for row in entries(store, G, 'public:51', '20')['entries']}
     assert kept['no spoilers']['scope'] == 'public:51' and kept['puns']['scope'] == 'server'
     row = sql(store, 'SELECT sources,provenance,origin FROM personal_notes WHERE id=?', shared['id'])[0]
     assert (row['provenance'], row['origin']) == ('[]', 'public:51') and len(row['sources']) > 2
-    dm = remember_direct(store, G, 'private:7', '20', 0, source(age=1, user='20', channel='7'), 'avoid', 'puns', 'avoid puns',
+    dm = remember_direct(store, G, 'private:7', '20', 0, source(age=1, user='20', channel='7'), 'avoid', 'puns', 'note puns',
                          audience='server')
     assert dm['scope'] == 'here'  # Only a public channel reaches the profile.
     # My memory's Replace keeps working on them, and holds them to the same plain checks.
@@ -332,7 +332,7 @@ def test_remembering_fails_closed(world, trouble):
             sql(store, "INSERT INTO personal_erasures VALUES ('20',?)", time.time()+60)
         case 'summary':
             with pytest.raises(Conflict):
-                remember_direct(store, G, 'public:51', '20', 0, said, 'avoid', 'puns', 'avoid puns', summary_generation=4)
+                remember_direct(store, G, 'public:51', '20', 0, said, 'avoid', 'puns', 'note puns', summary_generation=4)
             return
         case 'ungrounded':
             note = 'no pineapple'
@@ -346,8 +346,8 @@ def test_remembering_fails_closed(world, trouble):
 def test_forgetting_one_named_note_removes_it_like_my_memory_does(world):
     _, store = world
     remembered(store, 'preferences', 'no spoilers', 'no spoilers')
-    remembered(store, 'avoid', 'spoiler talk', 'avoid spoiler talk')
-    remembered(store, 'avoid', 'puns', 'avoid puns')
+    remembered(store, 'avoid', 'spoiler talk', 'note spoiler talk')
+    remembered(store, 'avoid', 'puns', 'note puns')
     say(store, 'something I said', user='20')
     ask_to = lambda query, category='', revision=0, user='20', text=None: forget_direct(  # noqa: E731
         store, G, 'public:51', user, revision, source(age=1, user=user, channel='51'), query, category, text or f'forget {query}')
@@ -665,7 +665,7 @@ def test_words_are_grounded_in_any_script_and_a_lookalike_never_passes():
 
 def test_a_curly_apostrophe_still_asks_to_forget(world):
     _, store = world
-    remembered(store, 'avoid', 'league', 'avoid league')
+    remembered(store, 'avoid', 'league', 'note league')
     say(store, 'something I said', user='20')
     done = forget_direct(store, G, 'public:51', '20', 0, source(age=1, user='20', channel='51'), 'league', '', 'don’t bring up league')
     assert done['removed']['evidence'] == 'league'
@@ -680,7 +680,7 @@ def test_notes_are_kept_only_from_a_message_that_still_stands_and_follows_a_remo
         remember_direct(store, G, 'public:51', '20', 0, said, 'preferences', 'no spoilers', 'remember no spoilers', parent='60')
     with pytest.raises(ValueError, match='edited or deleted'):
         forget_direct(store, G, 'public:51', '20', 0, said, 'spoilers', '', 'forget spoilers', parent='60')
-    remembered(store, 'avoid', 'puns', 'avoid puns')
+    remembered(store, 'avoid', 'puns', 'note puns')
     forget_direct(store, G, 'public:51', '20', 0, source(age=1, user='20', channel='51'), 'puns', '', 'forget puns')
     with pytest.raises(ValueError, match='before a removal'):
-        remember_direct(store, G, 'public:51', '20', 1, source(age=5, user='20', channel='51'), 'avoid', 'puns', 'avoid puns')
+        remember_direct(store, G, 'public:51', '20', 1, source(age=5, user='20', channel='51'), 'avoid', 'puns', 'note puns')
