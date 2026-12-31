@@ -22,7 +22,7 @@ SITE, NOTHING = 'https://discord.com/channels', ' Nothing was made.'
 UNSURE = {'uncertain': 'Discord did not confirm it. Look in the channel first.'}
 ASKED = {'open_thread': r'(?i)\bthreads?\b', 'make_poll': r'(?i)\b(poll|vote|survey)s?\b', 'pin_message': r'(?i)\bpin\b'}
 NEEDS = {'open_thread': ['create_public_threads'], 'make_poll': ['send_messages', 'create_polls'], 'pin_message': ['pin_messages']}
-QUOTED = re.compile(r'^\s*>>>.*|^\s*>[^\n]*|```.*?```', re.M | re.S)  # Someone else's words, or an example.
+QUOTED = re.compile(r'^\s*>>>.*|^\s*>[^\n]*|```.*?```|`[^`\n]*`', re.M | re.S)  # Someone else's words, or an example.
 DONE = deque(maxlen=500)  # Messages that already had their one try, so one heard again makes nothing more.
 
 
@@ -109,7 +109,7 @@ async def lacking(actions, needs):
     channel = await fri.fetch_channel(actions.event.channel.id)
     parent = await fri.fetch_channel(channel.parent_id) if isinstance(channel, discord.Thread) else channel
     parent = with_roles(parent, await guild.fetch_roles())
-    needs = [need+'_in_threads'*(need == 'send_messages' and isinstance(channel, discord.Thread)) for need in needs]
+    needs = [need+'_in_threads'*(need == 'send_messages' and isinstance(channel, discord.Thread)) for need in needs]+['manage_threads']*getattr(channel, 'locked', False)
     for who, user in (('you', actions.user), ('i', fri.user.id)):
         rights = parent.permissions_for(await guild.fetch_member(user))
         if missing := [need.replace('_', ' ').title().replace(' In ', ' in ') for need in needs if not getattr(rights, need)]:

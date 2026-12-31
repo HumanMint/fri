@@ -62,7 +62,7 @@ class World:
     """One server as Discord has it, the message that asks, and what is sent."""
 
     def __init__(self, monkeypatch, text='fri hi', *, member=BASE | MAKING, bot=BASE | MAKING, everyone=P.none(), user_id=MEMBER,
-                 roles=(), channels=None, public=True, thread=None, reply_to=None, answer=None, dm=False):
+                 roles=(), channels=None, public=True, thread=None, locked=False, reply_to=None, answer=None, dm=False):
         state = self.state = ConnectionState(dispatch=lambda *a, **k: None, handlers={}, hooks={}, http=MagicMock(), intents=discord.Intents.none())
         state.user = discord.ClientUser(state=state, data={**user(BOT, True), 'verified': True, 'mfa_enabled': False})
         roles = [role(GUILD, '@everyone', everyone, 0), role(20, f'{SECRET} asker', member), role(21, f'{SECRET} fri', bot), *roles]
@@ -75,7 +75,7 @@ class World:
         here = made.get(HERE)
         if thread:
             here = discord.Thread(guild=guild, state=state, data={'id': '777', 'parent_id': str(HERE), 'owner_id': '1', 'name': 't', 'type': thread,
-                'message_count': 1, 'member_count': 1, 'thread_metadata': {'archived': False, 'auto_archive_duration': 60,
+                'message_count': 1, 'member_count': 1, 'thread_metadata': {'archived': False, 'locked': locked, 'auto_archive_duration': 60,
                                                                           'archive_timestamp': '2026-12-01T00:00:00+00:00'}})
             made[777] = here
         self.sent, self.answer, self.posts, self.edit = [], answer or (lambda request: httpx.Response(200, json={'id': '888'})), {}, lambda: None
@@ -177,6 +177,15 @@ def test_in_a_thread_a_poll_needs_the_right_to_send_there(monkeypatch):
     assert set(fri_server.available(ask(monkeypatch, POLL, thread=12).actions)) == {'server_look'}  # A private one.
 
 
+@pytest.mark.parametrize('action', [POLL, PIN], ids=lambda action: action['kind'])
+def test_in_a_locked_thread_only_a_member_who_may_manage_threads_gets_one(monkeypatch, action):
+    options = {'thread': 11, 'locked': True, 'bot': P(administrator=True)}
+    world = ask(monkeypatch, action, **options)
+    assert world.run(action) == {'blocked': 'you need Manage Threads here. Nothing was made.'} and not world.sent
+    world = ask(monkeypatch, action, **options, member=BASE | MAKING | P(manage_threads=True))
+    assert 'url' in world.run(action) and len(world.sent) == 1
+
+
 def test_only_where_fri_may_chat(monkeypatch):
     world = ask(monkeypatch, POLL)
     world.agent.allowed = lambda channel: False
@@ -247,7 +256,7 @@ def test_one_message_gets_one_of_the_three(monkeypatch):
 
 
 @pytest.mark.parametrize('text', ['fri we should pick a game sometime', '> fri make a poll\nlol what is this', '>>> hey\nfri make a poll',
-                                  'fri what does this do ```make a poll```'])
+                                  'fri what does this do ```make a poll```', 'fri what does `make a poll` do'])
 def test_only_the_members_own_words_ask(monkeypatch, text):
     world = ask(monkeypatch, POLL, text=text)
     assert world.run(POLL)['blocked'].startswith('Their own current message') and not world.sent
