@@ -4,6 +4,7 @@ A note's scope is the conversation it may appear in, or SERVER: the member's pro
 everyone in the server could read it, which follows them into every conversation in that server.
 """
 
+import contextlib
 import hashlib
 import json
 import re
@@ -46,6 +47,8 @@ def initialize(db):
     # controller never reads or drops.
     db.execute('CREATE TABLE IF NOT EXISTS personal_cutoff_floors (guild_id TEXT,channel_id TEXT,user_id TEXT,'
                'digest TEXT,at REAL NOT NULL,PRIMARY KEY(guild_id,channel_id,user_id,digest))')
+    db.execute('CREATE TABLE IF NOT EXISTS personal_note_notices (note_id INTEGER PRIMARY KEY REFERENCES personal_notes(id) ON DELETE CASCADE)')
+    db.execute('CREATE TABLE IF NOT EXISTS personal_note_counts (day TEXT,word TEXT,n INTEGER NOT NULL,PRIMARY KEY(day,word))')
     floor_triggers(db)
     reconcile(db)
 
@@ -556,22 +559,29 @@ def remember_direct(store, guild, conversation, user, revision, source, category
                                  (guild, target, user, *valid)).fetchone()[0], 'category': valid[0], 'evidence': valid[1], 'scope': 'server' if shared else 'here'}
 
 
+def count(db, *results):  # One more of each today: numbers alone, never whose or where.
+    db.executemany("INSERT INTO personal_note_counts VALUES (date('now'),?,1) ON CONFLICT(day,word) DO UPDATE SET n=n+1", [(word,) for word in results])
+    db.execute("DELETE FROM personal_note_counts WHERE day<date('now','-30 days')")
+
+
 def keep_noticed(db, guild, conversation, user, category, note, said, source, *, audience='conversation'):
-    """A fact Fri noticed the member say about themselves, kept as their note. Returns 'saved', 'refused_words' or 'refused_other'. In the caller's
-    transaction, which has checked their privacy and that the message stands. It never pushes another note out."""
+    """A fact Fri noticed the member say, kept as their note: 'saved', 'refused_words' or 'refused_other'. The caller has checked their privacy."""
     from .store import Store
-    try:
+    result, target = 'refused_other', SERVER if audience == 'server' and category not in fri_memory.CONVERSATION_ONLY else conversation
+    with contextlib.suppress(ValueError):  # Someone else's or a malformed source, or a full list.
         source = ChatSource.model_validate(source).check(guild, conversation, user)
-        if (not conversation.startswith('public:') or source.kind != 'discord_message' or Store.someone_elses_in(db, source.id, user) or
-                predates(db, guild, conversation, user, source) or before_erasure(db, user, source)):
-            return 'refused_other'
         if not (valid := fri_memory.explicit_note(category, note)) or not fri_memory.noticed(*valid, said):
-            return 'refused_words'
-        target = SERVER if audience == 'server' and category not in fri_memory.CONVERSATION_ONLY else conversation
-        moved(db, guild, target, user, dict(zip(('category', 'evidence'), valid)), 'Their list')
-    except ValueError:
-        return 'refused_other'
-    return 'saved' if save(db, guild, target, user, valid, time.time(), conversation if target == SERVER else None, (), [source.id]) else 'refused_other'
+            result = 'refused_words'
+        elif (conversation.startswith('public:') and source.kind == 'discord_message' and not Store.someone_elses_in(db, source.id, user)
+                and not predates(db, guild, conversation, user, source) and not before_erasure(db, user, source)):
+            moved(db, guild, target, user, {'category': category, 'evidence': valid[1]}, 'Their list')
+            first = not db.execute('SELECT 1 FROM personal_notes WHERE guild_id=? AND channel_id=? AND user_id=?', (guild, target, user)).fetchone()
+            if save(db, guild, target, user, valid, time.time(), conversation if target == SERVER else None, (), [source.id]):
+                result = 'saved'  # Their first here: Fri's next saved reply to them says so (see Store.save_chat).
+                db.execute('INSERT INTO personal_note_notices SELECT id FROM personal_notes WHERE ? AND guild_id=? AND channel_id=? AND user_id=?',
+                           (first, guild, target, user))
+    count(db, result)
+    return result
 
 
 def forget_direct(store, guild, conversation, user, revision, source, query, category='', request_text='', parent=None):
