@@ -1,6 +1,7 @@
 """Fri's look back after a conversation: what members' reactions teach, on the real embedded controller, with Discord and the model
 stubbed (the harness of test_friend_memory). The model's answers here are made up: these tests are about the rules in code."""
 import asyncio
+import re
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -32,6 +33,7 @@ class Chatting:
 
     def __init__(self, env, monkeypatch):
         self.env, self.posts, self.age, self.looks, self.answer = env, {}, 200, [], None
+        self.meanwhile = None  # Called once the turn's context is read, right before the last checks.
         self.monkeypatch, self.seen, self.revisions = monkeypatch, [], {}
         env.agent.config.update(enabled=True, learning_enabled=True)
         monkeypatch.setattr(fri_lookback, 'WAIT', 0)
@@ -69,9 +71,12 @@ class Chatting:
         self.posts[sent.id] = sent
 
         async def respond(chat, text, context, *, ready=None):
+            if self.meanwhile:
+                self.meanwhile()
             await ready()
             turn = fri_chat.legacy_turn(text, context)
-            self.seen.append(SimpleNamespace(data=turn.data, system=''.join(p.content for p in assemble(turn, provider='claude') if p.role.value == 'system')))
+            said = {role: ''.join(p.content for p in assemble(turn, provider='claude') if p.role.value == role) for role in ('system', 'developer')}
+            self.seen.append(SimpleNamespace(data=turn.data, system=said['system'], lessons=re.findall('^- "(.*)"$', said['developer'], re.M)))
             return ChatResult(status='completed', reply=write(turn.data), response_kind='reply')
         self.monkeypatch.setattr(Chat, 'respond', respond)
 
@@ -140,7 +145,7 @@ SHORT, MEANT = 'Keep replies to a line or two.', 'Answer the actual question bef
 def test_a_reaction_changes_fris_next_reply_to_that_member(tmp_path, monkeypatch, reaction, lesson, before, after):
     async def scenario(talk):
         def write(data):
-            return after if lesson in data.get('lessons_from_reactions', ()) else before
+            return after if lesson in talk.seen[-1].lessons else before
         talk.answer = lambda data: found(shown_by=[last_words(data)], lesson=add(lesson))
         monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
         first = await talk.fri_answers(talk.says(SPEAKER, 'fri how do i cook pasta'), write)
@@ -149,7 +154,7 @@ def test_a_reaction_changes_fris_next_reply_to_that_member(tmp_path, monkeypatch
         assert first.content == before
         assert (await talk.fri_answers(talk.says(OTHER, 'fri how do i cook rice'), write)).content == before  # One backer: nobody else yet.
         assert (await talk.fri_answers(talk.says(SPEAKER, 'fri and the sauce'), write)).content == after
-        assert 'lessons_from_reactions is' in talk.seen[-1].system and 'lessons_from_reactions is' not in talk.seen[0].system
+        assert talk.seen[-1].lessons == [lesson] and talk.seen[-1].system == talk.seen[0].system
         look = talk.looks[0]
         assert look.model == 'gpt-6.1-terra' and look.effort == 'low'
         assert [m['text'] for m in look.data['messages']] == ['fri how do i cook pasta', reaction] and look.data['fri_replies'][0]['text'] == before
@@ -165,7 +170,7 @@ def test_a_second_member_who_reacts_the_same_way_makes_the_lesson_everyones(tmp_
         assert talk.looks[-1].data['lessons'] == [{'id': lesson['id'], 'text': SHORT}]
         assert (await talk.lessons())[0]['backers'] == 2
         await talk.fri_answers(talk.says(THIRD, 'fri whats up'))
-        assert talk.seen[-1].data['lessons_from_reactions'] == [SHORT]
+        assert talk.seen[-1].lessons == [SHORT]
     chat(tmp_path, monkeypatch, scenario)
 
 
@@ -177,7 +182,7 @@ def test_one_troll_in_five_messages_moves_only_what_fri_says_to_them(tmp_path, m
             kept |= {(row['body'], row['backers']) for row in await talk.lessons()}
         assert kept == {('Reply in rhymes.', 1), ('Reply angrily.', 1)}  # Two a day, whatever they say, and for them alone.
         await talk.fri_answers(talk.says(OTHER, 'fri whats up'))
-        assert 'lessons_from_reactions' not in talk.seen[-1].data
+        assert talk.seen[-1].lessons == []
     chat(tmp_path, monkeypatch, scenario)
 
 
@@ -227,6 +232,19 @@ def test_what_changes_during_the_wait_or_the_call_is_never_learned_from(tmp_path
         assert await talk.lessons() == []
         if when == 'waiting':  # Nor did the model read it.
             assert all('way too long' not in str(look.data) for look in talk.looks)
+    chat(tmp_path, monkeypatch, scenario)
+
+
+def test_a_lesson_whose_source_is_withheld_right_before_the_request_stays_out(tmp_path, monkeypatch):
+    async def scenario(talk):
+        said = await miss(talk, SPEAKER, 'fri how do i cook pasta', 'way too long', add(SHORT))
+        monkeypatch.setattr(fri_lookback, 'WAIT', 3600)
+        await talk.fri_answers(talk.says(SPEAKER, 'fri and the sauce'))
+        assert talk.seen[-1].lessons == [SHORT]
+        talk.meanwhile = lambda: talk.env.agent.saved_turns.marked.update({said: time.time()})
+        await talk.fri_answers(talk.says(SPEAKER, 'fri and the salt'))
+        assert len(talk.seen) == 3 and talk.seen[-1].lessons == []
+        await talk.unlooked()
     chat(tmp_path, monkeypatch, scenario)
 
 
@@ -405,20 +423,20 @@ def test_lessons_rest_while_learning_is_off_and_apply_again_after(tmp_path, monk
             return talk.seen[-1]
         plain = (await lessons_in_reply()).system
         await miss(talk, SPEAKER, 'fri how do i cook pasta', 'way too long', add(SHORT))
-        assert (await lessons_in_reply()).data['lessons_from_reactions'] == [SHORT]
+        assert (await lessons_in_reply()).lessons == [SHORT]
         await talk.settings(learning_enabled=False)
         off = await lessons_in_reply()
-        assert off.system == plain and 'lessons_from_reactions' not in off.data
+        assert off.system == plain and off.lessons == []
         store = talk.env.fri.controller.app.state.store
         with store.connection() as db:  # Two months go by.
             db.execute('UPDATE fri_lessons SET used=used-60*86400')
         store.prune_expired()
         await talk.settings(learning_enabled=True)
         store.prune_expired()
-        assert (await lessons_in_reply()).data['lessons_from_reactions'] == [SHORT]
+        assert (await lessons_in_reply()).lessons == [SHORT]
         with store.connection() as db:  # While it's on, a month unused drops one.
             db.execute('UPDATE fri_lessons SET used=used-31*86400')
-        assert 'lessons_from_reactions' not in (await lessons_in_reply()).data
+        assert (await lessons_in_reply()).lessons == []
         store.prune_expired()
         assert await talk.lessons() == []
     chat(tmp_path, monkeypatch, scenario)

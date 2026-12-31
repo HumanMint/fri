@@ -425,8 +425,8 @@ def wire_content(part):
 def claude_request(payload, context, model, effort):
     """The plan request as a Messages request, laid out for the prompt cache: the tools, the constant INSTRUCTIONS as
     system block 1 (breakpoint 1), the turn's variable rules in block 2, then history with breakpoint 2 on the last
-    saved turn's assistant message, and the final user message (context and images) uncached. The turn's tool calls
-    follow it, each a tool_use and its tool_result."""
+    saved turn's assistant message, and the final user message (context and images) uncached, with any lessons in a system
+    message right after it. The turn's tool calls follow, each a tool_use and its tool_result."""
     parts = assemble(payload.turn, provider='claude')
     messages = []
     for part in parts:
@@ -434,7 +434,7 @@ def claude_request(payload, context, model, effort):
             content = claude_content(wire_content(part))
             if part.cache:
                 content = [{'type': 'text', 'text': content, 'cache_control': {'type': 'ephemeral'}}]
-            messages.append({'role': part.role.value, 'content': content})
+            messages.append({'role': 'system' if part.role is Role.developer else part.role.value, 'content': content})
     for index, step in enumerate(context.get('tool_trace') or ()):
         identifier = tool_id(step, index)
         messages.append({'role': 'assistant', 'content': [
@@ -520,7 +520,6 @@ def legacy_turn(text, context):
            if context.get('member_summary') else {}),
         **{key: [{k: row[k] for k in ('kind', 'topic', 'body')} for row in context[name]]
            for key, name in (('server_lore_untrusted', 'server_lore'), ('fri_self_model', 'self_model')) if context.get(name)},
-        **({'lessons_from_reactions': [row['body'] for row in context['lessons']]} if context.get('lessons') else {}),
         'recent_channel_context': [recent_view(row) for row in context.get('recent', [])],
         'message_burst': [posted_view(row) for row in context.get('message_burst', [])],
         'reply_target': [posted_view(carded(row, context.get('target_cards'), context.get('target_reactions'))) for row in context.get('reply_target', [])],
