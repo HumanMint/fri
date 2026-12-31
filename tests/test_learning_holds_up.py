@@ -201,4 +201,4 @@ def test_a_ping_may_save_the_members_own_new_words_and_never_the_quoted_ones(tmp
 
 def test_the_rule_keeps_a_warning_in_a_short_answer():
     from fri.persona.rules import LESSONS_RULE
-    assert 'Jokes and padding go first; a warning that prevents harm or damage stays.' in LESSONS_RULE and MEANT not in LESSONS_RULE
+    assert 'every warning that prevents harm or damage\nstays, also about what a method would ruin.' in LESSONS_RULE and MEANT not in LESSONS_RULE

@@ -160,14 +160,15 @@ def test_one_unlucky_miss_never_drops_a_lesson(world):
 
 @pytest.mark.parametrize('text', [
     'Skip the sarcasm.', 'Be concise and direct.', 'Answer briefly, in a few sentences.', 'Less rambling, less filler.', 'Be concrete, not vague or wordy.',
-    'Say it plainly.', 'Less formal, more casual.', 'Never lecture.', 'Use one paragraph or bullets, not paragraphs.', 'Give steps, one bullet each.', 'Be brief.'])
+    'Say it plainly.', 'Less formal, more casual.', 'Never lecture.', 'Use one paragraph or bullets, not paragraphs.', 'Give steps, one bullet each.', 'Be brief.',
+    'When asked what to make, offer a couple of concrete options to choose from.', 'Suggest several specific ideas to pick from.'])
 def test_plain_words_of_feedback_pass_though_the_chat_said_them_and_a_name_still_wins(text):
     said = fms.words(text)
     assert fms.wording(text, said) == text
     assert not fms.wording(text, said, [sorted(said-fms.STOP)[0]])
 
 
-@pytest.mark.parametrize('word', ['boring', 'real', 'honest', 'sarcastic', 'sassy', 'preachy'])
+@pytest.mark.parametrize('word', ['couple', 'boring', 'real', 'honest', 'sarcastic', 'sassy', 'preachy'])
 def test_a_word_that_could_describe_someone_is_still_refused_from_the_chat(word):
     assert fms.wording(f'Be less {word}.', ()) and not fms.wording(f'Be less {word}.', [word])
 

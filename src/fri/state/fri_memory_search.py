@@ -150,11 +150,11 @@ def lessons(db, guild, user=None):
 
 
 # The only words of four letters or more a lesson may share with the chat it came from.
-STYLE = frozenset('''about actually after again also answer answers anything asked asking asks back before being better both brief briefly bullet bullets casual chat check clear clearly concise concrete correct could detail details direct directly does doing done dont
-    down each easy else emoji emojis even every example examples explain extra fewer filler first follow formal from full fully funny gentle gets give given gives goes going good have here into instead joke
+STYLE = frozenset('''about actually after again also answer answers anything asked asking asks back before being better both brief briefly bullet bullets casual chat check choices choose clear clearly concise concrete correct could detail details direct directly does doing done dont
+    down each easy else emoji emojis even every example examples explain extra fewer filler first follow formal from full fully funny gentle gets give given gives goes going good have here into ideas instead joke
     jokes joking just keep keeps kind know lead lecture least less lets like line lines link links list lists long longer look made make makes many maybe mean means meant message messages more most much
-    must need needs never next nice nothing okay once only other over paragraph paragraphs part plain plainly point question questions quick quickly rambling rather read really repeat reply replies request response right roast same
-    sarcasm says sentence sentences serious seriously short shorter should simple simply skip some something sorry sound start steps still stop straight such sure take talk talking tease teasing tell than thanks that thats
+    must need needs never next nice nothing offer okay once only option options other over paragraph paragraphs part pick plain plainly point question questions quick quickly rambling rather read really repeat reply replies request response right roast same
+    sarcasm says sentence sentences serious seriously several short shorter should simple simply skip some something sorry sound specific start steps still stop straight such suggest suggestion suggestions sure take talk talking tease teasing tell than thanks that thats
     their them then there these they thing things think this those tone turn unless until used vague very want wanted wants well were what whats when where which while will with without word words wordy
     works would write wrong your advice help helpful idea ideas improve option options specific suggest suggestion useful'''.split())
 
@@ -171,7 +171,7 @@ def wording(text, heard, names=()):
     if (not re.fullmatch(r"[A-Za-z][A-Za-z ,.;:'\"()!?-]{2,159}", text) or re.search(r'\w\.\w', text) or clean(text) != text
             or UNSAFE.search(text) or redact(text) != text or OVERRIDE.search(text)):
         return None
-    said = words(text)
+    said = words(re.sub(r'(?i)\ba couple of\b', '', text))  # By itself the word could be about two people.
     if {w for w in said & set(heard) if len(w) > 3} - STYLE or said & ({w for name in names for w in words(name) if len(w) > 1} - STOP):
         return None
     return text
