@@ -118,7 +118,7 @@ async def analyze(chat, instruction, data, model, effort, schema, *, images=(), 
             return await claude_analysis(chat, instruction, prepare_content, attempted_model, attempted_effort,
                                          schema, cleared)
         return await plan_analysis(chat, instruction, prepare_content, attempted_model, attempted_effort,
-                                   schema, headers, cleared, keyed() and provider != 'chatgpt')  # Graders: the plan's.
+                                   schema, headers, cleared, keyed())
 
     progress()
     try:
@@ -138,7 +138,7 @@ async def plan_analysis(chat, instruction, prepare_content, model, effort, schem
     counters, parts, status, cost = {}, {}, 'interrupted', None
     opened = False
     try:
-        headers = headers or await (chat.plan_headers() if keyed() and not paid else chat.headers())
+        headers = headers or await chat.headers()
     except SubscriptionError:
         raise Failover('auth') from None
     if not await ready():

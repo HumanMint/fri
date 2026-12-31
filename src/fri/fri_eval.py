@@ -315,6 +315,7 @@ async def grade(chat, model, effort, case, result):
                                             'gene_receipts')
                  if key in case}
     name, message_source = sender(case)
+    paid = {}
     grader_model, grader_effort, extra = baselines.grader_for(chat, model, effort)
     verdict, counters, status = await analyze(chat, GRADER, {
         'situation': {**situation, 'display_name': name, 'sent_at': message_source['at'],
@@ -322,10 +323,10 @@ async def grade(chat, model, effort, case, result):
                       'available_actions': case.get('actions', {}), 'message': case['text']},
         'expectation': case['expect'], 'fri_reply': result.reply, 'fri_action': result.action,
         'fri_reaction': result.reaction, 'fri_request_draft': result.draft}, grader_model, grader_effort, VERDICT,
-        encode=model_json, **extra)
+        encode=model_json, record=baselines.keep_cost(paid), **extra)
     return ({'name': case['name']+':grade', 'expect': case['expect'], 'model': grader_model, 'effort': grader_effort,
              'passed': status == 'completed' and verdict.get('verdict') == 'pass', 'evidence': verdict.get('reason')},
-            ChatResult(status=status, counters=counters))
+            ChatResult(status=status, counters=counters, **paid))
 
 
 def prose(text):
@@ -679,7 +680,7 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
         status = await client.get('/status')
         status.raise_for_status()
         status = status.json()
-        # Replies only, on the provider asked for or the controller's. Graders still use the ChatGPT plan.
+        # Replies only, on the provider asked for or the controller's. Graders have their own, below.
         chat.force_provider = provider or status['provider']
         chat.claude_chat_model = claude_model or status.get('claude_chat_model') or ''
         chat.claude_spend_guard, chat.model_provider = status.get('claude_spend_guard') is True, status.get('model_provider')
@@ -702,7 +703,8 @@ async def main(suite='voice', baseline=False, provider=None, claude_model=None, 
         settings.raise_for_status()
         config = settings.json()['config']
         notes = config['voice_notes']
-        # The grader: the plan at the reply model and effort unless asked otherwise.
+        # The grader: OpenAI at the reply model and effort unless asked otherwise, on the API key when one is set
+        # (then nothing uses the ChatGPT plan), else on the plan.
         asked = {k: v for k, v in (grader or {}).items() if v}
         provider_of = asked.get('provider', 'chatgpt')
         grader = {'provider': provider_of, 'effort': asked.get('effort') or status['chat_effort'],
@@ -754,7 +756,8 @@ def arguments(argv=None):
     parser.add_argument('--claude', dest='provider', action='store_const', const='claude', help='Same as --provider claude')
     parser.add_argument('--claude-model', choices=('claude-opus-5-6', 'claude-sonnet-5-6', 'claude-opus-5-5', 'claude-sonnet-5-5'),
                         help='Use this Claude reply model without changing the controller')
-    parser.add_argument('--grader-provider', choices=('claude', 'chatgpt'), help='Default: the ChatGPT plan')
+    parser.add_argument('--grader-provider', choices=('claude', 'chatgpt'),
+                        help='Default: chatgpt, which is the OpenAI API key when one is set, else the ChatGPT plan')
     parser.add_argument('--grader-model', help="Default: the controller's chat model (a Claude model with claude)")
     parser.add_argument('--grader-effort', help="Default: the controller's chat effort")
     args = parser.parse_args(argv)
