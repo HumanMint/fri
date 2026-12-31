@@ -30,6 +30,7 @@ from .fri_errors import (
 from .fri_images import CHANGED as IMAGES_CHANGED
 from .fri_images import unchanged as images_unchanged
 from .fri_links import link_posts
+from .fri_lookback import schedule as schedule_look
 from .fri_member_summary import usable as summaries_usable
 from .fri_memory import (
     before_erasure,
@@ -43,7 +44,6 @@ from .fri_memory import (
     rank_memory,
     server_wide,
 )
-from .fri_memory_tools import schedule_reflect
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_outcomes import fallback
 from .fri_panel import HomeView, authorized, card, reply, sessions
@@ -101,7 +101,7 @@ READ_CHANGED = 'that chat changed while i was reading it. ask again.'
 CHANNELS_MOVED = 'something i was reading changed while i was on it. ask again.'  # See chat_once (fri #372).
 REREADS = 2  # How often a request's saved context is read again past a channel's withdrawal (see chat_once).
 # What a request reads again then: what ChannelWithdrawals.drop takes that the controller's chat context holds.
-REREAD = ('turns', 'pending', 'elsewhere', 'personal_memory', 'note_sources', 'profile_origins', 'member_summary', 'server_lore', 'self_model', 'lore_pool')
+REREAD = ('turns', 'pending', 'elsewhere', 'personal_memory', 'note_sources', 'profile_origins', 'member_summary', 'server_lore', 'self_model', 'lessons', 'lore_pool')
 WITHDRAWN = ('the message i was answering got edited or deleted while i was on it. ask again if you still want it.')
 # A /fri panel turn that stopped, as a DM's goes quiet: the panel says so rather than keep thinking (fri #288).
 PANEL_SKIPPED = ('skipped that one, something changed while i was on it. ask again if you still want it.')
@@ -625,7 +625,7 @@ class Fri(discord.Client):
             destination = (fence or {}).get('turn') or {}
             here, guild_id = destination.get('conversation_id', ''), destination.get('guild_id', 0)
             for key in ('server_lore', 'self_model'):  # Their channels may have gone private while Fri gathered context.
-                context[key] = [r for r in context.get(key) or () if self.readable('public:'+r['channel_id'], guild_id)]
+                context[key] = [r for r in context.get(key) or () if self.shows(r, guild_id, here[7:] if here.startswith('public:') else '')]
             if context.get('member_summary'):
                 context['member_summary'] = self.member_summary(context['member_summary'], guild_id, here.startswith(
                     'private:') or (self.readable(here, guild_id) is not None and not (fence or {}).get('restricted')))
@@ -695,7 +695,11 @@ class Fri(discord.Client):
             seen.update(attempt_messages)
             if fence := context.get('fence'):
                 fence['shown'].update(row['conversation_id'] for row in context['elsewhere'])
-                fence['shown'].update('public:'+row['channel_id'] for key in ('server_lore', 'self_model') for row in context.get(key) or ())
+                used = [row for key in ('server_lore', 'self_model') for row in context.get(key) or ()]
+                fence['shown'].update('public:'+row['channel_id'] for row in used if not row.get('local'))
+                if any(row.get('local') for row in used):
+                    fence['restricted'] = True  # What it draws on stays in this channel, open since or not (see audience).
+                fence.setdefault('lessons', {}).update((row['id'], None) for row in context.get('lessons') or ())
                 fence.setdefault('lore_provenance', []).extend({'user_id': u, 'revision': r} for key in ('server_lore', 'self_model')
                                                                for row in context.get(key) or () for u, r in row['author_revisions'].items())
                 fence['shown'].update(origin for origin in (context.get('profile_origins') or {}).values()
@@ -1199,6 +1203,7 @@ class Fri(discord.Client):
             **(self.summary_generation(context) if derived else {}),
             **self.drawn_on(context, derived),
             **({'audience': audience(context)} if context.get('audience') else {})}
+        result.lessons = list((context.get('fence') or {}).get('lessons', ()))
         if derived and result.response_kind == 'reply' and not unattributed and not crossed and not recalled:
             result.echo = self.echo(scope, context, provenance, reply, draws_on_summary(result.turn), carried(context))
         return result
@@ -1224,13 +1229,21 @@ class Fri(discord.Client):
         """Server lore and Fri's self-model, from channels still open to all, ranked from the rows as read (kept in `lore_pool`)."""
         saved, pool = self.agent.saved_turns if self.agent else None, context.setdefault('lore_pool', {})
         for key in ('server_lore', 'self_model'):
-            rows = [r for r in pool.setdefault(key, context.pop(key, None) or []) if saved and not saved.closed() and self.readable('public:'+r['channel_id'], guild_id)
+            rows = [r for r in pool.setdefault(key, context.pop(key, None) or []) if saved and not saved.closed() and self.shows(r, guild_id, channel_id)
                     and not saved.withheld(r['source_ids'])]
             context.pop(key, None)
             lore = key == 'server_lore'  # Lore must share a word; the self-model is ever-present, so it falls back to the newest.
             if ranked := rank_memory(rows, text, 3 if lore else 5, min_overlap=lore, channel_id=str(channel_id)):
                 context[key] = ranked
+        rows = pool.setdefault('lessons', context.pop('lessons', None) or [])
+        context.pop('lessons', None)
+        if rows := [r for r in rows if saved and not saved.withheld(r['source_ids'])][:5]:
+            context['lessons'] = rows
         return context
+
+    def shows(self, row, guild_id, here=''):
+        """Whether lore or a self-model row may show: one from a channel not everyone could read, only in that very channel."""
+        return row['channel_id'] == str(here) if row.get('local') else self.readable('public:'+row['channel_id'], guild_id)
 
     def still_open(self, context):
         """Before delivery: every other channel whose words reached the model is still one everyone can read."""
@@ -1471,7 +1484,7 @@ class Fri(discord.Client):
                 tracker.inflight.pop(token, None)
         if self.agent:  # So its messages taken back later take it with them (fri #129).
             self.agent.saved_turns.kept(payload, saved, began, erasure, unknown)
-            schedule_reflect(self, payload, saved)
+            schedule_look(self, payload, saved, getattr(result, 'lessons', ()))
         if saved.get('first_memory') and sent is not None and payload.get('response_kind', 'reply') == 'reply':
             notice = self.first_memory(saved)
             content = (sent.content or '')+notice
@@ -1527,7 +1540,7 @@ class Fri(discord.Client):
                 await (typing or noop)('admitted')
                 scope = invitation.granted_scope()
                 context = attributed(await self.api('POST', '/chat/context', scope))
-                context.pop('server_lore', None), context.pop('self_model', None)  # Outside, never shown (see ready); not even their sources count.
+                context.pop('server_lore', None), context.pop('self_model', None), context.pop('lessons', None)  # Outside, never shown (see ready); not even their sources count.
                 await invitation.collect()
                 context.update(invitation.context())
                 context.update(source=discord_source(event).evidence(), requests_enabled=False,

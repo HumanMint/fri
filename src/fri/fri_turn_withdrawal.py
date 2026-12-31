@@ -656,6 +656,8 @@ class SavedTurns:
         if self.closed():
             drop_saved(context)
             return set()
+        if context.get('lessons'):  # Nobody's words, so never in held().
+            context['lessons'] = [r for r in context['lessons'] if not self.withheld(r['source_ids'])]
         found = held(context)
         gone = self.withheld(found)
         ancestry = [self.depends_on(exchange(turn) - {''}) for turn in context.get('turns', [])]
@@ -987,7 +989,7 @@ def drop_saved(context):
         if context.get(key) is not None:
             context[key] = {}
     context['member_summary'] = None
-    context['server_lore'] = context['self_model'] = []
+    context['server_lore'] = context['self_model'] = context['lessons'] = []
     context.pop('lore_pool', None)
 
 

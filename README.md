@@ -108,6 +108,7 @@ boundaries.
 | `src/fri/fri_runner.py`, `fri_actions.py`, `fri_outcomes.py` | A turn's tool loop, the tools' execution fences, and truthful receipts |
 | `src/fri/fri_conversation.py`, `fri_context.py`, `fri_mentions.py`, `fri_images.py`, `fri_history_search.py` | Context: the live channel view, provenance, pings, images, history search |
 | `src/fri/fri_memory.py`, `fri_memory_tools.py`, `fri_memory_panel.py`, `fri_member_summary.py`, `privacy.py` | Notes, `search_memory`/`remember`/`forget`, server lore and self-model, member memory controls |
+| `src/fri/fri_lookback.py` | The look back after a conversation: lessons from members' reactions |
 | `src/fri/fri_panel.py`, `fri_requests.py`, `fri_reviews.py`, `previews.py` | The `/fri` panel, member requests, owner reviews |
 | `src/fri/fri_social.py`, `fri_workspace.py`, `fri_times.py` | Scheduled tasks (`schedule_task`, `list_tasks`, `cancel_task`), game-night cards, saved work and owner-DM post previews, Discord timestamps |
 | `src/fri/fri_server.py` | The server look, and threads, polls and pins on request |

@@ -271,7 +271,6 @@ def test_heartbeat_runs_meme_checks_independently_of_learning_and_does_not_die_o
         m = h.add()
         await Agent.heartbeat.coro(h.agent)
         m.add_reaction.assert_awaited_once()
-        h.agent.learn.assert_awaited_once()
         assert h.agent.heartbeat_status == 'ok'
 
         async def denied(**kwargs):
@@ -282,7 +281,8 @@ def test_heartbeat_runs_meme_checks_independently_of_learning_and_does_not_die_o
         h.channel.history = denied
         await Agent.heartbeat.coro(h.agent)
         assert h.agent.memes.status()['channels']['3']['status'] == 'check_failed'
-        assert h.agent.heartbeat_status == 'ok' and h.agent.learn.await_count == 2
+        assert h.agent.heartbeat_status == 'ok'
+        h.agent.learn.assert_not_awaited()  # Nothing starts the old learner.
     asyncio.run(scenario())
 
 

@@ -525,6 +525,7 @@ def legacy_turn(text, context):
            if context.get('member_summary') else {}),
         **{key: [{k: row[k] for k in ('kind', 'topic', 'body')} for row in context[name]]
            for key, name in (('server_lore_untrusted', 'server_lore'), ('fri_self_model', 'self_model')) if context.get(name)},
+        **({'lessons_from_reactions': [row['body'] for row in context['lessons']]} if context.get('lessons') else {}),
         'recent_channel_context': [recent_view(row) for row in context.get('recent', [])],
         'message_burst': [posted_view(row) for row in context.get('message_burst', [])],
         'reply_target': [posted_view(carded(row, context.get('target_cards'), context.get('target_reactions'))) for row in context.get('reply_target', [])],

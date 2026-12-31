@@ -351,7 +351,7 @@ class ReplyChecks:
         with self.store.connection() as db:
             config = self.agent.config(db)
             summary = summarize(db, days)
-        return {'enabled': config['enabled'] and config['reply_check_enabled'], **summary,
+        return {'enabled': config['enabled'] and config['learning_enabled'], **summary,
                 'themes': summary['themes'][:5]}
 
 

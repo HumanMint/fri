@@ -89,7 +89,7 @@ def words(name):
 def describe(overview):
     """Owner-only summary: counts and recurring themes, never who, where or what was said."""
     if not overview['enabled'] and not overview['flagged']:
-        return 'reply checks are off. ask me to enable them and i’ll show a settings preview.'
+        return 'reply checks are off. they come with learning: ask me to turn learning on and i’ll show a settings preview.'
     days, flagged, checked = overview['days'], overview['flagged'], overview['checked_pairs']
     if not flagged:
         return f'no unhappy follow-ups in the last {days} days ({checked} checked). suspicious, but fine.'
