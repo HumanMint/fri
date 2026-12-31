@@ -134,6 +134,15 @@ def test_loose_bars_are_not_a_spoiler():
     assert said(f'use a || b. {FILL} {"more "*50}') == f'use a || b. {FILL}'
 
 
+@pytest.mark.parametrize('start, end', [
+    ('the || operator returns the first truthy value. ', 'for example `a || b` gives a.'),
+    ('**Logical OR (||)**\n', '\n```js\nconst x = a || b;\n```')])
+def test_bars_in_code_after_the_cut_do_not_make_a_spoiler(start, end):
+    text = start+'this is an ordinary sentence with several words in it. '*36+end
+    reply = said(text)
+    assert text.startswith(reply) and reply.endswith('several words in it.') and units(reply) > 1700
+
+
 def test_chinese_without_full_stops_ends_at_a_comma():
     reply = said('好的。'+'房贷就是向银行借钱买房，'*200)
     assert reply.endswith('买房，') and units(reply) > 1700
