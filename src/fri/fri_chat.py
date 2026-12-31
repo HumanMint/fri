@@ -33,6 +33,10 @@ from .subscription import RESOURCE, SubscriptionError
 MODEL_DEADLINE = 360
 # Replies' Claude model on the tier map (the owner panel names it); fri_provider.route picks the one used.
 CLAUDE_MODEL = 'claude-opus-5-6'
+# With lessons: the models a refused request may go to, all of Anthropic's permitted ones that take a system message in
+# `messages`. Where 'default' leads isn't published, and Sonnet 5 rejects that message; so Sonnet 5.5, with only that one, has none.
+LESSON_FALLBACKS = {'claude-opus-5-6': ('claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8'),
+                    'claude-opus-5-5': ('claude-opus-5', 'claude-opus-4-8'), 'claude-sonnet-5-6': ('claude-sonnet-5-5',)}
 CLAUDE_LATCH = 15 * 60  # After a billing or auth failover, Claude is skipped this long rather than failing every call.
 # Parts of OpenAI's codes for a key out of credit or over its limit; a failed stream also fails over on 'rate_limit'.
 OPENAI_LIMITS = ('usage_limit', 'spend_limit', 'credit_balance', 'insufficient_quota')
@@ -430,8 +434,8 @@ def wire_content(part):
 def claude_request(payload, context, model, effort):
     """The plan request as a Messages request, laid out for the prompt cache: the tools, the constant INSTRUCTIONS as
     system block 1 (breakpoint 1), the turn's variable rules in block 2, then history with breakpoint 2 on the last
-    saved turn's assistant message, and the final user message (context and images) uncached. The turn's tool calls
-    follow it, each a tool_use and its tool_result."""
+    saved turn's assistant message, and the final user message (context and images) uncached, with the rule for any
+    lessons in a system message right after it. The turn's tool calls follow, each a tool_use and its tool_result."""
     parts = assemble(payload.turn, provider='claude')
     messages = []
     for part in parts:
@@ -439,7 +443,7 @@ def claude_request(payload, context, model, effort):
             content = claude_content(wire_content(part))
             if part.cache:
                 content = [{'type': 'text', 'text': content, 'cache_control': {'type': 'ephemeral'}}]
-            messages.append({'role': part.role.value, 'content': content})
+            messages.append({'role': 'system' if part.role is Role.developer else part.role.value, 'content': content})
     for index, step in enumerate(context.get('tool_trace') or ()):
         identifier = tool_id(step, index)
         messages.append({'role': 'assistant', 'content': [
@@ -460,6 +464,10 @@ def claude_request(payload, context, model, effort):
         request['tool_choice'] = {'type': 'none'} if choice == 'none' else {'type': 'auto', 'disable_parallel_tool_use': True}
     if 'haiku' not in model:  # A refusal is retried on the model the API picks for it; Haiku has no such fallback.
         request.update(betas=['server-side-fallback-2026-07-01'], fallbacks='default')
+        if any(message['role'] == 'system' for message in messages):
+            request['fallbacks'] = [{'model': name} for name in LESSON_FALLBACKS.get(model, ())]
+            if not request['fallbacks']:
+                del request['fallbacks']
     return request
 
 

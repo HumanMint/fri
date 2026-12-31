@@ -138,8 +138,8 @@ HURT = f'(SELECT coalesce(sum(min(hurt, iif({BACKERS}>1, 2, hurt))), 0) FROM fri
 
 def lessons(db, guild, user=None):
     """Every lesson, or those a reply to `user` may use: backed by them or by two members, theirs first."""
-    return [{**row, 'source_ids': json.loads(row['source_ids'])} for row in db.execute(
-        f'SELECT id,body,{BACKERS} AS backers,{HELPED} AS helped,{HURT} AS hurt,(SELECT json_group_array(message_id) FROM fri_lessons_sources '
+    return [{**row, 'source_ids': json.loads(row['source_ids']), 'backed_by': json.loads(row['backed_by'])} for row in db.execute(
+        f'SELECT id,body,(SELECT json_group_array(user_id) FROM fri_lessons_authors WHERE item_id=id) AS backed_by,{BACKERS} AS backers,{HELPED} AS helped,{HURT} AS hurt,(SELECT json_group_array(message_id) FROM fri_lessons_sources '
         f'WHERE item_id=id) AS source_ids FROM fri_lessons WHERE guild_id=? AND used>=? AND NOT ({GONE["fri_lessons"]})'
         + (f' AND ({BACKERS}>1 OR {BACKS})' if user else '') + ' ORDER BY backers>1, helped-hurt DESC, updated DESC',
         (guild, time.time()-UNUSED, *([user] if user else ())))]
@@ -391,7 +391,7 @@ def due(db, guild, now):
     if now-last < 86400 or db.execute('SELECT count(*) FROM fri_reply_findings WHERE at>?', (last,)).fetchone()[0] < 3:
         return None
     AgentStore.put(db, 'lesson_check', now)
-    return {'lessons': [{k: v for k, v in row.items() if k != 'source_ids'} for row in lessons(db, guild)], 'misses': summarize(db, 30)['themes'][:10]}
+    return {'lessons': [{k: v for k, v in row.items() if k not in ('source_ids', 'backed_by')} for row in lessons(db, guild)], 'misses': summarize(db, 30)['themes'][:10]}
 
 
 def reflect(store, settings, body):
