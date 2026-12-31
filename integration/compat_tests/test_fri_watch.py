@@ -275,6 +275,20 @@ def test_health_request_is_an_exact_phrase(text, ok):
     assert health_requested(text) is ok
 
 
+@pytest.mark.parametrize('notes,line', [
+    ({'saved': 2, 'offered': 5, 'refused_words': 1}, '- notes, 30 days: 5 offered, 1 refused words, 2 saved'), ({}, '- notes, 30 days: none')])
+def test_owner_health_report_counts_what_became_of_notes(monkeypatch, tmp_path, notes, line):
+    async def scenario():
+        fri, _, _, _ = harness(monkeypatch, tmp_path)
+        fri.api = AsyncMock(side_effect=lambda method, path, *_: {'notes': notes} if path == '/status' else {})
+        fri.get_guild = lambda _: None
+        try:
+            assert line in (await fri.watcher.report()).splitlines()
+        finally:
+            await fri.close()
+    asyncio.run(scenario())
+
+
 def test_owner_health_report_works_in_dm_with_the_controller_down_and_records_nothing(monkeypatch, tmp_path):
     async def scenario():
         fri, agent, _, _ = harness(monkeypatch, tmp_path)

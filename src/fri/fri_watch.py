@@ -401,6 +401,8 @@ class Watch:
         if isinstance(status, dict):  # `active_sha` is Gene's deployed release; the controller has none of its own here.
             lines.append(f"- controller: up, gene deployed {str(status.get('active_sha') or '?')[:7]}"
                          + {'on': '', 'waiting': ', coding waits for an update'}.get(status.get('coding'), ', coding off'))
+            notes = [f"{n} {word.replace('_', ' ')}" for word, n in sorted((status.get('notes') or {}).items())]
+            lines.append('- notes, 30 days: '+(', '.join(notes) or 'none'))
         else:
             lines.append(f'- controller: {status}')
         if isinstance(health, dict):
