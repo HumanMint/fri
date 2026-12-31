@@ -158,9 +158,9 @@ async def look_back(fri, channel_id, turns):
         return
     agent.saw(map(int, ids))  # So an edit or a delete of one is marked while the look runs.
 
-    async def stands(posts):
+    async def stands(posts, named=authors):  # And everyone it drew on is among those watched here, so their leaving is seen in time.
         old = (await fri.api('POST', '/chat/messages/sources', {'guild_id': str(fri.guild_id), 'message_ids': sorted(posts)}))['messages'] if posts else {}
-        return all(old.get(i, {}).get('verbatim') for i in posts)
+        return all(old.get(i, {}).get('verbatim') and all(named.get(str(p['user_id'])) == p['revision'] for p in old[i]['provenance']) for i in posts)
 
     async def stopped():  # Nobody's words go to the model, or to a write, unless every author still lets them, and an old post only while all it drew on stands.
         checked = await fri.api('POST', '/agent/authors/check', {'guild_id': str(fri.guild_id), 'channel_id': str(getattr(channel, 'parent_id', None) or channel_id),
@@ -175,7 +175,7 @@ async def look_back(fri, channel_id, turns):
     earlier = {}  # A message that answers an old post of Fri's is read with it, if the turn drew on that post and it still stands.
     for i, turn in ((i, turn) for turn in looked for i in turn['own'] if i in said and not turn.get('fixed')):  # A fixed question doesn't say whom it drew on.
         old = str(getattr(getattr(await channel.fetch_message(int(i)), 'reference', None), 'message_id', None))
-        if old in turn['ids'] and old not in turns and len(behind) < 10 and await stands([old]) and (post := await channel.fetch_message(int(old))).author.id == fri.user.id:
+        if old in turn['ids'] and old not in turns and len(behind) < 10 and await stands([old], turn['authors']) and (post := await channel.fetch_message(int(old))).author.id == fri.user.id:
             earlier[i] = clean(post.content, 1800)
             behind.add(old)
     result, _, status = await agent.run('summary', INSTRUCTION, {

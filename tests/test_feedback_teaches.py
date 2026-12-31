@@ -140,6 +140,33 @@ def test_forget_me_reaches_an_old_post_fri_answered_with_a_fixed_question(tmp_pa
     chat(tmp_path, monkeypatch, scenario)
 
 
+@pytest.mark.parametrize('how', ['', 'author erased', 'author leaving'])
+def test_an_old_post_whose_author_a_turn_does_not_name_is_never_read(tmp_path, monkeypatch, how):
+    """What Fri noted about itself after such a fixed question brings the old post's ID into a later turn, still without that post's author."""
+    async def scenario(talk):
+        env, answered, asked, old, mid = talk.env, [], *await late_reply(talk, 'fri play something')
+
+        async def respond(self, text, context, *, ready=None):
+            await ready()
+            return ChatResult(status='completed', reply='what song?', response_kind='reply', action={'kind': 'clarify', 'goal': 'play', 'question': 'what song?', 'topic': ''})
+        talk.respond, talk.answer = respond, lambda data: heard('landed', self_model=[{'kind': 'taste', 'topic': 'music', 'body': 'likes loud guitars'}])
+        monkeypatch.setattr(Actions, 'available', AsyncMock(return_value={'clarify': {'goals': ['play']}}))
+        monkeypatch.setattr(fri_lookback, 'WAIT', 0.3)
+        await talk.fri_answers(mid)
+        await talk.look()
+        env.agent.recent[CHANNEL].clear(), env.agent.drawn.clear()
+        talk.respond, talk.answer = None, lambda data: answered.append(data) or heard()
+        mid = talk.says(OWNER, 'fri keep it short next time')
+        await talk.fri_answers(mid)
+        replies_to(talk, mid, old)  # As an earlier message of the same burst does, which the turn doesn't look up.
+        turn, = env.agent.looks[CHANNEL]['turns'].values()
+        assert str(old.id) in turn['ids'] and not turn['fixed'] and str(OTHER) not in turn['authors']
+        await its_source_goes(talk, how, asked, old)
+        await talk.look()
+        assert all('pasta' not in str(data) for data in answered) and (how or len(answered) == 1)
+    chat(tmp_path, monkeypatch, scenario)
+
+
 def test_a_reply_to_a_post_of_the_same_talk_keeps_its_jokes(tmp_path, monkeypatch):
     async def scenario(talk):
         talk.env.post.channel.permissions_for = lambda _: SimpleNamespace(view_channel=True, read_message_history=True, send_messages=True, add_reactions=True)
