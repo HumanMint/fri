@@ -1,6 +1,7 @@
 """Repairs start by themselves, and stop at the owner: no evidence, retry or answer of the worker replaces their yes."""
 
 import time
+from itertools import count
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,10 +15,12 @@ from state.conftest import LIVE, proposal, proposed, release
 from state.conftest import request as feature
 
 NEXT = 'd' * 40
+MESSAGES = count()
 
 
 def payload(user='20', channel='1', guild='123', offset=0):
-    stamp = int((time.time() + offset) * 1000 - 1420070400000) << 22
+    # The counter keeps two messages from the same millisecond apart, as Discord's own ids do.
+    stamp = (int((time.time() + offset) * 1000 - 1420070400000) << 22) + next(MESSAGES)
     return {'guild_id': guild, 'user_id': user, 'channel_id': channel, 'conversation_id': 'public:' + channel,
             'revision': 0, 'body': 'Assessment: the existing vote counter counts self votes.',
             'source': {'kind': 'discord_message', 'id': str(stamp), 'user_id': user, 'display_name': 'Member',
