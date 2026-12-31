@@ -3,8 +3,8 @@
 The controller keeps the mark, so a second tap, a restart or a redelivered DM never replies twice.
 Only a deployed repair a member reported, even one the owner finished after its automatic checks
 handed it over, qualifies while its report is still on record (an erased request has no source left)
-and its commit is still the live release. Fri claims only after its Discord reads, right before it
-sends, so this claim is the send-time check. Recording the reply runs the same checks again: one that
+and its commit is still the live release. One that went live by Fri's own yes counts once its ten
+minutes are over. Fri claims only after its Discord reads, right before it sends, so this claim is the send-time check. Recording the reply runs the same checks again: one that
 stopped holding while the claim was on its way to Fri, or while Fri sent, is never recorded as sent
 (gene #47), and Fri hears why.
 
@@ -17,6 +17,7 @@ import json
 import time
 import uuid
 
+from .repair_decisions import live
 from .store import Conflict
 
 FINISHED = ('sent', 'failed', 'uncertain')  # failed: nothing posted, so it may be tried again.
@@ -39,7 +40,9 @@ def unqualified(store, db, job, claiming=True):
     # Started by repair intake, not merely labelled like it; the worker saw it live, which dates it.
     shipped = db.execute('SELECT max(a.at) AS at FROM audit a JOIN repair_jobs r ON r.job_id=a.target '
                          'WHERE a.target=? AND a.actor="worker" AND a.action="live" HAVING max(a.at)', (job['id'],)).fetchone()
-    if (job['state'] != 'deployed' or not shipped or not job['source_id'].startswith('repair:') or
+    own = live(db, job)
+    shipped = shipped or own
+    if (job['state'] != 'deployed' and not own or not shipped or not job['source_id'].startswith('repair:') or
             not job['source_url'] or not job['approved_sha']):
         return ('Only a shipped repair whose report is still on record can reply to its reporter' if claiming
                 else 'The report is no longer on record')  # It was on record at the claim: an erasure since.

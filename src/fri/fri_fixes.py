@@ -4,7 +4,8 @@ A Gene error Fri files gets a 🔧, and its job is watched for three days after 
 ships, Fri says one dry line under the error, when the room is quiet, and never a second one for it.
 Only deployed counts: a failure, a rejection, a withdrawal or a hand-off to the owner is never
 announced, and nothing is while Gene's running release is unknown. The owner's DM for a shipped
-repair that a member reported gets a Tell reporter button, which replies to that report once. If what the
+repair that a member reported gets a Tell reporter button, which replies to that report once. A fix Fri put
+live by itself (since 2026-12-31) counts from then on. If what the
 controller checked stopped holding while the reply went out, Fri takes the reply back.
 """
 
@@ -43,6 +44,11 @@ TAP_FAILURES = (ValueError, KeyError, TypeError, AttributeError, TimeoutError, O
 
 def fixed_line(sha):
     return f'that one should be fixed now, gene’s on `{sha[:7]}`. you’re welcome'
+
+
+def line(job, usual):
+    """Fri's own words for what works again, once it put the fix live itself; else the usual line."""
+    return f"{job['works']} works again. you're welcome" if job.get('works') else usual(job['approved_sha'])
 
 
 def told_line(sha):
@@ -199,7 +205,7 @@ async def due(agent, job_id, entry):
     last = channel.last_message_id
     if last and time.time()-discord.utils.snowflake_time(last).timestamp() < QUIET:
         return 'keep'
-    return channel, message, sha
+    return channel, message, line(job, fixed_line)
 
 
 async def check(agent):
@@ -238,10 +244,10 @@ async def sweep(agent):
         if outcome == 'drop':
             save(agent.fri, job_id, None)
             continue
-        channel, message, sha = outcome
+        channel, message, body = outcome
         save(agent.fri, job_id, {**entry, 'done': True})  # Before the send: an unconfirmed post is never repeated.
         try:
-            await send_once(agent.fri, {'id': job_id, 'target_id': str(channel.id), 'body': fixed_line(sha)},
+            await send_once(agent.fri, {'id': job_id, 'target_id': str(channel.id), 'body': body},
                             reply_to=message.id)
         except (httpx.HTTPError, ValueError, TimeoutError, OSError) as exc:
             LOG.info('Gene fix line was not confirmed: %s', type(exc).__name__)
@@ -251,7 +257,7 @@ def offers_tell(fri, notice):
     """The deployed DM of a repair a member reported, with the report still on record."""
     job = notice.get('job') or {}
     bots = {str(getattr(getattr(fri, 'user', None), 'id', '')), str(getattr(getattr(fri, 'agent', None), 'gene_id', ''))}
-    return bool(notice.get('phase') == 'status' and job.get('state') == 'deployed' and
+    return bool((notice.get('phase') == 'live' or notice.get('phase') == 'status' and job.get('state') == 'deployed') and
                 str(job.get('source_id', '')).startswith('repair:') and
                 SOURCE.fullmatch(job.get('source_url') or '') and job.get('approved_sha') and
                 str(job.get('user_id', '')).isdigit() and str(job['user_id']) not in bots)
@@ -343,7 +349,7 @@ async def tell(fri, job_id, actor):
         postable(fri, channel)
         sending = True
         result = await send_once(fri, {'id': job_id+lease[:8], 'target_id': str(channel.id),
-                                       'body': told_line(job['approved_sha'])}, reply_to=message.id)
+                                       'body': line(job, told_line)}, reply_to=message.id)
         message_id, state = str(int(result['id'])), 'sent'
         text = f'told them: {message.jump_url}'
     except Unreachable as exc:

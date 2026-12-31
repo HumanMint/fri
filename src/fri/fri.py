@@ -26,7 +26,9 @@ from .fri_errors import (
     ControllerRejected,
     ControllerUnavailable,
     GateClosed,
+    log_failure,
 )
+from .fri_fix_judge import decide_next
 from .fri_images import CHANGED as IMAGES_CHANGED
 from .fri_images import unchanged as images_unchanged
 from .fri_links import link_posts
@@ -288,7 +290,7 @@ class Fri(discord.Client):
         self.usage_deliveries = set()
         self.chat_slots = asyncio.Semaphore(2)
         self.noticed_refusal = None
-        self.sign_in_notice = None
+        self.sign_in_notice = self.deciding = None
         self.agent = None
         self._controls_catalog = None  # (when, Gene's command catalog): kept 60 s, dropped when Fri's state is read.
         from .fri_watch import Watch
@@ -1766,6 +1768,9 @@ class Fri(discord.Client):
         # Its own task: a rate-limited DM sleeps out Discord's retry_after, which must not hold up reviews or usage.
         if self.sign_in_notice is None or self.sign_in_notice.done():
             self.sign_in_notice = asyncio.create_task(self.subscription_notice())
+        if self.deciding is None or self.deciding.done():
+            self.deciding = asyncio.create_task(decide_next(self))
+            self.deciding.add_done_callback(lambda task: log_failure(task, LOG, 'Fix decision'))
         # Separate, so one undeliverable usage receipt can't hold back owner notifications.
         try:
             await self.flush_usage()
@@ -1852,10 +1857,9 @@ class Fri(discord.Client):
                 self.agent.close()
             self.health.cancel()
             self.owner_reviews.cancel()
-            if self.watching:
-                self.watching.cancel()
-            if self.sign_in_notice:
-                self.sign_in_notice.cancel()
+            for task in (self.watching, self.sign_in_notice, self.deciding):
+                if task:
+                    task.cancel()
             await sessions(self).close_all()
             try:
                 await super().close()  # The gateway first, so no event handler calls a stopped controller.
