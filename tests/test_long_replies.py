@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -94,7 +95,7 @@ def test_a_heading_is_not_left_alone_at_the_end(heading):
 
 @pytest.mark.parametrize('token', [
     'https://example.com/'+'a'*200, f'[the whole guide to it](https://example.com/{"a"*200})', '<@123456789012345678>',
-    '<:happy_cat:123456789012345678>', '`some inline code`', '||a secret. or two||'])
+    '<:happy_cat:123456789012345678>', '`some inline code`'])
 def test_a_cut_never_falls_inside_a_token(token):
     for start in range(LIMIT-len(token)-4, LIMIT+4):
         lead = ('word '*400)[:start-1].rstrip()
@@ -113,6 +114,36 @@ def test_a_code_block_across_the_limit_is_closed_after_a_whole_line():
     reply = said('run this:\n```python\n'+'\n'.join(lines)+'\n```\nthat is all.')
     assert reply.startswith('run this:\n```python\n') and reply.endswith('\n```') and reply.count('```') == 2
     assert reply.splitlines()[-2] in lines and units(reply) > 1700
+
+
+@pytest.mark.parametrize('lead', ['', 'ok so the ending, spoilers:\n\n', 'spoilers: || none || so far.\n'])
+@pytest.mark.parametrize('line', ['the butler did it and nobody noticed. ', 'it is [on this page](https://example.com/a) now. ',
+                                  'he typed `a || b` twice. '])
+def test_a_long_spoiler_is_closed_after_a_whole_sentence(lead, line):
+    text = f'{lead}||{line*80}the end.||'
+    reply = said(text)
+    assert reply.endswith(line.rstrip()+'||') and text.startswith(reply[:-2]) and units(reply) > 1700
+
+
+def test_a_spoiler_with_no_whole_word_in_reach_is_left_out():
+    assert said(f'{FILL} || {"x"*300} ||') == FILL
+    assert said(f'{FILL} ||so.|| {"more "*50}') == f'{FILL} ||so.||'
+
+
+def test_loose_bars_are_not_a_spoiler():
+    assert said(f'use a || b. {FILL} {"more "*50}') == f'use a || b. {FILL}'
+
+
+def test_chinese_without_full_stops_ends_at_a_comma():
+    reply = said('好的。'+'房贷就是向银行借钱买房，'*200)
+    assert reply.endswith('买房，') and units(reply) > 1700
+
+
+def test_a_runaway_reply_is_shortened_quickly():
+    began = time.monotonic()
+    for text in ('['*60000, '||'*30000, '<'*60000, '`'*60000, 'a. '*20000, '|| a '*20000):
+        assert units(shorten(text)) <= LIMIT
+    assert time.monotonic()-began < 5
 
 
 def test_a_code_block_with_no_whole_line_in_reach_is_left_out():

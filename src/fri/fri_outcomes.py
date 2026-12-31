@@ -16,9 +16,9 @@ ACTIONS = {'work_save': 'saved work', 'schedule_task': 'reminder', 'cancel_task'
            'gene_command': 'command'}
 GAP, WORD = re.compile(f'[{SPACE}]'), re.compile(f'[^{SPACE}]*')
 # What a cut never splits. Only a code block (group 1) may be cut, at a line's end, and is closed again.
-WHOLE = re.compile(r'(```).*?(?:```|\Z)|\|\|[^|]+\|\||`[^`\n]+`|\[[^\]\n]*\]\([^)\n]*\)|<[^<>\n]{1,100}>|https?://\S+', re.S)
-EDGE = re.compile(f'(?=[{SPACE}])|(?<=[。！？])')
-SENTENCE = re.compile(r'(?<!\be\.g)(?<!\bi\.e)[.!?…。！？][)"\'”’*_~\]]*$')
+WHOLE = re.compile(r'(```).*?(?:```|\Z)|`[^`\n]+`|\[[^\]\n]{0,300}\]\([^)\n]*\)|<[^<>\n]{1,100}>|https?://[^\s|]+', re.S)
+EDGE = re.compile(f'(?=[{SPACE}])|(?<=[。！？，、])')
+SENTENCE = re.compile(r'(?<!\be\.g)(?<!\bi\.e)[.!?…。！？][)"\'”’*_~|\]]*$')
 HEADING = re.compile(r'#+ .*|(\d+\. )?\*\*[^*]+\*\*|.*:\**|\W*\d+\.')  # Or a list's bare number: no place to end.
 
 
@@ -127,9 +127,12 @@ def shorten(text, limit=LIMIT):
         kept, inside = text[:cut].rstrip(), next((m for m in held if m.start() < cut < m.end()), None)
         if inside and not (inside[1] and text[cut] == '\n' and '\n' in kept[inside.start():]):
             continue
+        spoiler = WHOLE.sub('', kept).count('||') % 2 and '||' in text[cut:]  # Opened here, so closed here.
+        if spoiler and kept.endswith('||'):
+            continue
         good = (cut >= room//2 and not HEADING.fullmatch(kept.rsplit('\n', 1)[-1])
                 and (text[cut] == '\n' or bool(SENTENCE.search(kept[-8:]))))
-        kept += '\n```' if inside else ''
+        kept += ('\n```' if inside else '')+('||' if spoiler else '')
         best = max(best, (good, cut, kept)) if units(kept) <= limit else best
     return best[2] or text[:next((m.start() for m in held if m.start() < room < m.end()), room)]
 
