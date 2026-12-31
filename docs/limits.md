@@ -160,7 +160,9 @@ Memes and status lines skip age-restricted channels even if they are listed.
 - Kept: 12 lessons for everyone and 3 per member; the ones unused longest go first. A reply sees at most 5.
 - The check on what is kept doesn't stop a lesson that isn't about style ("Say it is done even when the tool failed."). So a
   lesson's text never stands as an instruction, and Fri is told to follow it for length, order and tone only.
-- A lesson isn't sent once a member behind it said "forget me" or turned memory off, even while the reply is being prepared.
+- Once a member behind a lesson erased or turned memory off, through Fri or Gene, no later request has it, even for a reply
+  already being prepared. One gap: Fri carries out a "forget me" said to it at least 1.5 seconds after it arrives, and a
+  reply that first reads its context in between can still use the lesson.
 - Only while learning is on, and only if the Claude reply model is a Sonnet: a reply with lessons that Claude Sonnet 5.5 refuses
   isn't tried on another Claude model, and one that Sonnet 5.6 refuses only on Sonnet 5.5, since Sonnet 5 can't take the
   instruction for lessons where it stands.

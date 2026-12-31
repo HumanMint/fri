@@ -71,7 +71,7 @@ class Chatting:
                                                'at': time.time(), 'revision': self.revisions.get(author, 0), 'gene_error': False})
         return str(post.id)
 
-    async def fri_answers(self, mid, write=lambda data: 'ok'):
+    async def fri_answers(self, mid, write=lambda data: 'ok', since=None):
         """One whole turn. `write` stands in for the model: what it answers from the request's own data."""
         post = self.posts[int(mid)]
         self.age -= 1
@@ -94,7 +94,7 @@ class Chatting:
             return sent
         post.reply = reply
         self.env.agent.arrived[post.id] = time.time()
-        await self.env.agent.reply_once(post, post.content, since=(self.env.agent.forgotten.get(post.author.id, 0), 0), addressed=True, dm=False)
+        await self.env.agent.reply_once(post, post.content, since=since or (self.env.agent.forgotten.get(post.author.id, 0), 0), addressed=True, dm=False)
         return sent
 
     async def model(self, role, instruction, data, schema, **options):
@@ -128,6 +128,14 @@ def chat(tmp_path, monkeypatch, scenario, on=True):
             await talk.settings(learning_enabled=True)
         await scenario(talk)
     run(tmp_path, monkeypatch, go)
+
+
+async def through_gene(env, user):
+    """`gene forgetme true`, or Red's own data deletion: Gene asks the controller, with its own token."""
+    controller = env.fri.controller
+    answer = await controller.client.post('/privacy/erase', json={'guild_id': str(GUILD), 'user_id': str(user)},
+                                          headers={'Authorization': 'Bearer '+controller.settings.runtime_token})
+    assert answer.status_code == 200
 
 
 def last_words(data):
@@ -183,7 +191,7 @@ def test_a_second_member_who_reacts_the_same_way_makes_the_lesson_everyones(tmp_
     chat(tmp_path, monkeypatch, scenario)
 
 
-@pytest.mark.parametrize('leaves', ['forget me', 'memory off in the panel'])
+@pytest.mark.parametrize('leaves', ['forget me', 'memory off in the panel', 'erased through Gene'])
 @pytest.mark.parametrize('when', ['before the first', 'before a retry', 'before the second provider', 'after a tool call'])
 def test_a_lesson_whose_backer_leaves_before_a_request_goes_out_is_not_in_it(tmp_path, monkeypatch, claude, when, leaves):
     """No message is withheld then, and the member Fri answers is somebody else. Real requests, on both providers."""
@@ -201,9 +209,12 @@ def test_a_lesson_whose_backer_leaves_before_a_request_goes_out_is_not_in_it(tmp
 
         async def leave():
             assert (await talk.lessons())[0]['backers'] == 2
-            await env.fri.api('POST', '/chat/memory/control', {'guild_id': str(GUILD), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}',
-                                                              'user_id': str(OTHER), 'action': 'disable'})
-            env.agent.forget(OTHER, erased=leaves == 'forget me')
+            if leaves == 'erased through Gene':
+                await through_gene(env, OTHER)
+            else:
+                await env.fri.api('POST', '/chat/memory/control', {'guild_id': str(GUILD), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}',
+                                                                  'user_id': str(OTHER), 'action': 'disable'})
+                env.agent.forget(OTHER, erased=leaves == 'forget me')
             assert await talk.lessons() == []
 
         async def respond(chat, text, context, *, ready=None):
@@ -224,6 +235,23 @@ def test_a_lesson_whose_backer_leaves_before_a_request_goes_out_is_not_in_it(tmp
         assert len(sent) == (1 if when == 'before the first' else 2) and len(checks) == len(sent)
         assert [SHORT in json.dumps(request) for request in sent] == [True, False][-len(sent):]
         assert not any(name in json.dumps(sent) for name in ('backed_by', str(OTHER), str(THIRD)))
+        await talk.unlooked()
+    chat(tmp_path, monkeypatch, scenario)
+
+
+def test_an_erasure_through_gene_counts_once_and_the_member_is_answered_after_it(tmp_path, monkeypatch):
+    async def scenario(talk):
+        env = talk.env
+        await through_gene(env, SPEAKER)
+        assert env.agent.forgotten == {SPEAKER: 1}
+        await env.fri.api('POST', '/chat/memory/control', {'guild_id': str(GUILD), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}',
+                                                          'user_id': str(SPEAKER), 'action': 'enable'})
+        since = (1, (await env.agent.profile(CHANNEL, SPEAKER))['revision'])
+        post = talk.posts[int(talk.says(SPEAKER, 'fri whats up'))]
+        talk.revisions[SPEAKER] = since[1]
+        env.agent.recent[CHANNEL][-1]['revision'] = since[1]
+        sent = await talk.fri_answers(str(post.id), since=since)
+        assert len(talk.seen) == 1 and sent.content == 'ok'
         await talk.unlooked()
     chat(tmp_path, monkeypatch, scenario)
 
