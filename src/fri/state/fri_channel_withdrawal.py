@@ -130,7 +130,7 @@ def held(store, guild):
                       'SELECT DISTINCT origin FROM personal_notes WHERE guild_id=?',
                       'SELECT DISTINCT o.value FROM fri_member_summaries s, json_each(s.origins) o WHERE s.guild_id=?',
                       "SELECT DISTINCT conversation_id FROM fri_tasks WHERE guild_id=? AND body<>''",  # Past its turns' week, still held.
-                      *(f"SELECT DISTINCT 'public:'||channel_id FROM {table} WHERE guild_id=?" for table in ('fri_server_lore', 'fri_self_model')),
+                      *(f"SELECT DISTINCT 'public:'||channel_id FROM {table} WHERE guild_id=?" for table in ('fri_server_lore', 'fri_self_model', 'fri_memory_places')),
                       *(f'SELECT DISTINCT {column} FROM {table} WHERE guild_id=?' for table, column in BY_CONVERSATION)):
             found |= {channel for row in db.execute(query, (guild,)) if (channel := channel_of(row[0]))}
         for table in INVENTORY:
@@ -169,8 +169,9 @@ def take(db, guild, channels, now):
     conversations = ['public:'+channel for channel in ids]
     db.execute('DELETE FROM chat_channel_withdrawals WHERE at<?', (now-KEPT_SECONDS,))
     db.execute('DELETE FROM chat_thread_parents WHERE at<?', (now-KEPT_SECONDS,))
-    lored = {row[0] for table in ('fri_server_lore', 'fri_self_model') for row in db.execute(  # The messages lore rested on: read before the insert below, whose trigger sweeps it.
-        f'SELECT s.message_id FROM {table}_sources s JOIN {table} l ON l.id=s.item_id WHERE l.guild_id=? AND l.channel_id IN ({marks(ids)})', (guild, *ids))}
+    lored = {row[0] for table in ('fri_server_lore', 'fri_self_model', 'fri_lessons') for row in db.execute(  # The messages lore rested on: read before the insert below, whose trigger sweeps it.
+        f'SELECT s.message_id FROM {table}_sources s JOIN {table} l ON l.id=s.item_id WHERE l.guild_id=? AND (l.channel_id IN ({marks(ids)}) '
+        f'OR l.id IN (SELECT item_id FROM fri_memory_places WHERE channel_id IN ({marks(ids)})))', (guild, *ids, *ids))}
     db.executemany('INSERT INTO chat_channel_withdrawals VALUES (?,?,?) ON CONFLICT(guild_id,channel_id) '
                    'DO UPDATE SET at=excluded.at', [(guild, channel, now) for channel in ids])
     where = marks(conversations)
@@ -208,8 +209,9 @@ def take(db, guild, channels, now):
     for table, column in BY_CONVERSATION:
         db.execute(f'DELETE FROM {table} WHERE guild_id=? AND {column} IN ({where})', (guild, *conversations))
     messages |= lored  # Replies may have drawn on them, past their turns' week.
-    for table in ('fri_server_lore', 'fri_self_model'):  # Lore from it.
-        db.execute(f'DELETE FROM {table} WHERE guild_id=? AND channel_id IN ({marks(ids)})', (guild, *ids))
+    for table in ('fri_server_lore', 'fri_self_model', 'fri_lessons'):  # Lore from it, and lessons.
+        db.execute(f'DELETE FROM {table} WHERE guild_id=? AND (channel_id IN ({marks(ids)}) OR id IN (SELECT item_id FROM fri_memory_places '
+                   f'WHERE channel_id IN ({marks(ids)})))', (guild, *ids, *ids))
     # Learning reports and their cards keep a breadcrumb, channel summaries and archive observations go (gene #247).
     from .fri_learning_sources import withdraw as withdraw_learning
     withdraw_learning(db, channels=ids)

@@ -9,7 +9,6 @@ from .text import (
     HISTORY_SEARCH_DM,
     LEARNING_OVERVIEW,
     PREVIEW_VOICE,
-    RUN_LEARNING,
     WEB_SEARCH_AGAIN,
     WEB_SEARCH_HEAD,
     WEB_SEARCH_OUTSIDE,
@@ -61,7 +60,7 @@ async def learning_overview(actions, offering):
 
 
 async def run_learning(actions, offering):
-    return {'description': RUN_LEARNING} if actions.owner else None
+    return None  # The old learner's pass is no longer started by anything (since 2026-12-31).
 
 
 async def clarify(actions, offering):
