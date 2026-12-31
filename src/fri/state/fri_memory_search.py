@@ -152,7 +152,7 @@ STYLE = frozenset('''about actually after again also answer answers anything ask
     must need needs never next nice nothing okay once only other over part plain point question questions quick quickly rather read really repeat reply replies request response right roast same
     says sentence serious seriously short shorter should simple simply some something sorry sound start still stop straight such sure take talk talking tease teasing tell than thanks that thats
     their them then there these they thing things think this those tone turn unless until used very want wanted wants well were what whats when where which while will with without word words
-    works would write wrong your'''.split())
+    works would write wrong your advice help helpful idea ideas improve option options specific suggest suggestion useful'''.split())
 
 
 def words(text):
