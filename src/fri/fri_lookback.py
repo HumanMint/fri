@@ -37,8 +37,9 @@ INSTRUCTION = '''You are Fri, a deadpan, teasing friend in a small Discord serve
 fri_replies are yours (to: the member it answered; reactions: emoji counts), messages are the members', in order. Judge how your replies went.
 outcome: missed when a member corrects you, says that's not what they meant, asks again, or says it was too long, too much or unhelpful; landed when they
 laugh, thank you, use it or play along; ignored when nobody took it up; else unclear. Banter, roasting you back and playful insults aren't a miss.
-Someone in distress, or one person provoking you over and over, teaches nothing: unclear. shown_by: IDs of at most three messages that show it, from after
-the reply. labels: for a miss, what went wrong; else other and low.
+Someone in distress, or one person provoking you over and over, teaches nothing: unclear.
+A member telling something personal or sensitive about themselves isn't a reaction to your reply and gives no lesson.
+shown_by: IDs of at most three messages that show it, from after the reply. labels: for a miss, what went wrong; else other and low.
 lesson: at most one, only when a member's message clearly shows how to reply better next time, whatever that talk is about. add a new one; support one in
 lessons that says the same; change one that is off; drop one that made things worse; usually none, with empty id and text. text: one plain instruction to
 yourself on style or judgment, at most 160 letters. Your usual reply is already
