@@ -1,6 +1,6 @@
 """Closing the loop when Gene gets fixed.
 
-A Gene error Fri files gets a 👀, and its job is watched for three days after the error. Once that fix
+A Gene error Fri files gets a 🔧, and its job is watched for three days after the error. Once that fix
 ships, Fri says one dry line under the error, when the room is quiet, and never a second one for it.
 Only deployed counts: a failure, a rejection, a withdrawal or a hand-off to the owner is never
 announced, and nothing is while Gene's running release is unknown. The owner's DM for a shipped
@@ -30,9 +30,9 @@ FILE = 'gene-fixes.json'
 WATCHING = 3*86400  # After this a "fixed" line under Gene's error reads as necro-posting, so the watch just ends.
 QUIET = 60  # Someone spoke this recently: wait for a lull instead of talking over them.
 PASS = 10  # How long a heartbeat waits on a pass over the watch list before moving on. It never cancels it.
-MARK = 5  # How long filing an error waits on its 👀 before the attention stage moves on. It never cancels it.
+MARK = 5  # How long filing an error waits on its 🔧 before the attention stage moves on. It never cancels it.
 RUNNING = weakref.WeakKeyDictionary()  # Each agent's pass, so a slow one is waited on again instead of doubled.
-MARKING = set()  # 👀 still on their way after attention moved on, kept so none is dropped unfinished.
+MARKING = set()  # 🔧 still on their way after attention moved on, kept so none is dropped unfinished.
 SETTLED = frozenset({'deployed', 'rejected', 'closed', 'failed', 'needs_attention'})
 JOB = re.compile(r'[a-f0-9]{12}')
 TELL_ID = re.compile(r'^fri:tell:(?P<job_id>[a-f0-9]{12})$')
@@ -76,7 +76,7 @@ def save(fri, job_id, entry):
 
 
 async def follow(agent, channel_id, message_id, job):
-    """A Gene error Fri just filed: watch its job and put a 👀 on the error. Never raises."""
+    """A Gene error Fri just filed: watch its job and put a 🔧 on the error. Never raises."""
     job_id = str((job or {}).get('id', ''))
     entry = {'channel_id': str(channel_id), 'message_id': str(message_id)}
     try:
@@ -96,11 +96,11 @@ async def follow(agent, channel_id, message_id, job):
     except OSError as exc:
         LOG.warning('Gene fix watch not saved: %s', type(exc).__name__)
     # Attention calls this from the heartbeat, which a Discord read held up by a rate limit must not stall.
-    await asyncio.wait({eyes(agent, job_id, entry)}, timeout=MARK)
+    await asyncio.wait({marking(agent, job_id, entry)}, timeout=MARK)
 
 
-def eyes(agent, job_id, entry):
-    """The 👀 as its own task, never cancelled (see check), or the one already on its way, so none is doubled."""
+def marking(agent, job_id, entry):
+    """The 🔧 as its own task, never cancelled (see check), or the one already on its way, so none is doubled."""
     name = 'fri-mark:'+job_id
     for task in MARKING:
         if task.get_name() == name and not task.done():
@@ -131,7 +131,7 @@ async def react(agent, channel_id, message_id):
     try:
         message = await channel.fetch_message(int(message_id))
         if message.author.id == agent.gene_id and not message.webhook_id:
-            await message.add_reaction('👀')
+            await message.add_reaction('🔧')
     except discord.HTTPException:
         LOG.info('Gene error mark was not confirmed')
 
@@ -230,7 +230,7 @@ async def sweep(agent):
             else:
                 outcome = await due(agent, job_id, entry)
                 if outcome == 'keep' and not entry.get('marked') and agent.config['enabled']:
-                    eyes(agent, job_id, entry)  # A 👀 a shutdown cut off. Not waited on: a pass never stalls on one.
+                    marking(agent, job_id, entry)  # A 🔧 a shutdown cut off. Not waited on: a pass never stalls on one.
         except MALFORMED:
             outcome = 'drop'  # A malformed entry would fail every heartbeat.
         if outcome == 'keep':
