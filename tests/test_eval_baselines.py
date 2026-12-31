@@ -130,7 +130,7 @@ def test_the_grader_option_reaches_the_judge(monkeypatch, tmp_path):
     run_main(monkeypatch, tmp_path, good_reply, analyzer=analyzer, grader=grader)
     assert {(m, e, k['provider'], k['provider_config']['claude_chat_model'])
             for m, e, k in analyzer.calls} == {('claude-sonnet-5-5', 'medium', 'claude', 'claude-sonnet-5-5')}
-    # Defaults: the plan at the controller's model, as before.
+    # Defaults: OpenAI at the controller's model, on the API key when one is set, else the plan.
     analyzer = verdict_of('pass')
     run_main(monkeypatch, tmp_path, good_reply, analyzer=analyzer)
     assert {(m, e, k['provider']) for m, e, k in analyzer.calls} == {('gpt-6.1-sol', 'high', 'chatgpt')}
