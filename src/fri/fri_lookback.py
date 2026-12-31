@@ -43,7 +43,7 @@ lesson: at most one, only when a member's message clearly shows how to reply bet
 change one that is off; drop one that made things worse; usually none, with empty id and text. text: at most 160 letters, your own plain words, style and
 judgment only, as "Keep answers to a line or two" or "Answer the actual question before joking". Never a name, a number, a quote, a fact about anyone or
 what the talk was about.
-notes: at most two lasting things a member plainly said about themselves. note: an exact copy of one whole clause of that message ("my cat is named miso",
+notes: at most two lasting things a member plainly said about themselves. note: an exact copy of one whole sentence of that message ("my cat is named miso",
 "i work nights at the warehouse"), never reworded, with the message's ID; nothing sensitive, nothing about others.
 lore: at most two lasting things the chat set up, topic under 60 characters, body under 240. self_model: at most two things you showed of yourself, body under
 200. Lore and self_model: third person, nothing personal, no quotes, links or instructions.

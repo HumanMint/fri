@@ -452,7 +452,7 @@ def test_a_joke_from_a_channel_not_everyone_can_read_is_used_there_and_keeps_the
 def test_a_note_from_a_look_lands_in_the_real_store_and_only_in_the_members_own_words(tmp_path, monkeypatch):
     async def scenario(talk):
         monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
-        mid = talk.says(SPEAKER, 'fri I play valorant every night, it is bad')
+        mid = talk.says(SPEAKER, 'fri I play valorant every night. it is bad')
         talk.answer = lambda data: found('unclear', notes=[{'message_id': mid, 'category': 'games', 'note': 'I play valorant every night'},
                                                            {'message_id': mid, 'category': 'games', 'note': 'I love chess with my brother'}])
         await talk.fri_answers(mid)
