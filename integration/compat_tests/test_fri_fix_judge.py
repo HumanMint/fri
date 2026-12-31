@@ -191,7 +191,7 @@ def decision(world):
 
 def go_live(world, state='live'):
     with world.store.connection() as db:
-        db.execute('UPDATE repair_decisions SET state=?,restart_s=41', (state,))
+        db.execute('UPDATE repair_decisions SET state=?,restart_s=?', (state, 41 if state == 'live' else None))
         db.execute('UPDATE settings SET value=? WHERE key="active_sha"', (SHA if state == 'live' else LIVE,))
 
 

@@ -23,8 +23,8 @@ GAVE_UP = "couldn't fix this one. "
 OUTCOMES = {
     'live': "**Fixed and live.** {wrong}i put it live myself, gene was away {away}. if something's off, turn coding off in "
             '/fri, Settings, and tell your maintainer.',
-    'taken_back': "**Didn't work out.** i put a fix live and gene didn't take it well, so the old version is back. gene was "
-                  'away {away}. coding is off now: nothing starts by itself until you turn it on in /fri, Settings.'}
+    'taken_back': "**Didn't work out.** i put a fix live and gene didn't take it well, so the old version is back. coding "
+                  'is off now: nothing starts by itself until you turn it on in /fri, Settings.'}
 
 
 def outcome_text(fix):

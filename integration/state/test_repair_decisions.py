@@ -49,7 +49,7 @@ def row(store, job_id):
 def installed(store, state, seconds=41, reason=None):
     """What the installer writes: never a job."""
     with store.connection() as db:
-        db.execute('UPDATE repair_decisions SET state=?,restart_s=?,reason=coalesce(?,reason)', (state, seconds, reason))
+        db.execute('UPDATE repair_decisions SET state=?,restart_s=?,reason=coalesce(?,reason)', (state, seconds if state == 'live' else None, reason))
         if state == 'live':
             db.execute('UPDATE settings SET value=? WHERE key="active_sha"', (SHA,))
 
@@ -144,11 +144,11 @@ def test_a_live_fix_is_told_once_and_not_again_when_it_is_merged_and_released(st
 def test_a_fix_taken_back_is_told_once_and_its_change_is_closed(store):
     job_id = deciding(store)
     yes(store, job_id)
-    installed(store, 'taken_back', 250)
+    installed(store, 'taken_back')
     notice = told(store, 'taken_back')
     assert text(notice) == (
-        "**Didn't work out.** i put a fix live and gene didn't take it well, so the old version is back. gene was away about "
-        '4 minutes. coding is off now: nothing starts by itself until you turn it on in /fri, Settings.')
+        "**Didn't work out.** i put a fix live and gene didn't take it well, so the old version is back. coding is off "
+        'now: nothing starts by itself until you turn it on in /fri, Settings.')
     assert store.open_work()['jobs'][0]['state'] == 'rejected'
     store.settle_change(job_id, SHA, 'closed')
     assert store.claim_review_notice() is None
