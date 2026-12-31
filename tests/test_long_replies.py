@@ -139,11 +139,19 @@ def test_chinese_without_full_stops_ends_at_a_comma():
     assert reply.endswith('买房，') and units(reply) > 1700
 
 
-def test_a_runaway_reply_is_shortened_quickly():
-    began = time.monotonic()
-    for text in ('['*60000, '||'*30000, '<'*60000, '`'*60000, 'a. '*20000, '|| a '*20000):
-        assert units(shorten(text)) <= LIMIT
-    assert time.monotonic()-began < 5
+@pytest.mark.parametrize('piece', ['[', '[a](', '[a](b ', '[a](https://', '[a](https://b ', '||', '|| a ', '<', '`', '```', 'a. ', 'https://', '，'])
+def test_a_runaway_reply_is_shortened_quickly(piece):
+    text = piece*(60000//len(piece))
+    began = time.process_time()
+    assert units(shorten(text)) <= LIMIT
+    assert time.process_time()-began < 0.3
+
+
+@pytest.mark.parametrize('size', [500, 1500, 1750])
+def test_a_very_long_link_still_counts_as_whole(size):
+    link = f'[the guide](https://example.com/{"a"*(size-60)} "its title here")'
+    assert said(f'{link} {"more "*400}').startswith(link+' more')
+    assert said(f'{FILL} {link} {"more "*50}') == FILL
 
 
 def test_a_code_block_with_no_whole_line_in_reach_is_left_out():

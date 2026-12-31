@@ -16,7 +16,7 @@ ACTIONS = {'work_save': 'saved work', 'schedule_task': 'reminder', 'cancel_task'
            'gene_command': 'command'}
 GAP, WORD = re.compile(f'[{SPACE}]'), re.compile(f'[^{SPACE}]*')
 # What a cut never splits. Only a code block (group 1) may be cut, at a line's end, and is closed again.
-WHOLE = re.compile(r'(```).*?(?:```|\Z)|`[^`\n]+`|\[[^\]\n]{0,300}\]\([^)\n]*\)|<[^<>\n]{1,100}>|https?://[^\s|]+', re.S)
+WHOLE = re.compile(r'(```).*?(?:```|\Z)|`[^`\n]+`|\[[^\[\]\n]{0,300}\]\( *<?https?://[^)\n]{0,2000}\)|<[^<>\n]{1,100}>|https?://[^\s|]+', re.S)
 EDGE = re.compile(f'(?=[{SPACE}])|(?<=[。！？，、])')
 SENTENCE = re.compile(r'(?<!\be\.g)(?<!\bi\.e)[.!?…。！？][)"\'”’*_~|\]]*$')
 HEADING = re.compile(r'#+ .*|(\d+\. )?\*\*[^*]+\*\*|.*:\**|\W*\d+\.')  # Or a list's bare number: no place to end.
@@ -122,7 +122,7 @@ def shorten(text, limit=LIMIT):
     that would lose over half. An endless word is cut; '' when only part of a link or code line would fit."""
     if units(text) <= limit:
         return text
-    room, held, best = len(clip(text, limit)), list(WHOLE.finditer(text)), (False, 0, '')
+    room, held, best = len(clip(text, limit)), list(WHOLE.finditer(text, 0, limit+2400)), (False, 0, '')  # Past the longest link.
     for cut in (edge.start() for edge in EDGE.finditer(text, 0, room+1)):
         kept, inside = text[:cut].rstrip(), next((m for m in held if m.start() < cut < m.end()), None)
         if inside and not (inside[1] and text[cut] == '\n' and '\n' in kept[inside.start():]):
