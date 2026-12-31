@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from test_friend_memory import GUILD, OTHER, OWNER, SPEAKER, NoTyping, run
+from test_friend_memory import GUILD, OTHER, OWNER, SPEAKER, NoTyping, run, saved_notes
 from test_turn_latency import CHANNEL, message
 
 from fri import fri_chat, fri_lookback
@@ -446,4 +446,18 @@ def test_a_joke_from_a_channel_not_everyone_can_read_is_used_there_and_keeps_the
         fri = talk.env.fri
         row = {'channel_id': str(CHANNEL), 'local': 1}
         assert fri.shows(row, GUILD, str(CHANNEL)) and not fri.shows(row, GUILD, '777') and not fri.shows(row, GUILD)
+    chat(tmp_path, monkeypatch, scenario)
+
+
+def test_a_note_from_a_look_lands_in_the_real_store_and_only_in_the_members_own_words(tmp_path, monkeypatch):
+    async def scenario(talk):
+        monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
+        mid = talk.says(SPEAKER, 'fri I play valorant every night, it is bad')
+        talk.answer = lambda data: found('unclear', notes=[{'message_id': mid, 'category': 'games', 'note': 'I play valorant every night'},
+                                                           {'message_id': mid, 'category': 'games', 'note': 'I love chess with my brother'}])
+        await talk.fri_answers(mid)
+        await talk.look()
+        assert await saved_notes(talk.env) == {('games', 'I play valorant every night')}
+        await talk.forget(SPEAKER)
+        assert await saved_notes(talk.env) == set()
     chat(tmp_path, monkeypatch, scenario)

@@ -610,6 +610,9 @@ once it's on; the time off doesn't count as unused. Server jokes, tastes and not
 the last seven days. A maintainer reads that digest with `python -m fri.state.fri_reply_checks export <database> [days]` (7 days
 unless given, 30 at most).
 
+`python -m fri.fri_eval --suite lookback` plays 14 made-up talks through a real look on a throwaway database and shows the later reply without and
+with what was kept, with the pass bar at the top of `fri_lookback_eval.py`. It always uses Claude.
+
 This replaced the learning passes, reply checks and member-summary builds of the heartbeat on 2026-12-31. Their code and data are
 still there, and nothing starts them.
 

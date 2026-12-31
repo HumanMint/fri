@@ -8,7 +8,7 @@ SUITES = {name: ('fri_eval', function) for name, function in (
     ('model-text', 'model_text_cases'))}
 SUITES |= {'requests': ('fri_request_eval', 'cases'), 'loops': ('fri_loops_eval', 'cases'),
            'times': ('fri_times_eval', 'cases'), 'memory': ('fri_memory_eval', 'cases'),
-           'recall': ('fri_recall_eval', 'cases'), 'stills': ('fri_stills_eval', 'cases'),
+           'recall': ('fri_recall_eval', 'cases'), 'lookback': ('fri_lookback_eval', 'cases'), 'stills': ('fri_stills_eval', 'cases'),
            'images': ('fri_eval', None), 'continuity': ('fri_continuity_eval', None),
            'image-sharing': ('fri_image_share_eval', None), 'image-sharing-detailed': ('fri_image_share_eval', None)}
 
