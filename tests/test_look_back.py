@@ -1,12 +1,17 @@
 """Fri's look back after a conversation: what members' reactions teach, on the real embedded controller, with Discord and the model
 stubbed (the harness of test_friend_memory). The model's answers here are made up: these tests are about the rules in code."""
 import asyncio
+import json
 import re
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import anthropic
 import pytest
+from test_claude_fallback import FakeClaude, claude, completed, status_error, step
+from test_claude_fallback import chat as model_chat
+from test_claude_fallback import message as claude_message
 from test_friend_memory import GUILD, OTHER, OWNER, SPEAKER, NoTyping, run, saved_notes
 from test_turn_latency import CHANNEL, message
 
@@ -15,6 +20,8 @@ from fri.fri_chat import Chat, ChatResult
 from fri.persona.assemble import assemble
 from fri.state import fri_memory_store
 
+__all__ = ['claude']  # The fixture.
+REAL_RESPOND = Chat.respond
 THIRD = SPEAKER + 9
 LABELS = {'category': 'misunderstood', 'severity': 'medium', 'topic': 'tech_help', 'fix': 'answer_the_actual_question'}
 
@@ -33,6 +40,7 @@ class Chatting:
 
     def __init__(self, env, monkeypatch):
         self.env, self.posts, self.age, self.looks, self.answer = env, {}, 200, [], None
+        self.respond = None  # Stands in for the model instead of fri_answers' own.
         self.meanwhile = None  # Called once the turn's context is read, right before the last checks.
         self.monkeypatch, self.seen, self.revisions = monkeypatch, [], {}
         env.agent.config.update(enabled=True, learning_enabled=True)
@@ -78,7 +86,7 @@ class Chatting:
             said = {role: ''.join(p.content for p in assemble(turn, provider='claude') if p.role.value == role) for role in ('system', 'developer')}
             self.seen.append(SimpleNamespace(data=turn.data, system=said['system'], lessons=re.findall('^- "(.*)"$', said['developer'], re.M)))
             return ChatResult(status='completed', reply=write(turn.data), response_kind='reply')
-        self.monkeypatch.setattr(Chat, 'respond', respond)
+        self.monkeypatch.setattr(Chat, 'respond', self.respond or respond)
 
         async def reply(content=None, **kwargs):
             sent.content, sent.channel, sent.guild, sent.edit = content, post.channel, post.guild, AsyncMock()
@@ -171,6 +179,63 @@ def test_a_second_member_who_reacts_the_same_way_makes_the_lesson_everyones(tmp_
         assert (await talk.lessons())[0]['backers'] == 2
         await talk.fri_answers(talk.says(THIRD, 'fri whats up'))
         assert talk.seen[-1].lessons == [SHORT]
+    chat(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('leaves', ['forget me', 'memory off in the panel'])
+@pytest.mark.parametrize('when', ['before the first', 'before a retry', 'before the second provider', 'after a tool call'])
+def test_a_lesson_whose_backer_leaves_before_a_request_goes_out_is_not_in_it(tmp_path, monkeypatch, claude, when, leaves):
+    """No message is withheld then, and the member Fri answers is somebody else. Real requests, on both providers."""
+    async def scenario(talk):
+        env, calls = talk.env, []
+        await miss(talk, OTHER, 'fri how do i cook pasta', 'way too long', add(SHORT))
+        lesson, = await talk.lessons()
+        await miss(talk, THIRD, 'fri how do i cook rice', 'shorter man', {'action': 'support', 'id': lesson['id'], 'text': ''})
+        monkeypatch.setattr(fri_lookback, 'WAIT', 3600)
+        await talk.unlooked()
+        env.agent.recent[CHANNEL].clear()  # Their words in view would stop the whole reply (see turn_provenance).
+        FakeClaude.requests, FakeClaude.outcome = [], (
+            status_error(anthropic.InternalServerError, 529) if when == 'before the second provider' else claude_message())
+        subject, checks = model_chat((200, completed()), calls=calls), []
+
+        async def leave():
+            assert (await talk.lessons())[0]['backers'] == 2
+            await env.fri.api('POST', '/chat/memory/control', {'guild_id': str(GUILD), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}',
+                                                              'user_id': str(OTHER), 'action': 'disable'})
+            env.agent.forget(OTHER, erased=leaves == 'forget me')
+            assert await talk.lessons() == []
+
+        async def respond(chat, text, context, *, ready=None):
+            async def checked():
+                checks.append(True)
+                if len(checks) == (1 if when == 'before the first' else 2):
+                    await leave()
+                await ready()
+            result = await REAL_RESPOND(subject, text, context, ready=checked)
+            if when == 'before a retry' and len(checks) == 1:
+                result = await REAL_RESPOND(subject, text, context, ready=checked)
+            if when == 'after a tool call' and len(checks) == 1:  # As the runner goes on (see fri_runner.run).
+                return await env.fri.chat_once(text, {**context, 'actions': {}, **{k: v for k, v in step().items() if k in ('initial_tools', 'initial_actions', 'tool_trace')}})
+            return result
+        talk.respond = respond
+        await talk.fri_answers(talk.says(SPEAKER, 'fri and the sauce'))
+        sent = [*FakeClaude.requests, *calls]  # Claude is asked first.
+        assert len(sent) == (1 if when == 'before the first' else 2) and len(checks) == len(sent)
+        assert [SHORT in json.dumps(request) for request in sent] == [True, False][-len(sent):]
+        assert not any(name in json.dumps(sent) for name in ('backed_by', str(OTHER), str(THIRD)))
+        await talk.unlooked()
+    chat(tmp_path, monkeypatch, scenario)
+
+
+def test_a_lesson_stays_when_someone_else_leaves(tmp_path, monkeypatch):
+    async def scenario(talk):
+        await miss(talk, SPEAKER, 'fri how do i cook pasta', 'way too long', add(SHORT))
+        monkeypatch.setattr(fri_lookback, 'WAIT', 3600)
+        talk.env.agent.forget(SPEAKER)  # Before the read: a lesson standing after it isn't touched by it.
+        talk.meanwhile = lambda: talk.env.agent.forget(OTHER)
+        await talk.fri_answers(talk.says(SPEAKER, 'fri and the sauce'))
+        assert talk.seen[-1].lessons == [SHORT]
+        await talk.unlooked()
     chat(tmp_path, monkeypatch, scenario)
 
 
