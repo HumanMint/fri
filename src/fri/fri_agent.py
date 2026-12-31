@@ -244,6 +244,7 @@ class Agent:
         self.recording = {}  # (channel, member): set once a delivered reply is recorded.
         self.forgotten = {}  # member: how many times forget() ran, so waiting messages notice.
         self.looks, self.looking, self.look_day = {}, set(), (0, 0)  # Channel -> its waiting look back; its tasks; the day's count (see fri_lookback).
+        self.look_turns = defaultdict(asyncio.Lock)  # Channel -> held by the look that waits or runs, so one at a time.
         self.erased = {}  # member: how many of those erased their chats ("forget me"), not just a cache reset.
         self.privacy_controls = 0  # How many went through here, of anyone (see privacy_control_taken).
         self.privacy_pending = 0  # How many are on their way to the controller now (see privacy_change).
@@ -259,6 +260,7 @@ class Agent:
         self.seen = {}
         self.withdrawn = {}  # Message IDs edited or deleted while handled, newest last (see withdraw).
         self.revised = {}  # Message ID -> when a member edited it after a model request carried it (see edit).
+        self.edited = {}  # Message ID -> when its author's edit was taken in, kept an hour (see fri_lookback.look_back).
         self.arrived = {}  # Discord message ID -> time.time() as handle() took it, for the check right after admission.
         self.edits = {}  # Discord message ID -> its edited_at as handle() took it, if edited by then.
         self.last_attention = {}
@@ -749,6 +751,8 @@ class Agent:
                 window.taken([message.id])
         if edited and message.id in self.looked:
             self.revise(message.id)
+        if edited and sender:  # After every mark of it above, so a later one, a deletion say, is newer.
+            self.edited = {i: at for i, at in self.edited.items() if at > time.time()-3600} | {message.id: time.time()}
         if self.handling[message.id] and edited:
             return self.withdraw(SimpleNamespace(id=message.id, channel=SimpleNamespace(id=channel)))
         rows = self.recent.get(channel)
@@ -881,26 +885,31 @@ class Agent:
                 return True
             await message.reply(describe(overview), allowed_mentions=NO_MENTIONS, suppress_embeds=True)
             return True
-        if kept := re.fullmatch(r'\W*(?:fri\s+)?(show|list|clear|undo)\s+(server lore|self[- ]?model|lessons?)(?:\s+([0-9a-f]{32}))?\W*', lower):
+        if kept := re.fullmatch(r'\W*(?:fri\s+)?(show|list|clear|undo)\s+(server lore|self[- ]?model|lessons?)(?:\s+([0-9a-f]{4,32}))?\W*', lower):
             verb, name, item = kept.groups()  # What Fri keeps of the server's chats: the owner's eyes only, in a DM.
             lesson = name.startswith('lesson')
             path, identity = '/agent/memory/'+('lesson' if lesson else 'lore' if name == 'server lore' else 'self_model')+'/', self.identity(message.author.id)
             try:
+                rows = [] if message.guild else (await self.fri.api('POST', path+'list', identity))['items']
+                fits, short = [r['id'] for r in rows if r['id'].startswith(item or '-')], next(n for n in range(6, 33) if len({r['id'][:n] for r in rows}) == len(rows))
                 if message.guild:
                     text = 'dm me for that one.'
                 elif verb == 'undo' and not (lesson and item) or verb == 'clear' and name == 'lesson' and not item:
                     text = 'that needs a lesson’s id. “show lessons” has them.'
+                elif item and len(fits) != 1:
+                    text = 'that id fits more than one. give me more of it.' if fits else 'nothing has that id.'
                 elif verb == 'undo':
-                    done = await self.fri.api('POST', path+'undo', {**identity, 'id': item, 'action': 'reword'})
+                    done = await self.fri.api('POST', path+'undo', {**identity, 'id': fits[0], 'action': 'reword'})
                     text = 'back to how it was before.' if done['changed'] else 'nothing to undo there.'
                 elif verb == 'clear':
-                    text = f"cleared {(await self.fri.api('POST', path+'clear', {**identity, 'id': item or ''}))['removed']}."
+                    text = f"cleared {(await self.fri.api('POST', path+'clear', {**identity, 'id': fits[0] if item else ''}))['removed']}."
                 else:
-                    text = '\n'.join(f"{r['id']} · " + (f"{'everyone' if r['backers'] > 1 else 'one member'} · helped {r['helped']}, hurt {r['hurt']}: {r['body']}"
-                                                         if lesson else f"{r['kind']} · {r['topic']}: {r['body']}") for r in (await self.fri.api('POST', path+'list', identity))['items'])[:1800] or 'nothing kept.'
+                    text = '\n'.join(f"{r['id'][:short]} · " + (f"{'everyone' if r['backers'] > 1 else 'one member'} · helped {r['helped']}, hurt {r['hurt']}: {r['body']}"
+                                                         if lesson else f"{r['kind']} · {r['topic']}: {r['body']}") for r in sorted(rows, key=lambda r: r.get('backers') == 1)) or 'nothing kept.'
             except commands.UserFeedbackCheckFailure:
                 text = 'i couldn’t reach that right now.'
-            await message.reply(text, allowed_mentions=NO_MENTIONS, suppress_embeds=True)
+            for part in re.findall(r'(?s)(?=.).{1,1800}(?:\n|$)', text):  # Whole lines: none is that long.
+                await message.reply(part.strip(), allowed_mentions=NO_MENTIONS, suppress_embeds=True)
             return True
         if re.search(r'\b(refresh|update)\b.*\bmodels?\b', lower):
             catalog = await self.fri.chat.models()

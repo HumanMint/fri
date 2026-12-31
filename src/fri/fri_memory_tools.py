@@ -18,11 +18,11 @@ def available(actions):
         return {}
     tools, ctx = {} if actions.agent.saved_turns.closed() else {'search_memory': {}}, actions.turn_context
     listed = {r['channel_id'] for r in ctx.get('gene_receipts', ())}  # Every turn starts with these in its sources.
-    replying = (actions.conversation or {}).get('reply_target') or getattr(actions.event, 'reference', None)
+    replying = (actions.conversation or {}).get('reply_target') or getattr(actions.event, 'reference', None) or ctx.get('invited_context')  # Or a ping.
     if not (actions.private_evidence or replying):
         tools.update(remember={}, forget={})
-    elif replying and not (ctx.get('searched') or ctx.get('invited_context') or actions.reads or actions.sources - listed or actions.revisions or actions.overview
-                           or actions.history.evidence):  # A Reply is private_evidence from the start, so this asks what was read since.
+    elif replying and not (ctx.get('searched') or actions.reads or actions.sources - listed or actions.revisions or actions.overview
+                           or actions.history.evidence):  # These are private_evidence from the start, so this asks what was read since.
         tools.update(remember={})
     ctx.setdefault('note_counts', ['offered'] if 'remember' in tools else [])
     return tools
