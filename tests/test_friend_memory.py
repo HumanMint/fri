@@ -82,7 +82,7 @@ def test_the_tools_are_registered_with_their_policy_flags():
     from fri.agent.tools import TOOLS
     assert [(n, TOOLS[n].terminal, TOOLS[n].persistent_write, TOOLS[n].revoked_after_private_read,
              TOOLS[n].read_only_after_history) for n in ('search_memory', 'remember', 'forget')] == [
-        ('search_memory', False, False, False, True), ('remember', False, True, True, False), ('forget', False, False, True, False)]
+        ('search_memory', False, False, False, True), ('remember', False, False, True, False), ('forget', False, False, True, False)]
     assert TOOLS['search_memory'].required_fields == ('query',) and TOOLS['forget'].required_fields == ('note',)
     assert TOOLS['remember'].parameters['category']['enum'] == list(CATEGORIES) and 'avoid' in CATEGORIES
     assert 'search_memory' in PRIVATE_READS and private_read([{'kind': 'search_memory'}])
@@ -113,7 +113,7 @@ def test_remember_refuses_words_the_member_did_not_say_and_unknown_categories(tm
     run(tmp_path, monkeypatch, scenario, text='fri please remember I want no spoilers')
 
 
-def test_remember_and_forget_are_withheld_once_something_private_was_read_or_a_reply_is_quoted(tmp_path, monkeypatch):
+def test_remember_and_forget_are_withheld_once_something_private_was_read_and_forget_on_a_reply(tmp_path, monkeypatch):
     async def scenario(env):
         async def work(actions, context):
             actions.private_evidence = True
@@ -121,10 +121,10 @@ def test_remember_and_forget_are_withheld_once_something_private_was_read_or_a_r
             assert 'blocked' in await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
             actions.private_evidence = False
             actions.conversation = {'reply_target': [{'text': 'a post'}]}
-            assert set(await actions.available()) & {'remember', 'forget'} == set()
+            assert set(await actions.available()) & {'remember', 'forget'} == {'remember'}
             actions.conversation = {}
             env.post.reference = SimpleNamespace(message_id=1)
-            assert set(await actions.available()) & {'remember', 'forget'} == set()
+            assert set(await actions.available()) & {'remember', 'forget'} == {'remember'}
             env.post.reference = None
             context['personal_memory']['enabled'] = False  # Memory off: no memory tool at all.
             assert not {'search_memory', 'remember', 'forget'} & set(await actions.available())
@@ -132,6 +132,88 @@ def test_remember_and_forget_are_withheld_once_something_private_was_read_or_a_r
         await env.talk(work)
         assert not {c for c, _ in await saved_notes(env) if c == 'avoid'}
     run(tmp_path, monkeypatch, scenario, text='fri remember I want no spoilers')
+
+
+def replying(env, context, actions, quoted='my cat is named miso'):
+    """The turn as Fri.talk sets one up for a Discord Reply: the quoted words count as someone else's from the start."""
+    env.post.reference = SimpleNamespace(message_id=1)
+    actions.conversation = {'reply_target': [{'text': quoted, 'source': {'user_id': str(OTHER)}}]}
+    actions.private_evidence = True
+
+
+NOTE = {'kind': 'remember', 'category': 'preferences', 'note': 'no spoilers'}
+
+
+def direct(env, monkeypatch):
+    """The conversation evidence stands: these turns have no real quoted message to fetch again."""
+    monkeypatch.setattr('fri.fri_conversation.unchanged', AsyncMock(return_value=True))
+
+
+def test_a_reply_may_save_the_members_own_new_words_and_never_the_quoted_ones(tmp_path, monkeypatch):
+    async def scenario(env):
+        direct(env, monkeypatch)
+        got = {}
+
+        async def work(actions, context):
+            context.pop('note_counts', None)
+            replying(env, context, actions)
+            offered = set(await actions.available())
+            assert 'remember' in offered
+            from fri.agent.tools import TOOLS
+            lasting = {name for name, spec in TOOLS.items() if spec.persistent_write} | {'forget'}
+            assert {'schedule_task', 'work_save'} <= lasting and not offered & lasting  # No other lasting tool comes with it.
+            for kind in sorted(lasting):
+                assert 'blocked' in await actions.execute({'kind': kind, 'note': 'no spoilers', 'category': ''}), kind
+            got['quoted'] = await actions.execute({**NOTE, 'note': 'cat is named miso'})
+            got['own'] = await actions.execute(NOTE)
+            got['counts'] = context['note_counts']
+        await env.talk(work)
+        assert 'own words' in got['quoted']['blocked'] and got['own']['saved'] is True
+        assert await saved_notes(env) == {('preferences', 'no spoilers')}
+        assert got['counts'] == ['offered', 'refused_words', 'saved']
+    run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers. and that one too')
+
+
+@pytest.mark.parametrize('read', ['reads', 'sources', 'revisions', 'overview', 'evidence', 'invited', 'search_memory', 'search_notes', 'search_nothing'])
+def test_a_reply_whose_turn_read_anything_since_cannot_save(tmp_path, monkeypatch, read):
+    async def scenario(env):
+        direct(env, monkeypatch)
+        got = {}
+
+        async def work(actions, context):
+            replying(env, context, actions)
+            context['gene_receipts'] = [{'channel_id': '7'}]  # What every turn is given at its start isn't a read.
+            actions.sources.add('7')
+            assert 'remember' in await actions.available()
+            if read.startswith('search'):
+                note = {'category': 'preferences', 'evidence': 'no puns', 'scope': f'public:{CHANNEL}', 'origin': None, 'provenance': [], 'sources': []}
+                canned(env, {'search_memory': {'turns': [hit(provenance=[])]}, 'search_notes': {'notes': [note]}, 'search_nothing': {}}[read])
+                await actions.execute({'kind': 'search_memory', 'query': 'alien'})
+            elif read == 'invited':
+                context['invited_context'] = {'text': 'x'}
+            elif read == 'evidence':
+                actions.history.evidence[(1, 2)] = (OTHER, 'x', None, ())
+            else:
+                setattr(actions, read, {'reads': [{'shown': {}}], 'sources': {'7', '8'}, 'revisions': {(1, OTHER): 0}, 'overview': {'reports': []}}[read])
+            assert 'remember' not in await actions.available()
+            got['late'] = await fri_memory_tools.execute(actions, NOTE)  # The tool itself, past the runner's own strip.
+            actions.reads, actions.sources, actions.revisions, actions.overview, actions.history.evidence = [], set(), {}, None, {}
+            context.pop('invited_context', None)
+        await env.talk(work)
+        assert got['late'] == {'blocked': 'That capability is unavailable in this conversation.'} and not await saved_notes(env)
+    run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers')
+
+
+def test_a_saved_turn_counts_what_became_of_the_offer(tmp_path, monkeypatch):
+    async def scenario(env):
+        async def work(actions, context):
+            await actions.execute(NOTE)
+            await actions.execute({**NOTE, 'note': 'no pineapple'})
+        result = await env.talk(work)
+        assert result.turn['note_counts'] == ['offered', 'saved', 'refused_words']
+        await env.fri.record_turn(result)
+        assert (await env.fri.api('GET', '/status'))['notes'] == {'offered': 1, 'saved': 1, 'refused_words': 1}
+    run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers')
 
 
 def test_forget_removes_one_note_and_hands_the_turn_its_own_erasure_only(tmp_path, monkeypatch):
@@ -238,7 +320,8 @@ def test_search_memory_taints_the_turn_and_observes_every_author_it_rests_on(tmp
         assert {(u, r) for (_, u), r in actions.revisions.items()} == {(OTHER, 0), (OTHER+1, 0)}
         assert str(CHANNEL) in actions.sources and {int(i) for i in kept['message_ids']} <= fence['messages']  # As ints, so changed(result.shown) sees an edit or delete.
         assert seen['depends'] == {(str(OTHER), 3)}
-        assert 'blocked' in await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
+        # The tool itself: the runner's own check would stop first at the summary the controller lacks.
+        assert 'blocked' in await fri_memory_tools.execute(actions, {'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
     run(tmp_path, monkeypatch, scenario)
 
 

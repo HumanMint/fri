@@ -1344,7 +1344,7 @@ class Fri(discord.Client):
         if len(ids) > MAX_DRAWN:
             raise commands.UserFeedbackCheckFailure('that drew on too many messages for me to keep track of safely. '
                                                     'ask again in a bit.')
-        return {**answers, 'drew_on': ids}
+        return {**answers, 'drew_on': ids, **({'note_counts': context['note_counts']} if context.get('note_counts') else {})}
 
     async def memory_overview(self, scope, context, private):
         """Everything for the member's own eyes in private; in public, only what that channel can see. Neither shows
