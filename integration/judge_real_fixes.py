@@ -35,7 +35,7 @@ async def main(times):
     agent = SimpleNamespace(fri=SimpleNamespace(chat=chat), analysis_options=analysis_options)
     for name, (patch, whole, expected) in SCENES.items():
         for _ in range(times):
-            answer = await judge(agent, JOB, await change(JOB, github(commit(patch), whole=whole)))
+            answer = await judge(agent, JOB, await change(JOB, github(commit(patch, whole), whole=whole)))
             print(json.dumps({'scene': name, 'as_expected': answer['yes'] == expected, **answer}), flush=True)
     print(f'about ${sum(spent)/1e6:.3f} in {len(spent)} calls')
 

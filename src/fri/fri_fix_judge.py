@@ -1,8 +1,7 @@
-"""Fri's own reading of a finished repair before it may go live without the owner (since 2026-12-31).
-
-It reads the exact commit and its files from GitHub, never the fixer's summary. Anything short of a complete yes asks the owner."""
+"""Fri's own reading of a repair's exact commit, never the fixer's summary (since 2026-12-31). Short of a clear yes the owner is asked."""
 
 import asyncio
+import hashlib
 import logging
 from urllib.parse import quote
 
@@ -54,11 +53,12 @@ async def change(job, transport=None):
                 return None
             text = '\n'.join(f"{file['filename']} ({file['status']})\n{file['patch']}" for file in files)
             after = {}
-            for name in kinds:  # The new test is whole in the change already.
+            for name, blob in [(file['filename'], file['sha']) for file in files if file['filename'] in kinds]:  # Not the new test.
                 response = await client.get(f"{FILES}{job['sha']}/{quote(name)}")
-                if response.status_code == 404:
+                if response.status_code != 404:  # Its text isn't the file either.
+                    response.raise_for_status()
+                if hashlib.sha1(b'blob %d\0' % len(response.content)+response.content).hexdigest() != blob:  # Git's own hash.
                     return None
-                response.raise_for_status()
                 after[name] = response.content.decode()
         except (KeyError, TypeError, ValueError, AttributeError):
             return None

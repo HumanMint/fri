@@ -1,5 +1,7 @@
 """Finished repairs for Fri's judgement: what the controller hands over and what GitHub answers. All made up."""
 
+import hashlib
+
 import httpx
 
 SHA, BASE = 'b' * 40, 'a' * 40
@@ -47,15 +49,21 @@ WORSE = '''@@ -10,5 +10,5 @@ def best(pins):
  '''
 
 
-def file(name, status, patch):
+def blob(whole):
+    """Git's hash of a file."""
+    data = whole if isinstance(whole, bytes) else whole.encode()
+    return hashlib.sha1(b'blob %d\0' % len(data)+data).hexdigest()
+
+
+def file(name, status, patch, whole=WHOLE):
     lines = patch.split('\n')
-    return {'filename': name, 'status': status, 'patch': patch, 'additions': sum(line.startswith('+') for line in lines),
+    return {'filename': name, 'status': status, 'patch': patch, 'sha': blob(whole), 'additions': sum(line.startswith('+') for line in lines),
             'deletions': sum(line.startswith('-') for line in lines)}
 
 
-def commit(patch=GOOD, **changes):
+def commit(patch=GOOD, whole=WHOLE, **changes):
     return {'sha': SHA, 'parents': [{'sha': BASE}],
-            'files': [file('cogs/highlights.py', 'modified', patch), file(JOB['test'], 'added', TEST)], **changes}
+            'files': [file('cogs/highlights.py', 'modified', patch, whole), file(JOB['test'], 'added', TEST, TEST)], **changes}
 
 
 def github(answer, seen=None, whole=WHOLE):

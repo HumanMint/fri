@@ -10,7 +10,18 @@ import pytest
 from state.conftest import LIVE, proposal
 
 from compat_tests import test_fri_fixes as fixes
-from compat_tests.fix_judge_scenes import BASE, GOOD, JOB, ORDERS, SHA, WHOLE, commit, file, github
+from compat_tests.fix_judge_scenes import (
+    BASE,
+    GOOD,
+    JOB,
+    ORDERS,
+    SHA,
+    WHOLE,
+    blob,
+    commit,
+    file,
+    github,
+)
 from fri import fri, fri_agent_model, fri_fix_judge
 from fri.fri_actions import Actions
 from fri.fri_agent_model import Analysis
@@ -77,8 +88,8 @@ def test_it_reads_exactly_that_commit_without_a_sign_in():
 
 def test_the_change_and_the_whole_files_share_one_limit():
     room = 100_000-len(asyncio.run(change(JOB, github(commit())))['change'])
-    assert asyncio.run(change(JOB, github(commit(), whole='é'*room)))  # Characters, not bytes.
-    assert asyncio.run(change(JOB, github(commit(), whole='é'*(room+1)))) is None
+    assert asyncio.run(change(JOB, github(commit(whole='é'*room), whole='é'*room)))  # Characters, not bytes.
+    assert asyncio.run(change(JOB, github(commit(whole='é'*(room+1)), whole='é'*(room+1)))) is None
 
 
 def cut(**changes):
@@ -183,8 +194,9 @@ def finished(world, monkeypatch, *, member=False):
     return source, job_id
 
 
-def on_github(job_id, patch=GOOD, whole=WHOLE):
-    answer = commit(patch)
+def on_github(job_id, patch=GOOD, whole=WHOLE, right=WHOLE):
+    """whole: what comes as the changed file; right: what the commit really has."""
+    answer = commit(patch, right)
     answer['files'][1]['filename'] = f'tests/features/test_repair_{job_id}.py'
     return github(answer, whole=whole)
 
@@ -298,12 +310,30 @@ def test_a_change_it_cannot_read_whole_costs_no_model_call(world, monkeypatch):
     assert not asked and (decision(world)['state'], decision(world)['reason']) == ('no', "i couldn't read the whole change.")
 
 
-@pytest.mark.parametrize('whole', ['x'*100_000, httpx.Response(404), httpx.Response(200, content=b'caf\xe9')])
-def test_a_file_it_cannot_read_whole_costs_no_model_call(world, monkeypatch, whole):
+@pytest.mark.parametrize('whole,right', [
+    ('x'*100_000, 'x'*100_000), (httpx.Response(200, content=b'caf\xe9'), b'caf\xe9'),  # The right file, but no use.
+    (httpx.Response(404, text='404: Not Found'), WHOLE), (WHOLE.replace('not pins', 'pins'), WHOLE), (WHOLE[:-20], WHOLE),
+    (httpx.Response(206, text=WHOLE[:-20]), WHOLE), ('', WHOLE), (httpx.Response(204), WHOLE)],
+    ids=['too_large', 'not_utf8', 'missing', 'another', 'cut_off', 'partial', 'empty', 'no_content'])
+def test_a_file_it_cannot_read_whole_costs_no_model_call(world, monkeypatch, whole, right):
     _, job_id = finished(world, monkeypatch)
     asked = model(monkeypatch)
-    asyncio.run(decide_next(world.fri, on_github(job_id, whole=whole)))
+    asyncio.run(decide_next(world.fri, on_github(job_id, whole=whole, right=right)))
     assert not asked and (decision(world)['state'], decision(world)['reason']) == ('no', "i couldn't read the whole change.")
+
+
+def test_the_right_file_arrives_byte_for_byte():
+    odd = '\ufeff# caf\u00e9 \U0001f527\r\n\tx = 1\n\n'
+    read = asyncio.run(change(JOB, github(commit(whole=odd), whole=httpx.Response(200, content=odd.encode()))))
+    assert read['files_after_change']['cogs/highlights.py'].encode() == odd.encode()
+
+
+@pytest.mark.parametrize('sha', ['absent', None, '', 5, 'b'*39, blob(WHOLE)[:7]])
+def test_a_file_without_its_hash_is_not_read(sha):
+    changed = cut(sha=sha)
+    if sha == 'absent':
+        del changed['sha']
+    assert read(commit(files=[changed, TEST_FILE])) is None
 
 
 @pytest.mark.parametrize('status', [302, 429, 500, 503])
