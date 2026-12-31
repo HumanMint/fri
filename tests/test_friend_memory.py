@@ -165,11 +165,11 @@ def test_a_reply_may_save_the_members_own_new_words_and_never_the_quoted_ones(tm
             for kind in sorted(lasting):
                 assert 'blocked' in await actions.execute({'kind': kind, 'note': 'no spoilers', 'category': ''}), kind
             got['quoted'] = await actions.execute({**NOTE, 'note': 'cat is named miso'})
-            got['own'] = await actions.execute({**NOTE, 'note': 'spoilers'})  # Cut short: their own sentence is kept all the same.
+            got['own'] = await actions.execute({**NOTE, 'note': 'spoilers'})  # Cut short: their whole message is kept all the same.
             got['counts'] = context['note_counts']
         await env.talk(work)
         assert 'own words' in got['quoted']['blocked'] and got['own']['saved'] is True
-        assert await saved_notes(env) == {('preferences', 'no spoilers')}
+        assert await saved_notes(env) == {('preferences', 'no spoilers. and that one too')}
         assert got['counts'] == ['offered', 'refused_words', 'saved']
     run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers. and that one too')
 
@@ -677,7 +677,7 @@ def delivering(env, monkeypatch, *steps, seed=None):
 async def kept_avoid(env):
     """One avoid note saved through the remember tool, on its own turn."""
     async def work(actions, context):
-        text, env.post.content = env.post.content, 'fri remember no spoilers'
+        text, env.post.content = env.post.content, f'<@{env.fri.user.id}> remember no spoilers'  # Its own mention is only its name.
         await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'no spoilers'})
         env.post.content = text
     await env.talk(work)
