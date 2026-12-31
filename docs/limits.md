@@ -149,7 +149,8 @@ Memes and status lines skip age-restricted channels even if they are listed.
 - Never in DMs, private threads or channels outside Fri's lists, nor from an outside invitation, a reply that wasn't kept word
   for word, or one that drew on a member summary.
 - A lesson is at most 160 plain letters: no digits, links, mentions or names, and no word of four letters or more from
-  the chat it came from, apart from a fixed list of words about style.
+  the chat it came from, apart from a fixed list of words about style and the phrase "a couple of". A member's
+  name is refused even if it's one of those.
 - One member's reaction changes how Fri answers that member. A second member showing the same makes it everyone's.
 - A member can add or change 2 lessons a day. Nobody changes or drops one that somebody else also backs, unless they both do.
 - A lesson goes once a member it was used for showed twice that it hurts; a good reaction in between takes one of those back.

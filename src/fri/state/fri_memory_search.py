@@ -171,8 +171,8 @@ def wording(text, heard, names=()):
     if (not re.fullmatch(r"[A-Za-z][A-Za-z ,.;:'\"()!?-]{2,159}", text) or re.search(r'\w\.\w', text) or clean(text) != text
             or UNSAFE.search(text) or redact(text) != text or OVERRIDE.search(text)):
         return None
-    said = words(re.sub(r'(?i)\ba couple of\b', '', text))  # By itself the word could be about two people.
-    if {w for w in said & set(heard) if len(w) > 3} - STYLE or said & ({w for name in names for w in words(name) if len(w) > 1} - STOP):
+    said, loose = words(text), words(re.sub(r'(?i)\ba couple of\b', '', text))  # "Couple" by itself could be about two people.
+    if {w for w in loose & set(heard) if len(w) > 3} - STYLE or said & ({w for name in names for w in words(name) if len(w) > 1} - STOP):
         return None
     return text
 

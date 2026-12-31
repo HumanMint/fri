@@ -168,6 +168,12 @@ def test_plain_words_of_feedback_pass_though_the_chat_said_them_and_a_name_still
     assert not fms.wording(text, said, [sorted(said-fms.STOP)[0]])
 
 
+@pytest.mark.parametrize('name', ['Couple', 'Pick', 'Ideas', 'offer.options', 'Suggest'])
+def test_a_member_named_like_a_style_word_still_keeps_a_lesson_out(name):
+    text = 'Suggest or offer a couple of ideas or options to pick from.'
+    assert fms.wording(text, fms.words(text)) == text and not fms.wording(text, (), [name])
+
+
 @pytest.mark.parametrize('word', ['couple', 'boring', 'real', 'honest', 'sarcastic', 'sassy', 'preachy'])
 def test_a_word_that_could_describe_someone_is_still_refused_from_the_chat(word):
     assert fms.wording(f'Be less {word}.', ()) and not fms.wording(f'Be less {word}.', [word])
