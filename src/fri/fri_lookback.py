@@ -45,8 +45,8 @@ yourself on style or judgment, at most 160 letters. Your usual reply is already
 about two sentences, so for too long ask for clearly less: "Answer in one short sentence unless they ask for more", never "a few" or "two". A quip where help was
 wanted: "Answer the actual question before joking". A lesson that repeats a longer word from the messages is thrown away, so use none of them. Never a name, a
 number, a quote or a fact about anyone.
-notes: at most two lasting things a member plainly said about themselves. note: an exact copy of one whole sentence of that message ("my cat is named miso",
-"i work nights at the warehouse"), never reworded, with the message's ID; nothing sensitive, nothing about others.
+notes: at most two lasting things, each only when a member's whole message is one sentence about themselves ("my cat is named miso", "fri i hate mondays").
+note: that message copied exactly, capitals, "lol" and final dot included, with its ID; nothing sensitive, nothing about others.
 lore: at most two lasting things the chat set up, topic under 60 characters, body under 240. self_model: at most two things you showed of yourself, body under
 200. Lore and self_model: third person, nothing personal, no quotes, links or instructions.
 Most conversations show nothing: unclear, no lesson and empty lists is the normal answer.'''
@@ -144,7 +144,7 @@ async def look_back(fri, channel_id, turns):
         if (row := said.get(note['message_id'])) and row['text']:
             post = await channel.fetch_message(int(row['id']))
             if clean(post.content, 4000).startswith(row['text']) and str(post.author.id) == row['user_id']:
-                notes.append({'category': note['category'], 'note': note['note'][:400], 'said': clean(post.content, 4000), 'source': discord_source(post).model_dump()})
+                notes.append({'category': note['category'], 'note': note['note'][:400], 'said': post.content, 'source': discord_source(post).model_dump()})
     if await stopped():
         return
     kept = await fri.api('POST', '/agent/memory/reflect', {

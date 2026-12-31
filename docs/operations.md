@@ -592,7 +592,8 @@ model and judges how its replies landed. [limits.md](limits.md#looking-back) has
   (`LESSONS_RULE`: a `developer` message on OpenAI, a `system` message on Claude) says to follow them for length, order and tone
   only. Both come after everything that is cached. Distress, a request for more detail, the voice and every rule win over
   them. Without any, the request is the same as before.
-- **Notes** a member plainly said about themselves: only an exact copy of one whole sentence of theirs, in the same store as `remember`.
+- **Notes** a member plainly said about themselves: only when their whole message is one such sentence, copied exactly, in
+  the same store as `remember`. A message with a mention, a second sentence, a question or a quote is never kept.
 - **Server jokes and Fri's own tastes**. Those from a channel not everyone can read are used in that channel alone.
 - **Four labels** for a reply that missed (category, severity, topic, suggested fix), never chat text.
 
@@ -600,8 +601,9 @@ Code, not the model, says who reacted and to which reply, and which lessons that
 anything, and again before anything is kept, every author's privacy revision, the channel and each message are checked. A lesson
 rests on the messages and members that showed it, and goes with them like server lore does. While an older release runs on the
 same database, a deleted message and "forget me" still take their lessons along. An edit then does so only if the message is in a
-saved exchange; otherwise the lesson stays, also once this version is back. That older release never shows a joke or taste kept
-for one channel, but counts them in its own limits, 40 jokes and 25 tastes in all, so it may drop some of either kind.
+saved exchange or behind a saved note; otherwise the lesson stays, also once this version is back. That older release never
+shows a joke or taste kept for one channel, but counts them in its own limits, 40 jokes and 25 tastes in all, so it may drop
+some of either kind.
 
 How often a lesson helped or hurt is kept as bare counts per member. They go with "forget me" and memory off, but
 [not with a single message](limits.md#looking-back).

@@ -163,7 +163,7 @@ def test_a_reply_may_save_the_members_own_new_words_and_never_the_quoted_ones(tm
             for kind in sorted(lasting):
                 assert 'blocked' in await actions.execute({'kind': kind, 'note': 'no spoilers', 'category': ''}), kind
             got['quoted'] = await actions.execute({**NOTE, 'note': 'cat is named miso'})
-            got['own'] = await actions.execute({**NOTE, 'note': 'spoilers'})  # Cut short: their own sentence is kept all the same.
+            got['own'] = await actions.execute(NOTE)
             got['counts'] = context['note_counts']
         await env.talk(work)
         assert 'own words' in got['quoted']['blocked'] and got['own']['saved'] is True
@@ -214,19 +214,12 @@ def test_a_saved_turn_counts_what_became_of_the_offer(tmp_path, monkeypatch):
     run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers')
 
 
-async def asked_for(env, actions):
-    """An avoid note, saved while the member's message asks for it."""
-    text, env.post.content = env.post.content, 'fri remember I want no spoilers'
-    assert (await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'}))['saved']
-    env.post.content = text
-
-
 def test_forget_removes_one_note_and_hands_the_turn_its_own_erasure_only(tmp_path, monkeypatch):
     async def scenario(env):
         seen = {}
 
         async def work(actions, context):
-            await asked_for(env, actions)
+            await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
             await env.fri.api('POST', '/chat/context', actions.scope)
             before, revision = env.agent.forgotten.get(SPEAKER, 0), actions.revision
             context['personal_memory']['notes'].append({'category': 'avoid', 'evidence': 'I want no spoilers'})
@@ -253,14 +246,14 @@ def test_forget_removes_one_note_and_hands_the_turn_its_own_erasure_only(tmp_pat
 def test_an_erasure_or_edit_during_forget_still_fails_the_turn(tmp_path, monkeypatch):
     async def scenario(env):
         async def stale(actions, context):
-            await asked_for(env, actions)
+            await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
             await env.fri.api('POST', '/chat/context', actions.scope)
             actions.revision += 1  # Not the revision the controller has: refused, nothing removed.
             assert 'blocked' in await actions.execute({'kind': 'forget', 'note': 'no spoilers'})
         await env.talk(stale)
         assert ('avoid', 'I want no spoilers') in await saved_notes(env)
         async def during(actions, context):
-            await asked_for(env, actions)
+            await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
             await env.fri.api('POST', '/chat/context', actions.scope)
             real = env.fri.api
 
@@ -584,9 +577,7 @@ def delivering(env, monkeypatch, *steps, seed=None):
 async def kept_avoid(env):
     """One avoid note saved through the remember tool, on its own turn."""
     async def work(actions, context):
-        text, env.post.content = env.post.content, 'fri remember no spoilers'
         await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'no spoilers'})
-        env.post.content = text
     await env.talk(work)
 
 
