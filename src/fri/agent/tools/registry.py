@@ -70,6 +70,18 @@ def module(name):
     return run
 
 
+async def server(actions, action):
+    from ... import fri_server
+    return await fri_server.execute(actions, action)
+
+
+def on_server(kind):
+    async def offer(actions, offering):
+        from ... import fri_server
+        return fri_server.available(actions).get(kind)
+    return offer
+
+
 async def history(actions, action):
     return await actions.history.execute(action, actions.live, dm=actions.dm)
 
@@ -146,5 +158,12 @@ for _spec in (
              module('memory'), validate=within(note=180), persistent_write=True, revoked_after_private_read=True),
     ToolSpec('forget', text.FORGET, {'note': STRING, 'category': {'type': 'string', 'enum': ['', *CATEGORIES]}}, surface.of('memory', 'forget'),
              module('memory'), required=('note',), validate=within(note=180), revoked_after_private_read=True),
+    ToolSpec('server_look', surface_text.SERVER_LOOK, {}, on_server('server_look'), server, read_only_after_history=True),
+    ToolSpec('open_thread', surface_text.OPEN_THREAD, {'title': STRING}, on_server('open_thread'), server,
+             persistent_write=True, revoked_after_private_read=True),
+    ToolSpec('make_poll', surface_text.MAKE_POLL, {'question': STRING, 'answers': STRING, 'hours': INTEGER, 'multiple': {'type': 'boolean'}},
+             on_server('make_poll'), server, persistent_write=True, revoked_after_private_read=True),
+    # Carries no words of its own, so a reply's quoted post, which it pins, doesn't withdraw it.
+    ToolSpec('pin_message', surface_text.PIN_MESSAGE, {}, on_server('pin_message'), server),
 ):
     register(_spec)
