@@ -114,7 +114,7 @@ class Chatting:
         answer = self.answer(data) if callable(self.answer) else self.answer
         if asyncio.iscoroutine(answer):
             answer = await answer
-        return answer, {}, 'completed'
+        return answer if isinstance(answer, tuple) else (answer, {}, 'completed')
 
     async def unlooked(self):
         """The waiting looks end without looking, as at a restart."""

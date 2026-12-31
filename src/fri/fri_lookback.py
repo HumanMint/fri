@@ -4,6 +4,7 @@ Pending looks live in memory only. Who reacted, and to which reply, is read here
 what may be kept is the controller's to decide (state/fri_memory_search.py)."""
 import asyncio
 import logging
+import re
 import time
 
 import discord
@@ -13,6 +14,8 @@ from .fri_context import discord_source
 from .fri_images import reaction_counts
 from .fri_memory import CATEGORIES, server_wide
 from .privacy import clean
+from .state.fri_memory import PRIVATE
+from .state.fri_memory_search import wording, words
 from .state.fri_reply_checks import LABELS
 
 LOG = logging.getLogger('fri.lookback')
@@ -51,6 +54,8 @@ note: that message copied exactly, capitals, "lol" and final dot included, with 
 lore: at most two lasting things the chat set up, topic under 60 characters, body under 240. self_model: at most two things you showed of yourself, body under
 200. Lore and self_model: third person, nothing personal, no quotes, links or instructions.
 Most conversations show nothing: unclear, no lesson and empty lists is the normal answer.'''
+REWORD = '''lesson is an instruction Fri, a Discord companion, wrote to itself on how to reply. Say the same in one plain sentence of at most 160 letters without any
+word in avoid, nor another form of one. Never a name, a number, a quote or a fact about anyone. If that can't be done, empty text.'''
 CHECK_SCHEMA = obj({'action': pick('none', 'drop', 'reword'), 'id': STRING, 'text': STRING, 'draft': STRING})
 CHECK = '''You review what Fri, a Discord companion, taught itself from members' reactions: lessons, each with how often it helped or hurt, and the labels of
 recent misses. At most one step: drop a lesson that hurts or fights another, or reword one more plainly, using only words it already has or plain words about
@@ -105,6 +110,13 @@ def wait(fri, channel_id, look):
             wait(fri, channel_id, agent.looks[channel_id])
         await look_back(fri, channel_id, {i: t for i, t in turns.items() if i not in fresh} or turns)
     look['task'] = start(agent, waited)
+
+
+def shared(text, heard, names):
+    """The ordinary words from the chat that alone keep this lesson out. None if anything else does, or a name or something private may be among them."""
+    avoid = sorted(w for w in words(text) & {w for t in heard for w in words(t)} if not wording(text, [w], names)) if wording(text, (), names) else []
+    near = [re.sub(r"(?i)\b(?:you|your|they|them|their|u|we|us)\b", '', t) for t in (text, *heard) if words(t) & set(avoid)]
+    return [] if re.search(r'[\w,] [A-Z]\w', text) or any(PRIVATE.search(t) for t in near) else avoid
 
 
 async def look_back(fri, channel_id, turns):
@@ -162,13 +174,18 @@ async def look_back(fri, channel_id, turns):
             post = await channel.fetch_message(int(row['id']))
             if clean(post.content, 4000).startswith(row['text']) and str(post.author.id) == row['user_id']:
                 notes.append({'category': note['category'], 'note': note['note'][:400], 'said': post.content, 'source': discord_source(post).model_dump()})
+    lesson, heard, spoke = result['lesson'], [r['text'] for r in [*replies, *said.values()]], sorted({r['name'] for r in said.values()})
+    if lesson['action'] in ('add', 'change') and (avoid := shared(lesson['text'][:400], heard, spoke)):  # One try at other words; the controller checks those too.
+        again, _, status = await agent.run('summary', REWORD, {'lesson': lesson['text'][:400], 'avoid': avoid}, obj({'text': STRING}),
+                                           model='gpt-6.1-terra', effort='low', erased=stopped)
+        lesson = {**lesson, 'text': again['text'] if status == 'completed' else ''}
     if await stopped():
         return
     kept = await fri.api('POST', '/agent/memory/reflect', {
         **agent.identity(next(iter(authors))), 'channel_id': str(channel_id), 'source_ids': ids, 'author_revisions': authors, 'replies': len(replies),
         'server': all(turn['server'] for turn in looked) and server_wide(channel), 'outcome': result['outcome'], 'labels': result['labels'],
-        'shown_by': shown_by, 'used': used, 'lesson': {**result['lesson'], 'id': result['lesson']['id'][:40], 'text': result['lesson']['text'][:400]},
-        'edited': [i for i in ids if edited(i)], 'read_at': began, 'heard': [r['text'] for r in [*replies, *said.values()]], 'names': sorted({r['name'] for r in said.values()}), 'notes': notes,
+        'shown_by': shown_by, 'used': used, 'lesson': {**lesson, 'id': lesson['id'][:40], 'text': lesson['text'][:400]},
+        'edited': [i for i in ids if edited(i)], 'read_at': began, 'heard': heard, 'names': spoke, 'notes': notes,
         **{key: [e for e in result[key][:2] if 0 < len(e['topic'].strip()) <= 60 and 0 < len(e['body']) <= most] for key, most in (('lore', 240), ('self_model', 200))}})
     if kept.get('check'):
         await self_check(fri, kept['check'])

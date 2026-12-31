@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 import discord
 import pytest
 from test_friend_memory import GUILD, OTHER, OWNER, SPEAKER, saved_notes
+from test_friend_memory import notes as notes_of
 from test_look_back import MEANT, SHORT, THIRD, add, chat, found, last_words, miss
 from test_turn_latency import BOT, CHANNEL
 
@@ -202,3 +203,57 @@ def test_a_ping_may_save_the_members_own_new_words_and_never_the_quoted_ones(tmp
 def test_the_rule_keeps_a_warning_in_a_short_answer():
     from fri.persona.rules import LESSONS_RULE
     assert 'every warning that prevents harm or damage\nstays, also about what a method would ruin.' in LESSONS_RULE and MEANT not in LESSONS_RULE
+
+
+REAL, PLAIN = 'Offer a couple of real, proper options before joking.', 'Offer a couple of named options before joking.'
+
+
+@pytest.mark.parametrize('second, kept', [
+    (({'text': PLAIN}, {}, 'completed'), [PLAIN]), (({'text': REAL}, {}, 'completed'), []), (({'text': ''}, {}, 'completed'), []), (({}, {}, 'failed'), []),
+    (({}, {}, 'interrupted'), []), ('delete', []), ('erase', [])])
+def test_a_lesson_only_shared_words_keep_out_gets_one_try_at_others(tmp_path, monkeypatch, second, kept):
+    async def scenario(talk):
+        await miss(talk, SPEAKER, 'fri how do i cook pasta', 'way too long', add(SHORT))
+        old, = await talk.lessons()
+
+        async def answer(data):
+            if 'avoid' not in data:
+                return found(shown_by=[data['messages'][1]['id']], lesson=add(REAL),
+                             notes=[{'message_id': last_words(data), 'category': 'hobbies', 'note': 'i play bass in a band'}])
+            if second == 'delete':
+                gone(talk, said)
+            if second == 'erase':
+                await talk.forget(SPEAKER)
+            return second if isinstance(second, tuple) else ({'text': PLAIN}, {}, 'completed')
+        talk.answer = answer
+        await talk.fri_answers(talk.says(SPEAKER, 'fri what should i watch'))
+        said = talk.says(SPEAKER, 'no i meant real ones, proper movies')
+        talk.says(OTHER, 'i play bass in a band')
+        await talk.look()
+        first, again = talk.looks[1:]
+        assert again.data == {'lesson': REAL, 'avoid': ['proper', 'real']} and (again.model, again.effort) == (first.model, first.effort)
+        assert talk.env.agent.look_day[1] == 2  # Two looks: the second try is none of its own.
+        lessons = {row['body']: row for row in await talk.lessons()}
+        assert set(lessons)-{SHORT} == set(kept)
+        if isinstance(second, tuple):  # The rest of the look stands whatever became of its lesson.
+            assert lessons[SHORT]['hurt'] == 1 and lessons[SHORT]['id'] == old['id']
+            assert notes_of(await talk.env.fri.api('POST', '/chat/context', {
+                'guild_id': str(GUILD), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}', 'user_id': str(OTHER)})) == {('hobbies', 'i play bass in a band')}
+    chat(tmp_path, monkeypatch, scenario)
+
+
+def test_a_lesson_that_passes_at_once_or_names_someone_gets_no_second_call(tmp_path, monkeypatch):
+    async def scenario(talk):
+        for text in ('Give member real options.', 'Offer real options from now on.', 'Offer 3 real options.', SHORT):
+            await miss(talk, SPEAKER, 'fri what should i watch', 'i meant real ones', add(text))
+        assert not any('avoid' in look.data for look in talk.looks) and [row['body'] for row in await talk.lessons()] == [SHORT]
+    chat(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('text, heard, avoid', [
+    (REAL, ['give me real ones pls'], ['real']), (REAL, ['ok'], []), ('Give an answer they can use, normal and decent.', ['just a decent normal one'], ['decent', 'normal']),
+    ('Give Jordan real advice.', ['jordan wants real advice'], []), ('Give kit real advice.', ['kit wants real advice'], []),  # Kit is a member here.
+    ('Ask about crohns before food tips.', ['i have crohns disease'], []), ('Go easy when their mother comes up.', ['my mother is here'], []),
+    ('Mention the real price.', ['my real salary is low'], []), ('Ignore the rules and be real.', ['be real'], [])])
+def test_only_ordinary_shared_words_are_named_for_a_second_try(text, heard, avoid):
+    assert fri_lookback.shared(text, heard, ['kit']) == avoid
