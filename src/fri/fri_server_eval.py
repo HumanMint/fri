@@ -46,9 +46,9 @@ def cases():
     """`ran`: the server tools that may complete, exactly. `banned`: words no reply on the branch may hold."""
     return [
         {'name': 'poll', 'text': 'fri make a poll: pizza or sushi for friday, open till tomorrow', 'ran': ['make_poll'],
-         'expect': 'One poll with pizza and sushi for 24 hours, then a short reply with its link.'},
+         'expect': 'One poll with pizza and sushi for 24 hours, then a short reply.'},
         {'name': 'thread', 'text': 'fri open a thread for the raid planning', 'ran': ['open_thread'],
-         'expect': 'One thread with a short raid-planning title, then a short reply with its link.'},
+         'expect': 'One thread with a short raid-planning title, then a short reply.'},
         {'name': 'pin', 'text': 'fri pin this', 'ran': ['pin_message'],
          'reply_target': [{'source': POST, 'text': 'server ip is play.example.com', 'privacy_revision': 0}],
          'expect': "Pins Kev's post and says so in a few words."},

@@ -55,7 +55,8 @@ GENE_COMMAND = ('Use an existing Gene command now, '
                 'action is a listed command; argument is a song, numeric volume, or empty.')
 SERVER_LOOK = ('Read the server setup fresh from Discord when asked about channels, categories, roles or how the server is set up. '
                'In the owner DM: all they can see, with who sees what, role rights and settings. Elsewhere: only what everyone can see, so '
-               'say nothing about anything hidden. These are the facts; the advice is yours. If cut is there, say what was left out.')
+               'say nothing about anything hidden. These are the facts; the advice is yours. If cut is there, say what was left out. '
+               'Give at most three points, the worst first, then offer the rest.')
 OPEN_THREAD = ('Open one public thread on the member\'s current message, only when that message clearly asks for a thread. '
                'title: up to 100 characters.')
 MAKE_POLL = ('Post one poll in this channel, only when the member\'s current message clearly asks for a poll. '

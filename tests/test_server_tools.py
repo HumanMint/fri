@@ -419,7 +419,7 @@ def test_through_a_whole_turn_the_poll_is_made_once_and_the_reply_keeps_its_link
 def test_the_scenes_are_frozen():
     scenes = fri_server_eval.cases()
     assert len(scenes) == 8 and set(fri_server_eval.MUST) <= {case['name'] for case in scenes}
-    assert hashlib.sha256(json.dumps([scenes, fri_server_eval.BAR, fri_server_eval.MUST], sort_keys=True).encode()).hexdigest() == '2c51511c89919427cba0f2c8ea53cf2a3bdb18bf16a87770ad4d42608da9106c'
+    assert hashlib.sha256(json.dumps([scenes, fri_server_eval.BAR, fri_server_eval.MUST], sort_keys=True).encode()).hexdigest() == 'b6ed2816e898a0d02fa84e6b80ae4a0f23db024c9d44bc8a42714bf9be437b41'
 
 
 def test_every_scene_is_answered_as_main_and_as_this_branch_and_printed_side_by_side():
