@@ -98,7 +98,7 @@ does not disclose group sharing and must not be used for that flow. Group record
 stays off. Keep the existing brief notice covering AI processing, group listening and
 retained original/English text; show it before dialing.
 
-Release main Fri through the existing Gene maintainer batch and maintenance window.
+Release main Fri through the existing Gene maintainer batch.
 Do not run a second process with main Fri's token. The call and chat paths share the
 container's resource limit, so a live trial must also check ordinary Fri responsiveness.
 Offline tests and a phone-only owner test do not establish that shared-runtime behavior.
@@ -378,9 +378,9 @@ reserved USD and the cap; it reports blocked on corrupt or unknown state. No dia
 destination or credentials enter the budget ledger. Provider adherence to approved
 rates, maximum tokens, truncation and call time limits remains a live prerequisite.
 
-Seeding is a **production change**, performed only in the maintainer maintenance window
-and as part of the owner's explicit decision to enable a trial. This PR ships no seeded
-ledger or tariff. Merely enabling the feature cannot admit a call without seeded state.
+Seeding is a **production change**, performed only as part of the owner's explicit
+decision to enable a trial. This PR ships no seeded ledger or tariff.
+Merely enabling the feature cannot admit a call without seeded state.
 The stopped-runtime operator sequence is: verify the approved remaining allowance and
 account/destination rate ceilings; initialize recovery only for a genuinely new install;
 run the budget command above with the actual prior consumption and approved tariff;
