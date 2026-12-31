@@ -546,7 +546,7 @@ def remember_direct(store, guild, conversation, user, revision, source, category
         valid = fri_memory.explicit_note(category, kept := fri_memory.asked_for(note, request_text))
         if not valid:
             raise ValueError('Their sentence is over 180 characters. Ask them to say it shorter' if kept and len(kept) > 180 else
-                             'Say the note in your own words, briefly, with no links or sensitive details')
+                             'Say the note in your own words, briefly, with no links, quotation marks or sensitive details')
         stale(store, db, guild, conversation, user, source, parent)
         store._summary_unchanged(db, guild, user, summary_generation)
         store._dependencies_unchanged(db, guild, summary_dependencies)

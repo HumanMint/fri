@@ -100,6 +100,9 @@ def test_a_sentence_over_the_limit_is_refused_with_the_reason_and_never_cut(worl
         asked('remember i like chess '+'a'*180)
     with pytest.raises(ValueError, match='sensitive'):
         asked('remember i like chess because of my health')
+    for quoted in ('remember my motto is "i like chess, a lot"', 'remember "i like chess, a lot"'):
+        with pytest.raises(ValueError, match='quotation marks'):
+            asked(quoted)
     assert not shown(world[1]) and asked('remember i like chess, a lot')['evidence'] == 'i like chess, a lot'
 
 
