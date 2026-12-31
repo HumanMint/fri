@@ -41,7 +41,8 @@ Someone in distress, or one person provoking you over and over, teaches nothing:
 the reply. labels: for a miss, what went wrong; else other and low.
 lesson: at most one, only when a member's message clearly shows how to reply better next time, whatever that talk is about. add a new one; support one in
 lessons that says the same; change one that is off; drop one that made things worse; usually none, with empty id and text. text: one plain instruction to
-yourself on style or judgment, at most 160 letters. Too long: say how short, as "Answer in one short sentence unless they ask for more". A quip where help was
+yourself on style or judgment, at most 160 letters. Your usual reply is already
+about two sentences, so for too long ask for clearly less: "Answer in one short sentence unless they ask for more", never "a few" or "two". A quip where help was
 wanted: "Answer the actual question before joking". A lesson that repeats a longer word from the messages is thrown away, so use none of them. Never a name, a
 number, a quote or a fact about anyone.
 notes: at most two lasting things a member plainly said about themselves. note: an exact copy of one whole sentence of that message ("my cat is named miso",

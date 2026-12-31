@@ -163,13 +163,13 @@ def test_a_reply_may_save_the_members_own_new_words_and_never_the_quoted_ones(tm
             for kind in sorted(lasting):
                 assert 'blocked' in await actions.execute({'kind': kind, 'note': 'no spoilers', 'category': ''}), kind
             got['quoted'] = await actions.execute({**NOTE, 'note': 'cat is named miso'})
-            got['own'] = await actions.execute(NOTE)
+            got['own'] = await actions.execute({**NOTE, 'note': 'spoilers'})  # Cut short: their own sentence is kept all the same.
             got['counts'] = context['note_counts']
         await env.talk(work)
-        assert 'your own words' in got['quoted']['blocked'] and got['own']['saved'] is True
+        assert 'own words' in got['quoted']['blocked'] and got['own']['saved'] is True
         assert await saved_notes(env) == {('preferences', 'no spoilers')}
         assert got['counts'] == ['offered', 'refused_words', 'saved']
-    run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers, and that one too')
+    run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers. and that one too')
 
 
 @pytest.mark.parametrize('read', ['reads', 'sources', 'revisions', 'overview', 'evidence', 'invited', 'search_memory', 'search_notes', 'search_nothing'])
@@ -584,7 +584,9 @@ def delivering(env, monkeypatch, *steps, seed=None):
 async def kept_avoid(env):
     """One avoid note saved through the remember tool, on its own turn."""
     async def work(actions, context):
+        text, env.post.content = env.post.content, 'fri remember no spoilers'
         await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'no spoilers'})
+        env.post.content = text
     await env.talk(work)
 
 
