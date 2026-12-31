@@ -173,7 +173,8 @@ Memes and status lines skip age-restricted channels even if they are listed.
 - A member can also say outright how Fri should reply, in the message Fri just answered or in a Discord reply to a post up to 7
   days old. That teaches a lesson, but counts neither for nor against the lessons Fri used, and isn't a miss. The lesson
   is then only that member's, not that of others who reacted. The old post is read only if Fri's answer drew on it and nothing it
-  drew on was edited, deleted or erased since; a look that read one keeps no joke or taste. If Fri answers with an emoji or not at all, there is no look, so it teaches nothing.
+  drew on was edited, deleted or erased since; a look that read one keeps no joke or taste. Fri keeps a member's last 6 exchanges
+  in a channel, so a reply to an older post than that starts no look. If Fri answers with an emoji or not at all, there is no look, so it teaches nothing.
 - One member's reaction changes how Fri answers that member. A second member showing the same makes it everyone's.
 - A member can add or change 2 lessons a day. Nobody changes or drops one that somebody else also backs, unless they both do.
 - Only the lessons the look says a reaction was about are counted. Each member's say on a lesson is one balance from 2 for it to 2 against. A miss takes one away, a good reaction gives one back.

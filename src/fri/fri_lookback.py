@@ -97,7 +97,7 @@ def schedule(fri, payload, saved, lessons=()):
     look['turns'][str(payload['reply_message_id'])] = {
         'own': own, 'ids': [*own, *(str(i) for i in payload.get('drew_on') or () if str(i).isdigit())], 'user': str(payload['user_id']),
         'authors': {**{str(p['user_id']): p['revision'] for p in payload.get('provenance') or ()}, str(payload['user_id']): payload['revision']},
-        'server': payload.get('audience') == 'server', 'lessons': list(lessons), 'at': now}
+        'fixed': bool(payload.get('clarification')), 'server': payload.get('audience') == 'server', 'lessons': list(lessons), 'at': now}
     wait(fri, channel_id, look)
 
 
@@ -158,23 +158,26 @@ async def look_back(fri, channel_id, turns):
         return
     agent.saw(map(int, ids))  # So an edit or a delete of one is marked while the look runs.
 
+    async def stands(posts):
+        old = (await fri.api('POST', '/chat/messages/sources', {'guild_id': str(fri.guild_id), 'message_ids': sorted(posts)}))['messages'] if posts else {}
+        return all(old.get(i, {}).get('verbatim') for i in posts)
+
     async def stopped():  # Nobody's words go to the model, or to a write, unless every author still lets them, and an old post only while all it drew on stands.
         checked = await fri.api('POST', '/agent/authors/check', {'guild_id': str(fri.guild_id), 'channel_id': str(getattr(channel, 'parent_id', None) or channel_id),
                                                                  'authors': [{'user_id': u, 'revision': r} for u, r in authors.items()]})
-        old = (await fri.api('POST', '/chat/messages/sources', {'guild_id': str(fri.guild_id), 'message_ids': sorted(behind)}))['messages'] if behind else {}
-        return checked.get('ok') is not True or not all(old.get(i, {}).get('verbatim') for i in behind) or shut() or taken(ids) or any(agent.forgotten.get(int(u), 0) != erasures.get(int(u), 0) for u in authors)
+        return checked.get('ok') is not True or not await stands(behind) or shut() or taken(ids) or any(agent.forgotten.get(int(u), 0) != erasures.get(int(u), 0) for u in authors)
     agent.look_day = (day, count+1)
     known = (await fri.api('POST', '/agent/memory/lesson/list', agent.identity(fri.owner_id)))['items']
     behind, names, shown, used, notes = set(), {u: f'member {n}' for n, u in enumerate(authors, 1)}, [], {}, []
     for row, turn in zip(replies, looked):
         found = await channel.fetch_message(int(row['id']))
         shown.append({'id': row['id'], 'to': names[turn['user']], 'text': row['text'], 'reactions': reaction_counts(found) or [], 'lessons_used': turn['lessons']})
-    earlier = {}  # A message that answers an old post of Fri's is read with it, if the turn drew on that post and it still stands (see stopped).
-    for i, turn in ((i, turn) for turn in looked for i in turn['own'] if i in said):
-        reference = getattr(await channel.fetch_message(int(i)), 'reference', None)
-        if reference and len(behind) < 10 and str(reference.message_id) in turn['ids'] and (old := await channel.fetch_message(reference.message_id)).author.id == fri.user.id:
-            earlier[i] = clean(old.content, 1800)
-            behind.add(str(old.id))
+    earlier = {}  # A message that answers an old post of Fri's is read with it, if the turn drew on that post and it still stands.
+    for i, turn in ((i, turn) for turn in looked for i in turn['own'] if i in said and not turn.get('fixed')):  # A fixed question doesn't say whom it drew on.
+        old = str(getattr(getattr(await channel.fetch_message(int(i)), 'reference', None), 'message_id', None))
+        if old in turn['ids'] and old not in turns and len(behind) < 10 and await stands([old]) and (post := await channel.fetch_message(int(old))).author.id == fri.user.id:
+            earlier[i] = clean(post.content, 1800)
+            behind.add(old)
     result, _, status = await agent.run('summary', INSTRUCTION, {
         'fri_replies': shown, 'messages': [{'id': i, 'by': names[r['user_id']], 'text': r['text'], **({'replied_to': earlier[i]} if i in earlier else {})} for i, r in said.items()],
         'lessons': [{'id': row['id'], 'text': row['body']} for row in known]},

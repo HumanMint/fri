@@ -1,5 +1,6 @@
 """What members tell Fri outright, or hours later, teaches; only the lesson a reaction was about is marked; plain words don't cost a lesson.
 On the real embedded controller with Discord and the model stubbed (the harness of test_look_back)."""
+import asyncio
 import datetime as dt
 import time
 from types import SimpleNamespace
@@ -55,6 +56,12 @@ def test_only_a_members_message_the_look_calls_feedback_teaches(tmp_path, monkey
     chat(tmp_path, monkeypatch, scenario)
 
 
+def replies_to(talk, mid, old):
+    talk.posts[int(mid)].reference = SimpleNamespace(message_id=old.id, channel_id=CHANNEL, guild_id=GUILD, resolved=old, cached_message=None,
+                                                     type=discord.MessageReferenceType.reply)
+    return mid
+
+
 async def late_reply(talk, text):
     """OTHER asked something hours ago; SPEAKER now replies to what Fri answered then."""
     env = talk.env
@@ -67,69 +74,85 @@ async def late_reply(talk, text):
     await talk.unlooked()
     env.agent.recent[CHANNEL].clear(), env.agent.drawn.clear()  # Hours later: gone from the live view.
     mid = talk.says(SPEAKER, text)
-    talk.posts[int(mid)].reference = SimpleNamespace(message_id=old.id, channel_id=CHANNEL, guild_id=GUILD, resolved=old, cached_message=None,
-                                                     type=discord.MessageReferenceType.reply)
-    return asked, old, mid
+    return asked, old, replies_to(talk, mid, old)
 
 
-@pytest.mark.parametrize('then', ['stays', 'post deleted', 'question edited', 'question deleted', 'its author erased', 'its author erased meanwhile'])
-def test_a_reply_to_an_old_post_teaches_with_that_post_in_view(tmp_path, monkeypatch, then):
+async def its_source_goes(talk, how, asked, old):
+    env = talk.env
+    if how == 'post deleted':
+        env.agent.unsent[old.id] = time.monotonic()
+    elif how == 'author erased':
+        await talk.forget(OTHER)
+    elif how == 'author leaving':  # Said, but the controller hasn't heard yet.
+        env.agent.forget(OTHER, erased=True)
+    elif how:
+        post = talk.posts[int(asked)]
+        post.content, post.edited_at = 'fri hi', dt.datetime.now(dt.timezone.utc)
+        env.agent.edit(CHANNEL, post, GUILD) if how == 'question edited' else env.agent.unsend(CHANNEL, [post.id], GUILD)
+        await asyncio.sleep(0.1)  # Its withdrawal reaches the controller.
+
+
+@pytest.mark.parametrize('when', ['before', 'meanwhile'])
+@pytest.mark.parametrize('how', ['', 'post deleted', 'question edited', 'question deleted', 'author erased', 'author leaving'])
+def test_a_reply_to_an_old_post_teaches_with_that_post_in_view_while_it_stands(tmp_path, monkeypatch, how, when):
     async def scenario(talk):
         env, answered, asked, old, mid = talk.env, [], *await late_reply(talk, 'that was way too long')
 
         async def answer(data):
-            answered.append(data)
-            if then == 'its author erased meanwhile':
-                await talk.forget(OTHER)
+            answered.append(data['messages'][0])
+            if when == 'meanwhile':
+                await its_source_goes(talk, how, asked, old)
             return heard('landed', told=[mid], lesson=add(SHORT), lore=[{'kind': 'inside_joke', 'topic': 'pasta', 'body': 'the pasta bit'}])
         talk.answer = answer
         monkeypatch.setattr(fri_lookback, 'WAIT', 0.3)
         await talk.fri_answers(mid, lambda data: 'my bad')
-        if then.startswith('question'):
-            post = talk.posts[int(asked)]
-            post.content, post.edited_at = 'fri hi', dt.datetime.now(dt.timezone.utc)
-            env.agent.edit(CHANNEL, post, GUILD) if then == 'question edited' else env.agent.unsend(CHANNEL, [post.id], GUILD)
-        if then == 'post deleted':
-            env.agent.unsent[old.id] = time.monotonic()
-        elif then == 'its author erased':
-            await talk.forget(OTHER)
+        if when == 'before':
+            await its_source_goes(talk, how, asked, old)
         await talk.look()
-        if then != 'stays':
-            assert await talk.lessons() == [] and bool(answered) == (then == 'its author erased meanwhile')
-            return
-        assert talk.looks[0].data['messages'] == [{'id': mid, 'by': 'member 2', 'text': 'that was way too long', 'replied_to': 'a very long story about pasta'}]
-        assert [row['body'] for row in await talk.lessons()] == [SHORT]
+        plain = how.startswith('question') and when == 'before'  # What they said still teaches, by itself.
+        seen = [{'id': mid, 'by': 'member 2', 'text': 'that was way too long', **({} if plain else {'replied_to': 'a very long story about pasta'})}]
+        assert answered == (seen if plain or not how or when == 'meanwhile' else [])
+        assert [row['body'] for row in await talk.lessons()] == ([SHORT] if plain or not how else [])
         lore = await env.fri.api('POST', '/agent/memory/lore/list', {'guild_id': str(GUILD), 'user_id': str(OWNER)})
-        assert lore['items'] == []  # It would outlive what the old post drew on.
+        assert bool(lore['items']) == plain  # With the old post read, a joke would outlive what that drew on.
     chat(tmp_path, monkeypatch, scenario)
 
 
-@pytest.mark.parametrize('then', ['stays', 'erased', 'erased meanwhile'])
-def test_forget_me_reaches_an_old_post_fri_answered_with_a_fixed_question(tmp_path, monkeypatch, then):
-    """Such an answer names nobody it drew on, so only the old post itself tells that its author left."""
+@pytest.mark.parametrize('how', ['', 'author erased', 'author leaving'])
+def test_forget_me_reaches_an_old_post_fri_answered_with_a_fixed_question(tmp_path, monkeypatch, how):
+    """Such an answer names nobody it drew on, so nothing would tell in time that the old post's author left: it's never read."""
     async def scenario(talk):
-        env, answered, _, _, mid = talk.env, [], *await late_reply(talk, 'fri play something')
+        env, answered, asked, old, mid = talk.env, [], *await late_reply(talk, 'fri play something')
 
         async def respond(self, text, context, *, ready=None):
             await ready()
             return ChatResult(status='completed', reply='what song?', response_kind='reply', action={'kind': 'clarify', 'goal': 'play', 'question': 'what song?', 'topic': ''})
-
-        async def answer(data):
-            answered.append(data)
-            if then == 'erased meanwhile':
-                await talk.forget(OTHER)
-            return heard(told=[mid], lesson=add(SHORT))
-        talk.respond, talk.answer = respond, answer
+        talk.respond, talk.answer = respond, lambda data: answered.append(data) or heard()
         monkeypatch.setattr(Actions, 'available', AsyncMock(return_value={'clarify': {'goals': ['play']}}))  # Gene, who plays songs, isn't in this harness.
         monkeypatch.setattr(fri_lookback, 'WAIT', 0.3)
         sent = await talk.fri_answers(mid)
         turn, = env.agent.looks[CHANNEL]['turns'].values()
-        assert sent.content == 'what song do you want?' and set(turn['authors']) == {str(SPEAKER)}
-        if then == 'erased':
-            await talk.forget(OTHER)
+        assert sent.content == 'what song do you want?' and str(old.id) in turn['ids'] and set(turn['authors']) == {str(SPEAKER)}
+        await its_source_goes(talk, how, asked, old)
         await talk.look()
-        assert [data['messages'][0]['replied_to'] for data in answered] == ([] if then == 'erased' else ['a very long story about pasta'])
-        assert [row['body'] for row in await talk.lessons()] == ([SHORT] if then == 'stays' else [])
+        data, = answered
+        assert data['messages'] == [{'id': mid, 'by': 'member 1', 'text': 'fri play something'}] and 'pasta' not in str(data)
+    chat(tmp_path, monkeypatch, scenario)
+
+
+def test_a_reply_to_a_post_of_the_same_talk_keeps_its_jokes(tmp_path, monkeypatch):
+    async def scenario(talk):
+        talk.env.post.channel.permissions_for = lambda _: SimpleNamespace(view_channel=True, read_message_history=True, send_messages=True, add_reactions=True)
+        monkeypatch.setattr(fri_lookback, 'WAIT', 0.5)
+        first = await talk.fri_answers(talk.says(SPEAKER, 'fri rate pineapple pizza'), lambda data: 'a culinary felony')
+        first.author.id = BOT
+        talk.answer = lambda data: heard('landed', lore=[{'kind': 'inside_joke', 'topic': 'pizza', 'body': 'a culinary felony'}])
+        await talk.fri_answers(replies_to(talk, talk.says(SPEAKER, 'lmao felony'), first), lambda data: 'signed into law')
+        await talk.look()
+        look, = talk.looks
+        assert len(look.data['fri_replies']) == 2 and not any('replied_to' in m for m in look.data['messages'])
+        lore = await talk.env.fri.api('POST', '/agent/memory/lore/list', {'guild_id': str(GUILD), 'user_id': str(OWNER)})
+        assert [row['topic'] for row in lore['items']] == ['pizza']
     chat(tmp_path, monkeypatch, scenario)
 
 
