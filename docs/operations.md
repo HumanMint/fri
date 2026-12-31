@@ -841,7 +841,9 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
 - **Fixes Fri put live itself.** The owner gets one DM, "Fixed and live" or "Didn't work out", and none again when
   the fix is merged and released. The line under the fault then says what works again, in Fri's own words, unless
   those are over 60 characters or point at a person or a message: then it's the usual line.
-- **Tell reporter.** The owner's DM for a deployed repair, or one Fri put live, that a member reported
+  A member who reported the fault gets that line as a reply to the report, by itself and once: with every check of
+  **Tell reporter** below, in a quiet moment, tried hourly for up to 3 days after the report.
+- **Tell reporter.** The owner's deployed DM for a repair a member reported
   (including one the owner finished after its checks handed it over) gets a **Tell reporter** button while the report is
   still on record. A tap first reads Discord: Fri must
   be on with proactive posts on, the member still in the server, and the report still there and

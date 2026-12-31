@@ -378,3 +378,112 @@ def test_a_slow_decision_holds_up_nothing(monkeypatch):
         assert started == [1] and told == [1, 1, 1]
         bot.deciding.cancel()
     asyncio.run(asyncio.wait_for(scenario(), 5))
+
+
+def reported_and_live(world, monkeypatch, works='!highlights'):
+    report, job_id = finished(world, monkeypatch, member=True)
+    dm, messages = owner_dm(world)
+    model(monkeypatch, {**YES, 'works': works})
+    asyncio.run(decide_next(world.fri, on_github(job_id)))
+    go_live(world)
+    return report, job_id, messages
+
+
+def later(world):
+    """An hour on, for the next try."""
+    path = world.fri.data/'gene-fixes.json'
+    entries = json.loads(path.read_text())
+    for entry in entries.values():
+        entry.pop('after', None)
+    path.write_text(json.dumps(entries))
+
+
+@pytest.mark.parametrize('works,body', [
+    ('!highlights', "!highlights works again. you're welcome"),
+    ('', 'that gene thing you reported should be fixed now (`bbbbbbb`). try not to break it again')])
+def test_a_reporter_hears_it_once_without_a_tap(world, monkeypatch, works, body):
+    report, job_id, messages = reported_and_live(world, monkeypatch, works)
+    world.room.last_message_id = fixes.snowflake(10)
+    asyncio.run(notify_owner(world.fri))
+    [message] = messages.values()
+    assert [item.label for item in message.view.children] == ['See the code']  # No button: it goes out by itself.
+    asyncio.run(check(world.agent))
+    assert not world.sent  # Someone is talking.
+    world.room.last_message_id = fixes.snowflake(120)
+    for _ in range(3):
+        asyncio.run(check(world.agent))
+        later(world)
+    [reply] = world.sent
+    assert reply['body'] == body and reply['reply_to'] == report.id
+    report.add_reaction.assert_not_awaited()  # The 🔧 is for Gene's own errors.
+    with world.store.connection() as db:
+        assert db.execute('SELECT actor FROM audit WHERE action="requester_notice"').fetchall()[0][0] == 'policy:existing-features-v1'
+    text, sent = asyncio.run(fixes.tell(world.fri, job_id, fixes.OWNER))
+    assert not sent and 'already told' in text
+
+
+@pytest.mark.parametrize('stopped', ['before_the_dm', 'before_the_claim', 'after_the_claim', 'after_the_send'])
+def test_a_reporter_hears_it_at_most_once_wherever_fri_stops(world, monkeypatch, stopped):
+    reported_and_live(world, monkeypatch)
+    controller = world.fri.api.side_effect
+    cut = {'before_the_dm': '/delivered', 'before_the_claim': '/requester-notice', 'after_the_claim': '/requester-notice',
+           'after_the_send': '/requester-notice/finish'}[stopped]
+
+    async def stop(method, path, body=None):
+        if path.endswith(cut):
+            if stopped == 'after_the_claim':
+                await controller(method, path, body)
+            raise asyncio.CancelledError
+        return await controller(method, path, body)
+
+    async def step():
+        await notify_owner(world.fri)
+        await check(world.agent)
+    world.fri.api.side_effect = stop
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(step())
+    world.fri.api.side_effect = controller
+    with world.store.connection() as db:
+        db.execute('UPDATE review_notices SET lease_until=0')
+    for _ in range(3):
+        fixes.fri_fixes.RUNNING.clear()
+        later(world)
+        asyncio.run(step())
+    # A claim whose answer was lost may have posted, so that one stays silent.
+    assert len(world.sent) == (0 if stopped == 'after_the_claim' else 1)
+
+
+@pytest.mark.parametrize('change', ['left', 'deleted', 'proactive_off', 'erased', 'newer_release', 'expired'])
+def test_a_reporter_who_should_not_hear_it_does_not(world, monkeypatch, change):
+    report, job_id, _ = reported_and_live(world, monkeypatch)
+    asyncio.run(notify_owner(world.fri))
+    if change == 'left':
+        world.agent.member.return_value = None
+    if change == 'deleted':
+        del world.found[report.id]
+    if change == 'proactive_off':
+        world.agent.state['config']['proactive'] = False
+    if change == 'erased':
+        world.store.erase_user(str(fixes.MEMBER))
+    if change == 'newer_release':
+        with world.store.connection() as db:
+            db.execute('UPDATE settings SET value=? WHERE key="active_sha"', ('e'*40,))
+    if change == 'expired':
+        monkeypatch.setattr(fixes.fri_fixes, 'WATCHING', -1)
+    asyncio.run(check(world.agent))
+    reads = world.room.fetch_message.await_count
+    asyncio.run(check(world.agent))
+    assert not world.sent and world.room.fetch_message.await_count == reads  # Not tried again before an hour is over.
+    if change == 'expired':
+        assert json.loads((world.fri.data/'gene-fixes.json').read_text()) == {}
+
+
+def test_a_refused_reply_is_tried_again_an_hour_later(world, monkeypatch):
+    reported_and_live(world, monkeypatch)
+    asyncio.run(notify_owner(world.fri))
+    world.agent.member.return_value = None
+    asyncio.run(check(world.agent))
+    world.agent.member.return_value = SimpleNamespace(id=fixes.MEMBER)
+    later(world)
+    asyncio.run(check(world.agent))
+    assert len(world.sent) == 1

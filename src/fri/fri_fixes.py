@@ -5,7 +5,7 @@ ships, Fri says one dry line under the error, when the room is quiet, and never 
 Only deployed counts: a failure, a rejection, a withdrawal or a hand-off to the owner is never
 announced, and nothing is while Gene's running release is unknown. The owner's DM for a shipped
 repair that a member reported gets a Tell reporter button, which replies to that report once. A fix Fri put
-live by itself (since 2026-12-31) counts from then on. If what the
+live by itself (since 2026-12-31) counts from then on, and its reporter hears it without a tap. If what the
 controller checked stopped holding while the reply went out, Fri takes the reply back.
 """
 
@@ -208,6 +208,19 @@ async def due(agent, job_id, entry):
     return channel, message, line(job, fixed_line)
 
 
+async def tell_reporter(agent, job_id, entry):
+    """The reply to a member's report, by itself: tried hourly until sent. The controller keeps it to one."""
+    last = getattr(agent.fri.get_channel(int(entry['channel_id'])), 'last_message_id', None)
+    if expired(entry):
+        return 'drop'
+    if time.time() >= entry.get('after', 0) and not (
+            last and time.time()-discord.utils.snowflake_time(last).timestamp() < QUIET):
+        save(agent.fri, job_id, {**entry, 'after': time.time()+3600})
+        if (await tell(agent.fri, job_id, agent.fri.owner_id))[1]:
+            save(agent.fri, job_id, {**entry, 'done': True})
+    return 'keep'
+
+
 async def check(agent):
     """Heartbeat stage: waits up to PASS on a pass over the watch list, and fails the stage if it's still going.
 
@@ -233,6 +246,8 @@ async def sweep(agent):
                 outcome = 'drop'
             elif entry.get('done'):
                 outcome = 'drop' if expired(entry) else 'keep'  # Kept only so a refile isn't watched again.
+            elif entry.get('tell'):
+                outcome = await tell_reporter(agent, job_id, entry)
             else:
                 outcome = await due(agent, job_id, entry)
                 if outcome == 'keep' and not entry.get('marked') and agent.config['enabled']:

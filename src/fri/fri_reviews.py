@@ -106,9 +106,6 @@ def review_message(notice, tell=False):
         view = discord.ui.View(timeout=None)
         if code and phase == 'live':
             view.add_item(code)
-        if tell:
-            from .fri_fixes import TellReporter
-            view.add_item(TellReporter(job['id']))
         return discord.Embed(description=outcome_text(notice['fix']), colour=0x5865F2), None, view
     intake, result = phase == 'intake', job.get('result') or ''
     if intake:
@@ -155,12 +152,15 @@ async def deliver_review(cog, notice):
             previous = await channel.fetch_message(int(notice['message_id']))
         except discord.NotFound:
             pass
-    from .fri_fixes import offers_tell
-    job = notice['job']
+    from .fri_fixes import SOURCE, offers_tell, save, watched
+    job, tell = notice['job'], offers_tell(cog, notice)
     outcome = notice['phase'] in OUTCOMES
+    if outcome and tell and job['id'] not in watched(cog):  # Fri tells the reporter itself (see fri_fixes).
+        source = SOURCE.fullmatch(job['source_url'])
+        save(cog, job['id'], {'channel_id': source['channel'], 'message_id': source['message'], 'marked': True, 'tell': True})
     news = not notice['told'] if outcome else notice['phase'] != 'status' or (
         job['state'] in ('deployed', 'closed', 'failed', 'needs_attention') and not job['source_id'].startswith('erased:'))
-    embed, attachment, view = review_message(notice, tell=offers_tell(cog, notice))
+    embed, attachment, view = review_message(notice, tell=tell)
     try:
         if previous and previous.author.id != cog.user.id:
             raise ValueError('Review message is not authored by Fri')

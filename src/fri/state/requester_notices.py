@@ -1,4 +1,4 @@
-"""The owner's one reply to a member whose reported Gene fault shipped a fix.
+"""The one reply to a member whose reported Gene fault shipped a fix: the owner's tap, or by itself for one Fri put live.
 
 The controller keeps the mark, so a second tap, a restart or a redelivered DM never replies twice.
 Only a deployed repair a member reported, even one the owner finished after its automatic checks
@@ -18,6 +18,7 @@ import time
 import uuid
 
 from .repair_decisions import live
+from .repair_policy import ACTOR
 from .store import Conflict
 
 FINISHED = ('sent', 'failed', 'uncertain')  # failed: nothing posted, so it may be tried again.
@@ -79,7 +80,7 @@ def claim(store, job_id, actor):
         db.execute("INSERT INTO requester_notices(job_id,lease,state,at) VALUES (?,?,'sending',?) ON CONFLICT(job_id) "
                    "DO UPDATE SET lease=excluded.lease,state=excluded.state,message_id='',at=excluded.at",
                    (job_id, lease, time.time()))
-        store._audit(db, actor, 'requester_notice', job_id)
+        store._audit(db, ACTOR if live(db, job) else actor, 'requester_notice', job_id)
         return {'lease': lease, 'job': {key: job[key] for key in ('id', 'guild_id', 'user_id', 'source_url', 'approved_sha')}}
 
 
