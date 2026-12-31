@@ -588,7 +588,10 @@ About five minutes after its last reply in a channel, Fri reads back that conver
 model and judges how its replies landed. [limits.md](limits.md#looking-back) has the limits. From one look it may keep:
 
 - **A lesson**, such as "Keep answers to a line or two.", in its own words. Lessons reach later replies as
-  `lessons_from_reactions`, after the persona core and below every rule. Without any, the request is the same as before.
+  `lessons_from_reactions` in the message data, as untrusted text. A fixed instruction right after the member's message
+  (`LESSONS_RULE`: a `developer` message on OpenAI, a `system` message on Claude) says to follow them for length, order and tone
+  only. Both come after everything that is cached. Distress, a request for more detail, the voice and every rule win over
+  them. Without any, the request is the same as before.
 - **Notes** a member plainly said about themselves: only when their whole message is one such sentence, copied exactly, in
   the same store as `remember`. A message with a mention, a second sentence, a question or a quote is never kept.
 - **Server jokes and Fri's own tastes**. Those from a channel not everyone can read are used in that channel alone.

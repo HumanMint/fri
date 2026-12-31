@@ -335,6 +335,7 @@ class Agent:
     async def start(self, *, background=True):
         self.state = await self.fri.api('GET', '/agent/state')
         self.fri.invalidate_controls_catalog()
+        self.fri.controller.app.state.erased = lambda user, loop=asyncio.get_running_loop(): loop.call_soon_threadsafe(lambda: self.forgotten.update({int(user): self.forgotten.get(int(user), 0)+1}))
         if background:
             self.saved_turns.retry()  # Withdrawals the controller hadn't taken before a restart (fri #215).
             self.heartbeat.start()

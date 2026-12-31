@@ -490,6 +490,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         # cutoff on Discord's clock: a message sent just before it, with Gene's clock behind, is before it (fri #368).
         from .fri_memory_store import MARGIN
         store.erase_user(body.user_id, discord_time(body.source_id) if mine else None, 0 if mine else MARGIN)
+        getattr(app.state, 'erased', lambda user: None)(body.user_id)  # The running Fri counts it (see Agent.start).
         return {'ok': True}
 
     @app.post('/worker/open', dependencies=[auth('worker')])

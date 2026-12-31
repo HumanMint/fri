@@ -357,7 +357,8 @@ def test_a_start_on_claude_loads_its_sdk_without_waiting_or_failing(monkeypatch,
 
         async def api(*_):
             return {'model_provider': provider}
-        agent = SimpleNamespace(fri=SimpleNamespace(api=api, invalidate_controls_catalog=lambda: None),
+        controller = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+        agent = SimpleNamespace(fri=SimpleNamespace(api=api, invalidate_controls_catalog=lambda: None, controller=controller),
                                 saved_turns=SimpleNamespace(retry=lambda: None),
                                 heartbeat=SimpleNamespace(start=lambda: None))
         await asyncio.wait_for(fri_agent.Agent.start(agent), 5)  # The import is still running.
