@@ -15,6 +15,7 @@ from fri.state.reviews import request_reference
 
 KEYS = {'runtime': 'r' * 32, 'worker': 'w' * 32, 'deploy': 'd' * 32, 'fri': 'f' * 32}
 MEMBER, OWNER = '111122223333444455', '222233334444555566'
+CHANNEL = '333344445555666677'  # As long as a real one: a short number also turns up in random job ids and commits.
 CODE = 'def score(up, own):\n    return up\n'
 FIXED = 'def score(up, own):\n    return up - own\n'
 
@@ -35,7 +36,7 @@ class World:
         monkeypatch.setattr(harness, 'repository', self.repository)
         self.worker = harness.make_worker(folder, monkeypatch, '1-crash')
         self.app = create_app(Settings(folder/'gene.sqlite3', '123', OWNER, KEYS['runtime'], KEYS['worker'], KEYS['deploy'],
-                                       workshop_channel_id='456', fri_token=KEYS['fri']))
+                                       workshop_channel_id=CHANNEL, fri_token=KEYS['fri']))
         self.store = self.app.state.store
         self.store.bootstrap(self.live)
         self.store.set_paused(False, OWNER)
@@ -80,17 +81,17 @@ class World:
 
     def report(self):
         answer = self.fri('/repairs', {
-            'guild_id': '123', 'user_id': MEMBER, 'channel_id': '456', 'conversation_id': 'public:456', 'revision': 0,
+            'guild_id': '123', 'user_id': MEMBER, 'channel_id': CHANNEL, 'conversation_id': 'public:'+CHANNEL, 'revision': 0,
             'body': 'Assessment: own votes count.\n\nProposed repair: leave them out.',
             'source': {'kind': 'discord_message', 'id': snowflake(), 'user_id': MEMBER, 'display_name': 'A Member',
-                       'channel_id': '456', 'guild_id': '123'}})
+                       'channel_id': CHANNEL, 'guild_id': '123'}})
         assert answer['accepted'], answer
         self.job = answer['id']
 
     def ask(self):
         self.job = self.fri('/requests', {
-            'guild_id': '123', 'user_id': MEMBER, 'channel_id': '456', 'source_id': 'message', 'body': 'Leave own votes out.',
-            'source_url': 'https://discord.com/channels/123/456/789'})['id']
+            'guild_id': '123', 'user_id': MEMBER, 'channel_id': CHANNEL, 'source_id': 'message', 'body': 'Leave own votes out.',
+            'source_url': f'https://discord.com/channels/123/{CHANNEL}/789'})['id']
 
     def answer(self, phase, decision='approve'):
         job = self.store.get(self.job)
@@ -122,7 +123,7 @@ def test_a_reported_fault_is_fixed_shown_to_the_owner_and_live_after_their_yes(w
         world.worker.tick()
     assert world.state == 'review' and 'codex_verdict: pending' in world.pull['body'] and world.pull['state'] == 'open'
     seen = '\n'.join([*world.worker.docker.prompts, world.pull['title'], world.pull['body']])
-    assert 'own votes count' in seen and not any(text in seen for text in (MEMBER, 'A Member', 'discord.com', '456'))
+    assert 'own votes count' in seen and not any(text in seen for text in (MEMBER, 'A Member', 'discord.com', CHANNEL))
     assert world.store.usage()[0]['attempts'] == 4 and world.store.status()['claude_spend_guard'] is False
     world.answer('release')
     world.worker.tick()
