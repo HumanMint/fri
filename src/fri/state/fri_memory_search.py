@@ -47,14 +47,15 @@ WITHDRAWN = ('EXISTS (SELECT 1 FROM chat_channel_withdrawals w WHERE w.guild_id=
 # included; fri_memory_places has the real one. A lesson belongs to no channel: its places are all those its sources are from.
 LOCAL = 'local'
 PLACE = '(SELECT l.channel_id FROM fri_memory_places l WHERE l.item_id=id)'
-FENCED = '(' + ' OR '.join(f'EXISTS (SELECT 1 FROM {t} x WHERE x.guild_id={{g}} AND x.message_id={{m}})' for t in (
-    'chat_turn_withdrawals', 'chat_turn_deletions', 'chat_message_fences')) + ')'
+# {at}: an edit from before it, which a look knew of (see reflect), doesn't count. A deletion always does.
+FENCED = '(' + ' OR '.join(f'EXISTS (SELECT 1 FROM {t} x WHERE x.guild_id={{g}} AND x.message_id={{m}}{at})' for t, at in (
+    ('chat_turn_withdrawals', ' AND x.at>={at}'), ('chat_turn_deletions', ''), ('chat_message_fences', ''))) + ')'
 AUTHOR = ('EXISTS (SELECT 1 FROM personal_preferences f WHERE f.user_id={u} AND f.enabled=0) OR EXISTS (SELECT 1 FROM personal_erasures e '
           'WHERE e.user_id={u} AND e.at>={t}.updated) OR {r} IS NOT coalesce((SELECT revision FROM chat_revisions v WHERE v.user_id={u}), 0)')
 GONE = {t: ' OR '.join((
     WITHDRAWN.format(g=f'{t}.guild_id', c=f'{t}.channel_id'),
     f'EXISTS (SELECT 1 FROM fri_memory_places l WHERE l.item_id={t}.id AND ' + WITHDRAWN.format(g='l.guild_id', c='l.channel_id') + ')',
-    f'EXISTS (SELECT 1 FROM {t}_sources s WHERE s.item_id={t}.id AND ' + FENCED.format(g='s.guild_id', m='s.message_id') + ')',
+    f'EXISTS (SELECT 1 FROM {t}_sources s WHERE s.item_id={t}.id AND ' + FENCED.format(g='s.guild_id', m='s.message_id', at=f'{t}.updated') + ')',
     f'EXISTS (SELECT 1 FROM {t}_authors a WHERE a.item_id={t}.id AND (' + AUTHOR.format(u='a.user_id', r='a.revision', t=t) + '))')) for t in TABLES.values()}
 SWEEP = '; '.join(f'DELETE FROM {table} WHERE {gone}' for table, gone in GONE.items()) + (
     '; DELETE FROM fri_lesson_marks WHERE EXISTS (SELECT 1 FROM personal_preferences f WHERE f.user_id=fri_lesson_marks.user_id AND f.enabled=0) '
@@ -133,25 +134,28 @@ UNUSED = 30 * 86400
 BACKERS = '(SELECT count(*) FROM fri_lessons_authors a WHERE a.item_id=fri_lessons.id)'
 BACKS = 'EXISTS (SELECT 1 FROM fri_lessons_authors a WHERE a.item_id=fri_lessons.id AND a.user_id=?)'
 HELPED = '(SELECT coalesce(sum(helped), 0) FROM fri_lesson_marks m WHERE m.item_id=fri_lessons.id)'
-HURT = f'(SELECT coalesce(sum(min(hurt, iif({BACKERS}>1, 2, hurt))), 0) FROM fri_lesson_marks m WHERE m.item_id=fri_lessons.id)'
+HURT = '(SELECT coalesce(sum(hurt), 0) FROM fri_lesson_marks m WHERE m.item_id=fri_lessons.id)'
+# A member's say runs from 2 for to 2 against: a laugh takes back a miss, and a miss a laugh. One member at 2 against ends a
+# lesson with one backer; it takes two for everyone's, however many others laughed.
+DROPPED = f'(SELECT count(*) FROM fri_lesson_marks m WHERE m.item_id=fri_lessons.id AND hurt>=2)>=min({BACKERS}, 2)'
 
 
 def lessons(db, guild, user=None):
     """Every lesson, or those a reply to `user` may use: backed by them or by two members, theirs first."""
     return [{**row, 'source_ids': json.loads(row['source_ids']), 'backed_by': json.loads(row['backed_by'])} for row in db.execute(
-        f'SELECT id,body,(SELECT json_group_array(user_id) FROM fri_lessons_authors WHERE item_id=id) AS backed_by,{BACKERS} AS backers,{HELPED} AS helped,{HURT} AS hurt,(SELECT json_group_array(message_id) FROM fri_lessons_sources '
+        f'SELECT id,body,(SELECT json_group_array(user_id) FROM fri_lessons_authors WHERE item_id=id) AS backed_by,{BACKERS} AS backers,updated,{HELPED} AS helped,{HURT} AS hurt,(SELECT json_group_array(message_id) FROM fri_lessons_sources '
         f'WHERE item_id=id) AS source_ids FROM fri_lessons WHERE guild_id=? AND used>=? AND NOT ({GONE["fri_lessons"]})'
         + (f' AND ({BACKERS}>1 OR {BACKS})' if user else '') + ' ORDER BY backers>1, helped-hurt DESC, updated DESC',
         (guild, time.time()-UNUSED, *([user] if user else ())))]
 
 
 # The only words of four letters or more a lesson may share with the chat it came from.
-STYLE = frozenset('''about actually after again also answer answers anything asked asking asks back before being better both brief chat check clear clearly correct could detail details directly does doing done dont
-    down each easy else emoji emojis even every example examples explain extra fewer first follow from full fully funny gentle gets give given gives goes going good have here into instead joke
-    jokes joking just keep keeps kind know lead least less lets like line lines link links list lists long longer look made make makes many maybe mean means meant message messages more most much
-    must need needs never next nice nothing okay once only other over part plain point question questions quick quickly rather read really repeat reply replies request response right roast same
-    says sentence serious seriously short shorter should simple simply some something sorry sound start still stop straight such sure take talk talking tease teasing tell than thanks that thats
-    their them then there these they thing things think this those tone turn unless until used very want wanted wants well were what whats when where which while will with without word words
+STYLE = frozenset('''about actually after again also answer answers anything asked asking asks back before being better both brief briefly bullet bullets casual chat check clear clearly concise concrete correct could detail details direct directly does doing done dont
+    down each easy else emoji emojis even every example examples explain extra fewer filler first follow formal from full fully funny gentle gets give given gives goes going good have here into instead joke
+    jokes joking just keep keeps kind know lead lecture least less lets like line lines link links list lists long longer look made make makes many maybe mean means meant message messages more most much
+    must need needs never next nice nothing okay once only other over paragraph paragraphs part plain plainly point question questions quick quickly rambling rather read really repeat reply replies request response right roast same
+    sarcasm says sentence sentences serious seriously short shorter should simple simply skip some something sorry sound start steps still stop straight such sure take talk talking tease teasing tell than thanks that thats
+    their them then there these they thing things think this those tone turn unless until used vague very want wanted wants well were what whats when where which while will with without word words wordy
     works would write wrong your advice help helpful idea ideas improve option options specific suggest suggestion useful'''.split())
 
 
@@ -173,8 +177,8 @@ def wording(text, heard, names=()):
     return text
 
 
-def fenced(db, guild, ids):
-    return bool(ids) and bool(db.execute('SELECT 1 FROM json_each(:ids) m WHERE ' + FENCED.format(g=':g', m='m.value'), {'ids': json.dumps(sorted(ids)), 'g': guild}).fetchone())
+def fenced(db, guild, ids, at=0):
+    return bool(ids) and bool(db.execute('SELECT 1 FROM json_each(:ids) m WHERE ' + FENCED.format(g=':g', m='m.value', at=':at'), {'ids': json.dumps(sorted(ids)), 'g': guild, 'at': at}).fetchone())
 
 
 # The index ranks first, on its own (bm25 is slow beside a join); the filters then pick from its best 200.
@@ -283,7 +287,8 @@ Reflect = create_model('Reflect', __base__=Actor, channel_id=(Digits, ...), sour
                        labels=(dict[Literal['category', 'severity', 'topic', 'fix'], str], {}), shown_by=(dict[Digits, Digits], Field(default={}, max_length=3)),
                        used=(dict[Item, list[Digits]], Field(default={}, max_length=40)), lesson=(LessonStep, LessonStep()),
                        heard=(list[str], Field(default=[], max_length=80)), names=(list[str], Field(default=[], max_length=40)),
-                       notes=(list[Noticed], Field(default=[], max_length=2)))
+                       notes=(list[Noticed], Field(default=[], max_length=2)),
+                       edited=(list[Digits], Field(default=[], max_length=300)), read_at=(float, 0))  # Edited by their authors before the look read them, then.
 Used = create_model('Used', __base__=Actor, ids=(list[Item], Field(max_length=10)))
 Revise = create_model('Revise', __base__=Actor, id=(Item, ...), action=(Literal['drop', 'reword'], ...), text=(str, Field(default='', max_length=400)))
 Owned = create_model('Owned', __base__=Actor, id=(str, Field(default='', max_length=40)))
@@ -372,9 +377,9 @@ def judged(db, body, now):
     if body.outcome in ('landed', 'missed'):
         for item, users in body.used.items():
             if db.execute('SELECT 1 FROM fri_lessons WHERE id=? AND guild_id=?', (item, body.guild_id)).fetchone():
-                db.executemany('INSERT INTO fri_lesson_marks VALUES (?,?,?,?,?) ON CONFLICT(item_id,user_id) DO UPDATE SET helped=helped+excluded.helped,'
-                               'hurt=hurt+excluded.hurt', [(item, u, body.author_revisions[u], landed, not landed) for u in set(users)])
-        db.execute(f'DELETE FROM fri_lessons WHERE guild_id=? AND {HURT}>=3 AND {HURT}>{HELPED}', (body.guild_id,))
+                db.executemany('INSERT INTO fri_lesson_marks VALUES (?,?,?,?,?) ON CONFLICT(item_id,user_id) DO UPDATE SET '
+                               'helped=max(0, min(2, helped+excluded.helped-excluded.hurt)),hurt=max(0, min(2, hurt+excluded.hurt-excluded.helped))', [(item, u, body.author_revisions[u], landed, not landed) for u in set(users)])
+        db.execute(f'DELETE FROM fri_lessons WHERE guild_id=? AND {DROPPED}', (body.guild_id,))
     missed = body.outcome == 'missed' and people and all(body.labels.get(key) in allowed for key, allowed in LABELS.items())
     if missed:
         db.execute('INSERT INTO fri_reply_findings(at,turn_at,user_id,revision,provenance,space,category,severity,topic,fix) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -391,7 +396,7 @@ def due(db, guild, now):
     if now-last < 86400 or db.execute('SELECT count(*) FROM fri_reply_findings WHERE at>?', (last,)).fetchone()[0] < 3:
         return None
     AgentStore.put(db, 'lesson_check', now)
-    return {'lessons': [{k: v for k, v in row.items() if k not in ('source_ids', 'backed_by')} for row in lessons(db, guild)], 'misses': summarize(db, 30)['themes'][:10]}
+    return {'lessons': [{k: v for k, v in row.items() if k not in ('source_ids', 'backed_by', 'updated')} for row in lessons(db, guild)], 'misses': summarize(db, 30)['themes'][:10]}
 
 
 def reflect(store, settings, body):
@@ -402,7 +407,7 @@ def reflect(store, settings, body):
             raise Conflict('Learning is off')
         if db.execute('SELECT ' + WITHDRAWN.format(g=':g', c=':c'), {'g': guild, 'c': body.channel_id}).fetchone()[0]:
             raise Conflict('That channel was deleted')
-        if fenced(db, guild, body.source_ids):
+        if fenced(db, guild, set(body.source_ids)-set(body.edited)) or fenced(db, guild, body.edited, body.read_at):
             raise Conflict('A message it rests on was edited or deleted')
         if any(store._privacy_state(db, user) != (revision, True) for user, revision in body.author_revisions.items()):
             raise Conflict('Someone in that context changed their privacy settings')

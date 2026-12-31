@@ -86,20 +86,36 @@ def schedule(fri, payload, saved, lessons=()):
     look['turns'][str(payload['reply_message_id'])] = {
         'own': own, 'ids': [*own, *(str(i) for i in payload.get('drew_on') or () if str(i).isdigit())], 'user': str(payload['user_id']),
         'authors': {**{str(p['user_id']): p['revision'] for p in payload.get('provenance') or ()}, str(payload['user_id']): payload['revision']},
-        'server': payload.get('audience') == 'server', 'lessons': list(lessons)}
+        'server': payload.get('audience') == 'server', 'lessons': list(lessons), 'at': now}
+    wait(fri, channel_id, look)
 
-    async def waited():
-        await asyncio.sleep(max(0, min(WAIT, look['first']+MOST-now)))
+
+def wait(fri, channel_id, look):
+    agent, turns = fri.agent, look['turns']
+    due = min(max(t['at'] for t in turns.values())+WAIT, look['first']+MOST)
+
+    async def waited():  # Or until 25 newer messages push one of its replies towards the end of the live view, which holds 30.
+        while (left := due-time.monotonic()) > 0 and not any(r['id'] in turns for r in list(agent.recent.get(channel_id, ()))[:-25]):
+            await asyncio.sleep(min(left, 5))
         agent.looks.pop(channel_id, None)  # From here a newer reply starts a look of its own.
-        await look_back(fri, channel_id, look['turns'])
+        fresh = {i: t for i, t in turns.items() if time.monotonic()-t['at'] < 60}  # Nobody had time to react: the next look's.
+        if fresh and len(fresh) < len(turns):
+            agent.looks[channel_id] = {'first': min(t['at'] for t in fresh.values()), 'turns': fresh}
+            wait(fri, channel_id, agent.looks[channel_id])
+        await look_back(fri, channel_id, {i: t for i, t in turns.items() if i not in fresh} or turns)
     look['task'] = start(agent, waited)
 
 
 async def look_back(fri, channel_id, turns):
     agent, channel, day = fri.agent, fri.get_channel(channel_id), int(time.time()//86400)
-    saved, count = agent.saved_turns, agent.look_day[1] if agent.look_day[0] == day else 0
+    saved, count, began = agent.saved_turns, agent.look_day[1] if agent.look_day[0] == day else 0, time.time()
+
+    def edited(i):  # By its author before this look read it, so it reads as it stands now, and nothing else happened to it.
+        return (0 < (at := agent.edited.get(int(i), 0)) < began and saved.marked.get(i, 0) <= at and i not in agent.withdrawn
+                and int(i) not in agent.unsent and not saved.pending.get(i, {}).get('deleted'))
 
     def taken(ids):
+        ids = [i for i in ids if not edited(i)]
         return bool(saved.withheld(ids)) or any(i in agent.withdrawn or int(i) in agent.unsent or int(i) in agent.revised for i in ids)
 
     def shut():
@@ -151,7 +167,7 @@ async def look_back(fri, channel_id, turns):
         **agent.identity(next(iter(authors))), 'channel_id': str(channel_id), 'source_ids': ids, 'author_revisions': authors, 'replies': len(replies),
         'server': all(turn['server'] for turn in looked) and server_wide(channel), 'outcome': result['outcome'], 'labels': result['labels'],
         'shown_by': shown_by, 'used': used, 'lesson': {**result['lesson'], 'id': result['lesson']['id'][:40], 'text': result['lesson']['text'][:400]},
-        'heard': [r['text'] for r in [*replies, *said.values()]], 'names': sorted({r['name'] for r in said.values()}), 'notes': notes,
+        'edited': [i for i in ids if edited(i)], 'read_at': began, 'heard': [r['text'] for r in [*replies, *said.values()]], 'names': sorted({r['name'] for r in said.values()}), 'notes': notes,
         **{key: [e for e in result[key][:2] if 0 < len(e['topic'].strip()) <= 60 and 0 < len(e['body']) <= most] for key, most in (('lore', 240), ('self_model', 200))}})
     if kept.get('check'):
         await self_check(fri, kept['check'])

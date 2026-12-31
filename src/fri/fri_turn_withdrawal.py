@@ -632,14 +632,15 @@ class SavedTurns:
         now = time.time()
         return self.closed() or bool(self.pending) or any(at >= now-MARKED_SECONDS for at in self.marked.values())
 
-    def withheld(self, ids):
+    def withheld(self, ids, since=0):
         """Of these message IDs, those taken back while a turn may still hold a copy, or whose withdrawal the
-        controller hasn't taken yet; all of them while a record couldn't be read (see fail_closed)."""
+        controller hasn't taken yet; all of them while a record couldn't be read (see fail_closed). since: a mark
+        from before it doesn't count, as what's asked for was made then, knowing of it (see fri_lookback.look_back)."""
         self.expire()
         if self.closed():
             return {str(i) for i in ids}
         now = time.time()
-        return {str(i) for i in ids if str(i) in self.pending or self.marked.get(str(i), 0) >= now-MARKED_SECONDS}
+        return {str(i) for i in ids if str(i) in self.pending or self.marked.get(str(i), 0) >= max(since, now-MARKED_SECONDS)}
 
     def withhold(self, context, said=None, member=None):
         """Right before a request: what the turn read that holds a message withheld (see withheld) leaves its context.
@@ -657,7 +658,7 @@ class SavedTurns:
             drop_saved(context)
             return set()
         if context.get('lessons'):  # Nobody's words, so never in held().
-            context['lessons'] = [r for r in context['lessons'] if not self.withheld(r['source_ids'])]
+            context['lessons'] = [r for r in context['lessons'] if not self.withheld(r['source_ids'], r.get('updated', 0))]
         found = held(context)
         gone = self.withheld(found)
         ancestry = [self.depends_on(exchange(turn) - {''}) for turn in context.get('turns', [])]

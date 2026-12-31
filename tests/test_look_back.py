@@ -366,7 +366,8 @@ def test_the_wait_restarts_with_each_reply_up_to_a_limit_and_a_restart_only_lose
 
         async def sleep(seconds, *args):
             if seconds > 1:
-                waits.append(seconds)
+                look, = talk.env.agent.looks.values()
+                waits.append(round(min(max(t['at'] for t in look['turns'].values())+300, look['first']+720)-time.monotonic()))
                 await real(3600)
             await real(seconds, *args)
         monkeypatch.setattr(fri_lookback, 'WAIT', 300)
@@ -472,7 +473,7 @@ def test_the_daily_check_reads_lessons_and_labels_only_and_may_reword_and_write_
         owner = SimpleNamespace(send=AsyncMock())
         talk.env.fri.get_user = lambda user: owner if user == OWNER else None
         await miss(talk, SPEAKER, 'fri how do i cook pasta', 'way too long', add('Keep replies short, never lecture anyone.'))
-        await miss(talk, SPEAKER, 'fri how do i cook rice', 'too long', None)
+        await miss(talk, OTHER, 'fri how do i cook rice', 'too long', None)
         lesson, = await talk.lessons()
 
         def answer(data):

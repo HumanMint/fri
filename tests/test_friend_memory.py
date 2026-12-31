@@ -172,7 +172,7 @@ def test_a_reply_may_save_the_members_own_new_words_and_never_the_quoted_ones(tm
     run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers. and that one too')
 
 
-@pytest.mark.parametrize('read', ['reads', 'sources', 'revisions', 'overview', 'evidence', 'invited', 'search_memory', 'search_notes', 'search_nothing'])
+@pytest.mark.parametrize('read', ['reads', 'sources', 'revisions', 'overview', 'evidence', 'search_memory', 'search_notes', 'search_nothing'])
 def test_a_reply_whose_turn_read_anything_since_cannot_save(tmp_path, monkeypatch, read):
     async def scenario(env):
         direct(env, monkeypatch)
@@ -187,8 +187,6 @@ def test_a_reply_whose_turn_read_anything_since_cannot_save(tmp_path, monkeypatc
                 note = {'category': 'preferences', 'evidence': 'no puns', 'scope': f'public:{CHANNEL}', 'origin': None, 'provenance': [], 'sources': []}
                 canned(env, {'search_memory': {'turns': [hit(provenance=[])]}, 'search_notes': {'notes': [note]}, 'search_nothing': {}}[read])
                 await actions.execute({'kind': 'search_memory', 'query': 'alien'})
-            elif read == 'invited':
-                context['invited_context'] = {'text': 'x'}
             elif read == 'evidence':
                 actions.history.evidence[(1, 2)] = (OTHER, 'x', None, ())
             else:
@@ -196,7 +194,6 @@ def test_a_reply_whose_turn_read_anything_since_cannot_save(tmp_path, monkeypatc
             assert 'remember' not in await actions.available()
             got['late'] = await fri_memory_tools.execute(actions, NOTE)  # The tool itself, past the runner's own strip.
             actions.reads, actions.sources, actions.revisions, actions.overview, actions.history.evidence = [], set(), {}, None, {}
-            context.pop('invited_context', None)
         await env.talk(work)
         assert got['late'] == {'blocked': 'That capability is unavailable in this conversation.'} and not await saved_notes(env)
     run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers')

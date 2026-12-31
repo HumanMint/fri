@@ -117,23 +117,59 @@ def test_a_lesson_that_hurts_goes_and_one_member_cant_undo_what_two_back(world):
     client, store = world
     look(client, store, '20', lesson=add(SHORT))
     item = kept(client)[SHORT]['id']
-    for _ in range(2):
-        look(client, store, '20', used=[item])
-    assert kept(client)[SHORT]['hurt'] == 2
     look(client, store, '20', used=[item])
-    assert kept(client) == {}  # Hurt three times, never helped.
+    look(client, store, '20', outcome='landed', used=[item])
+    look(client, store, '20', used=[item])
+    assert kept(client)[SHORT]['hurt'] == 1  # The laugh took the first back.
+    look(client, store, '20', used=[item])
+    assert kept(client) == {}  # Twice, and nothing good since.
     look(client, store, '20', '21', lesson=add(SHORT))
     item = kept(client)[SHORT]['id']
     for _ in range(5):
         look(client, store, '22', used=[item])
     assert kept(client)[SHORT]['hurt'] == 2  # One member's say is two at most.
-    look(client, store, '20', outcome='landed', used=[item])
-    look(client, store, '21', outcome='landed', used=[item])
-    look(client, store, '20', outcome='landed', used=[item])
     look(client, store, '23', used=[item])
-    assert (kept(client)[SHORT]['hurt'], kept(client)[SHORT]['helped']) == (3, 3)  # Not more than it helped.
+    assert kept(client)[SHORT]['hurt'] == 3
     look(client, store, '23', used=[item])
     assert kept(client) == {}
+
+
+@pytest.mark.parametrize('laughing', [('20', '21', '22', '23', '24'), ('22',), ('20',)])
+def test_clear_misses_from_two_members_drop_everyones_lesson_however_often_it_landed(world, laughing):
+    client, store = world
+    look(client, store, '20', '21', lesson=add(SHORT))
+    item = kept(client)[SHORT]['id']
+    for n in range(30):
+        look(client, store, laughing[n % len(laughing)], outcome='landed', used=[item])
+    for _ in range(10):  # One member alone never drops it, and a miss by anyone else, once, doesn't either.
+        look(client, store, '20', used=[item])
+    look(client, store, '21', used=[item])
+    assert list(kept(client)) == [SHORT]
+    look(client, store, '21', used=[item])
+    assert kept(client) == {}
+
+
+def test_one_unlucky_miss_never_drops_a_lesson(world):
+    client, store = world
+    look(client, store, '20', lesson=add('Joke less.'))
+    look(client, store, '20', '21', lesson=add(SHORT))
+    for user in ('20', '21', '22', '23', '24'):
+        look(client, store, user, used=[row['id'] for row in kept(client).values() if user == '20' or row['backers'] > 1])
+    assert set(kept(client)) == {'Joke less.', SHORT}
+
+
+@pytest.mark.parametrize('text', [
+    'Skip the sarcasm.', 'Be concise and direct.', 'Answer briefly, in a few sentences.', 'Less rambling, less filler.', 'Be concrete, not vague or wordy.',
+    'Say it plainly.', 'Less formal, more casual.', 'Never lecture.', 'Use one paragraph or bullets, not paragraphs.', 'Give steps, one bullet each.', 'Be brief.'])
+def test_plain_words_of_feedback_pass_though_the_chat_said_them_and_a_name_still_wins(text):
+    said = fms.words(text)
+    assert fms.wording(text, said) == text
+    assert not fms.wording(text, said, [sorted(said-fms.STOP)[0]])
+
+
+@pytest.mark.parametrize('word', ['boring', 'real', 'honest', 'sarcastic', 'sassy', 'preachy'])
+def test_a_word_that_could_describe_someone_is_still_refused_from_the_chat(word):
+    assert fms.wording(f'Be less {word}.', ()) and not fms.wording(f'Be less {word}.', [word])
 
 
 def numbered(n):
