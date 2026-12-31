@@ -50,12 +50,11 @@ def test_undeliverable_report_card_no_longer_silences_attention_or_memes(heartbe
     agent = heartbeat.agent
     asyncio.run(agent.heartbeat.coro(agent))
     heartbeat.owner.send.assert_not_awaited()
-    agent.learn.assert_awaited_once()
     agent.attend.assert_awaited_once()
     agent.check_memes.assert_awaited_once()
     assert agent.heartbeat_status == 'deferred' and agent.heartbeat_finished >= agent.heartbeat_started > 0
     assert agent.stages['reports']['error'] == 'KeyError' and agent.stages['reports']['last_ok'] is None
-    assert all(agent.stages[name]['error'] is None for name in ('posts', 'reminders', 'tasks', 'learning', 'attention', 'fixes', 'memes'))
+    assert all(agent.stages[name]['error'] is None for name in ('posts', 'reminders', 'tasks', 'attention', 'fixes', 'memes'))
     assert ('POST', '/agent/reports/'+'a'*32+'/delivered') not in [c.args[:2] for c in heartbeat.fri.api.await_args_list]
 
 
@@ -82,17 +81,16 @@ def test_disabled_stages_do_not_run_or_report(heartbeat, monkeypatch):
     assert 'memes' not in agent.stages and agent.heartbeat_status == 'ok'
 
 
-def test_reply_checks_run_as_their_own_stage(heartbeat, monkeypatch):
-    agent, check = heartbeat.agent, AsyncMock(side_effect=RuntimeError('unexpected'))
+def test_what_the_look_backs_replaced_no_longer_runs_whatever_the_switches_say(heartbeat, monkeypatch):
+    agent, check, build = heartbeat.agent, AsyncMock(), AsyncMock()
     monkeypatch.setattr('fri.fri_reply_checks.check', check)
-    monkeypatch.setitem(STATE, 'config', {**STATE['config'], 'reply_check_enabled': True})
-    agent.check_memes.side_effect = KeyError('meme')
+    monkeypatch.setattr('fri.fri_member_summary.build', build)
+    monkeypatch.setitem(STATE, 'config', {**STATE['config'], 'reply_check_enabled': True, 'learning_enabled': True})
     asyncio.run(agent.heartbeat.coro(agent))
-    check.assert_awaited_once_with(agent)  # A broken meme check no longer skips it.
-    assert agent.stages['reply_checks']['error'] == 'RuntimeError' and agent.stages['memes']['error'] == 'KeyError'
-    agent.check_memes.side_effect = check.side_effect = None
-    asyncio.run(agent.heartbeat.coro(agent))
-    assert agent.heartbeat_status == 'ok' and agent.stages['reply_checks']['error'] is None
+    for old in (check, build, agent.learn):
+        old.assert_not_awaited()
+    assert not {'learning', 'reply_checks', 'member_summaries'} & set(agent.stages)
+    assert 'summary_rechecks' in agent.stages and agent.heartbeat_status == 'ok'  # Summaries kept from before still are rechecked.
 
 
 def test_unexpected_errors_never_end_the_heartbeat_loop(heartbeat):

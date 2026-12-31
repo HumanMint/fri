@@ -54,7 +54,7 @@ def system_parts(context: dict, cards: bool, provider: str, core: str = INSTRUCT
     chosen.append(rules.IMAGES_RULE)
     if context.get('unaddressed_followup'):
         chosen.append(rules.FOLLOWUP_RULE)
-    chosen += [rule for key, rule in (('server_lore', rules.LORE_RULE), ('self_model', rules.SELF_MODEL_RULE)) if context.get(key)]
+    chosen += [rule for key, rule in (('server_lore', rules.LORE_RULE), ('self_model', rules.SELF_MODEL_RULE), ('lessons', rules.LESSONS_RULE)) if context.get(key)]
     if context.get('voice_notes'):
         chosen.append(rules.VOICE_NOTES_HEADER + context['voice_notes'])
     if provider == 'claude':

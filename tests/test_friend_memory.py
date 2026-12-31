@@ -1,6 +1,5 @@
-"""Friend memory at runtime (Wave 2B, area 3): the search, remember and forget tools, the reflection after a public reply,
-server lore and the self-model in the prompt, and the owner's inspect and clear. On the real embedded controller, with Discord
-and the model stubbed (the harness of test_turn_latency)."""
+"""Friend memory at runtime (Wave 2B, area 3): the search, remember and forget tools, server lore and the self-model in the prompt, and
+the owner's inspect and clear. On the real embedded controller, with Discord and the model stubbed (the harness of test_turn_latency)."""
 import asyncio
 import contextlib
 import json
@@ -38,7 +37,6 @@ OTHER = SPEAKER + 5
 async def turn_env(tmp_path, monkeypatch, text='fri remember that I prefer short answers'):
     """A public turn on the real controller; `talk(work)` runs it with `work(actions, context)` standing in for the model."""
     world = World()
-    monkeypatch.setattr(fri_memory_tools, 'SETTLE', 0)  # A reflection runs at once here, not after its few seconds.
     ready, fri, agent = await prepared(tmp_path, monkeypatch, world)
     post = message(SPEAKER, text, 0)
     post.channel, post.guild = discord_side(fri, world, post)
@@ -472,100 +470,9 @@ def test_lore_and_the_self_model_come_after_the_core_and_never_touch_the_voice()
     assert 'server_lore_untrusted' not in fri_chat.legacy_turn('hi', {'facts': []}).data
 
 
-def reflection(env, **fields):
-    return {'guild_id': str(GUILD), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}', 'user_id': str(SPEAKER),
-            'revision': 0, 'audience': 'server', 'verbatim': True, 'source': {'id': str(snowflake(30)), 'kind': 'discord_message'},
-            'input': 'we run movie night on fridays', 'reply': 'horror always wins', 'provenance': [], **fields}
-
-
-def reflecting(env, result=None, **config):
-    env.agent.config.update(enabled=True, learning_enabled=True, **config)
-    env.agent.run = AsyncMock(return_value=(result or {'lore': seeded()['lore'], 'self_model': [
-        {k: v for k, v in seeded()['self_model'][0].items() if k in ('kind', 'topic', 'body')}]}, {}, 'completed'))
-    return env.agent.run
-
-
 async def kept(env):
     mine = {'guild_id': str(GUILD), 'user_id': str(OWNER)}
     return [len((await env.fri.api('POST', f'/agent/memory/{kind}/list', mine))['items']) for kind in ('lore', 'self_model')]
-
-
-def test_a_saved_public_reply_is_reflected_on_in_the_background_with_the_cheap_model(tmp_path, monkeypatch):
-    async def scenario(env):
-        from fri.fri_provider import TIERS
-        run_model = reflecting(env)
-        fri_memory_tools.schedule_reflect(env.fri, reflection(env), {'kept': True})
-        assert len(env.agent.reflect_tasks) == 1  # Off the reply's path: the call returned before it ran.
-        await asyncio.gather(*env.agent.reflect_tasks)
-        await asyncio.sleep(0)
-        assert not env.agent.reflect_tasks and await kept(env) == [1, 1]
-        args, kwargs = run_model.await_args
-        assert args[0] == 'summary' and kwargs['model'] == 'gpt-6-luna' and kwargs['effort'] == 'low'
-        assert TIERS[kwargs['model']] == 'claude-haiku-5-5'  # What Claude, when it is the provider, runs it on.
-        fri_memory_tools.schedule_reflect(env.fri, reflection(env), {'kept': True})  # A minute's cooldown per channel.
-        assert not env.agent.reflect_tasks
-    run(tmp_path, monkeypatch, scenario)
-
-
-@pytest.mark.parametrize('change', [
-    {'conversation_id': 'private:999'}, {'audience': 'conversation'}, {'mention_grant': 'g'*64}, {'verbatim': False},
-    {'response_kind': 'reaction'}, {'saved': {'kept': False}}, {'config': {'learning_enabled': False}}, {'config': {'enabled': False}},
-    {'held': True}, {'day': True}, {'guild_id': '999'}, {'summary_generation': 1}, {'summary_dependencies': [{'user_id': '1', 'generation': 1}]},
-    {'drew_on': [str(snowflake(100+n)) for n in range(25)]}])
-def test_reflection_skips_private_restricted_unkept_and_over_budget_turns(tmp_path, monkeypatch, change):
-    async def scenario(env):
-        run_model = reflecting(env)
-        env.agent.config.update(change.get('config', {}))
-        if change.get('held'):
-            env.agent.saved_turns.pending['5'] = {}
-        if change.get('day'):
-            env.agent.reflect_day = (int(time.time()//86400), 60)
-        fields = {k: v for k, v in change.items() if k not in ('saved', 'config', 'held', 'day')}
-        fri_memory_tools.schedule_reflect(env.fri, reflection(env, **fields), change.get('saved', {'kept': True}))
-        assert not env.agent.reflect_tasks
-        run_model.assert_not_awaited()
-        assert await kept(env) == [0, 0]
-    run(tmp_path, monkeypatch, scenario)
-
-
-@pytest.mark.parametrize('what', ['erased', 'closed channel', 'withdrawn', 'model failed', 'author moved'])
-def test_a_reflection_in_flight_keeps_nothing_once_anything_it_rests_on_changes(tmp_path, monkeypatch, what):
-    async def scenario(env):
-        payload = reflection(env, provenance=[{'user_id': str(OTHER), 'revision': 0}])
-        run_model = reflecting(env)
-        result = run_model.return_value
-
-        async def during(*args, **kwargs):
-            if what == 'erased':
-                env.agent.forget(OTHER)
-            elif what == 'closed channel':
-                env.post.channel.permissions_for = lambda _: SimpleNamespace(view_channel=False, read_message_history=False)
-            elif what == 'withdrawn':
-                env.agent.saved_turns.pending[payload['source']['id']] = {}
-            elif what == 'author moved':
-                await env.fri.api('POST', '/chat/memory/erase', {'guild_id': str(GUILD), 'user_id': str(OTHER)})
-            return ({}, {}, 'failed') if what == 'model failed' else result
-        run_model.side_effect = during
-        fri_memory_tools.schedule_reflect(env.fri, payload, {'kept': True})
-        await asyncio.gather(*env.agent.reflect_tasks)
-        assert await kept(env) == [0, 0]
-    run(tmp_path, monkeypatch, scenario)
-
-
-def test_closing_the_agent_cancels_a_reflection_still_running(tmp_path, monkeypatch):
-    async def scenario(env):
-        gate = asyncio.Event()
-
-        async def slow(*args, **kwargs):
-            await gate.wait()
-        reflecting(env).side_effect = slow
-        fri_memory_tools.schedule_reflect(env.fri, reflection(env), {'kept': True})
-        task, = env.agent.reflect_tasks
-        await asyncio.sleep(0.05)
-        env.agent.close()
-        await asyncio.gather(task, return_exceptions=True)
-        assert task.cancelled()
-    run(tmp_path, monkeypatch, scenario)
 
 
 def test_the_owner_inspects_and_clears_server_lore_and_the_self_model_in_a_dm_only(tmp_path, monkeypatch):
@@ -920,41 +827,6 @@ def test_search_memory_leaves_out_a_reply_that_drew_on_a_withheld_message(tmp_pa
             seen['receipt'] = await actions.execute({'kind': 'search_memory', 'query': 'alien'})
         await env.talk(work)
         assert seen['receipt']['turns'] == []  # Its reply may repeat the one taken back.
-    run(tmp_path, monkeypatch, scenario)
-
-
-def test_reflection_checks_every_author_before_the_model_hears_them_and_again_before_the_write(tmp_path, monkeypatch):
-    async def scenario(env):
-        run_model, order, real = reflecting(env), [], env.fri.api
-
-        async def api(method, path, payload=None):
-            order.append(path)
-            return {'ok': len(order) < 2} if path == '/agent/authors/check' else await real(method, path, payload)
-        env.fri.api = api
-        fri_memory_tools.schedule_reflect(env.fri, reflection(env, provenance=[{'user_id': str(OTHER), 'revision': 0}]), {'kept': True})
-        await asyncio.gather(*env.agent.reflect_tasks)
-        assert order == ['/agent/authors/check', '/agent/authors/check'] and run_model.await_count == 1  # Checked again, and refused, after it.
-        assert await kept(env) == [0, 0]
-        env.agent.reflect_cooldowns.clear()
-        run_model.reset_mock()
-        env.fri.api = AsyncMock(return_value={'ok': False})
-        fri_memory_tools.schedule_reflect(env.fri, reflection(env), {'kept': True})
-        await asyncio.gather(*env.agent.reflect_tasks)
-        run_model.assert_not_awaited()  # An erased or opted-out member's words never reach the model.
-    run(tmp_path, monkeypatch, scenario)
-
-
-def test_a_reflection_stops_when_learning_goes_off_and_sends_both_self_model_entries(tmp_path, monkeypatch):
-    async def scenario(env):
-        run_model = reflecting(env, {'lore': [], 'self_model': [{'kind': 'taste', 'topic': 'a', 'body': 'b'}, {'kind': 'opinion', 'topic': 'c', 'body': 'd'}]})
-        fri_memory_tools.schedule_reflect(env.fri, reflection(env), {'kept': True})
-        await asyncio.gather(*env.agent.reflect_tasks)
-        assert await kept(env) == [0, 2]
-        env.agent.reflect_cooldowns.clear()
-        run_model.side_effect = lambda *a, **k: env.agent.config.update(learning_enabled=False) or run_model.return_value
-        fri_memory_tools.schedule_reflect(env.fri, reflection(env), {'kept': True})
-        await asyncio.gather(*env.agent.reflect_tasks)
-        assert await kept(env) == [0, 2]  # Nothing more.
     run(tmp_path, monkeypatch, scenario)
 
 
