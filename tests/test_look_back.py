@@ -335,12 +335,12 @@ def test_a_note_goes_to_the_note_store_with_the_whole_message_and_its_author(tmp
         monkeypatch.setattr(fri_memory_store, 'keep_noticed', lambda db, *args, **kwargs: kept.append((args, kwargs)) or 'saved', raising=False)
         monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
         mid = talk.says(SPEAKER, 'fri my cat is named miso')
-        talk.answer = lambda data: found('unclear', notes=[{'message_id': mid, 'category': 'conversation', 'note': 'cat is named miso'},
+        talk.answer = lambda data: found('unclear', notes=[{'message_id': mid, 'category': 'conversation', 'note': 'my cat is named miso'},
                                                            {'message_id': '5', 'category': 'games', 'note': 'likes chess'}])
         await talk.fri_answers(mid)
         await talk.look()
         (args, kwargs), = kept
-        assert args[:6] == (str(GUILD), f'public:{CHANNEL}', str(SPEAKER), 'conversation', 'cat is named miso', 'fri my cat is named miso')
+        assert args[:6] == (str(GUILD), f'public:{CHANNEL}', str(SPEAKER), 'conversation', 'my cat is named miso', 'fri my cat is named miso')
         assert args[6]['id'] == mid and args[6]['user_id'] == str(SPEAKER) and kwargs == {'audience': 'server'}
     chat(tmp_path, monkeypatch, scenario)
 
@@ -449,12 +449,12 @@ def test_a_joke_from_a_channel_not_everyone_can_read_is_used_there_and_keeps_the
     chat(tmp_path, monkeypatch, scenario)
 
 
-def test_a_note_from_a_look_lands_in_the_real_store_and_only_in_the_members_own_words(tmp_path, monkeypatch):
+def test_a_note_from_a_look_lands_in_the_real_store_and_only_as_their_whole_sentence(tmp_path, monkeypatch):
     async def scenario(talk):
         monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
         mid = talk.says(SPEAKER, 'fri I play valorant every night. it is bad')
         talk.answer = lambda data: found('unclear', notes=[{'message_id': mid, 'category': 'games', 'note': 'I play valorant every night'},
-                                                           {'message_id': mid, 'category': 'games', 'note': 'I love chess with my brother'}])
+                                                           {'message_id': mid, 'category': 'games', 'note': 'I play valorant'}])
         await talk.fri_answers(mid)
         await talk.look()
         assert await saved_notes(talk.env) == {('games', 'I play valorant every night')}

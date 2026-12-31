@@ -589,7 +589,7 @@ model and judges how its replies landed. [limits.md](limits.md#looking-back) has
 
 - **A lesson**, such as "Keep answers to a line or two.", in its own words. Lessons reach later replies as
   `lessons_from_reactions`, after the persona core and below every rule. Without any, the request is the same as before.
-- **Notes** a member plainly said about themselves, through the same store and checks as `remember`.
+- **Notes** a member plainly said about themselves: only an exact copy of one whole sentence of theirs, in the same store as `remember`.
 - **Server jokes and Fri's own tastes**. Those from a channel not everyone can read are used in that channel alone.
 - **Four labels** for a reply that missed (category, severity, topic, suggested fix), never chat text.
 

@@ -2,7 +2,6 @@
 
 import bisect
 import functools
-import itertools
 import re
 
 from .privacy import clean
@@ -369,9 +368,6 @@ def personal_note(candidate, text, anyhow=False):  # anyhow: it may start in any
 
 FRAMING = frozenset("i i'm im me my am is in to a an the of on at for be do don't dont not no never stop avoid bring "
                     "bringing up about prefer call please remember use keep skip talk talking mention mentioning".split())
-SMALL = FRAMING | frozenset('and are as it its just really so that the their them they'.split())  # Words a note may add or leave out.
-TURNS = frozenset('avoid stop stopped skip quit hate hated dislike disliked used anymore rarely hardly barely less than instead wish none'.split())
-ASKS = frozenset(f'{SAID}|hi|can|could|would|you|u|pls|plz|note|save|add|down|for|to|now|want'.split('|'))  # What an ask may open with, before the fact.
 PRIVATE = re.compile(  # Never noted unasked: health, politics, religion, sexuality, money, where someone lives, other people.
     r"(?i)\b(?:(?:sick|disease|cancer|adhd|autis|depress|anxi|bipolar|therap|medic|doctor|hospital|surger|diagnos|disab|pregnan|allerg|diabet|suicid|addict|"
     r"alcohol|weigh|injur|mental|health|politic|vote|voting|election|democrat|republican|conservative|abortion|immigra|religio|church|christian|muslim|islam|"
@@ -389,38 +385,43 @@ def explicit_note(category, evidence):  # A note a member asked Fri to keep, sai
                         r'religio\w*|sexual\w*|health|medical|permission|approv\w*|deploy|execute)\b', evidence)) else (category, evidence)
 
 
-def words(text):
-    return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", text.casefold()))
-
-
-def exact_words(evidence, request_text):  # Names a note to forget. Every word beyond the framing is one the member said: Fri adds none, in any script.
+def own_words_grounded(evidence, request_text):  # Every word beyond the framing is one the member said: Fri adds none, in any script.
+    def words(text):
+        return re.findall(r"[^\W_]+(?:'[^\W_]+)*", re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", text.casefold()))
     said = set(words(request_text))
     need = [w for w in words(evidence) if w not in FRAMING]
     return any(len(w) >= 2 or not w.isascii() for w in need) and all(w in said for w in need)
 
 
-def cut(text):  # Its words without a common ending: "works" and "working" are "work", "3rd" is "3".
-    return [re.sub(r"(?<=\d)(?:st|nd|rd|th)$|(?<=\w{3})(?:'s|(?<!s)s|ing)$", '', word) for word in words(text)]
+WHOLE = re.compile(r"(?is)\S.*?(?:(?:\n|(?<!\.)(?<!\b[a-z])(?<!\b[dm]r)(?:\.(?!\.)|[!?]+)(?=\s|$))"
+                      r"(?!\s*(?:not|no|nah|nope|if|unless|when|only|except|but|until|or)\b)|$)")  # One sentence, past "5.9", "a.m.", "..." and "... not".
+QUOTE = re.compile(r'(?m)^[ \t]*>.*$|["“«][^"”»\n]*\s[^"”»\n]*["”»]')
+JOKE = re.compile(r"(?i)\b(?:jk|j/k|sike|(?<!not )kidding)\b|(?:^|\s)/s\b")
+CALL = r"(?:[\s,]|<@!?\d+>|\b(?:hey|hi|yo|ok|okay|please|pls|plz|fri(?!'|\s+(?:is|was|has|and)\b))\b)*"
+LEAD = r"(?:(?:(?!\b(?:if|unless|when|whenever|until|once|while)\b).)*(?:,|\band)\s+(?=(?:please\s+)?remember\b))?"
+ASK = (rf"{CALL}(?:(?:and|so|also|just|always|btw|(?:can|could|would|will) "
+       rf"(?:you|u)|i want you to|you should|make sure (?:you|to))\b{CALL})*(?:remember|don['’]?t forget|keep in mind|note|(?:save|add|write down)(?=\s+that\b|\s*:))\b(?!\s+to\b)[\s,:]*(?:that\b\s*)?")
+CLOSE = r"(?:(?:,|\band|\bso)\s*(?:(?:please|pls|(?:can|could|would|will) (?:you|u))\s+)*(?:remember|don['’]?t forget)(?:\s+(?:that|it|this))?(?:\s+(?:please|pls|thanks|thx))?|,\s*(?:please|pls|plz|thanks|thx|ty)|\s*<@!?\d+>)+$"
 
 
-def own_words_grounded(evidence, request_text, category=''):
-    """The member typed every word of the note but small ones, opening a part of their message with them, and no "not" (`avoid` is one) is lost or added."""
-    def marked(text):
-        found = ['not' if NEGATED.fullmatch(word) or stem in TURNS else stem for word, stem in zip(words(text), cut(text))]
-        return list(itertools.dropwhile(ASKS.__contains__, (word for word in found if word == 'not' or word not in SMALL)))
-    need, note = {stem for word, stem in zip(words(evidence), cut(evidence)) if stem not in SMALL and not NEGATED.fullmatch(word)}, marked(evidence)
-    if need - set(cut(request_text)) or len(''.join(need).encode()) < 2 or FRAMED.search(request_text) or RETRACTED.search(request_text):
-        return False
-    note = ['not', *note] if category == 'avoid' and 'not' not in note else note
-    parts = [part for part in map(marked, re.split(r'(?i)[.!;\n]+|\bbut\b|(?:,|\band)\s+(?:please\s+)?remember\b', request_text)) if need & set(part)]
-    return bool(parts) and all(part.count('not') == note.count('not') and part[:len(note)] == note for part in parts)
+def asked_for(note, text):
+    """What to keep when they ask: their own sentence, whole, without the asking words. The model's note only says which one. None: not theirs, or a joke."""
+    best, wanted = (0, None), set(re.findall(r"[\w'’]+", re.sub(rf"(?i)^{CALL}|{CLOSE}|(?=\w){ASK}", ' ', note.strip(' .!?')).casefold())) - FRAMING
+    for said in WHOLE.finditer(text):
+        whole = ' '.join(said[0].split()).strip(' .!?')
+        asked = re.sub(rf"(?i)^(?:{LEAD}{ASK}|{CALL})", '', re.sub(rf"(?i){CLOSE}", '', whole)).strip()
+        if not (any(quote.start() < said.end() and said.start() < quote.end() for quote in QUOTE.finditer(text)) or JOKE.search(asked+' '+text[said.end():])
+                or REPORT.search(re.sub(rf"(?i)\bi(?:['’]\w+)?(?: \w+)? (?:{INFLECTED})\b", '', whole))):
+            best = max(best, *((len(wanted & set(re.findall(r"[\w'’]+", kept.casefold()))), kept) for kept in (asked, whole)), key=lambda found: found[0])
+    return best[1]
 
 
 def noticed(category, note, text):
     """Whether a note nobody asked for is an exact copy of one whole sentence the member said about themselves, with nothing PRIVATE in it."""
-    filler = rf"[ \t]*(?:\b(?:ngl|{SAID})\b[ \t,]*)*"  # All that may stand beside it: a condition or a denial there refuses.
-    whole = rf"(?i)(?:^|[.!;\n]){filler}(?=(?:i|i['’]?m|i['’]?ve|my)\b){re.escape(note)}{filler}(?:$|[.!;\n](?!\s*(?:not|no|if|unless|when)\b))"
-    return bool(not PRIVATE.search(note) and re.search(whole, text) and personal_note({'category': category, 'evidence': note}, text, anyhow=True))
+    straight = [re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", said) for said in (note.strip(' .!?'), text)]
+    beside = rf"(?:[ \t,]|<@!?\d+>|\b(?:{SAID}|ngl|pls|plz|please|thanks|thx|ty|thank (?:you|u)|(?:and )?(?:remember|don'?t forget)(?: (?:that|it|this))?)\b(?!'))*"
+    whole = rf"(?i)(?:^|\n|[.!;]\s){beside}(?=(?:i|i'?m|i'?ve|my)\b){re.escape(straight[0])}{beside}(?:$|\n|[.!;]+(?:$|\s))(?!\s*(?:not|no|if|unless|when)\b)"
+    return bool(not PRIVATE.search(note) and re.search(whole, straight[1]) and personal_note({'category': category, 'evidence': note}, text, anyhow=True))
 
 
 # An emoji is no word, break or quote of the member's: Unicode ones with their skin tones, joiners and variation
