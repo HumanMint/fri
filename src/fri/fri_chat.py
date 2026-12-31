@@ -18,7 +18,8 @@ from .agent.tools import TOOLS
 from .agent.tools.schema import claude_clean, claude_tools, openai_tools, validate_args
 from .fri_links import EMPTY as LINK_EMPTY
 from .fri_links import link_posts
-from .fri_memory import CATEGORIES
+from .fri_memory import CATEGORIES, units
+from .fri_outcomes import shorten
 from .fri_provider import BACKUPS, TIERS, Failover, call, cost_micros, keyed, route
 from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
@@ -274,7 +275,7 @@ def parse_reply(result, output, context):
         parsed = json.loads(output)
         reply, draft = parsed['reply'], parsed['request_draft']
         response_kind, reaction = parsed.get('response_kind', 'reply'), parsed.get('reaction')
-        if (not isinstance(reply, str) or len(reply) > 1800 or
+        if (not isinstance(reply, str) or
                 (draft is not None and (not isinstance(draft, str) or not 5 <= len(draft) <= 4000))):
             raise Refused('Invalid reply shape')
         notes = parsed.get('notes', [])
@@ -295,7 +296,11 @@ def parse_reply(result, output, context):
             raise Refused('This turn needs a text response or action')
         # Every path's words pass here before delivery and saving: the reply, and what a draft would save later.
         if response_kind == 'reply':
-            reply = link_posts(render_times(reply, said_at(context)), context)
+            full = link_posts(render_times(reply, said_at(context)), context)
+            if not (reply := shorten(full)):
+                raise Refused('Invalid reply shape')
+            if reply != full:
+                LOG.info('Model reply shortened: %d to %d', units(full), units(reply))
         draft, rendered_draft = render_tree(draft, said_at(context))
         if not rendered_draft:
             reply, draft, response_kind = TIME_ASK, None, 'reply'

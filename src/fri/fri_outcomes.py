@@ -16,6 +16,11 @@ ACTIONS = {'work_save': 'saved work', 'schedule_task': 'reminder', 'cancel_task'
            'gene_command': 'command', 'open_thread': 'thread', 'make_poll': 'poll', 'pin_message': 'pin'}
 MADE = {'open_thread': 'opened the thread', 'make_poll': 'posted the poll', 'pin_message': 'pinned it'}
 GAP, WORD = re.compile(f'[{SPACE}]'), re.compile(f'[^{SPACE}]*')
+# What a cut never splits. Only a code block (group 1) may be cut, at a line's end, and is closed again.
+WHOLE = re.compile(r'(```).*?(?:```|\Z)|`[^`\n]+`|\[[^\[\]\n]{0,300}\]\( *<?https?://[^)\n]{0,2000}\)|<[^<>\n]{1,100}>|https?://[^\s|]+', re.S)
+EDGE = re.compile(f'(?=[{SPACE}])|(?<=[。！？，、])')
+SENTENCE = re.compile(r'(?<!\be\.g)(?<!\bi\.e)[.!?…。！？][)"\'”’*_~|\]]*$')
+HEADING = re.compile(r'#+ .*|(\d+\. )?\*\*[^*]+\*\*|.*:\**|\W*\d+\.')  # Or a list's bare number: no place to end.
 
 
 class Outcome(str, Enum):
@@ -111,6 +116,27 @@ def fit(text, evidence, limit=LIMIT):
             cut = start  # A word holding a link goes whole.
         text, budget = link_posts(text[:cut].rstrip(), evidence), budget-2
     return text
+
+
+def shorten(text, limit=LIMIT):
+    """The model's words in at most `limit` UTF-16 units: up to the last line or sentence that fits, or the last word if
+    that would lose over half. An endless word is cut; '' when only part of a link or code line would fit."""
+    if units(text) <= limit:
+        return text
+    room, held, best = len(clip(text, limit)), list(WHOLE.finditer(text, 0, limit+2400)), (False, 0, '')  # Past the longest link.
+    plain = WHOLE.sub(lambda m: ' '*len(m[0]), text[:limit+2400])+text[limit+2400:]  # Bars in code open no spoiler.
+    for cut in (edge.start() for edge in EDGE.finditer(text, 0, room+1)):
+        kept, inside = text[:cut].rstrip(), next((m for m in held if m.start() < cut < m.end()), None)
+        if inside and not (inside[1] and text[cut] == '\n' and '\n' in kept[inside.start():]):
+            continue
+        spoiler = plain[:cut].count('||') % 2 and '||' in plain[cut:]  # Opened here, so closed here.
+        if spoiler and kept.endswith('||'):
+            continue
+        good = (cut >= room//2 and not HEADING.fullmatch(kept.rsplit('\n', 1)[-1])
+                and (text[cut] == '\n' or bool(SENTENCE.search(kept[-8:]))))
+        kept += ('\n```' if inside else '')+('||' if spoiler else '')
+        best = max(best, (good, cut, kept)) if units(kept) <= limit else best
+    return best[2] or text[:next((m.start() for m in held if m.start() < room < m.end()), room)]
 
 
 def one(last):
