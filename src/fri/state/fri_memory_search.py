@@ -155,9 +155,9 @@ STYLE = frozenset('''about actually after again also answer answers anything ask
     works would write wrong your advice help helpful idea ideas improve option options specific suggest suggestion useful'''.split())
 
 
-def words(text):
-    plain = unicodedata.normalize('NFKD', re.sub("['’]", '', text)).casefold().translate(str.maketrans('øłđı', 'oldi'))
-    return set(re.findall(r'[^\W\d_]+', ''.join(c for c in plain if not unicodedata.combining(c))))  # "José" is "jose".
+def words(text):  # Read twice, as it is and without symbols: "Ⓓⓐⓝ" and "Dan™" are both "dan", as "José" is "jose".
+    plain = unicodedata.normalize('NFKD', (said := re.sub("['’]", '', text))+' '+re.sub(r'[^\w\u0300-\u036f]', ' ', said)).casefold().translate(str.maketrans('øłđı', 'oldi'))
+    return set(re.findall(r'[^\W\d_]+', ''.join(c for c in plain if not unicodedata.combining(c))))
 
 
 def wording(text, heard, names=()):

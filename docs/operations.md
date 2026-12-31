@@ -597,8 +597,9 @@ Code, not the model, says who reacted and to which reply, and which lessons that
 anything, and again before anything is kept, every author's privacy revision, the channel and each message are checked. A lesson
 rests on the messages and members that showed it, and goes with them like server lore does. While an older release runs on the
 same database, a deleted message and "forget me" still take their lessons along. An edit then does so only if the message is in a
-saved exchange; otherwise the lesson stays, also once this version is back. That older release never shows a joke or taste kept
-for one channel, but counts them in its own limits, 40 jokes and 25 tastes in all, so it may drop some of either kind.
+saved exchange or behind a saved note; otherwise the lesson stays, also once this version is back. That older release never
+shows a joke or taste kept for one channel, but counts them in its own limits, 40 jokes and 25 tastes in all, so it may drop
+some of either kind.
 
 How often a lesson helped or hurt is kept as bare counts per member. They go with "forget me" and memory off, but
 [not with a single message](limits.md#looking-back).
