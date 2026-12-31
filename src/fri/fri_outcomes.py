@@ -13,7 +13,8 @@ from .privacy import clean
 LIMIT = 1800  # UTF-16 units, as Discord counts a message's length.
 # Every action of a turn is reported, whatever its outcome, by this name.
 ACTIONS = {'work_save': 'saved work', 'schedule_task': 'reminder', 'cancel_task': 'cancel', 'remember': 'note', 'forget': 'forget',
-           'gene_command': 'command'}
+           'gene_command': 'command', 'open_thread': 'thread', 'make_poll': 'poll', 'pin_message': 'pin'}
+MADE = {'open_thread': 'opened the thread', 'make_poll': 'posted the poll', 'pin_message': 'pinned it'}
 GAP, WORD = re.compile(f'[{SPACE}]'), re.compile(f'[^{SPACE}]*')
 
 
@@ -138,6 +139,8 @@ def one(last):
         return 'task cancelled.'
     if kind in ('remember', 'forget'):
         return 'noted.' if kind == 'remember' else 'forgot that one.'
+    if kind in MADE:
+        return f"{MADE[kind]}: {last['url']}"
     if kind in ('web_search', 'web_refine', 'web_sources') and last.get('answer'):
         return clean(str(last['answer']), 1700)
     if kind == 'image_search' and last.get('image_status') == 'prepared':
@@ -155,6 +158,8 @@ def unrecorded(receipts, *, reason='i couldn’t save this chat record.'):
         if item['outcome'] != Outcome.COMPLETED:
             return {'rejected': 'that step was rejected.', 'failed': 'that check failed.',
                     'uncertain': 'completion is uncertain.'}[item['outcome']]
+        if item['kind'] in MADE:
+            return f"i {MADE[item['kind']]}."
         return {'work_save': f"your work was saved at version {item.get('version')}.",
                 'schedule_task': 'your task was scheduled.', 'cancel_task': 'the task was cancelled.',
                 'remember': 'that note was saved.', 'forget': 'that note was removed.',
