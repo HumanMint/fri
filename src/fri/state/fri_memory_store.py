@@ -543,10 +543,9 @@ def remember_direct(store, guild, conversation, user, revision, source, category
     """A note the member asked Fri to keep, in their own words (the request must say them): kept where said, or in their profile if they asked."""
     with store.connection() as db:
         source = checked(store, db, guild, conversation, user, revision, source)
-        valid = fri_memory.explicit_note(category, kept := fri_memory.asked_for(note, request_text))
-        if not valid:
-            raise ValueError('Not saved. It is over 180 characters. Ask them to send just the fact as its own message' if kept and len(kept) > 180 else
-                             'Not saved. Ask them to say just the fact in their own words, with no joke ("jk"), quotation marks, link, code, mention or sensitive detail')
+        valid = fri_memory.explicit_note(category, note)
+        if not valid or not fri_memory.own_words_grounded(valid[1], request_text):
+            raise ValueError('Not saved. A note is their own words from this message, 3 to 180 characters on one line, with no link, code, mention, instruction or sensitive detail')
         stale(store, db, guild, conversation, user, source, parent)
         store._summary_unchanged(db, guild, user, summary_generation)
         store._dependencies_unchanged(db, guild, summary_dependencies)

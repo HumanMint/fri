@@ -38,5 +38,5 @@ CLARIFY_PRIVATE = ('Ask for the song or numeric volume explicitly requested in t
                    'The harness supplies a fixed question; no referenced text may be retained. topic="".')
 SEARCH_MEMORY = ('Search what you remember: past exchanges here or in channels everyone can read, the speaker\'s notes and your summary '
                  'of them. query is a few words; scope is all, turns, notes or summary. Never a DM. For this reply only: never save or post it.')
-REMEMBER = 'Save one note the speaker just asked you to keep: copy it from this message, which is saved whole without the asking words; note is under 180 characters.'
+REMEMBER = 'Save one note the speaker just asked you to keep, in their own words; note is under 180 characters.'
 FORGET = 'Remove the one saved note the speaker just asked you to forget; note is it or its exact words, category may be empty.'

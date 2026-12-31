@@ -393,32 +393,11 @@ def own_words_grounded(evidence, request_text):  # Every word beyond the framing
     return any(len(w) >= 2 or not w.isascii() for w in need) and all(w in said for w in need)
 
 
-ROOM = 300  # A note's 180 characters and some for the asking words: a longer message is refused before any pattern reads it.
-NOT_SAID = re.compile(r'(?im)^[ \t]*>|["“«][^"“”«»]*\s[^"“”«»]*["”»]|\b(?:jk|j/k|sike|(?<!not )kidding)\b|(?:^|\s)/s\b')  # A quote or a joke.
-POLITE_ASK = r"please|pls|plz|thanks|thx|ty|(?:can|could|would|will) (?:you|u)"
-ASK = re.compile(  # What opens a message that asks. Fri's name alone goes only before "i", "my", "avoid" or "call me": "fri hates jazz" stays.
-    rf"(?i)^(?:(?:hey|hi|yo|ok|okay|and|so|also|btw|fri|{POLITE_ASK}|i want you to|you should|make sure (?:you|to))\b[\s,]*)*(?:(?:(?:remember|"
-    r"don['’]?t forget|keep in mind)\b(?!\s+to\b)|(?:note|save|add|write down)(?=\s+that\b|\s*:|\s+(?:i|my)\b))[\s,:]*(?:that\b(?!['’])\s*)?|(?=(?:i|my|avoid|call me)\b))")
-CLOSE = re.compile(rf"(?i)(?:(?:\s*[,.;!]+|(?<=\?))\s*(?:(?:(?:and|so|also|fri|{POLITE_ASK})\s+)*"  # What ends one. A "?" before it stays.
-                   rf"(?:remember|don['’]?t forget)\s+(?:that|it|this)(?:\s+(?:fri|{POLITE_ASK}))*|{POLITE_ASK})[\s.!?]*)+$")
-
-
-def asked_for(note, text):
-    """What to keep when they ask: their whole message, without the asking words at its ends. None: a joke, a quote, or not what the note is about."""
-    if len(said := ' '.join(text.split())) > ROOM:
-        return said
-    kept = ASK.sub('', CLOSE.sub('', said)).strip(' .!')
-    about = (set(re.findall(r"[\w'’]+", words.casefold())) - FRAMING for words in (note, kept))
-    return kept if set.intersection(*about) and not NOT_SAID.search(text) else None
-
-
 def noticed(category, note, text):
-    """Whether a note nobody asked for is the member's whole message: one sentence about themselves, but for filler at its ends, with nothing PRIVATE."""
-    if len(text) > ROOM or PRIVATE.search(note) or NOT_SAID.search(text) or re.search(r'[.!?;]\s|\n', note.strip()):
-        return False
-    said, note_said = (re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", words) for words in (text, note.strip(' .!')))
-    whole = rf"(?i)(?:(?:<@!?\d+>|(?:{SAID}|ngl)\b)[\s,]*)*(?=(?:i|i'?m|i'?ve|my)\b)(?-i:{re.escape(note_said)})(?:[\s,]+(?:lol|lmao|haha|ngl|tbh|fri)\b)*[\s.!]*"
-    return bool(re.fullmatch(whole, said) and personal_note({'category': category, 'evidence': note}, note, anyhow=True))
+    """Whether a note nobody asked for is the member's whole message, exactly: one sentence about themselves with nothing PRIVATE, no quote, question or joke."""
+    return (note == text.strip() and len(note) <= 180 and re.match(r"(?i)(?:fri\b[\s,]*)?(?:i|i['’]?m|i['’]?ve|my)\b", note) is not None and not PRIVATE.search(note)
+            and not re.search(r'(?i)["“”«»?]|[.!;…]\s|\b(?:jk|j/k|sike|kidding)\b|\s/s\b', note)
+            and personal_note({'category': category, 'evidence': note}, text, anyhow=True) is not None)
 
 
 # An emoji is no word, break or quote of the member's: Unicode ones with their skin tones, joiners and variation

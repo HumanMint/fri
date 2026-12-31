@@ -127,7 +127,7 @@ async def search(actions, action, fence):
 async def remember(actions, action, original, ctx):
     server = actions.public and server_wide(actions.event.channel) and ctx.get('audience') == 'server' and not ctx['fence'].get('restricted')
     saved = await actions.fri.api('POST', '/chat/memory/remember', {**actions.scope, 'source': discord_source(actions.event).model_dump(), 'revision': actions.revision,
-        'category': action['category'], 'note': action['note'], 'request_text': original.content.replace('<@!', '<@').replace(f'<@{actions.fri.user.id}>', 'fri'), 'audience': 'server' if server else 'conversation', **actions.summary_generation()})
+        'category': action['category'], 'note': action['note'], 'request_text': original.content, 'audience': 'server' if server else 'conversation', **actions.summary_generation()})
     ctx['note_counts'].append('saved')
     return {'kind': 'remember', **saved, 'saved': True}
 

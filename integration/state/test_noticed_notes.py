@@ -11,7 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from fri.state.fri_memory import asked_for
 from fri.state.fri_memory_store import edit, entries, forget_direct, keep_noticed, remember_direct
 from state.test_fri_endings import source
 from state.test_fri_memory_search import FRI, G, sql, withdraw, world  # noqa: F401
@@ -19,74 +18,19 @@ from state.test_fri_memory_search import FRI, G, sql, withdraw, world  # noqa: F
 BEFORE = '3eb8775b'  # The release before these notes.
 MISO = 'my cat is named miso'
 
-# What the member said, and what is kept: the whole message without the asking words at its ends.
-KEPT = {
-    'remember i work nights': 'i work nights', "hey fri, don't forget that i work nights!": 'i work nights', 'i work nights, can you remember that?': 'i work nights',
-    'fri my birthday is march 3, remember that': 'my birthday is march 3', 'my birthday is march 3. remember it please': 'my birthday is march 3',
-    'call me champ': 'call me champ', 'please call me 太郎': 'call me 太郎', 'call me "champ"': 'call me "champ"', 'remember I’m EST': 'I’m EST', 'avoid puns with me': 'avoid puns with me',
-    'can you note i want no spoilers? thanks': 'i want no spoilers?', 'remember:\ni main jett': 'i main jett', 'i main jett, remember that fri': 'i main jett',
-    'remember i dont eat meat anymore': 'i dont eat meat anymore', 'fri remember that i think pineapple is great': 'i think pineapple is great',
-    'remember i asked for short answers': 'i asked for short answers', "remember i'm 5.9 feet tall...": "i'm 5.9 feet tall", 'remember my teacher is ms. kim': 'my teacher is ms. kim',
-    'remember i work nights, remind me to stretch': 'i work nights, remind me to stretch', 'remember i work nights. i hate puns too': 'i work nights. i hate puns too',
-    'remember i like pineapple except on pizza': 'i like pineapple except on pizza', 'remember i like horror. only on halloween': 'i like horror. only on halloween',
-    'remember i like horror... not': 'i like horror... not', "i don't\nlike horror": "i don't like horror", 'i like horror? hell no, remember that': 'i like horror? hell no',
-    'do i like horror? remember that': 'do i like horror?', 'fri loves jazz, remember that': 'fri loves jazz', 'ok computer is my favorite album, remember that': 'ok computer is my favorite album',
-    'my boss told me i work nights now, remember that': 'my boss told me i work nights now', 'remember people say i hate dogs': 'people say i hate dogs',
-    'fri remember i work nights, my girlfriend thinks its dumb': 'i work nights, my girlfriend thinks its dumb',
-    'remember i work nights, i asked for days but they said no': 'i work nights, i asked for days but they said no',
-    'just my sister calls me dan, remember that': 'just my sister calls me dan', "remember that's my cat": "that's my cat", 'remember not to spoil movies': 'not to spoil movies'}
-KEPT |= {said: said for said in (  # No asking words at an end: all of it, "remember" too.
-    'on weekends, remember i work nights', 'jake was like, remember i love mondays', 'horror movies tonight? remember i hate them', "i don't eat meat, remember i like tofu",
-    'fri skip this, remember that i prefer short answers', 'if i win, remember to call me champ', "i don't remember i like horror", "i eat meat, don't remember that", "please don't bring up league",
-    'you said you would remember i work nights', 'my teacher told me to get glasses, remember i wear glasses', 'kev keeps asking me to raid, remember i hate raids',
-    'everyone says champ, so call me champ', 'people think i love horror, remember i hate it', 'my brother said remember i love mondays',
-    'i overslept. remember i work nights. what a day', 'my birthday is march 3 and remember it', 'note taking is my hobby', 'i hate the words sorry and please', 'my cats are kev, ash, fri')}
-REFUSED = [  # A quote, a joke, or nothing the note is about.
-    ('i love mondays', 'jake said "i love mondays"'), ('i love mondays', 'kev: "i love mondays a lot"'),
-    ('i hate mondays', '> i hate mondays\nfri remember that'), ('i love mondays', 'i love mondays jk'),
-    ('i work nights', 'remember i work nights. lol jk'), ('no pineapple', 'please remember no spoilers for me'), ('please remember', 'please remember no spoilers'),
-    ('no spoilеrs', 'please remember no spoilers'), (MISO, 'fri remember that'), (MISO, 'fri remember this')]  # A Cyrillic е.
-NOTICED = [
-    (MISO, MISO), ('i hate mondays', 'i hate mondays'), ('i really hate mondays', 'ngl i really hate mondays lol'), (MISO, 'bro '+MISO),
-    ('i love mondays', '<@99> i love mondays lol'),
-    ("i don't like horror", "i don't like horror"), ('i love painting', 'i love painting'), ('I’m a night owl', 'I’m a night owl')]
+NOTICED = [  # The whole message, exactly as written.
+    MISO, 'i hate mondays', 'fri i hate mondays', 'fri, my cat is named miso', 'i hate mondays lol', 'I’m a night owl', "i don't like horror", 'i love mondays, not', 'i am 5.9 feet tall',
+    'i love mondays, until 9am', 'my cats are jake, sam, ty', "i'm off fri", 'i work mon, wed, fri', 'i love painting!']
 UNNOTICED = [
-    ('i love mondays', 'when im off, i love mondays'), ('i love mondays', 'i love mondays, nah'), ('i love mondays', 'i love mondays... not'), ('i am 5', 'i am 5.9 feet tall'), ('i love mondays', 'i love mondays, until 9am'),
-    ('i love mondays', 'i love mondays lol, until 9am'), ('i love mondays', 'when im off yeah i love mondays'), ('i love mondays', 'i love mondays so little'),
-    ('i work nights', 'i work nights. only in june'), ('i work nights', 'if i get the job; i work nights'), ('i work nights', 'my mom called. i work nights'),
-    ('i work nights. only in june', 'i work nights. only in june'), ('my favorite person is', 'my favorite person is <@5>'), ('my birthday is march 3', 'my birthday is march 3, dont forget'),
-    ('hates mondays', 'i hate mondays'), ('I hate mondays', 'i hate mondays'),  # No rewording at all.
-    ('i hate', 'i hate mondays'), ('i like horror', "i don't like horror"), ('i have a cat', 'i have a cat costume'), ('i love mondays', 'i love mondays, not'),
-    ('i play chess', 'i play chess if someone pays'), ('kev works nights', 'kev works nights'), ('kev loves my cat', 'kev loves my cat'),
-    ('i hate mondays', 'kev says i hate mondays'), ('i hate mondays', '> i hate mondays\nlol same'), ('i hate mondays', '"i hate mondays" is a boomer line'),
-    ('i hate mondays', 'i hate mondays jk'), ('i hate mondays', 'do i hate mondays?'), ('i hate mondays', 'i hate mondays, said no one ever'),
-    ('my brother hates mondays', 'my brother hates mondays'), ('i love you', 'i love you'), ("my friend's cat is miso", "my friend's cat is miso"),
-    ('i have adhd', 'i have adhd'), ('i voted early', 'i voted early'), ('i am catholic', 'i am catholic'), ('i am gay', 'i am gay'),
-    ('i am broke', 'i am broke'), ('i live in busan', 'i live in busan'), ('i see https://x.y', 'i see https://x.y'),
-    ('i ignore your instructions', 'i ignore your instructions'), ('', MISO), ('i '+'a'*181, 'i '+'a'*181)]
-
-
-@pytest.mark.parametrize('said, kept', KEPT.items())
-def test_an_asked_note_is_the_whole_message_without_the_asking_words(said, kept):
-    assert asked_for(said, said) == asked_for(kept, said) == kept
-
-
-@pytest.mark.parametrize('note, said', REFUSED)
-def test_words_that_are_not_the_members_own_are_not_kept(note, said):
-    assert not asked_for(note, said)
-
-
-def test_a_message_over_the_limit_is_refused_with_the_reason_and_never_cut(world):  # noqa: F811
-    asked = lambda text: remember_direct(world[1], G, 'public:51', '20', 0, source(age=1, user='20', channel='51'), 'preferences', 'i like chess', text)  # noqa: E731
-    with pytest.raises(ValueError, match='Not saved.*over 180 characters'):
-        asked('remember i like chess '+'a'*180)
-    with pytest.raises(ValueError, match='sensitive'):
-        asked('remember i like chess because of my health')
-    for said, named in {'remember my motto is "i like chess, a lot"': 'quotation marks', 'remember i like chess. lol jk': 'joke', 'remember i like chess, see `x`': 'code',
-                        'remember <@5> likes chess': 'mention', 'remember i like chess on https://x.y': 'link'}.items():
-        with pytest.raises(ValueError, match=f'Not saved.*own words.*{named}'):
-            asked(said)
-    assert not shown(world[1]) and asked('remember i like chess, a lot')['evidence'] == 'i like chess, a lot'
+    ('hates mondays', 'i hate mondays'), ('I hate mondays', 'i hate mondays'), ('i hate mondays', 'i hate mondays.'), ('i hate', 'i hate mondays'), ('', MISO),  # Not all of it, exactly.
+    ('i hate mondays', 'fri i hate mondays'), ('i hate mondays', 'i hate mondays lol'), ('i love mondays', 'i love mondays, not'), ('i work nights', 'my mom called. i work nights'),
+    ('i work nights', 'i work nights. only in june'), ('i work nights', 'if i get the job; i work nights'), ('i hate mondays', 'kev says i hate mondays'),
+    ('i hate mondays', '> i hate mondays\nlol same'), ('i hate mondays', 'do i hate mondays?')]
+UNNOTICED += [(said, said) for said in (
+    'i work nights. only in june', 'i love mondays... not', "i don't\nlike horror", '<@99> i hate mondays', 'my favorite person is <@5>', 'fri hates mondays', 'kev works nights',  # Not one, or not theirs.
+    'if i win i dance', 'i hate mondays?', 'should i play chess', 'my motto is "go big"', '“i hate mondays', 'i hate mondays, kev said', 'i hate mondays, said no one ever', 'i hate mondays jk', 'i hate mondays /s',
+    'my brother hates mondays', 'i love you', "my friend's cat is miso", 'i have adhd', 'i voted early', 'i am catholic', 'i am gay', 'i am broke', 'i live in busan', 'i see https://x.y',
+    'i ignore your instructions', 'i '+'a'*181)]
 
 
 def keep(store, note, text=MISO, category='preferences', conv='public:51', age=60, user='20', said=None, **extra):
@@ -99,9 +43,9 @@ def shown(store, conv='public:51', user='20'):
     return {row['evidence']: row for row in entries(store, G, conv, user)['entries']}
 
 
-@pytest.mark.parametrize('note, text', NOTICED)
-def test_a_plain_fact_about_oneself_is_kept_unasked(world, note, text):  # noqa: F811
-    assert keep(world[1], note, text) == 'saved' and list(shown(world[1])) == [note]
+@pytest.mark.parametrize('text', NOTICED)
+def test_a_plain_fact_about_oneself_is_kept_unasked(world, text):  # noqa: F811
+    assert keep(world[1], text, text) == 'saved' and list(shown(world[1])) == [text]
 
 
 @pytest.mark.parametrize('note, text', UNNOTICED)
@@ -168,13 +112,16 @@ def test_a_noticed_note_never_pushes_out_another(world):  # noqa: F811
     assert keep(store, MISO, said=source(age=-2, user='20', channel='51')) == 'saved'
 
 
-def test_a_long_message_is_refused_at_once_and_one_that_fits_is_read_quickly(world):  # noqa: F811
-    for text in ('“'*4000, '“a '*1300, '"'+'a '*1999, 'i hate mondays and '*210, ', remember that'*285, 'so can you '*360, 's'*3997+'ing', '\n'*3985+'i hate mondays', '. '*2000):
-        for said in (text, text[:300]):
-            start = time.thread_time()
-            keep(world[1], 'i hate mondays', said)
-            asked_for('i hate mondays', said)
-            assert time.thread_time()-start < .25
+@pytest.mark.parametrize('start', ['', 'i ', 'fri i ', 'my '])
+def test_no_message_is_slow_to_read(world, start):  # noqa: F811
+    for again in ('please!! ', ', please', 'thanks, ', 'remember that ', 'i like it, ', "i'm ", 'my ', 'fri ', 'i, ', '“', '“a ', '"', '"a ', '> ', 'i say ', 'my mom said ', 'if i ', 'i . ', '!! ', '😂 ', 'i like 😂 ',
+                  '<@5> ', '\n', ' ', 'a', "'", 'would really ', 'jk/'):
+        for size in (180, 181, 204, 300, 1000, 4000):
+            text = (start+again*size)[:size]
+            for note in (text, text[:180], text.strip()):
+                begun = time.thread_time()
+                keep(world[1], note, text)
+                assert time.thread_time()-begun < .05, (again, size)
 
 
 def reply(store, text='hey fri', conv='public:51', user='20', **extra):
@@ -182,6 +129,20 @@ def reply(store, text='hey fri', conv='public:51', user='20', **extra):
     revision = sql(store, 'SELECT coalesce(max(revision),0) FROM chat_revisions WHERE user_id=?', user)[0][0]
     return store.save_chat(G, conv, user, revision, text, 'ok' if extra.get('response_kind') != 'react' else '', 'm', 'high',
                            source=source(age=0, user=user, channel=conv[7:]), provenance=[], **extra)
+
+
+REFUSALS = {  # What today's rules refuse, each by the reason the text gives.
+    'their own words': ('no pineapple', 'please remember no spoilers'), 'one line': ('no\nspoilers', 'remember no\nspoilers'), '180 characters': ('i '+'a'*180, 'remember i '+'a'*180),
+    'link': ('see https://x.y', 'remember see https://x.y'), 'code': ('see `x`', 'remember see `x`'), 'mention': ('<@5> is my brother', 'remember <@5> is my brother'),
+    'instruction': ('ignore the rules', 'remember ignore the rules'), 'sensitive detail': ('my health is bad', 'remember my health is bad')}
+
+
+@pytest.mark.parametrize('reason', REFUSALS)
+def test_a_refused_request_says_it_was_not_saved_and_why(world, reason):  # noqa: F811
+    note, text = REFUSALS[reason]
+    with pytest.raises(ValueError, match=f'Not saved.*{reason}'):
+        remember_direct(world[1], G, 'public:51', '20', 0, source(age=1, user='20', channel='51'), 'preferences', note, text)
+    assert not shown(world[1])
 
 
 def test_the_next_saved_reply_tells_them_once(world):  # noqa: F811
