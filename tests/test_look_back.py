@@ -2,7 +2,6 @@
 stubbed (the harness of test_friend_memory). The model's answers here are made up: these tests are about the rules in code."""
 import asyncio
 import json
-import re
 import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -18,6 +17,7 @@ from test_turn_latency import CHANNEL, message
 from fri import fri_chat, fri_lookback
 from fri.fri_chat import Chat, ChatResult
 from fri.persona.assemble import assemble
+from fri.persona.rules import LESSONS_RULE
 from fri.state import fri_memory_store
 
 __all__ = ['claude']  # The fixture.
@@ -84,7 +84,8 @@ class Chatting:
             await ready()
             turn = fri_chat.legacy_turn(text, context)
             said = {role: ''.join(p.content for p in assemble(turn, provider='claude') if p.role.value == role) for role in ('system', 'developer')}
-            self.seen.append(SimpleNamespace(data=turn.data, system=said['system'], lessons=re.findall('^- "(.*)"$', said['developer'], re.M)))
+            assert said['developer'] == (LESSONS_RULE if context.get('lessons') else '')
+            self.seen.append(SimpleNamespace(data=turn.data, system=said['system'], lessons=turn.data.get('lessons_from_reactions', [])))
             return ChatResult(status='completed', reply=write(turn.data), response_kind='reply')
         self.monkeypatch.setattr(Chat, 'respond', self.respond or respond)
 

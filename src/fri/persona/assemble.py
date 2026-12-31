@@ -7,7 +7,6 @@ fields."""
 from __future__ import annotations
 
 import enum
-import json
 from dataclasses import dataclass
 from typing import Callable
 
@@ -81,13 +80,12 @@ def history_parts(context: dict, encode) -> Parts:
 
 
 def assemble(ctx: LegacyTurn, *, provider: str) -> Parts:
-    """Lessons come last, as an instruction: after every cache breakpoint, and before the turn's tool calls, which the
-    adapters add. There they keep their place in each of the turn's requests."""
+    """The rule for lessons comes last, as an instruction: after every cache breakpoint, and before the turn's tool calls, which the
+    adapters add. There it keeps its place in each of the turn's requests."""
     context = ctx.context
-    lessons = '\n'.join('- ' + json.dumps(row['body']) for row in context.get('lessons') or ())
     return (*system_parts(context, ctx.cards, provider), *history_parts(context, ctx.encode),
             Part(Role.user, ctx.encode(ctx.data), images=tuple(context.get('images') or ())),
-            *((Part(Role.developer, rules.LESSONS_RULE.format(lessons=lessons)),) if lessons else ()))
+            *((Part(Role.developer, rules.LESSONS_RULE),) if context.get('lessons') else ()))
 
 
 def side(surface: str, data: dict) -> Parts:
