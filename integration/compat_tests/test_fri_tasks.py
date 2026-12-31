@@ -26,10 +26,10 @@ def posts(*items):
     return history
 
 
-def scheduled(api, kind, *, public=False, body=TEXT, text=TEXT):
+def scheduled(api, kind, *, public=False, body=TEXT, text=TEXT, offset=5):
     client, _ = api
     scope = PUBLIC if public else DM
-    row = Social(client.app.state.store).task_schedule(scope, source(5, public=public), 0, kind, body, future(), 'UTC',
+    row = Social(client.app.state.store).task_schedule(scope, source(offset, public=public), 0, kind, body, future(), 'UTC',
                                                         source_digest=hashlib.sha256(text.encode()).hexdigest(), request_text=body)
     with client.app.state.store.connection() as db:
         db.execute('UPDATE fri_tasks SET due=? WHERE id=?', (time.time()-1, row['id']))
@@ -442,7 +442,7 @@ def test_my_memory_hides_summary_drawn_tasks_while_summaries_cannot_be_shown_or_
     async def scenario():
         _, call = api
         scheduled(api, 'remind', body='from my summary')
-        scheduled(api, 'remind', body='plain one')
+        scheduled(api, 'remind', body='plain one', offset=6)  # Another message, also within the same millisecond.
 
         async def listing(method, path, body=None):
             out = await call(method, path, body)
