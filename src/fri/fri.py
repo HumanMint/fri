@@ -1158,6 +1158,7 @@ class Fri(discord.Client):
                         self.still_open(context)
                     except commands.UserFeedbackCheckFailure:
                         return ChatResult(reply=unrecorded(receipts), status='completed', forgotten_baseline=fb)
+                    result.lessons = list(context['fence'].get('lessons', ()))
                     result.read_actions = actions
                     result.forgotten_baseline = fb  # A forget tool's own erasure (see Agent.reply_once).
                     return result
@@ -1241,7 +1242,7 @@ class Fri(discord.Client):
                 context[key] = ranked
         rows = pool.setdefault('lessons', context.pop('lessons', None) or [])
         context.pop('lessons', None)
-        if rows := [r for r in rows if saved and not saved.withheld(r['source_ids'])][:5]:
+        if rows := [r for r in rows if saved and not saved.withheld(r['source_ids'], r.get('updated', 0))][:5]:
             context['lessons'] = rows
         return context
 

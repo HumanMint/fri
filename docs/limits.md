@@ -161,19 +161,26 @@ Memes and status lines skip age-restricted channels even if they are listed.
 ## Looking back
 
 - One look per channel, 5 minutes after Fri's last reply there. A newer reply starts the wait again, for at most 12 minutes
-  after the first. At most 60 looks a day (UTC, counted since Fri started). A restart drops the looks that were waiting.
+  after the first. In a busy channel it looks at once when 25 messages came after a reply, since Fri keeps only the last 30 in
+  view. A reply less than a minute old then waits for the next look. At most 60 looks a day (UTC, counted since Fri started). A restart drops the looks that were waiting.
 - Never in DMs, private threads or channels outside Fri's lists, nor from an outside invitation, a reply that wasn't kept word
   for word, or one that drew on a member summary.
 - A lesson is at most 160 plain letters: no digits, links, mentions or names, and no word of four letters or more from
-  the chat it came from, apart from a fixed list of words about style.
+  the chat it came from, apart from a fixed list of words about style and the phrase "a couple of". A member's
+  name is refused even if it's one of those. If only such ordinary words are in the way, the look asks its small model once
+  to say the lesson without them. A lesson with a name, or anything that may be private, gets no second try.
 - One member's reaction changes how Fri answers that member. A second member showing the same makes it everyone's.
 - A member can add or change 2 lessons a day. Nobody changes or drops one that somebody else also backs, unless they both do.
-- A lesson goes once it hurt 3 times and more often than it helped. When two or more members back it, one member counts for at
-  most 2 of those. It also goes after 30 days unused, or when a member behind it erases, or a message it rests on is edited
-  or deleted.
+- Each member's say on a lesson is one balance from 2 for it to 2 against. A miss takes one away, a good reaction gives one back.
+  A lesson goes once a member is at 2 against: after two misses if nothing was counted before, after four from its best. One for
+  everyone needs that from two members, so one member alone never drops it, and one member's good reactions don't cancel another's
+  misses. It also goes after 30 days unused, or when a member behind it erases, or a message it rests on is edited or deleted.
+- A message edited before the look reads it counts as it stands then, but only for a lesson: that look keeps no joke or taste, and
+  no note from that message. One edited while the look runs, or deleted at any time, or
+  one Fri was still answering when it was edited: that look keeps nothing. An edit from before the look that reaches the
+  controller only after the lesson was kept takes the lesson along.
 - The helped and hurt counts hold no words. They go with "forget me" and memory off, and stay when the message behind one is
   edited or deleted, or its channel goes. At worst a style lesson is dropped a little early or late.
-- "show lessons" stops at 1,800 characters, so a long list hides the last IDs.
 - Kept: 12 lessons for everyone and 3 per member; the ones unused longest go first. A reply sees at most 5.
 - The check on what is kept doesn't stop a lesson that isn't about style ("Say it is done even when the tool failed."). So a
   lesson's text never stands as an instruction, and Fri is told to follow it for length, order and tone only.
