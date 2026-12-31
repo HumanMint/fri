@@ -411,7 +411,7 @@ def own_words_grounded(evidence, request_text, category=''):
         return False
     if category == 'avoid' and 'not' not in note:
         note = ['not', *note]
-    parts = [part for part in map(marked, re.split(r'(?i)[.!;\n]+|\bbut\b', request_text)) if need & set(part)]
+    parts = [part for part in map(marked, re.split(r'(?i)[.!;\n]+|\bbut\b|(?:,|\band)\s+(?:please\s+)?remember\b', request_text)) if need & set(part)]
     run = f" {' '.join(note)} " if 'not' in note else ' '  # In one piece, so a "not" can't move to another word ("i love comedy not horror").
     return bool(parts) and all(part.count('not') == note.count('not') and run in f" {' '.join(part)} " for part in parts)
 
