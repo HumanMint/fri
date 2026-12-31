@@ -13,7 +13,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from weakref import WeakSet, finalize
 
-from . import maintenance
 from .fri_agent_store import initialize
 from .fri_context import ChatSource
 from .fri_memory import CONVERSATION_ONLY, TTL, personal_note
@@ -236,7 +235,6 @@ class Store:
             initialize_repairs(db)
             from .requester_notices import initialize as initialize_requester_notices
             initialize_requester_notices(db)
-            maintenance.initialize(db)
             from .runtime_state import initialize as initialize_runtime_state
             initialize_runtime_state(db)
             db.execute('CREATE INDEX IF NOT EXISTS jobs_requester ON jobs(guild_id, user_id, updated)')
@@ -758,21 +756,14 @@ class Store:
             if db.execute('SELECT 1 FROM jobs WHERE state IN ("deploying","building")').fetchone():
                 return None
             rows = db.execute('SELECT * FROM jobs WHERE state="approved" ORDER BY updated').fetchall()
-            # Outside the maintenance window approved work waits for the next one, untouched; an owner's
-            # rollback restores service at any hour. Claims stop early enough for the switch to start in time.
-            window = maintenance.is_open(margin=maintenance.CLAIM_MARGIN)
             from .runtime_state import current as runtime_unknown
             unknown = runtime_unknown(db)
             for row in rows:
                 job = self._job(row)
-                if not window and job['kind'] != 'rollback':
-                    continue
                 # Nothing proves which release is running, so approved work waits for a maintainer, untouched.
                 # A rollback still restores service: it proves its release healthy or puts the last one back.
                 if unknown and job['kind'] != 'rollback':
                     continue
-                if job['kind'] != 'rollback' and maintenance.batch_used(db, job):
-                    continue  # Today's one production batch is used: the job waits for a later day, untouched.
                 proposal = job['proposal']
                 if (proposal['base_sha'] != self._setting(db, 'active_sha')
                         or proposal['sha'] != job['approved_sha']):
