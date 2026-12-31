@@ -798,9 +798,9 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
   feature.
 - **Goes live after Fri's own yes (since 2026-12-31):** a proven repair of the live version, while coding is on
   and an installer runs on the host (its mark, `fix-installer.seen` beside the controller's database, is at most
-  15 minutes old). The owner's question waits up to an hour. Fri reads the exact commit from public GitHub, never
-  the worker's summary, and makes one model call: `claude-opus-5-6` at high, or `gpt-6.3-astra` at high when that
-  gives no answer. A yes is stored for that commit in `repair_decisions`, and the empty file `fix-request` tells
+  15 minutes old). The owner's question waits up to an hour. Fri reads the exact commit from public GitHub, its
+  change and the changed code files whole (100,000 characters together at most), never the worker's summary, and
+  makes one model call: `claude-opus-5-6` at high, or `gpt-6.3-astra` at high when that gives no answer. A yes is stored for that commit in `repair_decisions`, and the empty file `fix-request` tells
   the installer to look. The controller checks everything again before it stores the yes, and the installer before
   it switches; the owner's No, a withdrawal or an erasure stop it until then, and coding turned off holds it. A no, an unsure
   answer, silence, or a yes that couldn't go live within a day becomes the owner's question, with the reason.

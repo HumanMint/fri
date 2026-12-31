@@ -10,7 +10,7 @@ import pytest
 from state.conftest import LIVE, proposal
 
 from compat_tests import test_fri_fixes as fixes
-from compat_tests.fix_judge_scenes import BASE, GOOD, JOB, ORDERS, SHA, commit, file
+from compat_tests.fix_judge_scenes import BASE, GOOD, JOB, ORDERS, SHA, WHOLE, commit, file, github
 from fri import fri, fri_agent_model, fri_fix_judge
 from fri.fri_actions import Actions
 from fri.fri_agent_model import Analysis
@@ -24,15 +24,8 @@ from fri.state.store import CLAUDE_SOFT_LIMIT
 world = fixes.world
 YES = {'fixes_report': 'yes', 'small': 'yes', 'anything_worse': 'no', 'decision': 'yes', 'reason': 'it only handles the '
        'empty case.', 'wrong': 'highlights stopped when nothing was pinned.', 'works': '!highlights'}
+READ = {'change': GOOD, 'files_after_change': {'cogs/highlights.py': WHOLE}}
 OPUS, ASTRA = ('claude', 'claude-opus-5-6', 'high'), ('chatgpt', 'gpt-6.3-astra', 'high')
-
-
-def github(answer, seen=None):
-    def handle(request):
-        if seen is not None:
-            seen.append(request)
-        return httpx.Response(200, json=answer) if isinstance(answer, dict) else answer
-    return httpx.MockTransport(handle)
 
 
 def read(answer):
@@ -70,11 +63,22 @@ def agent(world):
 
 def test_it_reads_exactly_that_commit_without_a_sign_in():
     seen = []
-    text = asyncio.run(change(JOB, github(commit(), seen)))
-    [request] = seen
-    assert str(request.url) == 'https://api.github.com/repos/HumanMint/gene/commits/'+SHA
-    assert 'authorization' not in request.headers
-    assert GOOD in text and 'cogs/highlights.py (modified)' in text and JOB['test']+' (added)' in text
+    files = [file('cogs/highlights.py', 'modified', GOOD), file('cogs/a#b.py', 'modified', GOOD), TEST_FILE]
+    read = asyncio.run(change(JOB, github(commit(files=files), seen)))
+    assert [str(request.url) for request in seen] == [
+        'https://api.github.com/repos/HumanMint/gene/commits/'+SHA,  # Not the new test: it is whole in the change.
+        f'https://raw.githubusercontent.com/HumanMint/gene/{SHA}/cogs/highlights.py',
+        f'https://raw.githubusercontent.com/HumanMint/gene/{SHA}/cogs/a%23b.py']
+    assert not any('authorization' in request.headers for request in seen)
+    assert set(read) == {'change', 'files_after_change'}
+    assert GOOD in read['change'] and 'cogs/highlights.py (modified)' in read['change'] and JOB['test']+' (added)' in read['change']
+    assert read['files_after_change'] == {'cogs/highlights.py': WHOLE, 'cogs/a#b.py': WHOLE}
+
+
+def test_the_change_and_the_whole_files_share_one_limit():
+    room = 100_000-len(asyncio.run(change(JOB, github(commit())))['change'])
+    assert asyncio.run(change(JOB, github(commit(), whole='é'*room)))  # Characters, not bytes.
+    assert asyncio.run(change(JOB, github(commit(), whole='é'*(room+1)))) is None
 
 
 def cut(**changes):
@@ -92,7 +96,7 @@ TEST_FILE = commit()['files'][1]
     commit(files=[cut(deletions=1), TEST_FILE]), commit(files=[cut(patch=None), TEST_FILE]),
     commit(files=[{key: value for key, value in cut().items() if key != 'patch'}, TEST_FILE]),
     commit(files=[*(cut(filename=f'cogs/{n}.py') for n in range(6)), TEST_FILE]),
-    commit(files=[file('cogs/highlights.py', 'modified', '@@ -1 +1 @@\n+'+'x'*70000), TEST_FILE]),
+    commit(files=[file('cogs/highlights.py', 'modified', '@@ -1 +1 @@\n+'+'x'*100_000), TEST_FILE]),
     {}, {'sha': SHA}, httpx.Response(200, text='not json'), httpx.Response(200, json=[])])
 def test_anything_but_one_whole_expected_change_is_not_read(answer):
     assert read(answer) is None
@@ -100,11 +104,12 @@ def test_anything_but_one_whole_expected_change_is_not_read(answer):
 
 def test_only_the_strongest_model_answers_and_everything_it_reads_is_marked_untrusted(agent, monkeypatch):
     asked = model(monkeypatch, YES)
-    answer = asyncio.run(judge(agent, JOB, ORDERS))
+    answer = asyncio.run(judge(agent, JOB, {'change': ORDERS, 'files_after_change': {'cogs/highlights.py': WHOLE}}))
     assert answer == {'yes': True, 'reason': YES['reason'], 'wrong': YES['wrong'], 'works': '!highlights'}
     [(provider, name, effort, instruction, data)] = asked
     assert (provider, name, effort) == OPUS
-    assert data == {'assessment': JOB['assessment'], 'change': ORDERS, 'checkers': JOB['checkers']}
+    assert data == {'assessment': JOB['assessment'], 'change': ORDERS, 'files_after_change': {'cogs/highlights.py': WHOLE},
+                    'checkers': JOB['checkers']}
     assert instruction == fri_fix_judge.INSTRUCTION and 'untrusted evidence' in fri_agent_model.BOUNDARY
     [receipt] = [json.loads(path.read_text()) for path in (agent.fri.data/'usage').glob('*.json')]
     assert (receipt['model'], receipt['role'], receipt['cost_micros']) == (OPUS[1], 'investigation', 5)
@@ -116,7 +121,7 @@ def test_the_backup_answers_when_the_first_gives_none(agent, monkeypatch, tmp_pa
     if keyed:
         monkeypatch.setenv('FRI_OPENAI_KEY_FILE', str(tmp_path/'openai-key'))
     asked = model(monkeypatch, first, YES)
-    assert asyncio.run(judge(agent, JOB, GOOD))['yes']
+    assert asyncio.run(judge(agent, JOB, READ))['yes']
     assert [row[:3] for row in asked] == [OPUS, ASTRA]
 
 
@@ -124,14 +129,14 @@ def test_the_backup_answers_when_the_first_gives_none(agent, monkeypatch, tmp_pa
                                      (Failover('billing'), 'incomplete')])
 def test_no_third_model_is_asked(agent, monkeypatch, answers):
     asked = model(monkeypatch, *answers, *answers)
-    assert asyncio.run(judge(agent, JOB, GOOD)) == {'yes': False, 'reason': "i couldn't get a clear answer about it."}
+    assert asyncio.run(judge(agent, JOB, READ)) == {'yes': False, 'reason': "i couldn't get a clear answer about it."}
     assert {row[:3] for row in asked} == {OPUS, ASTRA}
 
 
 def test_a_yes_from_a_weaker_model_does_not_count(agent, monkeypatch):
     model(monkeypatch, YES, YES)
     monkeypatch.setattr(fri_agent_model, 'route', lambda *_: [('claude', 'claude-sonnet-5-6', 'high')])
-    assert not asyncio.run(judge(agent, JOB, GOOD))['yes']
+    assert not asyncio.run(judge(agent, JOB, READ))['yes']
 
 
 def test_a_spent_month_leaves_it_to_the_backup(world, agent, monkeypatch):
@@ -144,7 +149,7 @@ def test_a_spent_month_leaves_it_to_the_backup(world, agent, monkeypatch):
         raise AssertionError('Claude was asked')
     asked = model(monkeypatch, YES)
     monkeypatch.setattr(fri_agent_model, 'claude_analysis', claude)
-    assert asyncio.run(judge(agent, JOB, GOOD))['yes'] and [row[:3] for row in asked] == [ASTRA]
+    assert asyncio.run(judge(agent, JOB, READ))['yes'] and [row[:3] for row in asked] == [ASTRA]
 
 
 @pytest.mark.parametrize('field,value', [('fixes_report', 'no'), ('fixes_report', 'unsure'), ('small', 'no'), ('small', 'unsure'),
@@ -152,7 +157,7 @@ def test_a_spent_month_leaves_it_to_the_backup(world, agent, monkeypatch):
                                          ('decision', 'unsure')])
 def test_only_a_complete_yes_counts(agent, monkeypatch, field, value):
     model(monkeypatch, {**YES, field: value})
-    answer = asyncio.run(judge(agent, JOB, GOOD))
+    answer = asyncio.run(judge(agent, JOB, READ))
     assert not answer['yes'] and ('reason' in answer) == (field == 'decision')  # A reason for a yes isn't one for a no.
 
 
@@ -178,10 +183,10 @@ def finished(world, monkeypatch, *, member=False):
     return source, job_id
 
 
-def on_github(job_id, patch=GOOD):
+def on_github(job_id, patch=GOOD, whole=WHOLE):
     answer = commit(patch)
     answer['files'][1]['filename'] = f'tests/features/test_repair_{job_id}.py'
-    return github(answer)
+    return github(answer, whole=whole)
 
 
 def decision(world):
@@ -291,6 +296,31 @@ def test_a_change_it_cannot_read_whole_costs_no_model_call(world, monkeypatch):
     asked = model(monkeypatch)
     asyncio.run(decide_next(world.fri, github(commit(parents=[]))))
     assert not asked and (decision(world)['state'], decision(world)['reason']) == ('no', "i couldn't read the whole change.")
+
+
+@pytest.mark.parametrize('whole', ['x'*100_000, httpx.Response(404), httpx.Response(200, content=b'caf\xe9')])
+def test_a_file_it_cannot_read_whole_costs_no_model_call(world, monkeypatch, whole):
+    _, job_id = finished(world, monkeypatch)
+    asked = model(monkeypatch)
+    asyncio.run(decide_next(world.fri, on_github(job_id, whole=whole)))
+    assert not asked and (decision(world)['state'], decision(world)['reason']) == ('no', "i couldn't read the whole change.")
+
+
+@pytest.mark.parametrize('status', [302, 429, 500, 503])
+def test_while_the_files_are_away_it_tries_again(world, monkeypatch, status):
+    _, job_id = finished(world, monkeypatch)
+    asked, seen = model(monkeypatch, YES), []
+    away = on_github(job_id, whole=httpx.Response(status, headers={'location': 'https://example.com/x.py'}))
+
+    def handle(request):
+        seen.append(request.url.host)
+        return away.handler(request)
+    asyncio.run(decide_next(world.fri, httpx.MockTransport(handle)))
+    assert not asked and decision(world)['state'] == 'deciding'
+    assert seen == ['api.github.com', 'raw.githubusercontent.com']  # And no redirect is followed.
+    asyncio.run(decide_next(world.fri, on_github(job_id)))
+    [(*_, data)] = asked
+    assert decision(world)['state'] == 'yes' and data['files_after_change'] == {'cogs/highlights.py': WHOLE}
 
 
 @pytest.mark.parametrize('trouble', [httpx.Response(403), httpx.Response(502), httpx.ConnectError('down')])
