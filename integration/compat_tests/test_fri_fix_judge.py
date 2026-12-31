@@ -12,6 +12,7 @@ from state.conftest import LIVE, proposal
 from compat_tests import test_fri_fixes as fixes
 from compat_tests.fix_judge_scenes import BASE, GOOD, JOB, ORDERS, SHA, commit, file
 from fri import fri, fri_agent_model, fri_fix_judge
+from fri.fri_actions import Actions
 from fri.fri_agent_model import Analysis
 from fri.fri_errors import ControllerUnavailable
 from fri.fri_fix_judge import change, decide_next, judge
@@ -378,6 +379,53 @@ def test_a_slow_decision_holds_up_nothing(monkeypatch):
         assert started == [1] and told == [1, 1, 1]
         bot.deciding.cancel()
     asyncio.run(asyncio.wait_for(scenario(), 5))
+
+
+async def diagnosed(world):
+    """previous_repairs, as the diagnosis hands it to the triage and to Fri's reply."""
+    actions = Actions(world.agent, fixes.MEMBER, 456, True)
+    actions.event = SimpleNamespace(id=1, content='x', channel=SimpleNamespace(fetch_message=AsyncMock(
+        return_value=SimpleNamespace(author=SimpleNamespace(id=fixes.MEMBER), webhook_id=None, content='x'))))
+    actions.message, actions.revision = 'x', 0
+    actions.scope = {'guild_id': '123', 'user_id': str(fixes.MEMBER), 'channel_id': '456', 'conversation_id': 'public:456'}
+    actions.channels, actions.fenced = AsyncMock(return_value=['456']), AsyncMock()
+    world.agent.state['auto_repairs_enabled'] = True
+    world.agent.run = AsyncMock(return_value=({'action': 'quiet'}, {}, 'completed'))
+    result = await actions.diagnose()
+    assert world.agent.run.await_args.args[2]['previous_repairs'] == result['previous_repairs']
+    return {repair['id']: (repair['state'], repair['result']) for repair in result['previous_repairs']}
+
+
+def test_the_model_reads_for_each_fix_whether_its_own_check_put_it_live(world, monkeypatch):
+    _, own = finished(world, monkeypatch, member=True)
+    owner_dm(world)
+    model(monkeypatch, YES)
+    asyncio.run(decide_next(world.fri, on_github(own)))
+    assert asyncio.run(diagnosed(world)) == {own: ('review', '')}
+    go_live(world)
+    asyncio.run(notify_owner(world.fri))
+    checked = 'fri put it live after its own check.'
+    assert asyncio.run(diagnosed(world)) == {own: ('deployed', checked)}
+    with world.store.connection() as db:  # A second fix that went the owner's way.
+        db.execute("INSERT INTO jobs SELECT 'cccccccccccc',guild_id,user_id,'repair:other',source_url,body,'deployed',created,updated,"
+                   "lease,heartbeat,proposal,'','owner',approved_sha,kind,model,effort,intake_approved_by,intake_approved_ref,"
+                   "progress,provenance,attributed FROM jobs WHERE id=?", (own,))
+        db.execute("INSERT INTO repair_jobs SELECT 'cccccccccccc',base_sha,policy,request_ref FROM repair_jobs")
+    assert asyncio.run(diagnosed(world)) == {own: ('deployed', checked), 'c'*12: ('deployed', '')}
+    world.store.settle_change(own, SHA, 'changed')
+    state, result = asyncio.run(diagnosed(world))[own]
+    assert state == 'deployed' and result.startswith(checked+" this fix is live, but gene's next version")
+
+
+def test_the_model_reads_that_a_fix_was_taken_back(world, monkeypatch):
+    _, own = finished(world, monkeypatch, member=True)
+    owner_dm(world)
+    model(monkeypatch, YES)
+    asyncio.run(decide_next(world.fri, on_github(own)))
+    go_live(world, 'taken_back')
+    asyncio.run(notify_owner(world.fri))
+    assert asyncio.run(diagnosed(world)) == {own: (
+        'rejected', "fri put it live after its own check, but gene didn't take it well, so it was taken back.")}
 
 
 def reported_and_live(world, monkeypatch, works='!highlights'):

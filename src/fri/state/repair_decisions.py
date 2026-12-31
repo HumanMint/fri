@@ -48,7 +48,8 @@ def shown(db, item):
     """A job as Fri's model and people read it: `approved` would call a live fix one that still waits."""
     fix = found(db, item['id'])
     if fix and fix['state'] == 'live' and item['state'] in ('approved', 'deployed', 'needs_attention'):
-        item.update(state='deployed', works=fix['works'], result=item.get('result') or 'fri put it live after its own check.')
+        item.update(state='deployed', works=fix['works'],
+                    result=f"fri put it live after its own check. {item.get('result') or ''}".strip())
     elif fix and fix['state'] == 'taken_back' and item['state'] == 'rejected':
         item['result'] = "fri put it live after its own check, but gene didn't take it well, so it was taken back."
     return item
