@@ -155,6 +155,11 @@ Memes and status lines skip age-restricted channels even if they are listed.
   most 2 of those. It also goes after 30 days unused, or when a member behind it erases, or a message it rests on is edited
   or deleted.
 - Kept: 12 lessons for everyone and 3 per member; the ones unused longest go first. A reply sees at most 5.
+- Only while learning is on, and only if the Claude reply model is a Sonnet: a reply with lessons that Claude Sonnet 5.5 refuses
+  isn't tried on another Claude model, and one that Sonnet 5.6 refuses only on Sonnet 5.5, since Sonnet 5 can't take the lessons
+  where they stand.
+- Also with lessons only: Claude Sonnet 5.6 may get a question wrong that asks for nothing but a calculation's result, as
+  Anthropic warns for an instruction right after one.
 - A look keeps at most 1 lesson, 2 notes, 2 server jokes and 2 tastes of Fri's own.
 - Jokes and tastes from a channel not everyone can read stay in that channel, also if it's opened later: at most 40 and 25 of them,
   beside the same number for the whole server.
