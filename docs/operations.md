@@ -802,7 +802,7 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
   the worker's summary, and makes one model call: `claude-opus-5-6` at high, or `gpt-6.3-astra` at high when that
   gives no answer. A yes is stored for that commit in `repair_decisions`, and the empty file `fix-request` tells
   the installer to look. The controller checks everything again before it stores the yes, and the installer before
-  it switches; the owner's No, a withdrawal, an erasure or coding turned off stop it until then. A no, an unsure
+  it switches; the owner's No, a withdrawal or an erasure stop it until then, and coding turned off holds it. A no, an unsure
   answer, silence, or a yes that couldn't go live within a day becomes the owner's question, with the reason.
   Once the installer reports the fix live, the job is approved and its pull request goes to `main` as today;
   `/fri` and Fri's answers already call it deployed. If the fix was taken back, the pull request is closed and
@@ -843,6 +843,7 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
   those are over 60 characters or point at a person or a message: then it's the usual line.
   A member who reported the fault gets that line as a reply to the report, by itself and once: with every check of
   **Tell reporter** below, in a quiet moment, tried hourly for up to 3 days after the report.
+  Its entry in `gene-fixes.json` goes once the reply was sent or the report was erased.
 - **Tell reporter.** The owner's deployed DM for a repair a member reported
   (including one the owner finished after its checks handed it over) gets a **Tell reporter** button while the report is
   still on record. A tap first reads Discord: Fri must

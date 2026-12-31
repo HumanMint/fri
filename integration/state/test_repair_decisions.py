@@ -264,20 +264,24 @@ def test_the_note_to_the_installer_is_made_again_and_never_through_a_link(store)
     assert note.is_file() and note.stat().st_size == 0
 
 
-@pytest.mark.parametrize('ended', ['review', 'no', 'erased', 'late', 'approved'])
+@pytest.mark.parametrize('ended', ['review', 'no', 'erased', 'late', 'approved', 'approved_then_no', 'approved_then_erased'])
 @pytest.mark.parametrize('state,after', [('live', 'approved'), ('taken_back', 'rejected')])
 def test_what_gene_really_runs_counts_whatever_happened_during_the_switch(store, ended, state, after):
     job_id = deciding(store)
     yes(store, job_id)
-    if ended == 'erased':
+    if ended.startswith('approved_then'):
+        store.review_decision(job_id, 'release', SHA, 'approve', 'owner')
+    if ended.endswith('erased'):
         store.erase_user('20')
+    elif ended == 'approved_then_no':
+        store.reject(job_id, 'owner')
     elif ended == 'late':
         with store.connection() as db:
             db.execute('UPDATE repair_decisions SET at=at-90000')
         told(store, 'release')
     elif ended != 'review':
         store.review_decision(job_id, 'release', SHA, 'reject' if ended == 'no' else 'approve', 'owner')
-    if ended in ('no', 'erased'):  # And the fixer already closed its pull request.
+    if ended.endswith(('no', 'erased')):  # And the fixer already closed its pull request.
         store.settle_change(job_id, SHA, 'closed')
         assert not store.open_work()['jobs']
     installed(store, state)
@@ -286,6 +290,38 @@ def test_what_gene_really_runs_counts_whatever_happened_during_the_switch(store,
     assert job['state'] == after and (state == 'taken_back' or job['approved_sha'] == SHA)
     if state == 'live':
         assert [change['state'] for change in store.open_work()['jobs']] == ['approved']  # Nothing hides it from main.
+        assert job['approved_by'] == ACTOR
+
+
+@pytest.mark.parametrize('approved', [False, True])
+def test_an_owners_no_after_the_fix_went_live_stays(store, approved):
+    job_id = deciding(store)
+    yes(store, job_id)
+    if approved:
+        store.review_decision(job_id, 'release', SHA, 'approve', 'owner')
+    installed(store, 'live')
+    told(store, 'live')
+    store.reject(job_id, 'owner')
+    for _ in range(2):
+        store.claim_review_notice()
+    assert store.get(job_id)['state'] == 'rejected'
+
+
+@pytest.mark.parametrize('answer', [True, False])
+def test_an_erasure_while_the_model_reads_keeps_its_words_out(store, answer):
+    job_id = deciding(store)
+    assert undecided(store)
+    store.erase_user('20')
+    assert decide(store, job_id, SHA, answer, 'it only fixes that.', 'highlights stopped.', '!highlights') == 'no'
+    fix = row(store, job_id)
+    assert (fix['reason'], fix['wrong'], fix['works']) == ('something changed while i was checking it.', '', '')
+
+
+def test_a_no_keeps_only_its_reason(store):
+    job_id = deciding(store)
+    decide(store, job_id, SHA, False, 'it does more.', 'highlights stopped.', '!highlights')
+    fix = row(store, job_id)
+    assert (fix['reason'], fix['wrong'], fix['works']) == ('it does more.', '', '')
 
 
 def test_an_erasure_after_live_takes_the_words_and_leaves_the_fix(store):
@@ -389,7 +425,7 @@ def test_only_fri_reaches_the_decision(tmp_path):
         jobs = [client.get(f'/requests/{job_id}', headers=headers('fri')).json(), *context['your_gene_requests' if
                 'your_gene_requests' in context else 'requests'], *client.get('/requests', headers=headers('fri')).json(),
                 *client.post('/repairs/recent', headers=headers('fri'), json=scope).json()['repairs']]
-        assert len(jobs) == 4
+        assert len(jobs) == 4 and not any('works' in job for job in jobs[1:])  # It may come from a report in a DM.
         return {(job['state'], job.get('result') or '') for job in jobs}
 
     assert read() == {('review', '')}

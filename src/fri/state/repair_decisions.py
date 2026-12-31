@@ -48,7 +48,7 @@ def shown(db, item):
     """A job as Fri's model and people read it: `approved` would call a live fix one that still waits."""
     fix = found(db, item['id'])
     if fix and fix['state'] == 'live' and item['state'] in ('approved', 'deployed', 'needs_attention'):
-        item.update(state='deployed', works=fix['works'], result=f"fri put it live after its own check. {item.get('result') or ''}".strip())
+        item.update(state='deployed', result=f"fri put it live after its own check. {item.get('result') or ''}".strip())
     elif fix and fix['state'] == 'taken_back' and item['state'] == 'rejected':
         item['result'] = "fri put it live after its own check, but gene didn't take it well, so it was taken back."
     return item
@@ -84,12 +84,12 @@ def settle(store, db):
     for state, limit, why in (('deciding', HOLD, "i didn't get to it within an hour."),
                               ('yes', DAY, "it couldn't go live within a day.")):
         db.execute('UPDATE repair_decisions SET state="no",reason=? WHERE state=? AND at<?', (why, state, now-limit))
-    rows = db.execute('SELECT d.job_id,d.sha,d.state,j.state AS job,j.approved_sha FROM repair_decisions d '
+    rows = db.execute('SELECT d.job_id,d.sha,d.state,j.state AS job,j.approved_by FROM repair_decisions d '
                       'JOIN jobs j ON j.id=d.job_id WHERE j.state IN ("review","approved","rejected")').fetchall()
     for row in rows:
         if row['state'] == 'yes' and row['job'] == 'review':
             knock(store)
-        elif row['state'] == 'live' and not row['approved_sha']:  # Whatever Fri's side did meanwhile: Gene runs it.
+        elif row['state'] == 'live' and row['approved_by'] != ACTOR:  # Whatever Fri's side did meanwhile: Gene runs it.
             db.execute('UPDATE jobs SET state="approved",approved_by=?,approved_sha=?,updated=?,'
                        "proposal=json_remove(proposal,'$.closed') WHERE id=?", (ACTOR, row['sha'], now, row['job_id']))
             store._audit(db, ACTOR, 'approve', row['job_id'], row['sha'])
@@ -126,10 +126,11 @@ def decide(store, job_id, sha, yes, reason, wrong, works):
         if row['state'] != 'deciding':
             return row['state']  # Answered before, or too late.
         job = store._job(db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone())
-        state = 'yes' if yes and fits(store, db, job, sha) else 'no'
-        reason = CHANGED if yes and state == 'no' else said(reason, 300) or UNSURE
+        fit = fits(store, db, job, sha)  # If not, the report may be erased: then none of the model's words stay.
+        state, reason = 'yes' if yes and fit else 'no', said(reason, 300) or UNSURE if fit else CHANGED
+        wrong, works = (said(wrong, 300), said(works, 60)) if state == 'yes' else ('', '')
         db.execute('UPDATE repair_decisions SET state=?,reason=?,wrong=?,works=?,at=? WHERE job_id=?',
-                   (state, reason, said(wrong, 300), said(works, 60), time.time(), job_id))
+                   (state, reason, wrong, works, time.time(), job_id))
         store._audit(db, ACTOR, 'repair_'+state, job_id, sha)
     if state == 'yes':
         knock(store)

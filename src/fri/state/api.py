@@ -14,7 +14,7 @@ from .fri_context import ChatSource
 from .fri_conversation import SourceText
 from .fri_pending import Clarification
 from .fri_research import ResearchReceipt
-from .repair_decisions import shown
+from .repair_decisions import live, shown
 from .store import Conflict, Held, Store
 
 
@@ -388,7 +388,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         if job['guild_id'] != settings.guild_id:
             raise HTTPException(403, 'Request belongs to a different server')
         with store.connection() as db:
-            return shown(db, public_job(job))
+            return {**shown(db, public_job(job)), 'works': (live(db, job) or {}).get('works')}  # Nowhere else: it may be from a DM.
 
     @app.post('/requests', dependencies=[auth('fri')])
     def request(body: Request):

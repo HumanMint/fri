@@ -23,8 +23,7 @@ def allowed(verdict):
 
 
 def checked(job, record, proposal):
-    """Whether the worker's evidence is complete and about this exact commit. It never approves
-    anything: that takes the owner's yes, or Fri's own to a repair's exact commit (repair_decisions, since 2026-12-31)."""
+    """Whether the worker's evidence is complete and about this exact commit. It never approves anything."""
     if job['kind'] != 'repair':
         return allowed(proposal.get('review'))
     evidence = proposal.get('repair_verification')
