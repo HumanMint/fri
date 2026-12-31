@@ -21,7 +21,7 @@ def available(actions):
     replying = (actions.conversation or {}).get('reply_target') or getattr(actions.event, 'reference', None)
     if not (actions.private_evidence or replying):
         tools.update(remember={}, forget={})
-    elif replying and not (ctx.get('invited_context') or actions.reads or actions.sources - listed or actions.revisions or actions.overview
+    elif replying and not (ctx.get('searched') or ctx.get('invited_context') or actions.reads or actions.sources - listed or actions.revisions or actions.overview
                            or actions.history.evidence):  # A Reply is private_evidence from the start, so this asks what was read since.
         tools.update(remember={})
     ctx.setdefault('note_counts', ['offered'] if 'remember' in tools else [])
@@ -33,6 +33,7 @@ async def execute(actions, action):
     if kind not in available(actions) or not ctx.get('fence'):
         return {'blocked': 'That capability is unavailable in this conversation.'}
     actions.private_evidence |= kind == 'search_memory'  # Before any wait: what it reads can't be copied into a write.
+    ctx['searched'] = ctx.get('searched') or kind == 'search_memory'  # Even one that finds nothing.
     original = await actions.event.channel.fetch_message(actions.event.id)
     if original.author.id != actions.user or original.webhook_id or original.content != actions.event.content or (
             kind == 'forget' and original.reference is not None):

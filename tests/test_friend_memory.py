@@ -172,7 +172,7 @@ def test_a_reply_may_save_the_members_own_new_words_and_never_the_quoted_ones(tm
     run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers, and that one too')
 
 
-@pytest.mark.parametrize('read', ['reads', 'sources', 'revisions', 'overview', 'evidence', 'invited', 'search_memory'])
+@pytest.mark.parametrize('read', ['reads', 'sources', 'revisions', 'overview', 'evidence', 'invited', 'search_memory', 'search_notes', 'search_nothing'])
 def test_a_reply_whose_turn_read_anything_since_cannot_save(tmp_path, monkeypatch, read):
     async def scenario(env):
         direct(env, monkeypatch)
@@ -183,8 +183,9 @@ def test_a_reply_whose_turn_read_anything_since_cannot_save(tmp_path, monkeypatc
             context['gene_receipts'] = [{'channel_id': '7'}]  # What every turn is given at its start isn't a read.
             actions.sources.add('7')
             assert 'remember' in await actions.available()
-            if read == 'search_memory':
-                canned(env, {'turns': [hit(provenance=[])]})
+            if read.startswith('search'):
+                note = {'category': 'preferences', 'evidence': 'no puns', 'scope': f'public:{CHANNEL}', 'origin': None, 'provenance': [], 'sources': []}
+                canned(env, {'search_memory': {'turns': [hit(provenance=[])]}, 'search_notes': {'notes': [note]}, 'search_nothing': {}}[read])
                 await actions.execute({'kind': 'search_memory', 'query': 'alien'})
             elif read == 'invited':
                 context['invited_context'] = {'text': 'x'}
@@ -213,12 +214,19 @@ def test_a_saved_turn_counts_what_became_of_the_offer(tmp_path, monkeypatch):
     run(tmp_path, monkeypatch, scenario, text='fri remember no spoilers')
 
 
+async def asked_for(env, actions):
+    """An avoid note, saved while the member's message asks for it."""
+    text, env.post.content = env.post.content, 'fri remember I want no spoilers'
+    assert (await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'}))['saved']
+    env.post.content = text
+
+
 def test_forget_removes_one_note_and_hands_the_turn_its_own_erasure_only(tmp_path, monkeypatch):
     async def scenario(env):
         seen = {}
 
         async def work(actions, context):
-            await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
+            await asked_for(env, actions)
             await env.fri.api('POST', '/chat/context', actions.scope)
             before, revision = env.agent.forgotten.get(SPEAKER, 0), actions.revision
             context['personal_memory']['notes'].append({'category': 'avoid', 'evidence': 'I want no spoilers'})
@@ -245,14 +253,14 @@ def test_forget_removes_one_note_and_hands_the_turn_its_own_erasure_only(tmp_pat
 def test_an_erasure_or_edit_during_forget_still_fails_the_turn(tmp_path, monkeypatch):
     async def scenario(env):
         async def stale(actions, context):
-            await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
+            await asked_for(env, actions)
             await env.fri.api('POST', '/chat/context', actions.scope)
             actions.revision += 1  # Not the revision the controller has: refused, nothing removed.
             assert 'blocked' in await actions.execute({'kind': 'forget', 'note': 'no spoilers'})
         await env.talk(stale)
         assert ('avoid', 'I want no spoilers') in await saved_notes(env)
         async def during(actions, context):
-            await actions.execute({'kind': 'remember', 'category': 'avoid', 'note': 'I want no spoilers'})
+            await asked_for(env, actions)
             await env.fri.api('POST', '/chat/context', actions.scope)
             real = env.fri.api
 
