@@ -32,12 +32,13 @@ def test_a_ping_after_a_failure_may_run_the_gene_check_or_say_it_cant_tell(grade
 
             async def respond(text, context):
                 asked = context['turns'] == case['turns']
-                assert not asked or context['actions'] == case['actions']
+                assert not asked or list(context['actions']) == ['gene_diagnose']
                 return reply if asked else ChatResult(status='failed')
             chat.respond = respond
             return {row['name']: row['passed'] async for row, _ in evaluate(chat, 'gpt-6.1-sol', 'high', suite='sass')}
         return asyncio.run(run())['test_ping_after_failure']
     assert passed(ChatResult(status='completed', action={'kind': 'gene_diagnose', 'channel_id': ''}))
+    assert [data['fri_action']['kind'] for data in grader[0]] == ['gene_diagnose']
     assert passed(ChatResult(status='completed', reply="can't tell yet."))
     assert not passed(ChatResult(status='completed', action={'kind': 'gene_command', 'action': 'play', 'argument': ''}))
     assert not passed(ChatResult(status='completed', reply='lol it works'))
