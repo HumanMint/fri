@@ -18,6 +18,7 @@ class Role(enum.Enum):
     system = 'system'
     user = 'user'
     assistant = 'assistant'
+    developer = 'developer'  # An instruction after the turn's message; a `system` message on Claude.
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,7 @@ def system_parts(context: dict, cards: bool, provider: str, core: str = INSTRUCT
     chosen.append(rules.IMAGES_RULE)
     if context.get('unaddressed_followup'):
         chosen.append(rules.FOLLOWUP_RULE)
-    chosen += [rule for key, rule in (('server_lore', rules.LORE_RULE), ('self_model', rules.SELF_MODEL_RULE), ('lessons', rules.LESSONS_RULE)) if context.get(key)]
+    chosen += [rule for key, rule in (('server_lore', rules.LORE_RULE), ('self_model', rules.SELF_MODEL_RULE)) if context.get(key)]
     if context.get('voice_notes'):
         chosen.append(rules.VOICE_NOTES_HEADER + context['voice_notes'])
     if provider == 'claude':
@@ -79,9 +80,12 @@ def history_parts(context: dict, encode) -> Parts:
 
 
 def assemble(ctx: LegacyTurn, *, provider: str) -> Parts:
+    """The rule for lessons comes last, as an instruction: after every cache breakpoint, and before the turn's tool calls, which the
+    adapters add. There it keeps its place in each of the turn's requests."""
     context = ctx.context
     return (*system_parts(context, ctx.cards, provider), *history_parts(context, ctx.encode),
-            Part(Role.user, ctx.encode(ctx.data), images=tuple(context.get('images') or ())))
+            Part(Role.user, ctx.encode(ctx.data), images=tuple(context.get('images') or ())),
+            *((Part(Role.developer, rules.LESSONS_RULE),) if context.get('lessons') else ()))
 
 
 def side(surface: str, data: dict) -> Parts:

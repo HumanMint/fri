@@ -656,6 +656,9 @@ class Fri(discord.Client):
                 raise AuthorErased()
             if actions and actions.sources and self.agent and any(mid in self.agent.unsent for mid in read):
                 raise GateClosed('read changed')
+            if self.agent and context.get('lessons'):  # One whose backer erased or turned memory off since the read stays out.
+                then, now = (fence or {}).get('erasures', {}), self.agent.forgotten
+                context['lessons'] = [r for r in context['lessons'] if all(now.get(int(u), 0) == then.get(int(u), 0) for u in r['backed_by'])]
             prepared = True
             asked = asked or time.monotonic()  # The checks above are pre-LLM time; the model call starts here.
         # Successful model calls in a turn share these sets across tool steps.
@@ -789,6 +792,7 @@ class Fri(discord.Client):
                 # Channel withdrawals accepted from here on drop this context whole (see ready, fri #372).
                 settlements = self.agent.saved_turns.settlements if self.agent else None
                 channels = self.agent.channel_withdrawals.generation if self.agent else None
+                erasures = dict(self.agent.forgotten) if self.agent else {}  # Before the read: the lessons' backers' (see ready).
                 context = place_notes(self.get_channel, attributed(await self.api(
                     'POST', '/chat/context', profiled(self, scope, True))), scope['conversation_id'])
                 if revision is not None and context['revision'] != revision:
@@ -810,7 +814,7 @@ class Fri(discord.Client):
                     """What drop takes, read again into the request's context, as above, after a channel's withdrawal
                     was accepted past the read it came from (fri #372). Its fences run again (see ready)."""
                     settled = self.agent.saved_turns.settlements
-                    generation = self.agent.channel_withdrawals.generation  # Before the read, as above.
+                    generation, erased = self.agent.channel_withdrawals.generation, dict(self.agent.forgotten)  # Before the read, as above.
                     fresh = self.shaped(fresh := place_notes(self.get_channel, attributed(await self.api(
                         'POST', '/chat/context', profiled(self, scope, True))), scope['conversation_id']),
                         guild_id, summarized, memory_query(fresh, into.get('recent', [])), channel_id if visibility == 'public' else '')
@@ -822,7 +826,7 @@ class Fri(discord.Client):
                     context.update(fresh)
                     into.update(fresh)
                     into['fence']['channels'] = generation
-                    into['fence']['settlements'] = settled
+                    into['fence']['settlements'], into['fence']['erasures'] = settled, erased
                 conversation, targets = {}, []
                 if self.agent and source.kind == 'discord_message':
                     from .fri_conversation import evidence
@@ -1008,7 +1012,7 @@ class Fri(discord.Client):
                                              'effort': context['effort']},
                                     'actions': actions, 'shown': set(), 'began': began, 'started': started,
                                     'channels': channels,
-                                    'settlements': settlements,
+                                    'settlements': settlements, 'erasures': erasures,
                                     'reread': reread if self.agent else None,
                                     'lore': lambda ctx: self.lore(ctx, guild_id, memory_query(ctx, ctx.get('recent', [])), channel_id if visibility == 'public' else '')}
                 if self.agent and forgotten is not None:
