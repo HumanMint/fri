@@ -788,7 +788,7 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
 ## When Gene gets fixed
 
 - **Gene errors Fri files.** When attention files a Gene error (an automatic repair check, or an
-  owner-review request), Fri puts a 👀 on Gene's message and watches that job in the private
+  owner-review request), Fri puts a 🔧 on Gene's message and watches that job in the private
   `gene-fixes.json` in the data directory. It holds only the job, channel and message ids. Each
   error is watched once, for 3 days from when Gene posted it: filing the same error again through
   the other path opens a second job, and that one isn't watched. The `fixes` heartbeat stage reads
@@ -822,8 +822,8 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
   records the outcome as the owner. A send Discord refused (a 4xx, rate limits included) can be
   tapped again. One that may have posted is never retried. The owner sees the outcome privately, and
   the button goes away once the reply is sent.
-- **The 👀.** Filing a Gene error waits up to 5 s on the reaction, then lets attention move on. A
-  reaction stuck in a Discord rate limit finishes on its own and is never cancelled. A 👀 a shutdown
+- **The 🔧.** Filing a Gene error waits up to 5 s on the reaction, then lets attention move on. A
+  reaction stuck in a Discord rate limit finishes on its own and is never cancelled. A 🔧 a shutdown
   cut off is added by the next pass while the watch is open; one Discord refused is not retried.
 
 ## Images and private files

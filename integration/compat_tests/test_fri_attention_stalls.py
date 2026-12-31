@@ -95,7 +95,7 @@ def test_a_held_read_of_gene_error_files_it_for_owner_review_instead(world, monk
         assert world.store.get(job_id)['source_id'] == f'gene-error:{error.id}'
         release.set()
         await asyncio.wait_for(asyncio.gather(*agent.attending, *fri_fixes.MARKING), 1)
-        assert reads.count(error.id) == 2  # Its own read and the 👀's, both carried through.
+        assert reads.count(error.id) == 2  # Its own read and the 🔧's, both carried through.
         assert '/repairs' not in [call.args[1] for call in world.fri.api.await_args_list]
-        error.add_reaction.assert_awaited_once_with('👀')
+        error.add_reaction.assert_awaited_once_with('🔧')
     asyncio.run(scenario())
