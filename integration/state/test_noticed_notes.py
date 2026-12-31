@@ -21,6 +21,13 @@ MISO = 'my cat is named miso'
 
 # (the model's note, what the member said, what is kept): their own sentence, whole. The model's note only says which one.
 KEPT = [
+    # The model may copy the whole message: the asking words still go, and two facts still stay together.
+    ('my birthday is march 3, remember that', 'fri my birthday is march 3, remember that', 'my birthday is march 3'),
+    ('fri my birthday is march 3, remember that', 'fri my birthday is march 3, remember that', 'my birthday is march 3'),
+    ('fri remember that i work nights', 'fri remember that i work nights', 'i work nights'), ('i work nights', 'i work nights, can you remember that?', 'i work nights'),
+    ('fri my birthday is march 3 and remember it pls', 'fri my birthday is march 3 and remember it pls', 'my birthday is march 3'),
+    ('hey fri can you please remember that i work nights', 'hey fri can you please remember that i work nights?', 'i work nights'),
+    ('i main jett, and remember i work nights', 'i main jett, and remember i work nights', 'i main jett, and remember i work nights'),
     # Plain requests, which the release before kept too.
     ('i work nights', 'remember i work nights', 'i work nights'), ('i work nights', "hey fri, don't forget that i work nights!", 'i work nights'),
     ('my birthday is march 3', 'my birthday is march 3, remember that', 'my birthday is march 3'), ('no spoilers', 'fri remember no spoilers', 'no spoilers'),

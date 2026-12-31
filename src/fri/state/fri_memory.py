@@ -393,23 +393,23 @@ def own_words_grounded(evidence, request_text):  # Every word beyond the framing
     return any(len(w) >= 2 or not w.isascii() for w in need) and all(w in said for w in need)
 
 
-# One sentence. It goes on past "5.9", "a.m.", "..." and into a next one that opens by limiting it ("not", "only on halloween").
 WHOLE = re.compile(r"(?is)\S.*?(?:(?:\n|(?<!\.)(?<!\b[a-z])(?<!\b[dm]r)(?:\.(?!\.)|[!?]+)(?=\s|$))"
-                      r"(?!\s*(?:not|no|nah|nope|if|unless|when|only|except|but|until|or)\b)|$)")
+                      r"(?!\s*(?:not|no|nah|nope|if|unless|when|only|except|but|until|or)\b)|$)")  # One sentence, past "5.9", "a.m.", "..." and "... not".
 QUOTE = re.compile(r'(?m)^[ \t]*>.*$|["“«][^"”»\n]*\s[^"”»\n]*["”»]')
 JOKE = re.compile(r"(?i)\b(?:jk|j/k|sike|(?<!not )kidding)\b|(?:^|\s)/s\b")
 CALL = r"(?:[\s,]|<@!?\d+>|\b(?:hey|hi|yo|ok|okay|please|pls|plz|fri(?!'|\s+(?:is|was|has|and)\b))\b)*"
-ASK = (rf"(?:(?:(?!\b(?:if|unless|when|whenever|until|once|while)\b).)*(?:,|\band)\s+(?=(?:please\s+)?remember\b))?{CALL}(?:(?:and|so|also|just|always|btw|(?:can|could|would|will) "
+LEAD = r"(?:(?:(?!\b(?:if|unless|when|whenever|until|once|while)\b).)*(?:,|\band)\s+(?=(?:please\s+)?remember\b))?"
+ASK = (rf"{CALL}(?:(?:and|so|also|just|always|btw|(?:can|could|would|will) "
        rf"(?:you|u)|i want you to|you should|make sure (?:you|to))\b{CALL})*(?:remember|don['’]?t forget|keep in mind|note|(?:save|add|write down)(?=\s+that\b|\s*:))\b(?!\s+to\b)[\s,:]*(?:that\b\s*)?")
-CLOSE = r"(?:(?:,|\band|\bso)\s*(?:please\s+|pls\s+)?(?:remember|don['’]?t forget)(?:\s+(?:that|it|this))?(?:\s+(?:please|pls|thanks|thx))?|,\s*(?:please|pls|plz|thanks|thx|ty)|\s*<@!?\d+>)+$"
+CLOSE = r"(?:(?:,|\band|\bso)\s*(?:(?:please|pls|(?:can|could|would|will) (?:you|u))\s+)*(?:remember|don['’]?t forget)(?:\s+(?:that|it|this))?(?:\s+(?:please|pls|thanks|thx))?|,\s*(?:please|pls|plz|thanks|thx|ty)|\s*<@!?\d+>)+$"
 
 
 def asked_for(note, text):
     """What to keep when they ask: their own sentence, whole, without the asking words. The model's note only says which one. None: not theirs, or a joke."""
-    best, wanted = (0, None), set(re.findall(r"[\w'’]+", note.casefold())) - FRAMING
+    best, wanted = (0, None), set(re.findall(r"[\w'’]+", re.sub(rf"(?i)^{CALL}|{CLOSE}|(?=\w){ASK}", ' ', note.strip(' .!?')).casefold())) - FRAMING
     for said in WHOLE.finditer(text):
         whole = ' '.join(said[0].split()).strip(' .!?')
-        asked = re.sub(rf"(?i)^(?:{ASK}|{CALL})", '', re.sub(rf"(?i){CLOSE}", '', whole)).strip()
+        asked = re.sub(rf"(?i)^(?:{LEAD}{ASK}|{CALL})", '', re.sub(rf"(?i){CLOSE}", '', whole)).strip()
         if not (any(quote.start() < said.end() and said.start() < quote.end() for quote in QUOTE.finditer(text)) or JOKE.search(asked+' '+text[said.end():])
                 or REPORT.search(re.sub(rf"(?i)\bi(?:['’]\w+)?(?: \w+)? (?:{INFLECTED})\b", '', whole))):
             best = max(best, *((len(wanted & set(re.findall(r"[\w'’]+", kept.casefold()))), kept) for kept in (asked, whole)), key=lambda found: found[0])
