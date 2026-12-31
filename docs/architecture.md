@@ -93,14 +93,14 @@ A Python 3.11 package with one process per installation (`fri`, or `python -m fr
 - **Memory.** Eight personal note categories, plus `search_memory` (public turns, meaning the speaker's own turns in the
   current public channel and other members' server-wide turns across everyone-readable public channels, never
   DM turns; personal notes, including DM-scoped notes when used in a DM; and member summaries, over local
-  SQLite FTS5 tables), `remember` and `forget`. Public-only **server lore** and a
-  **self-model** are extracted off the hot path after public replies, injected after the persona core,
-  tracked against their sources so the same erasure sweeps remove them, and owner-inspectable by DM
-  command. Members see and erase their own memory in `/fri` → **My memory**.
+  SQLite FTS5 tables), `remember` and `forget`. A few minutes after a
+  conversation, one **look back** (`fri_lookback.py`) judges how Fri's replies landed and may keep **lessons**, notes, **server lore**
+  and a **self-model**. They're injected after the persona core, tracked against their sources so the same erasure sweeps remove
+  them, and owner-inspectable by DM command. Lore from a channel not everyone can read stays in that channel. Members see and erase their own memory in `/fri` → **My memory**.
 - **Background.** A 30-second heartbeat reads the controller's state, then runs each enabled stage on
   its own: status (presence), then channel-withdrawal settlement, scheduled posts, reminders and tasks (at 30-second
-  delivery checkpoints between the other stages), then owner reports, learning, ambient attention, Gene
-  fixes, meme reactions, reply checks, member summaries and summary rechecks. A separate watch tells the owner once per
+  delivery checkpoints between the other stages), then owner reports, ambient attention, Gene
+  fixes, meme reactions and summary rechecks. Look backs run beside it, from the replies themselves. A separate watch tells the owner once per
   outage when Gene or Red is down.
 - **Model access.** `fri_chat.Chat` talks to Claude first on fresh installs (the key file is
   `FRI_ANTHROPIC_KEY_FILE`; the controller's `model_provider` setting picks the primary) and keeps OpenAI

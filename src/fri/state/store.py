@@ -391,6 +391,7 @@ class Store:
 
     def prune_expired(self):
         """What reads used to delete as they went: expired rows, once, at start and every few minutes (reads write nothing)."""
+        from .fri_agent_store import AgentStore
         from .fri_explore_store import topic_cutoff
         from .fri_learning_sources import expire
         from .fri_member_summary import prune as prune_summaries
@@ -403,6 +404,8 @@ class Store:
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             self._expire_jobs(db, now)
+            if not AgentStore(self, None).config(db)['learning_enabled']:  # Lessons rest while learning is off: that time isn't unused.
+                db.execute('UPDATE fri_lessons SET used=?', (now,))
             for table, column, age in (
                     ('chat_pending', 'created', PENDING), ('chat_turns', 'at', 7 * 86400), ('personal_notes', 'at', TTL),
                     ('personal_erasures', 'at', HORIZON), ('personal_erasure_times', 'at', HORIZON),
@@ -412,7 +415,7 @@ class Store:
                     ('chat_turn_deletions', 'at', WITHDRAWN_SECONDS), ('chat_message_fences', 'at', WITHDRAWN_SECONDS),
                     ('agent_summaries', 'at', 2 * 86400), ('gene_controls', 'created', 86400),
                     ('gene_control_origins', 'created', 86400), ('fri_server_lore', 'updated', TTL),
-                    ('fri_self_model', 'updated', TTL)):
+                    ('fri_self_model', 'updated', TTL), ('fri_lessons', 'used', 30 * 86400)):
                 db.execute(f'DELETE FROM {table} WHERE {column}<?', (now - age,))
             # A removal that holds no words lasts as long as archive search reaches back; older per-phrase fences go.
             wide = fences()
@@ -989,7 +992,7 @@ class Store:
                     'web_research': [json.loads(row[0]) for row in db.execute(
                         'SELECT receipt FROM web_research WHERE guild_id=? AND channel_id=? AND user_id=? AND created>=? '
                         'ORDER BY id DESC LIMIT 3', (guild_id, channel_id, user_id, time.time() - 86400))],
-                    'personal_memory': profile, **context_memory(db, guild_id), 'profile_origins': origins,
+                    'personal_memory': profile, **context_memory(db, guild_id, channel_id, user_id), 'profile_origins': origins,
                     **({'note_sources': learned} if sources else {}),
                     **({'member_summary': summary} if summaries else {}),
                     'model': self._setting(db, 'chat_model'), 'effort': self._setting(db, 'chat_effort'),

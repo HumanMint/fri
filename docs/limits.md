@@ -46,8 +46,7 @@ Fri can answer with text, with one reaction, or not at all.
   in My memory. That works only in a private conversation, takes a second press, and is refused if the note
   drew on someone else's words.
 - The last 6 exchanges with a member in each conversation are kept, for at most 7 days.
-- A member summary is at most 500 characters. Fri builds one once the member's latest exchange is an hour
-  old and at least two are new.
+- A member summary is at most 500 characters. Since 2026-12-31 no new ones are built; those kept last 30 days.
 
 ## Game nights
 
@@ -98,13 +97,13 @@ plan and must be in Fri's model catalog; with Claude selected, the
 | `public_turns` | 20 | 5–60 | Turns per 30 minutes in channels |
 | `cooldown_min_minutes`, `cooldown_max_minutes` | 10, 20 | 10–20 | Length of the cooldown |
 | `voice_notes`, `attention_notes`, `learning_notes` | empty | 1,500 characters each | The owner's extra guidance |
-| `learning_enabled` | on | | Learning from channels |
-| `learning_first_minutes` | 30 | 15–360 | Gap between learning passes in the first 24 hours after Fri was first switched on |
+| `learning_enabled` | on | | [Looking back at how replies went](#looking-back), and using the lessons from it |
+| `learning_first_minutes` | 30 | 15–360 | Unused since 2026-12-31, as are the next, `history_batch`, `history_daily_messages` and `learning_notes`: the gap between the old learning passes |
 | `learning_later_minutes` | 360 | 60–1440 | The same gap afterwards |
-| `history_days` | 7 | 1–14 | How far back learning reads, and Fri when asked to read a channel (there at most 7, pins aside) |
+| `history_days` | 7 | 1–14 | How far back Fri reads a channel when asked (at most 7, pins aside) |
 | `history_batch` | 30 | 5–40 | Messages per pass |
 | `history_daily_messages` | 360 | 30–720 | Messages per day |
-| `summary_model`, `summary_effort` | `gpt-6-luna`, medium | | Learning and member summaries |
+| `summary_model`, `summary_effort` | `gpt-6-luna`, medium | | Unused since 2026-12-31: the old learning and member summaries |
 | `status_enabled` | off | | Generated status lines |
 | `status_model`, `status_effort` | `gpt-6-luna`, low | | Writing them |
 | `status_rotation_minutes` | 360 | 60–720 | How long one line stays |
@@ -113,7 +112,7 @@ plan and must be in Fri's model catalog; with Claude selected, the
 | `meme_interval_minutes` | 30 | 15–360 | Gap between checks |
 | `meme_daily_checks` | 24 | 2–48 | Posts judged in 24 hours |
 | `meme_daily_reactions` | 4 | 0–8 | Reactions in 24 hours |
-| `reply_check_enabled` | off | | [Reply checks](#reply-checks) |
+| `reply_check_enabled` | off | | Unused since 2026-12-31, as are the four below: [looking back](#looking-back) does this now |
 | `reply_check_private` | off | | Reply checks in DMs too |
 | `reply_check_model`, `reply_check_effort` | `gpt-6-luna`, low | | Judging them |
 | `reply_check_minutes` | 30 | 10–720 | Gap between batches once caught up; 2 minutes before that |
@@ -125,34 +124,42 @@ plan and must be in Fri's model catalog; with Claude selected, the
 - **Memes.** A check reads the last 20 messages of each channel, at most 24 hours old, and judges at most 2
   new posts in all. Fri reacts at most once an hour, and only when sure. The record of a judged post lasts
   3 days.
-- **Learning.** The owner can ask for a pass once every 5 minutes. Reports last 7 days. One that couldn't
-  reach the owner pauses learning until it does, for at most those 7 days. A maintainer can set another
-  pace, 15 to 360 minutes, for 1 to 24 hours, with `AgentStore.start_learning_window`.
+- **The old learning passes.** Nothing starts one since 2026-12-31. Their last reports go out and last 7 days.
 
 ### Channels and the learning role
 
 These come from Fri's environment: channel IDs separated by commas without spaces, and one role ID.
-Learning, memes and status lines skip age-restricted channels even if they are listed.
+The lists, not Fri's permissions in Discord, decide where Fri listens, joins in and learns, also when its role is an
+administrator. A direct ping is answered anywhere, but a channel outside the lists teaches Fri nothing.
+Memes and status lines skip age-restricted channels even if they are listed.
 
 | Variable | What it opens | Empty |
 |---|---|---|
-| `FRI_CHANNEL_IDS` | Where Fri chats, threads included. The workshop channel always counts. | Workshop only |
-| `FRI_HISTORY_CHANNEL_IDS` | Where Fri learns, if they may also chat there, but never in `FRI_CHAT_CHANNEL_ID`. Fri can also read and search these when asked. | No learning |
-| `FRI_LEARNING_ROLE_ID` | The one role whose members Fri learns from. | Nobody |
+| `FRI_CHANNEL_IDS` | Where Fri chats and [looks back](#looking-back), public threads included. The workshop channel always counts. | Workshop only |
+| `FRI_HISTORY_CHANNEL_IDS` | Channels Fri can also read and search when asked. | None |
+| `FRI_LEARNING_ROLE_ID` | The one role whose members the old learning passes read. | Nobody |
 | `FRI_MEME_CHANNEL_IDS` | Where Fri looks for memes: the first 3. Fri can also read these when asked. | No meme checks |
 | `FRI_STATUS_CONTEXT_CHANNEL_IDS` | Where status lines take topics from: the first 2, 20 messages each from the last 7 days. | Lines without topics |
 
-## Reply checks
+## Looking back
 
-- Each message in a pair is cut to 600 characters. Both turns must be newer than the last time checks were
-  switched on.
-- A channel counts if it is the workshop or in `FRI_CHANNEL_IDS`; a thread only if it is listed itself.
-- Never sent: Fri's reactions, replies that weren't kept word for word, turns whose sources aren't known, and
-  turns after which someone in them changed their privacy.
-- A batch that never finishes is closed after 10 minutes. A failed one is tried twice more, then skipped.
-- The daily allowance counts by UTC day, and nothing used is given back.
-- Findings and run records last 30 days. A privacy change by anyone whose words were in the pair deletes
-  the finding at once.
+- One look per channel, 5 minutes after Fri's last reply there. A newer reply starts the wait again, for at most 12 minutes
+  after the first. At most 60 looks a day (UTC, counted since Fri started). A restart drops the looks that were waiting.
+- Never in DMs, private threads or channels outside Fri's lists, nor from an outside invitation, a reply that wasn't kept word
+  for word, or one that drew on a member summary.
+- A lesson is at most 160 plain letters: no digits, links, mentions or names, and no word of four letters or more from
+  the chat it came from, apart from a fixed list of words about style.
+- One member's reaction changes how Fri answers that member. A second member showing the same makes it everyone's.
+- A member can add or change 2 lessons a day. Nobody changes or drops one that somebody else also backs, unless they both do.
+- A lesson goes once it hurt 3 times and more often than it helped. When two or more members back it, one member counts for at
+  most 2 of those. It also goes after 30 days unused, or when a member behind it erases, or a message it rests on is edited
+  or deleted.
+- Kept: 12 lessons for everyone and 3 per member; the ones unused longest go first. A reply sees at most 5.
+- A look keeps at most 1 lesson, 2 notes, 2 server jokes and 2 tastes of Fri's own.
+- Jokes and tastes from a channel not everyone can read stay in that channel, also if it's opened later: at most 40 and 25 of them,
+  beside the same number for the whole server.
+- The daily check runs once in 24 hours at most, after 3 new misses, and takes at most one step.
+- A miss is kept for 30 days as four labels from fixed lists. A privacy change by anyone who showed it deletes it at once.
 
 ## Telling the reporter
 

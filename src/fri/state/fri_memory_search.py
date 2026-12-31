@@ -1,4 +1,4 @@
-"""Scoped search, server lore and Fri's self-model (Wave 2B, area 3), additive to the schema. SWEEP is the triggers' body and the
+"""Scoped search, server lore, Fri's self-model and the lessons from its look backs, additive to the schema. SWEEP is the triggers' body and the
 start's settling; GONE, every read's."""
 import json
 import math
@@ -11,6 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, create_model
 
+from . import fri_memory_store
 from .api import Actor, ChatScope, SummaryDependency
 from .fri_agent_store import AgentStore
 from .fri_context import ChatSource
@@ -22,31 +23,45 @@ from .store import Conflict, messages_of, summaries_of
 
 FTS = (('fri_turns_fts', 'chat_turns', 'id', 'input, reply'), ('fri_notes_fts', 'personal_notes', 'id', 'category, evidence'),
        ('fri_summaries_fts', 'fri_member_summaries', 'rowid', 'body'))
-TABLES = {'lore': 'fri_server_lore', 'self_model': 'fri_self_model'}  # Fri's self-model rests on its sources and authors exactly as lore does.
+# Fri's self-model and lessons rest on their sources and authors exactly as lore does. A lesson's authors are its backers.
+TABLES = {'lore': 'fri_server_lore', 'self_model': 'fri_self_model', 'lesson': 'fri_lessons'}
 CAPS = {'fri_server_lore': 40, 'fri_self_model': 25}  # Rows kept a guild, and so all the context read can hold.
 STOP = frozenset('a an and are as at be but by do for from had has have he her him his i in is it me my no not of on or our she so that the their them they this to us was we were what when where which who why will with you your'.split())
+EXTRA = {'fri_lessons': ", used REAL NOT NULL, uses INTEGER NOT NULL DEFAULT 0, previous TEXT NOT NULL DEFAULT ''"}
 SCHEMA = ''.join(f'''
 CREATE TABLE IF NOT EXISTS {t} (id TEXT PRIMARY KEY, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL, kind TEXT NOT NULL,
-    topic TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL, UNIQUE(guild_id, topic));
+    topic TEXT NOT NULL, body TEXT NOT NULL, created REAL NOT NULL, updated REAL NOT NULL{EXTRA.get(t, '')}, UNIQUE(guild_id, topic));
 CREATE TABLE IF NOT EXISTS {t}_sources (item_id TEXT NOT NULL REFERENCES {t}(id) ON DELETE CASCADE, guild_id TEXT NOT NULL,
     message_id TEXT NOT NULL, PRIMARY KEY(item_id, message_id));
 CREATE TABLE IF NOT EXISTS {t}_authors (item_id TEXT NOT NULL REFERENCES {t}(id) ON DELETE CASCADE, guild_id TEXT NOT NULL,
     user_id TEXT NOT NULL, revision INTEGER NOT NULL, PRIMARY KEY(item_id, user_id));
-''' for t in TABLES.values()) + 'CREATE INDEX IF NOT EXISTS chat_turn_withdrawals_by_message ON chat_turn_withdrawals(guild_id, message_id);'
+''' for t in TABLES.values()) + '''
+CREATE TABLE IF NOT EXISTS fri_memory_places (item_id TEXT NOT NULL, guild_id TEXT NOT NULL, channel_id TEXT NOT NULL, PRIMARY KEY(item_id, channel_id));
+CREATE TABLE IF NOT EXISTS fri_lesson_marks (item_id TEXT NOT NULL REFERENCES fri_lessons(id) ON DELETE CASCADE, user_id TEXT NOT NULL,
+    revision INTEGER NOT NULL, helped INTEGER NOT NULL DEFAULT 0, hurt INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(item_id, user_id));
+''' + 'CREATE INDEX IF NOT EXISTS chat_turn_withdrawals_by_message ON chat_turn_withdrawals(guild_id, message_id);'
 # Gone: its channel ({c}) or a parent deleted; a message withdrawn, deleted or fenced; an author opted out, erased since row {t}, or moved on.
 WITHDRAWN = ('EXISTS (SELECT 1 FROM chat_channel_withdrawals w WHERE w.guild_id={g} AND (w.channel_id={c} OR w.channel_id IN '
              '(SELECT parent_id FROM chat_thread_parents p WHERE p.guild_id={g} AND p.thread_id={c})))')
+# A row of a channel not everyone can read says LOCAL where its channel would be, which no Fri takes for a channel, an older one
+# included; fri_memory_places has the real one. A lesson belongs to no channel: its places are all those its sources are from.
+LOCAL = 'local'
+PLACE = '(SELECT l.channel_id FROM fri_memory_places l WHERE l.item_id=id)'
 FENCED = '(' + ' OR '.join(f'EXISTS (SELECT 1 FROM {t} x WHERE x.guild_id={{g}} AND x.message_id={{m}})' for t in (
     'chat_turn_withdrawals', 'chat_turn_deletions', 'chat_message_fences')) + ')'
 AUTHOR = ('EXISTS (SELECT 1 FROM personal_preferences f WHERE f.user_id={u} AND f.enabled=0) OR EXISTS (SELECT 1 FROM personal_erasures e '
           'WHERE e.user_id={u} AND e.at>={t}.updated) OR {r} IS NOT coalesce((SELECT revision FROM chat_revisions v WHERE v.user_id={u}), 0)')
 GONE = {t: ' OR '.join((
     WITHDRAWN.format(g=f'{t}.guild_id', c=f'{t}.channel_id'),
+    f'EXISTS (SELECT 1 FROM fri_memory_places l WHERE l.item_id={t}.id AND ' + WITHDRAWN.format(g='l.guild_id', c='l.channel_id') + ')',
     f'EXISTS (SELECT 1 FROM {t}_sources s WHERE s.item_id={t}.id AND ' + FENCED.format(g='s.guild_id', m='s.message_id') + ')',
     f'EXISTS (SELECT 1 FROM {t}_authors a WHERE a.item_id={t}.id AND (' + AUTHOR.format(u='a.user_id', r='a.revision', t=t) + '))')) for t in TABLES.values()}
-SWEEP = '; '.join(f'DELETE FROM {table} WHERE {gone}' for table, gone in GONE.items())
+SWEEP = '; '.join(f'DELETE FROM {table} WHERE {gone}' for table, gone in GONE.items()) + (
+    '; DELETE FROM fri_lesson_marks WHERE EXISTS (SELECT 1 FROM personal_preferences f WHERE f.user_id=fri_lesson_marks.user_id AND f.enabled=0) '
+    'OR revision IS NOT coalesce((SELECT v.revision FROM chat_revisions v WHERE v.user_id=fri_lesson_marks.user_id), 0)')
 # An erasure goes straight to its member's rows, whatever its timestamp: a clock stepped back can't keep them.
-ERASE = tuple(f'DELETE FROM {t} WHERE id IN (SELECT item_id FROM {t}_authors WHERE user_id={{0}})' for t in TABLES.values())
+ERASE = (*(f'DELETE FROM {t} WHERE id IN (SELECT item_id FROM {t}_authors WHERE user_id={{0}})' for t in TABLES.values()),
+         'DELETE FROM fri_lesson_marks WHERE user_id={0}')
 EVENTS = (('personal_preferences', 'AFTER INSERT'), ('personal_preferences', 'AFTER UPDATE OF enabled'),
           ('personal_erasures', 'AFTER INSERT'), ('personal_erasures', 'AFTER UPDATE'), ('chat_revisions', 'AFTER INSERT'),
           ('chat_revisions', 'AFTER UPDATE OF revision'), ('chat_turn_withdrawals', 'AFTER INSERT'),
@@ -64,7 +79,12 @@ def initialize(db):
             sql += f'DROP TRIGGER IF EXISTS {name}_{suffix}; CREATE TRIGGER {name}_{suffix} {event} ON {table} BEGIN {body} END;'
     for n, (table, event) in enumerate(EVENTS):
         body = '; '.join(q.format('NEW.user_id') for q in ERASE) if table == 'personal_erasures' else SWEEP
-        sql += f'DROP TRIGGER IF EXISTS fri_lore_sweep_{n}; CREATE TRIGGER fri_lore_sweep_{n} {event} ON {table} BEGIN {body}; END;'
+        # Under a name an older Fri never replaces, so lessons and local rows go under it too.
+        sql += (f'DROP TRIGGER IF EXISTS fri_lore_sweep_{n}; DROP TRIGGER IF EXISTS fri_memory_sweep_{n}; '
+                f'CREATE TRIGGER fri_memory_sweep_{n} {event} ON {table} BEGIN {body}; END;')
+    for table in TABLES.values():
+        sql += (f'DROP TRIGGER IF EXISTS {table}_places; CREATE TRIGGER {table}_places AFTER DELETE ON {table} '
+                'BEGIN DELETE FROM fri_memory_places WHERE item_id=OLD.id; END;')
     db.executescript('BEGIN IMMEDIATE;' + sql + 'COMMIT;')
     for sweep in ('BEGIN IMMEDIATE', *SWEEP.split('; ')):
         db.execute(sweep)
@@ -96,13 +116,60 @@ def naming(db, guild, ids):
     return any(db.execute(f'SELECT 1 FROM {t} WHERE guild_id=?1 AND {r}', (guild, json.dumps(sorted(map(str, ids))))).fetchone() for t, r in BY_MESSAGE)
 
 
-def context_memory(db, guild):
+def context_memory(db, guild, conversation='', user=''):
+    """What a reply in `conversation` to `user` may draw on. Another channel's local rows never leave here."""
     found = {key: [{**row, 'source_ids': json.loads(row['source_ids']), 'author_revisions': json.loads(row['author_revisions'])}
-                   for row in db.execute(f'SELECT kind,topic,body,channel_id,(SELECT json_group_array(message_id) FROM {t}_sources WHERE item_id=id) AS source_ids,'
+                   for row in db.execute(f'SELECT kind,topic,body,coalesce({PLACE}, channel_id) AS channel_id,{PLACE} IS NOT NULL AS local,'
+                                         f'(SELECT json_group_array(message_id) FROM {t}_sources WHERE item_id=id) AS source_ids,'
                                          f'(SELECT json_group_object(user_id, revision) FROM {t}_authors WHERE item_id=id) AS author_revisions FROM {t} '
-                                         f'WHERE guild_id=? AND updated>=? AND NOT ({GONE[t]}) ORDER BY updated DESC LIMIT {CAPS[t]}', (guild, time.time()-TTL))]
+                                         f"WHERE guild_id=? AND updated>=? AND NOT ({GONE[t]}) AND ({t}.channel_id<>'{LOCAL}' OR 'public:'||{PLACE}=?) "
+                                         f'ORDER BY updated DESC LIMIT {CAPS[t]}', (guild, time.time()-TTL, conversation))]
              for key, t in (('server_lore', TABLES['lore']), ('self_model', TABLES['self_model']))}
+    found['lessons'] = lessons(db, guild, user) if user and AgentStore(None, None).config(db)['learning_enabled'] else []
     return {key: rows for key, rows in found.items() if rows}
+
+
+UNUSED = 30 * 86400
+BACKERS = '(SELECT count(*) FROM fri_lessons_authors a WHERE a.item_id=fri_lessons.id)'
+BACKS = 'EXISTS (SELECT 1 FROM fri_lessons_authors a WHERE a.item_id=fri_lessons.id AND a.user_id=?)'
+HELPED = '(SELECT coalesce(sum(helped), 0) FROM fri_lesson_marks m WHERE m.item_id=fri_lessons.id)'
+HURT = f'(SELECT coalesce(sum(min(hurt, iif({BACKERS}>1, 2, hurt))), 0) FROM fri_lesson_marks m WHERE m.item_id=fri_lessons.id)'
+
+
+def lessons(db, guild, user=None):
+    """Every lesson, or those a reply to `user` may use: backed by them or by two members, theirs first."""
+    return [{**row, 'source_ids': json.loads(row['source_ids'])} for row in db.execute(
+        f'SELECT id,body,{BACKERS} AS backers,{HELPED} AS helped,{HURT} AS hurt,(SELECT json_group_array(message_id) FROM fri_lessons_sources '
+        f'WHERE item_id=id) AS source_ids FROM fri_lessons WHERE guild_id=? AND used>=? AND NOT ({GONE["fri_lessons"]})'
+        + (f' AND ({BACKERS}>1 OR {BACKS})' if user else '') + ' ORDER BY backers>1, helped-hurt DESC, updated DESC',
+        (guild, time.time()-UNUSED, *([user] if user else ())))]
+
+
+# The only words of four letters or more a lesson may share with the chat it came from.
+STYLE = frozenset('''about actually after again also answer answers anything asked asking asks back before being better both brief chat check clear clearly correct could detail details directly does doing done dont
+    down each easy else emoji emojis even every example examples explain extra fewer first follow from full fully funny gentle gets give given gives goes going good have here into instead joke
+    jokes joking just keep keeps kind know lead least less lets like line lines link links list lists long longer look made make makes many maybe mean means meant message messages more most much
+    must need needs never next nice nothing okay once only other over part plain point question questions quick quickly rather read really repeat reply replies request response right roast same
+    says sentence serious seriously short shorter should simple simply some something sorry sound start still stop straight such sure take talk talking tease teasing tell than thanks that thats
+    their them then there these they thing things think this those tone turn unless until used very want wanted wants well were what whats when where which while will with without word words
+    works would write wrong your'''.split())
+
+
+def words(text):
+    return set(re.findall(r'[^\W\d_]+', re.sub("['’]", '', text).casefold()))
+
+
+def wording(text, heard, names=()):
+    """A lesson's text if it can be kept, else None. Blunt on purpose: plain letters only, no member's name, and no longer word
+    from what the look read but a style word. `heard`: those words."""
+    text = ' '.join(text.replace('’', "'").split())
+    if (not re.fullmatch(r"[A-Za-z][A-Za-z ,.;:'\"()!?-]{2,159}", text) or re.search(r'\w\.\w', text) or clean(text) != text
+            or UNSAFE.search(text) or redact(text) != text or OVERRIDE.search(text)):
+        return None
+    said = words(text)
+    if {w for w in said & set(heard) if len(w) > 3} - STYLE or said & ({w for name in names for w in words(name) if len(w) > 1} - STOP):
+        return None
+    return text
 
 
 def fenced(db, guild, ids):
@@ -202,17 +269,132 @@ Forget = create_model('Forget', __base__=Memory, query=(str, Field(min_length=1,
 Lore = create_model('Lore', kind=(Literal['inside_joke', 'recurring_event', 'channel_norm', 'nickname'], ...),
                     topic=(str, Field(min_length=1, max_length=60)), body=(str, Field(min_length=1, max_length=240)))
 SelfNote = create_model('SelfNote', __base__=Lore, kind=(Literal['taste', 'opinion', 'commitment', 'running_bit'], ...), body=(str, Field(min_length=1, max_length=200)))
-Reflect = create_model('Reflect', __base__=Actor, channel_id=(Digits, ...), source_ids=(list[Digits], Field(min_length=1, max_length=20)),
-                       author_revisions=(dict[Digits, int], Field(min_length=1, max_length=20)), lore=(list[Lore], Field(default=[], max_length=2)),
-                       self_model=(list[SelfNote], Field(default=[], max_length=2)))
+Item = Annotated[str, Field(pattern=r'^[0-9a-f]{32}$')]
+LessonStep = create_model('LessonStep', action=(Literal['none', 'add', 'support', 'change', 'drop'], 'none'), id=(str, Field(default='', max_length=40)),
+                          text=(str, Field(default='', max_length=400)))
+Noticed = create_model('Noticed', category=(str, Field(max_length=20)), note=(str, Field(max_length=400)), said=(str, Field(max_length=4000)), source=(ChatSource, ...))
+Reflect = create_model('Reflect', __base__=Actor, channel_id=(Digits, ...), source_ids=(list[Digits], Field(min_length=1, max_length=300)),
+                       author_revisions=(dict[Digits, int], Field(min_length=1, max_length=60)), lore=(list[Lore], Field(default=[], max_length=2)),
+                       self_model=(list[SelfNote], Field(default=[], max_length=2)),
+                       server=(bool, True),  # Everyone can read the channel, and could when each reply went out.
+                       # Of a look: how the replies went and who showed it (message: its author, read by Fri), the lessons those reacted to.
+                       outcome=(Literal['', 'landed', 'missed', 'ignored', 'unclear'], ''), replies=(int, Field(default=0, ge=0, le=30)),
+                       labels=(dict[Literal['category', 'severity', 'topic', 'fix'], str], {}), shown_by=(dict[Digits, Digits], Field(default={}, max_length=3)),
+                       used=(dict[Item, list[Digits]], Field(default={}, max_length=40)), lesson=(LessonStep, LessonStep()),
+                       heard=(list[str], Field(default=[], max_length=80)), names=(list[str], Field(default=[], max_length=40)),
+                       notes=(list[Noticed], Field(default=[], max_length=2)))
+Used = create_model('Used', __base__=Actor, ids=(list[Item], Field(max_length=10)))
+Revise = create_model('Revise', __base__=Actor, id=(Item, ...), action=(Literal['drop', 'reword'], ...), text=(str, Field(default='', max_length=400)))
 Owned = create_model('Owned', __base__=Actor, id=(str, Field(default='', max_length=40)))
+
+
+def keep(db, table, body, entries, now):
+    """Lore or self-model entries: a topic's row is replaced, its sources and authors with it, but never one kept elsewhere by a local one, or
+    the reverse. Local rows have a cap of their own."""
+    guild, place, kept = body.guild_id, body.channel_id if not body.server else None, 0
+    for e in entries:
+        if any(clean(part, 240) != part or part.splitlines() != [part] or UNSAFE.search(part) or redact(part) != part or OVERRIDE.search(part)
+               for part in (e.topic, e.body)):
+            continue
+        topic, item = e.topic.strip().casefold(), uuid.uuid4().hex
+        old = db.execute(f'SELECT id,{PLACE} AS place FROM {table} WHERE guild_id=? AND topic=?', (guild, topic)).fetchone()
+        if old and old['place'] != place:
+            continue
+        db.execute(f'DELETE FROM {table} WHERE guild_id=? AND topic=?', (guild, topic))
+        db.execute(f'INSERT INTO {table} VALUES (?,?,?,?,?,?,?,?)', (item, guild, LOCAL if place else body.channel_id, e.kind, topic, e.body, now, now))
+        rest(db, table, item, guild, place, body.source_ids, body.author_revisions)
+        kept += 1
+    db.execute(f"DELETE FROM {table} WHERE guild_id=?1 AND (channel_id='{LOCAL}')=?2 AND id NOT IN (SELECT id FROM {table} WHERE guild_id=?1 AND "
+               f"(channel_id='{LOCAL}')=?2 ORDER BY updated DESC, rowid DESC LIMIT ?3)", (guild, place is not None, CAPS[table]))
+    return kept
+
+
+def rest(db, table, item, guild, place, sources, authors):
+    if place:
+        db.execute('INSERT OR IGNORE INTO fri_memory_places VALUES (?,?,?)', (item, guild, place))
+    db.executemany(f'INSERT OR IGNORE INTO {table}_sources VALUES (?,?,?)', [(item, guild, m) for m in sorted(set(sources))])
+    db.executemany(f'INSERT OR IGNORE INTO {table}_authors VALUES (?,?,?,?)', [(item, guild, u, r) for u, r in authors.items()])
+
+
+def learn(db, body, now):
+    """At most one lesson step, for the members whose messages showed it. A member adds or changes two a day, and nobody
+    changes or drops one that others back."""
+    guild, step, act = body.guild_id, body.lesson, body.lesson.action
+    people = {u: body.author_revisions[u] for u in body.shown_by.values()}
+    if act == 'none' or not people or body.outcome not in ('landed', 'missed'):
+        return 'none'
+    day, quota = int(now//86400), AgentStore.get(db, 'lesson_day') or {}
+    counts = quota.get('counts', {}) if quota.get('day') == day else {}
+    text = wording(step.text, {w for t in body.heard for w in words(t)}, body.names) if act in ('add', 'change') else ''
+    if text is None:
+        return 'refused'
+    find = f'SELECT id,body FROM fri_lessons WHERE guild_id=? AND {{}}=? AND NOT ({GONE["fri_lessons"]})'
+    same = db.execute(find.format('topic'), (guild, text.casefold())).fetchone() if text else None
+    row = db.execute(find.format('id'), (guild, step.id)).fetchone()
+    if act == 'add' and same:
+        act, row = 'support', same
+    if act in ('add', 'change'):
+        people = {u: r for u, r in people.items() if counts.get(u, 0) < 2}
+    backers = {r[0] for r in db.execute('SELECT user_id FROM fri_lessons_authors WHERE item_id=?', (row['id'],))} if row else set()
+    if not people or act != 'add' and not row or act == 'change' and same or act in ('change', 'drop') and not backers <= set(people):
+        return 'refused'
+    item = row['id'] if row and act != 'add' else uuid.uuid4().hex
+    if act == 'drop':
+        db.execute('DELETE FROM fri_lessons WHERE id=?', (item,))
+        return act
+    if act == 'add':
+        db.execute('INSERT INTO fri_lessons(id,guild_id,channel_id,kind,topic,body,created,updated,used) VALUES (?,?,?,?,?,?,?,?,?)',
+                   (item, guild, '', 'lesson', text.casefold(), text, now, now, now))
+    elif act == 'change':
+        reword(db, row, text, now)
+    db.execute('UPDATE fri_lessons SET updated=?,used=? WHERE id=?', (now, now, item))
+    rest(db, 'fri_lessons', item, guild, body.channel_id, [m for m, u in body.shown_by.items() if u in people], people)
+    if act != 'support':
+        AgentStore.put(db, 'lesson_day', {'day': day, 'counts': {**counts, **{u: counts.get(u, 0)+1 for u in people}}})
+    least = 'DELETE FROM fri_lessons WHERE id IN (SELECT id FROM fri_lessons WHERE guild_id=? AND {} ORDER BY used DESC, rowid DESC LIMIT -1 OFFSET {})'
+    db.execute(least.format(BACKERS+'>1', 12), (guild,))
+    for user in people:
+        db.execute(least.format(f'{BACKERS}=1 AND {BACKS}', 3), (guild, user))
+    return act
+
+
+def reword(db, row, text, now):
+    """New words, the old ones kept for an undo. What was said of the old wording doesn't count against the new one."""
+    db.execute('UPDATE fri_lessons SET topic=?,body=?,previous=?,updated=? WHERE id=?', (text.casefold(), text, row['body'], now, row['id']))
+    db.execute('DELETE FROM fri_lesson_marks WHERE item_id=?', (row['id'],))
+
+
+def judged(db, body, now):
+    """What a look found: the lessons its replies used, helped or hurt; the labels of a miss; the lesson step."""
+    from .fri_reply_checks import LABELS
+    people, landed = sorted(set(body.shown_by.values())), body.outcome == 'landed'
+    if body.outcome in ('landed', 'missed'):
+        for item, users in body.used.items():
+            if db.execute('SELECT 1 FROM fri_lessons WHERE id=? AND guild_id=?', (item, body.guild_id)).fetchone():
+                db.executemany('INSERT INTO fri_lesson_marks VALUES (?,?,?,?,?) ON CONFLICT(item_id,user_id) DO UPDATE SET helped=helped+excluded.helped,'
+                               'hurt=hurt+excluded.hurt', [(item, u, body.author_revisions[u], landed, not landed) for u in set(users)])
+        db.execute(f'DELETE FROM fri_lessons WHERE guild_id=? AND {HURT}>=3 AND {HURT}>{HELPED}', (body.guild_id,))
+    missed = body.outcome == 'missed' and people and all(body.labels.get(key) in allowed for key, allowed in LABELS.items())
+    if missed:
+        db.execute('INSERT INTO fri_reply_findings(at,turn_at,user_id,revision,provenance,space,category,severity,topic,fix) VALUES (?,?,?,?,?,?,?,?,?,?)',
+                   (now, now, people[0], body.author_revisions[people[0]], json.dumps([{'user_id': u, 'revision': body.author_revisions[u]} for u in people[1:]]),
+                    'public', *(body.labels[key] for key in LABELS)))
+    db.execute('INSERT INTO fri_reply_check_runs VALUES (?,?,?,?,?,?,?)', (uuid.uuid4().hex, now, body.replies, int(bool(missed)), 'completed', 'look back', ''))
+    return learn(db, body, now)
+
+
+def due(db, guild, now):
+    """The day's self-check, once three new misses came in: the lessons and the labels it reads, never chat text."""
+    from .fri_reply_checks import summarize
+    last = AgentStore.get(db, 'lesson_check', 0)
+    if now-last < 86400 or db.execute('SELECT count(*) FROM fri_reply_findings WHERE at>?', (last,)).fetchone()[0] < 3:
+        return None
+    AgentStore.put(db, 'lesson_check', now)
+    return {'lessons': [{k: v for k, v in row.items() if k != 'source_ids'} for row in lessons(db, guild)], 'misses': summarize(db, 30)['themes'][:10]}
 
 
 def reflect(store, settings, body):
     guild, now = body.guild_id, time.time()
-    if any(clean(part, 240) != part or part.splitlines() != [part] or UNSAFE.search(part) or redact(part) != part or OVERRIDE.search(part)
-           for entry in [*body.lore, *body.self_model] for part in (entry.topic, entry.body)):
-        raise ValueError('That entry can’t be kept')
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         if not (config := AgentStore(store, settings).config(db))['enabled'] or not config['learning_enabled']:
@@ -223,15 +405,13 @@ def reflect(store, settings, body):
             raise Conflict('A message it rests on was edited or deleted')
         if any(store._privacy_state(db, user) != (revision, True) for user, revision in body.author_revisions.items()):
             raise Conflict('Someone in that context changed their privacy settings')
-        for t, entries in ((TABLES['lore'], body.lore), (TABLES['self_model'], body.self_model)):
-            for e in entries:  # A topic's row is replaced, its sources and authors with it.
-                topic, item = e.topic.strip().casefold(), uuid.uuid4().hex
-                db.execute(f'DELETE FROM {t} WHERE guild_id=? AND topic=?', (guild, topic))
-                db.execute(f'INSERT INTO {t} VALUES (?,?,?,?,?,?,?,?)', (item, guild, body.channel_id, e.kind, topic, e.body, now, now))
-                db.executemany(f'INSERT INTO {t}_sources VALUES (?,?,?)', [(item, guild, m) for m in set(body.source_ids)])
-                db.executemany(f'INSERT INTO {t}_authors VALUES (?,?,?,?)', [(item, guild, u, r) for u, r in body.author_revisions.items()])
-            db.execute(f'DELETE FROM {t} WHERE guild_id=? AND id NOT IN (SELECT id FROM {t} WHERE guild_id=? ORDER BY updated DESC, rowid DESC LIMIT ?)', (guild, guild, CAPS[t]))
-    return {'ok': True, 'lore': len(body.lore), 'self_model': len(body.self_model)}
+        done = {'ok': True, 'lore': keep(db, TABLES['lore'], body, body.lore, now), 'self_model': keep(db, TABLES['self_model'], body, body.self_model, now)}
+        if body.outcome:
+            done['lesson'] = judged(db, body, now)
+            done['notes'] = [fri_memory_store.keep_noticed(db, guild, 'public:'+body.channel_id, n.source.user_id, n.category, n.note, n.said, n.source.model_dump(),
+                                          audience='server' if body.server else 'conversation') for n in body.notes]
+            done['check'] = due(db, guild, now)
+    return done
 
 
 def register(app, store, settings, auth, actor, chat_scope):
@@ -260,18 +440,43 @@ def register(app, store, settings, auth, actor, chat_scope):
         return reflect(store, settings, body)
 
     @app.post('/agent/memory/{kind}/list', dependencies=[auth('fri')])
-    def memory_list(kind: Literal['lore', 'self_model'], body: Actor):
+    def memory_list(kind: Literal['lore', 'self_model', 'lesson'], body: Actor):
         actor(body, owner=True)
         with store.connection() as db:
+            if kind == 'lesson':
+                return {'items': lessons(db, body.guild_id)}
             return {'items': [dict(row) for row in db.execute(
                 f'SELECT id,kind,topic,body,channel_id,updated FROM {TABLES[kind]} '
                 f'WHERE guild_id=? AND updated>=? AND NOT ({GONE[TABLES[kind]]}) ORDER BY updated DESC', (body.guild_id, time.time()-TTL))]}
 
     @app.post('/agent/memory/{kind}/clear', dependencies=[auth('fri')])
-    def memory_clear(kind: Literal['lore', 'self_model'], body: Owned):
+    def memory_clear(kind: Literal['lore', 'self_model', 'lesson'], body: Owned):
         actor(body, owner=True)
         with store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             removed = db.execute(f'DELETE FROM {TABLES[kind]} WHERE guild_id=?' + (' AND id=?' if body.id else ''), (body.guild_id, *([body.id] if body.id else []))).rowcount
             store._audit(db, body.user_id, 'memory_clear', kind, body.id or 'all')
         return {'removed': removed}
+
+    @app.post('/agent/memory/lesson/used', dependencies=[auth('fri')])
+    def lesson_used(body: Used):
+        with store.connection() as db:
+            db.executemany('UPDATE fri_lessons SET uses=uses+1,used=? WHERE id=? AND guild_id=?', [(time.time(), i, body.guild_id) for i in body.ids])
+        return {'ok': True}
+
+    @app.post('/agent/memory/lesson/{by}', dependencies=[auth('fri')])
+    def lesson_revise(by: Literal['revise', 'undo'], body: Revise):
+        """The self-check's one step, in words the lesson already had or style words; or the owner's way back to the wording before."""
+        actor(body, owner=True)
+        with store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT id,body,previous FROM fri_lessons WHERE id=? AND guild_id=?', (body.id, body.guild_id)).fetchone()
+            text = row and (row['previous'] if by == 'undo' else wording(body.text, words(body.text)-words(row['body'])))
+            if row and by == 'revise' and body.action == 'drop':
+                db.execute('DELETE FROM fri_lessons WHERE id=?', (row['id'],))
+            elif text and not db.execute('SELECT 1 FROM fri_lessons WHERE guild_id=? AND topic=?', (body.guild_id, text.casefold())).fetchone():
+                reword(db, row, text, time.time())
+            else:
+                return {'changed': 0}
+            store._audit(db, body.user_id, 'lesson_'+by, body.action, body.id)
+        return {'changed': 1}

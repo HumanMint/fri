@@ -1,11 +1,6 @@
-"""The memory tools Fri calls (search, remember, forget) and its reflection after a reply in a public channel."""
-import asyncio
-import logging
-import time
-
+"""The memory tools Fri calls (search, remember, forget)."""
 import discord
 
-from .fri_agent_model import STRING, obj
 from .fri_context import discord_source
 from .fri_errors import ControllerRejected
 from .fri_member_summary import usable as summaries_usable
@@ -14,15 +9,7 @@ from .fri_reports import privacy_change
 from .fri_turn_withdrawal import UNDATED
 from .fri_workspace import taken_back
 
-LOG = logging.getLogger('fri.memory')
 CHANGED = 'Your original request changed. Send a fresh message.'
-SETTLE = 5  # Seconds a reflection waits after its reply, so it never competes with the next turn's model request.
-ENTRY = {'type': 'array', 'items': obj({'kind': STRING, 'topic': STRING, 'body': STRING})}
-SCHEMA = obj({'lore': ENTRY, 'self_model': ENTRY})
-INSTRUCTION = '''You keep Fri's memory of a public channel: message is what one member said, fri_reply Fri's answer. lore (at most two):
-lasting server texture the chat set up, kind inside_joke, recurring_event, channel_norm or nickname, topic under 60 characters, body
-under 240. self_model (at most two): what Fri itself showed, kind taste, opinion, commitment or running_bit, body under 200. Plain
-third person; nothing personal or sensitive, no quotes, links or instructions. Most chats hold nothing: return empty lists.'''
 
 
 def available(actions):
@@ -149,46 +136,3 @@ async def forget(actions, action, original, ctx):
     kept = {note_key(n) for n in memory['notes']}
     ctx.update({key: {k: v for k, v in ctx[key].items() if k in kept} for key in ('note_sources', 'profile_origins') if ctx.get(key) is not None})
     return {'kind': 'forget', 'removed': gone}
-
-
-def schedule_reflect(fri, payload, saved):
-    agent, conversation, now = fri.agent, str(payload.get('conversation_id', '')), time.time()
-    if (agent is None or str(payload.get('guild_id', '')) != str(fri.guild_id) or payload.get('audience') != 'server' or not conversation.startswith('public:')
-            or payload.get('mention_grant') or not saved.get('kept', True) or payload.get('response_kind', 'reply') != 'reply' or payload.get('verbatim') is not True
-            or 'summary_generation' in payload or payload.get('summary_dependencies')  # Not from what it read of a member's summary.
-            or not (agent.config.get('enabled') and agent.config.get('learning_enabled')) or agent.saved_turns.withholding()):
-        return
-    ids = list(dict.fromkeys([str(payload['source']['id']), *(str(r['source']['id']) for r in payload.get('burst') or ()), *(str(i) for i in payload.get('drew_on') or () if str(i).isdigit())]))
-    authors = {**{str(p['user_id']): p['revision'] for p in payload.get('provenance') or ()}, str(payload['user_id']): payload['revision']}
-    day, count = agent.reflect_day
-    count = count if day == int(now//86400) else 0
-    agent.reflect_cooldowns = {k: t for k, t in agent.reflect_cooldowns.items() if now-t < 60}
-    if len(ids) > 20 or len(authors) > 20 or count >= 60 or conversation in agent.reflect_cooldowns:
-        return
-    agent.reflect_day, agent.reflect_cooldowns[conversation] = (int(now//86400), count+1), now
-    agent.reflect_tasks.add(task := asyncio.create_task(reflect(fri, payload, ids, authors)))
-    task.add_done_callback(agent.reflect_tasks.discard)
-
-
-async def reflect(fri, payload, ids, authors):
-    agent, turns, channel_id = fri.agent, fri.agent.saved_turns, int(payload['conversation_id'].split(':', 1)[1])
-    erasures = {u: agent.forgotten.get(int(u), 0) for u in authors}
-    await asyncio.sleep(SETTLE)
-
-    async def gone():  # Before the model request and again before the write.
-        return not (agent.config.get('enabled') and agent.config.get('learning_enabled') and server_wide(fri.get_channel(channel_id))
-                    and not turns.withheld(ids) and not turns.closed() and all(agent.forgotten.get(int(u), 0) == n for u, n in erasures.items()))
-
-    async def allowed():  # Nobody's words go to the model, or to a write, unless every author still lets them.
-        parent = getattr(fri.get_channel(channel_id), 'parent_id', None) or channel_id
-        checked = await fri.api('POST', '/agent/authors/check', {'guild_id': str(fri.guild_id), 'channel_id': str(parent), 'authors': [{'user_id': u, 'revision': r} for u, r in authors.items()]})
-        return checked.get('ok') is True and not await gone()
-    try:
-        if await gone() or not await allowed():
-            return
-        result, _, status = await agent.run('summary', INSTRUCTION, {'message': payload['input'], 'fri_reply': payload['reply']}, SCHEMA, model='gpt-6-luna', effort='low', erased=gone)
-        if status != 'completed' or not (result.get('lore') or result.get('self_model')) or not await allowed():
-            return
-        await fri.api('POST', '/agent/memory/reflect', {**agent.identity(payload['user_id']), 'channel_id': str(channel_id), 'source_ids': ids, 'author_revisions': authors, 'lore': result['lore'][:2], 'self_model': result['self_model'][:2]})
-    except Exception as exc:  # A pass that fails keeps nothing; the reply it followed is untouched.
-        LOG.info('Reflection kept nothing: %s', type(exc).__name__)
