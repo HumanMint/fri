@@ -147,9 +147,9 @@ def reported(world):
                           json={'lease': notice['lease'], 'channel_id': '1', 'message_id': '2'})
 
 
-def test_a_filed_gene_error_gets_eyes_and_one_line_once_its_fix_ships(world):
+def test_a_filed_gene_error_gets_a_wrench_and_one_line_once_its_fix_ships(world):
     error, job_id = filed(world)
-    error.add_reaction.assert_awaited_once_with('👀')
+    error.add_reaction.assert_awaited_once_with('🔧')
     assert world.store.get(job_id)['source_id'] == f'gene-error:{error.id}'
     asyncio.run(check(world.agent))
     assert not world.sent and job_id in json.loads((world.fri.data/'gene-fixes.json').read_text())
@@ -160,6 +160,20 @@ def test_a_filed_gene_error_gets_eyes_and_one_line_once_its_fix_ships(world):
     assert line['body'] == 'that one should be fixed now, gene’s on `bbbbbbb`. you’re welcome'
     asyncio.run(check(world.agent))
     assert len(world.sent) == 1 and json.loads((world.fri.data/'gene-fixes.json').read_text())[job_id]['done']
+
+
+def test_an_error_already_marked_gets_no_second_reaction(world):
+    error, job_id = filed(world)  # Its saved `marked` is all a later start knows: which emoji went on isn't kept.
+    assert json.loads((world.fri.data/'gene-fixes.json').read_text())[job_id]['marked']
+    error.add_reaction.reset_mock()
+
+    async def scenario():
+        await check(world.agent)
+        await follow(world.agent, 456, str(error.id), {'id': 'c'*12, 'state': 'queued'})
+        await asyncio.gather(*fri_fixes.MARKING)
+
+    asyncio.run(scenario())
+    error.add_reaction.assert_not_awaited()
 
 
 def test_a_busy_room_waits_for_a_lull(world):
@@ -228,7 +242,7 @@ def test_a_line_discord_did_not_confirm_is_never_repeated(world, monkeypatch):
     assert len(attempts) == 1
 
 
-def test_only_genes_own_error_gets_eyes_and_malformed_watch_is_dropped(world):
+def test_only_genes_own_error_gets_a_wrench_and_malformed_watch_is_dropped(world):
     impostor = message(MEMBER, bot=False)
     world.found[impostor.id] = impostor
     asyncio.run(follow(world.agent, 456, str(impostor.id), {'id': 'c'*12, 'state': 'queued'}))
