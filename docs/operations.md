@@ -256,7 +256,7 @@ advertises it, so the controller must be released first.
   command results and the member's own saved work or reminders. A read of the conversation's own
   public channel, in any `read_recent` window, keeps Fri's reply like a live-view reply, tracked by
   the same records; a turn that also made another private read keeps the breadcrumb. With learning
-  on, such a kept reply feeds background reflection like a live-view reply. Reads of
+  on, Fri looks back at such a kept reply too. Reads of
   other channels, archives, learning reports and diagnostics still keep neutral breadcrumbs, including a diagnosis
   nested in an uncertain Gene command. The recorded and echoed text is what Discord actually
   showed, for example an attachment fallback. Outside invitations
@@ -286,7 +286,7 @@ advertises it, so the controller must be released first.
   window, rebuilt from the live view. An unreachable controller fails the attention stage, as before.
   An older controller gets the per-author profile reads, which an erasure through Gene during them
   can still slip past.
-- **A learning pass's last check.** Signed in, before its summary request, a learning
+- **A learning pass's last check.** (Nothing starts a pass since 2026-12-31.) Signed in, before its summary request, a learning
   pass reads its batch again from Discord. A message that's gone, or reads otherwise now, is
   dropped, so a deletion or edit whose event never reached Fri doesn't go (fri #335). Then a
   controller offering `learning-withdrawals` says which of the messages it knows were withdrawn
@@ -541,7 +541,8 @@ inherits its provenance, so it goes when anyone the summary drew on erases. In a
 that had a summary from another channel in view is saved as a neutral breadcrumb and kept out of the live
 view, like a read of another channel; the member still gets the answer itself.
 
-The `member_summaries` heartbeat stage builds them while background work and learning are on. It
+Since 2026-12-31 the heartbeat no longer builds them: those kept are still used, rechecked and erased as below, and
+end 30 days after their last update. A build
 claims one member at a time once the model slot is free and Fri is signed in
 (`/agent/member-summary/claim`): their own recent messages from channels everyone could read, never
 Fri's replies, DMs, the panel or restricted channels, plus the earlier summary. Fri drops anything from a
@@ -581,32 +582,46 @@ shows it in a DM and, in a public channel everyone can read, only says one exist
 with Edit summary and Clear summary; either clears the member's saved chats across the server, like a
 server-wide note edit. "Forget me", memory off and Forget my chats wipe it.
 
-## Reply checks
+## Learning from reactions
 
-Off until the owner applies `reply_check_enabled` through the usual settings preview (“enable reply
-checks”). [limits.md](limits.md#reply-checks) has the limits and the settings. A maintainer
-reads the anonymized digest, without starting anything, with
-`python -m fri.state.fri_reply_checks export <database> [days]` (7 days unless given, 30 at most).
+About five minutes after its last reply in a channel, Fri reads back that conversation once (`fri_lookback.py`) with a small
+model and judges how its replies landed. [limits.md](limits.md#looking-back) has the limits. From one look it may keep:
 
-On the heartbeat, Fri waits for its background model slot and signs in to the subscription, then
-claims at most one batch of up to 20 pairs and sends it straight away, so nothing erased before the
-claim is ever sent. Each pair is Fri's verbatim reply, then the same member's next turn in that
-conversation within 15 minutes.
-Pairs carry no member, channel or message identifiers, and Discord mentions, links and ids in the text
-arrive as neutral placeholders. Luna/low (configurable) flags only clear cases
-of a member being unhappy with the reply and returns four labels from fixed lists: category, severity,
-topic and suggested fix. There is no free-text field. Banter and roasting Fri back don't count. Usage
-is recorded under its own role and reported as “reply checks”. The receipt is saved and left to the usage loop,
-so a slow backlog never delays finishing the batch. Usage delivery and owner notifications retry
-independently. Nothing is posted to Discord and no chat text is stored by Fri; the controller decides
-what is kept and fences it by everyone's privacy revision.
+- **A lesson**, such as "Keep answers to a line or two.", in its own words. Lessons reach later replies as
+  `lessons_from_reactions`, after the persona core and below every rule. Without any, the request is the same as before.
+- **Notes** a member plainly said about themselves: only when their whole message is one such sentence, copied exactly, in
+  the same store as `remember`. A message with a mention, a second sentence, a question or a quote is never kept.
+- **Server jokes and Fri's own tastes**. Those from a channel not everyone can read are used in that channel alone.
+- **Four labels** for a reply that missed (category, severity, topic, suggested fix), never chat text.
 
-The owner can DM “show reply checks” for the last seven days: exact counts by category and the top
-recurring themes. In a server channel Fri only points the owner to DMs.
+Code, not the model, says who reacted and to which reply, and which lessons that reply had used. Before the model reads
+anything, and again before anything is kept, every author's privacy revision, the channel and each message are checked. A lesson
+rests on the messages and members that showed it, and goes with them like server lore does. While an older release runs on the
+same database, a deleted message and "forget me" still take their lessons along. An edit then does so only if the message is in a
+saved exchange or behind a saved note; otherwise the lesson stays, also once this version is back. That older release never
+shows a joke or taste kept for one channel, but counts them in its own limits, 40 jokes and 25 tastes in all, so it may drop
+some of either kind.
 
-Offline checks cover the controller wire contract, privacy fences and failure retries with a
-substituted model. They don't measure how well a live model separates banter from real complaints;
-`python -m fri.fri_eval` has no reply-check suite yet.
+How often a lesson helped or hurt is kept as bare counts per member. They go with "forget me" and memory off, but
+[not with a single message](limits.md#looking-back).
+
+After three new misses, at most once a day, a stronger model reads the lessons and the labels, never chat text. It may drop or
+reword one lesson, or DM the owner a short draft about something no lesson can fix. It can't change a setting, a rule or a permission.
+
+**The switch.** `learning_enabled`, through the usual settings preview, turns all of it on or off. While it's off, nothing is
+learned, no lesson is used, the daily check doesn't run, and requests are the same as without lessons. Lessons stay stored and apply again
+once it's on; the time off doesn't count as unused. Server jokes, tastes and notes already kept are used either way.
+
+**The owner**, by DM, with learning on or off: "show lessons" (with their IDs, who they're for, and how often each helped or hurt; at most 1,800 characters),
+"clear lesson <ID>", "clear lessons", and "undo lesson <ID>" for the wording before the last change. "Show reply checks" counts the labels of
+the last seven days. A maintainer reads that digest with `python -m fri.state.fri_reply_checks export <database> [days]` (7 days
+unless given, 30 at most).
+
+`python -m fri.fri_eval --suite lookback` plays 14 made-up talks through a real look on a throwaway database and shows the later reply without and
+with what was kept, with the pass bar at the top of `fri_lookback_eval.py`. It always uses Claude.
+
+This replaced the learning passes, reply checks and member-summary builds of the heartbeat on 2026-12-31. Their code and data are
+still there, and nothing starts them.
 
 ## Background and owner call costs
 
@@ -938,7 +953,7 @@ pin).
 
 The 30-second heartbeat fetches controller state first, and defers the whole tick
 when that fails. Every later stage (presence, channel-withdrawal settlement, posts, reminders, tasks, owner
-reports, learning, attention, gene fixes, memes, reply checks, member summaries, summary rechecks) runs on its own: a failure is logged with
+reports, attention, gene fixes, memes, summary rechecks) runs on its own: a failure is logged with
 the stage and exception class only, and never skips the stages after it. `fri-health.json` keeps
 `agent_heartbeat.running/failed/status` for the release coordinator and adds
 `agent_heartbeat.stages`, one `{at, last_ok, error}` entry per enabled stage. Settlement, posts, reminders and
