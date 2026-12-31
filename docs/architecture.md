@@ -90,6 +90,8 @@ A Python 3.11 package with one process per installation (`fri`, or `python -m fr
   in `/fri` → **My memory**. Tasks are cancelled by erasure, memory-off, a privacy-revision change or a
   message or channel withdrawal. They are delivered serially by the heartbeat's `tasks` stage. Game-night
   plans (`plan_prepare`) and owner-DM post previews (`fri_workspace.py`) still use confirm cards.
+- **Server.** `server_look`, `open_thread`, `make_poll` and `pin_message` (`fri_server.py`). Rights are fetched for the
+  asking member and for Fri at the call, and each request is sent once, outside discord.py's retrying client.
 - **Memory.** Eight personal note categories, plus `search_memory` (public turns, meaning the speaker's own turns in the
   current public channel and other members' server-wide turns across everyone-readable public channels, never
   DM turns; personal notes, including DM-scoped notes when used in a DM; and member summaries, over local

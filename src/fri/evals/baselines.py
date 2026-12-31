@@ -10,6 +10,7 @@ SUITES |= {'requests': ('fri_request_eval', 'cases'), 'loops': ('fri_loops_eval'
            'times': ('fri_times_eval', 'cases'), 'memory': ('fri_memory_eval', 'cases'),
            'recall': ('fri_recall_eval', 'cases'), 'stills': ('fri_stills_eval', 'cases'),
            'images': ('fri_eval', None), 'continuity': ('fri_continuity_eval', None),
+           'server': ('fri_server_eval', 'cases'),
            'image-sharing': ('fri_image_share_eval', None), 'image-sharing-detailed': ('fri_image_share_eval', None)}
 
 

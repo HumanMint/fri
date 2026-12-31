@@ -141,9 +141,10 @@ OpenAI stops them at a limit only if "Enforce a hard limit" is on or the key has
 ## 4. Invite Fri
 
 Build the invite link with your application ID:
-`https://discord.com/oauth2/authorize?client_id=<application ID>&scope=bot%20applications.commands&permissions=274878024768`.
+`https://discord.com/oauth2/authorize?client_id=<application ID>&scope=bot%20applications.commands&permissions=2815059004869696`.
 Those permissions are View Channels, Send Messages, Send Messages in Threads, Embed Links, Attach Files,
-Read Message History and Add Reactions; Fri needs no Administrator, Manage Server or voice permission.
+Read Message History and Add Reactions, plus Create Public Threads, Create Polls and Pin Messages for what members
+can ask Fri to make. Without one of the last three, Fri names it when asked. Fri needs no Administrator, Manage Server or voice permission.
 Make sure Fri can see and post in the workshop channel.
 
 ## 5. Run Fri

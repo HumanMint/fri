@@ -80,6 +80,23 @@ Fri can answer with text, with one reaction, or not at all.
 - Each post gets one attempt of at most 25 seconds. It follows no redirect and
   pings nobody.
 
+## Threads, polls, pins and the server's setup
+
+- On a clear request in the member's current message, and in the channel they ask in: one public thread, poll or
+  pin per message, made at once. Only where Fri may chat, never in a private thread.
+- The member needs the Discord permission for it as much as Fri does (Create Public Threads, Create Polls or Pin
+  Messages). Fri names a missing one. Fri's role may hold Administrator (rule of 2026-12-31): then the member's own
+  rights and the configured channels are still the limit.
+- A thread title is at most 100 characters and starts on the request itself. A poll has a question of at most 300,
+  2 to 10 answers of at most 55, and runs 1 hour to 32 days (24 hours unless they say). A pin takes the message they
+  replied to, or one in this channel they linked.
+- An edited or deleted request stops it. Each is sent once. Without an answer from Discord Fri says it isn't sure,
+  and doesn't try again.
+- In a reply to a message, Fri can pin but not open a thread or post a poll, as with other things Fri saves.
+- Asked about the server's setup, Fri reads it fresh. In the owner's DM that is every channel the owner can see, who
+  sees it, role rights and server settings. Anywhere else it is only channels everyone can read, and roles Discord
+  shows to everyone (listed separately, or that anyone may mention). Long lists are cut, and say so.
+
 ## Owner settings
 
 The owner changes these by asking Fri in a DM or in a channel where Fri chats; the three notes settings
