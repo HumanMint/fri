@@ -16,6 +16,7 @@ from PIL import Image, ImageOps
 from . import feedback as commands
 from .fri_agent_model import STRING, obj
 from .fri_image_request import image_request, receipt_query
+from .fri_outcomes import shorten
 from .privacy import clean
 
 API = 'https://safebooru.donmai.us'
@@ -244,7 +245,7 @@ async def send_reply(message, result, *, still=None, **kwargs):
         if not await media.guard.current() or (still and not await still()):
             return None  # No send at all after access is revoked or the request is removed.
         attribution = media.attribution()
-        content = result.reply[:1800-len(attribution)].rstrip()+'\n\n'+attribution
+        content = shorten(result.reply, 1798-len(attribution))+'\n\n'+attribution
         channel = message.channel
         can_attach = (not message.guild or channel.permissions_for(message.guild.me).attach_files)
         size_limit = getattr(message.guild, 'filesize_limit', MAX_BYTES) if message.guild else MAX_BYTES

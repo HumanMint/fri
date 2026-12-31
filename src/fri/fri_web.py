@@ -14,6 +14,7 @@ from .fri_agent_model import (
     final_claude_message,
 )
 from .fri_chat import claude_failed, claude_sdk, claude_usage, events, openai_ended, openai_failover
+from .fri_outcomes import shorten
 from .fri_provider import (
     MAX_COST_MICROS,
     WEB_SEARCH_MICROS,
@@ -323,5 +324,5 @@ def cite_reply(reply, receipt, *, include_sources=False, allow_inline_links=True
         footer = '\n'.join(shown)
         if len(shown) < len(sources):
             footer += f'\nShowing {len(shown)} of {len(sources)} saved links; ask for the remaining links.'
-        return reply[:1798-len(footer)].rstrip()+'\n\n'+footer
-    return reply[:1800].strip()
+        return shorten(reply, 1798-len(footer))+'\n\n'+footer
+    return shorten(reply)
