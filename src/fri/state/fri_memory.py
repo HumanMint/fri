@@ -393,35 +393,11 @@ def own_words_grounded(evidence, request_text):  # Every word beyond the framing
     return any(len(w) >= 2 or not w.isascii() for w in need) and all(w in said for w in need)
 
 
-WHOLE = re.compile(r"(?is)\S.*?(?:(?:\n|(?<!\.)(?<!\b[a-z])(?<!\b[dm]r)(?:\.(?!\.)|[!?]+)(?=\s|$))"
-                      r"(?!\s*(?:not|no|nah|nope|if|unless|when|only|except|but|until|or)\b)|$)")  # One sentence, past "5.9", "a.m.", "..." and "... not".
-QUOTE = re.compile(r'(?m)^[ \t]*>.*$|["“«][^"”»\n]*\s[^"”»\n]*["”»]')
-JOKE = re.compile(r"(?i)\b(?:jk|j/k|sike|(?<!not )kidding)\b|(?:^|\s)/s\b")
-CALL = r"(?:[\s,]|<@!?\d+>|\b(?:hey|hi|yo|ok|okay|please|pls|plz|fri(?!'|\s+(?:is|was|has|and)\b))\b)*"
-LEAD = r"(?:(?:(?!\b(?:if|unless|when|whenever|until|once|while)\b).)*(?:,|\band)\s+(?=(?:please\s+)?remember\b))?"
-ASK = (rf"{CALL}(?:(?:and|so|also|just|always|btw|(?:can|could|would|will) "
-       rf"(?:you|u)|i want you to|you should|make sure (?:you|to))\b{CALL})*(?:remember|don['’]?t forget|keep in mind|note|(?:save|add|write down)(?=\s+that\b|\s*:))\b(?!\s+to\b)[\s,:]*(?:that\b\s*)?")
-CLOSE = r"(?:(?:,|\band|\bso)\s*(?:(?:please|pls|(?:can|could|would|will) (?:you|u))\s+)*(?:remember|don['’]?t forget)(?:\s+(?:that|it|this))?(?:\s+(?:please|pls|thanks|thx))?|,\s*(?:please|pls|plz|thanks|thx|ty)|\s*<@!?\d+>)+$"
-
-
-def asked_for(note, text):
-    """What to keep when they ask: their own sentence, whole, without the asking words. The model's note only says which one. None: not theirs, or a joke."""
-    best, wanted = (0, None), set(re.findall(r"[\w'’]+", re.sub(rf"(?i)^{CALL}|{CLOSE}|(?=\w){ASK}", ' ', note.strip(' .!?')).casefold())) - FRAMING
-    for said in WHOLE.finditer(text):
-        whole = ' '.join(said[0].split()).strip(' .!?')
-        asked = re.sub(rf"(?i)^(?:{LEAD}{ASK}|{CALL})", '', re.sub(rf"(?i){CLOSE}", '', whole)).strip()
-        if not (any(quote.start() < said.end() and said.start() < quote.end() for quote in QUOTE.finditer(text)) or JOKE.search(asked+' '+text[said.end():])
-                or REPORT.search(re.sub(rf"(?i)\bi(?:['’]\w+)?(?: \w+)? (?:{INFLECTED})\b", '', whole))):
-            best = max(best, *((len(wanted & set(re.findall(r"[\w'’]+", kept.casefold()))), kept) for kept in (asked, whole)), key=lambda found: found[0])
-    return best[1]
-
-
 def noticed(category, note, text):
-    """Whether a note nobody asked for is an exact copy of one whole sentence the member said about themselves, with nothing PRIVATE in it."""
-    straight = [re.sub('[\u2018\u2019\u201B\u2032\uFF07\u00B4]', "'", said) for said in (note.strip(' .!?'), text)]
-    beside = rf"(?:[ \t,]|<@!?\d+>|\b(?:{SAID}|ngl|pls|plz|please|thanks|thx|ty|thank (?:you|u)|(?:and )?(?:remember|don'?t forget)(?: (?:that|it|this))?)\b(?!'))*"
-    whole = rf"(?i)(?:^|\n|[.!;]\s){beside}(?=(?:i|i'?m|i'?ve|my)\b){re.escape(straight[0])}{beside}(?:$|\n|[.!;]+(?:$|\s))(?!\s*(?:not|no|if|unless|when)\b)"
-    return bool(not PRIVATE.search(note) and re.search(whole, straight[1]) and personal_note({'category': category, 'evidence': note}, text, anyhow=True))
+    """Whether a note nobody asked for is the member's whole message, exactly: one sentence about themselves with nothing PRIVATE, no quote, question or joke."""
+    return (note == text.strip() and len(note) <= 180 and re.match(r"(?i)(?:fri\b[\s,]*)?(?:i|i['’]?m|i['’]?ve|my)\b", note) is not None and not PRIVATE.search(note)
+            and not re.search(r'(?i)["“”«»?]|[.!;…]\s|\b(?:jk|j/k|sike|kidding)\b|\s/s\b', note)
+            and personal_note({'category': category, 'evidence': note}, text, anyhow=True) is not None)
 
 
 # An emoji is no word, break or quote of the member's: Unicode ones with their skin tones, joiners and variation

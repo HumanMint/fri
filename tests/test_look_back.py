@@ -9,7 +9,7 @@ import pytest
 from test_friend_memory import GUILD, OTHER, OWNER, SPEAKER, NoTyping, run, saved_notes
 from test_turn_latency import CHANNEL, message
 
-from fri import fri_chat, fri_lookback
+from fri import fri_agent, fri_chat, fri_lookback
 from fri.fri_chat import Chat, ChatResult
 from fri.persona.assemble import assemble
 from fri.state import fri_memory_store
@@ -52,17 +52,24 @@ class Chatting:
         await self.env.fri.api('POST', '/chat/memory/control', {'guild_id': str(GUILD), 'channel_id': str(CHANNEL), 'conversation_id': f'public:{CHANNEL}', 'user_id': str(user), 'action': 'disable'})
         self.env.agent.forget(user)
 
-    def says(self, author, text):
+    def says(self, author, text, live=True):
+        """`live=False`: only posted, for Fri's own message handler to take in (see arrives)."""
         self.age -= 1
         post = message(author, text, self.age)
         post.channel, post.guild = self.env.post.channel, self.env.post.guild
         self.posts[post.id] = post
-        self.env.agent.recent[CHANNEL].append({'id': str(post.id), 'user_id': str(author), 'name': post.author.display_name, 'text': text,
-                                               'at': time.time(), 'revision': self.revisions.get(author, 0), 'gene_error': False})
+        if live:
+            self.env.agent.recent[CHANNEL].append({'id': str(post.id), 'user_id': str(author), 'name': post.author.display_name, 'text': text,
+                                                   'at': time.time(), 'revision': self.revisions.get(author, 0), 'gene_error': False})
         return str(post.id)
 
-    async def fri_answers(self, mid, write=lambda data: 'ok'):
-        """One whole turn. `write` stands in for the model: what it answers from the request's own data."""
+    async def arrives(self, author, text):
+        await self.env.agent.receive(self.posts[int(mid := self.says(author, text, live=False))])
+        return mid
+
+    async def fri_answers(self, mid, write=lambda data: 'ok', whole=False):
+        """One whole turn. `write` stands in for the model: what it answers from the request's own data.
+        `whole`: from the message's arrival on."""
         post = self.posts[int(mid)]
         self.age -= 1
         sent = message(999, '', self.age)
@@ -80,6 +87,9 @@ class Chatting:
             return sent
         post.reply = reply
         self.env.agent.arrived[post.id] = time.time()
+        if whole:
+            await self.env.agent.receive(post)
+            return sent
         await self.env.agent.reply_once(post, post.content, since=(self.env.agent.forgotten.get(post.author.id, 0), 0), addressed=True, dm=False)
         return sent
 
@@ -335,12 +345,12 @@ def test_a_note_goes_to_the_note_store_with_the_whole_message_and_its_author(tmp
         monkeypatch.setattr(fri_memory_store, 'keep_noticed', lambda db, *args, **kwargs: kept.append((args, kwargs)) or 'saved', raising=False)
         monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
         mid = talk.says(SPEAKER, 'fri my cat is named miso')
-        talk.answer = lambda data: found('unclear', notes=[{'message_id': mid, 'category': 'conversation', 'note': 'my cat is named miso'},
+        talk.answer = lambda data: found('unclear', notes=[{'message_id': mid, 'category': 'conversation', 'note': 'fri my cat is named miso'},
                                                            {'message_id': '5', 'category': 'games', 'note': 'likes chess'}])
         await talk.fri_answers(mid)
         await talk.look()
         (args, kwargs), = kept
-        assert args[:6] == (str(GUILD), f'public:{CHANNEL}', str(SPEAKER), 'conversation', 'my cat is named miso', 'fri my cat is named miso')
+        assert args[:6] == (str(GUILD), f'public:{CHANNEL}', str(SPEAKER), 'conversation', 'fri my cat is named miso', 'fri my cat is named miso')
         assert args[6]['id'] == mid and args[6]['user_id'] == str(SPEAKER) and kwargs == {'audience': 'server'}
     chat(tmp_path, monkeypatch, scenario)
 
@@ -449,15 +459,36 @@ def test_a_joke_from_a_channel_not_everyone_can_read_is_used_there_and_keeps_the
     chat(tmp_path, monkeypatch, scenario)
 
 
-def test_a_note_from_a_look_lands_in_the_real_store_and_only_as_their_whole_sentence(tmp_path, monkeypatch):
+def test_a_note_from_a_look_lands_in_the_real_store_and_only_as_their_whole_message(tmp_path, monkeypatch):
     async def scenario(talk):
         monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
-        mid = talk.says(SPEAKER, 'fri I play valorant every night. it is bad')
-        talk.answer = lambda data: found('unclear', notes=[{'message_id': mid, 'category': 'games', 'note': 'I play valorant every night'},
-                                                           {'message_id': mid, 'category': 'games', 'note': 'I play valorant'}])
+        mid = talk.says(SPEAKER, 'fri I play valorant every night')
+        talk.answer = lambda data: found('unclear', notes=[{'message_id': mid, 'category': 'games', 'note': 'fri I play valorant every night'},
+                                                           {'message_id': mid, 'category': 'games', 'note': 'I play valorant every night'}])
         await talk.fri_answers(mid)
         await talk.look()
-        assert await saved_notes(talk.env) == {('games', 'I play valorant every night')}
+        assert await saved_notes(talk.env) == {('games', 'fri I play valorant every night')}
         await talk.forget(SPEAKER)
         assert await saved_notes(talk.env) == set()
+    chat(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('text, keeps', [
+    ('fri i hate mondays', True), ('my cat is named miso', True), ('  I’m into chess lol.  ', True), ('i work nights ❤️', True),
+    ('i like chess. not on sundays', False), ('i like <@5> a lot', False), ('i like chess token=abcdefgh', False), ('i like '+'very '*120+'long games', False)])
+def test_a_message_goes_from_discord_to_a_note_when_the_look_copies_what_it_was_shown(tmp_path, monkeypatch, text, keeps):
+    async def scenario(talk):
+        async def whole(message, *args):
+            return message.content if message.content.startswith('fri') else None
+        monkeypatch.setattr(fri_agent, 'addressed_text', whole)
+        monkeypatch.setattr(fri_lookback, 'WAIT', 0.3)
+        talk.answer = lambda data: found('unclear', notes=[{'message_id': m['id'], 'category': 'conversation', 'note': m['text']} for m in data['messages'][-1:]])
+        if text.startswith('fri'):
+            await talk.fri_answers(talk.says(SPEAKER, text, live=False), whole=True)
+        else:
+            await talk.fri_answers(talk.says(OTHER, 'fri hi'))
+            await talk.arrives(SPEAKER, text)
+        await talk.look()
+        assert [m['text'] for m in talk.looks[0].data['messages']][-1] == ('i like chess [REDACTED]' if 'token' in text else text.strip()[:500])
+        assert await saved_notes(talk.env) == ({('conversation', text.strip())} if keeps else set())
     chat(tmp_path, monkeypatch, scenario)
