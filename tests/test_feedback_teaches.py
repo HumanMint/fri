@@ -1,11 +1,12 @@
 """What members tell Fri outright, or hours later, teaches; only the lesson a reaction was about is marked; plain words don't cost a lesson.
 On the real embedded controller with Discord and the model stubbed (the harness of test_look_back)."""
+import datetime as dt
 import time
 from types import SimpleNamespace
 
 import discord
 import pytest
-from test_friend_memory import GUILD, OTHER, SPEAKER
+from test_friend_memory import GUILD, OTHER, OWNER, SPEAKER
 from test_look_back import MEANT, SHORT, add, chat, found, last_words, miss
 from test_turn_latency import BOT, CHANNEL
 
@@ -51,33 +52,67 @@ def test_only_a_members_message_the_look_calls_feedback_teaches(tmp_path, monkey
     chat(tmp_path, monkeypatch, scenario)
 
 
-@pytest.mark.parametrize('then', ['stays', 'deleted', 'erased'])
+@pytest.mark.parametrize('then', ['stays', 'post deleted', 'question edited', 'question deleted', 'its author erased', 'its author erased meanwhile'])
 def test_a_reply_to_an_old_post_teaches_with_that_post_in_view(tmp_path, monkeypatch, then):
     async def scenario(talk):
-        env = talk.env
+        env, answered = talk.env, []
         may = SimpleNamespace(view_channel=True, read_message_history=True, send_messages=True, add_reactions=True)
         env.post.channel.permissions_for = lambda _: may
         monkeypatch.setattr(fri_lookback, 'WAIT', 3600)
-        old = await talk.fri_answers(talk.says(SPEAKER, 'fri how do i cook pasta'), lambda data: 'a very long story about pasta')
+        asked = talk.says(OTHER, 'fri how do i cook pasta')  # Somebody else's question, long ago.
+        old = await talk.fri_answers(asked, lambda data: 'a very long story about pasta')
         old.author.id = BOT
         await talk.unlooked()
-        env.agent.recent[CHANNEL].clear()  # Hours later: gone from the live view.
+        env.agent.recent[CHANNEL].clear(), env.agent.drawn.clear()  # Hours later: gone from the live view.
         mid = talk.says(SPEAKER, 'that was way too long')
         talk.posts[int(mid)].reference = SimpleNamespace(message_id=old.id, channel_id=CHANNEL, guild_id=GUILD, resolved=old, cached_message=None,
                                                          type=discord.MessageReferenceType.reply)
-        talk.answer = lambda data: heard(told=[mid], lesson=add(SHORT))
-        monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
+
+        async def answer(data):
+            answered.append(data)
+            if then == 'its author erased meanwhile':
+                await talk.forget(OTHER)
+            return heard('landed', told=[mid], lesson=add(SHORT), lore=[{'kind': 'inside_joke', 'topic': 'pasta', 'body': 'the pasta bit'}])
+        talk.answer = answer
+        monkeypatch.setattr(fri_lookback, 'WAIT', 0.3)
         await talk.fri_answers(mid, lambda data: 'my bad')
-        if then == 'deleted':
+        if then.startswith('question'):
+            post = talk.posts[int(asked)]
+            post.content, post.edited_at = 'fri hi', dt.datetime.now(dt.timezone.utc)
+            env.agent.edit(CHANNEL, post, GUILD) if then == 'question edited' else env.agent.unsend(CHANNEL, [post.id], GUILD)
+        if then == 'post deleted':
             env.agent.unsent[old.id] = time.monotonic()
-        elif then == 'erased':
-            await talk.forget(SPEAKER)
+        elif then == 'its author erased':
+            await talk.forget(OTHER)
         await talk.look()
         if then != 'stays':
-            assert not talk.looks and await talk.lessons() == []
+            assert await talk.lessons() == [] and bool(answered) == (then == 'its author erased meanwhile')
             return
-        assert talk.looks[0].data['messages'] == [{'id': mid, 'by': 'member 1', 'text': 'that was way too long', 'replied_to': 'a very long story about pasta'}]
+        assert talk.looks[0].data['messages'] == [{'id': mid, 'by': 'member 2', 'text': 'that was way too long', 'replied_to': 'a very long story about pasta'}]
         assert [row['body'] for row in await talk.lessons()] == [SHORT]
+        lore = await env.fri.api('POST', '/agent/memory/lore/list', {'guild_id': str(GUILD), 'user_id': str(OWNER)})
+        assert lore['items'] == []  # It would outlive what the old post drew on.
+    chat(tmp_path, monkeypatch, scenario)
+
+
+@pytest.mark.parametrize('action', ['add', 'drop', 'change'])
+def test_who_only_reacted_never_backs_what_another_member_said(tmp_path, monkeypatch, action):
+    async def scenario(talk):
+        if action != 'add':
+            await miss(talk, OTHER, 'fri how do i cook pasta', 'way too long', add(SHORT))
+        kept = await talk.lessons()
+        mid = talk.says(SPEAKER, 'fri next time give me a couple of real options')
+        talk.answer = lambda data: heard('landed', shown_by=[last_words(data)], told=[mid],
+                                         lesson={'action': action, 'id': kept[0]['id'] if kept else '', 'text': '' if action == 'drop' else OPTIONS})
+        monkeypatch.setattr(fri_lookback, 'WAIT', 0.05)
+        await talk.fri_answers(mid, lambda data: 'got it, chef')
+        talk.says(OTHER, 'lmao')
+        await talk.look()
+        lesson, = await talk.lessons()
+        assert (lesson['body'], lesson['backers']) == (OPTIONS if action == 'add' else SHORT, 1)
+        await talk.fri_answers(talk.says(SPEAKER if action == 'add' else OTHER, 'fri what should i watch'))
+        assert talk.seen[-1].lessons == [lesson['body']]
+        await talk.unlooked()
     chat(tmp_path, monkeypatch, scenario)
 
 
@@ -111,10 +146,11 @@ def test_a_ping_of_fri_itself_leaves_the_second_try_open(tmp_path, monkeypatch, 
         await talk.look()
         assert talk.looks[-1].data['avoid'] == ['sarcastic'] and [row['body'] for row in await talk.lessons()] == [plain]
         looks = len(talk.looks)
-        for other in (f'<@{OTHER}> says stop being so sarcastic', 'fri call 55512345 and stop being so sarcastic'):  # Anyone else's still closes it.
+        for other in (f'<@{OTHER}> says stop being so sarcastic', 'fri call 55512345 and stop being so sarcastic', '@fri.smith stop being so sarcastic',
+                      '@fri-bot stop being so sarcastic', 'ask alice@fri.com and stop being so sarcastic'):  # Anyone else's still closes it.
             mid = talk.says(OTHER, other)
             talk.answer = lambda data, mid=mid: heard(told=[mid], lesson=add('Be less sarcastic in replies.'))
             await talk.fri_answers(mid)
             await talk.look()
-        assert len(talk.looks) == looks+2 and len(await talk.lessons()) == 1
+        assert len(talk.looks) == looks+5 and len(await talk.lessons()) == 1
     chat(tmp_path, monkeypatch, scenario)

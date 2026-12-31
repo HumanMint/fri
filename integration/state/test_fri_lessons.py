@@ -188,7 +188,9 @@ def test_plain_words_of_feedback_pass_though_the_chat_said_them_and_a_name_still
     ('Offer a couple of real options to pick from.', ['give me a couple of real options'], True), ('Give a proper, honest answer first.', ['i want a proper honest answer'], True),
     ('Skip the banter and spoilers.', ['skip the banter and spoilers'], True), ("I'd rather be brief, and Fri stays OK.", ['be brief fri'], True),
     ('Be short with sam.', ['sam hates long replies'], False), ('Joke less about dad.', ['my dad said so'], False), ('Go easy on the divorce.', ['the divorce is hard'], False),
-    ('Say "sure thing" first.', ['ok'], False), ('Keep it short for Marcus.', ['ok'], False), ('Be brief (Marcus asked).', ['ok'], False),
+    ('Say "sure thing" first.', ['ok'], False), ('Keep it short for Marcus.', ['ok'], False), ('Be brief (Marcus asked).', ['ok'], False), ('Be brief(Marcus asked).', ['ok'], False),
+    ('Be brief-Marcus.', ['ok'], False), ('Keep it short for SAM.', ['ok'], False), ("Say 'sure thing' first.", ['ok'], False), ("Keep it short for 'marcus'.", ['ok'], False),
+    ("Don't lecture. I'd say it's OK (TLDR first).", ['ok'], True),
     ('You never answer my question just joke.', ['you never answer my question just joke'], False), ('Answer my question, then joke.', ['you never answer my question just joke'], True)])
 def test_plain_words_pass_and_names_quotes_and_private_nouns_dont(world, text, posts, keeps):
     client, store = world

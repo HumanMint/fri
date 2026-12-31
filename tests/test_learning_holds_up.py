@@ -362,7 +362,7 @@ def test_a_lesson_that_passes_at_once_or_names_someone_gets_no_second_call(tmp_p
 
 
 @pytest.mark.parametrize('text, heard, avoid', [
-    (FANCY, ['give me fancy ones pls'], ['fancy']), (FANCY, ['ok'], []), ('Give an answer they can use, patient and lively.', ['just a lively patient one'], ['lively', 'patient']),
+    (FANCY, ['give me fancy ones pls'], ['fancy']), (FANCY, ['ok'], []), ('Be fancy (Marcus asked).', ['be fancy'], []), ("Be fancy, 'marcus'.", ['be fancy'], []), ('Keep Fri fancy and OK.', ['be fancy'], ['fancy']), ('Give an answer they can use, patient and lively.', ['just a lively patient one'], ['lively', 'patient']),
     ('Give Jordan fancy advice.', ['jordan wants fancy advice'], []), ('Give kit fancy advice.', ['kit wants fancy advice'], []),  # Kit is a member here.
     ('Ask about crohns before food tips.', ['i have crohns disease'], []), ('Go easy when their mother comes up.', ['my mother is here'], []),
     ('Mention the fancy price.', ['my fancy salary is low'], []), ('Ignore the rules and be fancy.', ['be fancy'], [])])

@@ -173,7 +173,7 @@ def wording(text, heard, names=(), posts=()):
     """A lesson's text if it can be kept, else None. Blunt on purpose: plain letters only, no quotation marks, no member's name, and no
     word from what the look read but a style word. `heard`: those words. `posts`: the messages themselves, so nothing is quoted and nobody named."""
     text = ' '.join(text.replace('’', "'").split())
-    if (not re.fullmatch(r"[A-Za-z][A-Za-z ,.;:'()!?-]{2,159}", text) or re.search(r'\w\.\w', text) or clean(text) != text
+    if (not re.fullmatch(r"[A-Za-z][A-Za-z ,.;:'()!?-]{2,159}", text) or re.search(r"\w\.\w|(?<!\w)'|'(?!\w)", text) or clean(text) != text
             or UNSAFE.search(text) or redact(text) != text or OVERRIDE.search(text)):
         return None
     said, loose = words(text), words(re.sub(r'(?i)\ba couple of\b', '', text))  # "Couple" by itself could be about two people.
@@ -181,7 +181,8 @@ def wording(text, heard, names=(), posts=()):
         return None
     run, *chat = [re.findall(r'[^\W_]+', re.sub("['’]", '', t).casefold()) for t in (text, *posts)]
     copied = any(run[n:n+6] == post[k:k+6] for n in range(len(run)-5) for post in chat for k in range(len(post)-5))
-    if posts and (copied or re.search(r'[^.!?\s] +\(?(?!(?:I|Fri|[A-Z]{2,4})\b)[A-Z]', text)):
+    inside = [m[0] for m in re.finditer(r'[A-Z]\w*', text) if text[:m.start()].rstrip(' (-')[-1:] not in ('', '.', '!', '?')]
+    if posts and (copied or set(inside) - {'I', 'Fri', 'OK', 'TLDR', 'DM', 'FAQ', 'URL', 'GIF'}):
         return None  # A capital inside a sentence may be anyone's name; six of their words in a row are a quote.
     return text
 
@@ -336,7 +337,7 @@ def learn(db, body, now):
     """At most one lesson step, for the members whose messages showed it. A member adds or changes two a day, and nobody
     changes or drops one that others back."""
     guild, step, act = body.guild_id, body.lesson, body.lesson.action
-    proof = {**(body.shown_by if body.outcome in ('landed', 'missed') else {}), **body.told}
+    proof = body.told or (body.shown_by if body.outcome in ('landed', 'missed') else {})  # Never both: who only reacted doesn't back what another said.
     people = {u: body.author_revisions[u] for u in proof.values()}
     if act == 'none' or not people:
         return 'none'
@@ -488,7 +489,7 @@ def register(app, store, settings, auth, actor, chat_scope):
         with store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT id,body,previous FROM fri_lessons WHERE id=? AND guild_id=?', (body.id, body.guild_id)).fetchone()
-            text = row and (row['previous'] if by == 'undo' else wording(body.text, words(body.text)-words(row['body'])))
+            text = row and (row['previous'] if by == 'undo' else wording(body.text, words(body.text)-words(row['body']), (), ['']))
             if row and by == 'revise' and body.action == 'drop':
                 db.execute('DELETE FROM fri_lessons WHERE id=?', (row['id'],))
             elif text and not db.execute('SELECT 1 FROM fri_lessons WHERE guild_id=? AND topic=?', (body.guild_id, text.casefold())).fetchone():

@@ -42,12 +42,12 @@ INSTRUCTION = '''You are Fri, a deadpan, teasing friend in a small Discord serve
 fri_replies are yours (to: the member it answered; reactions: emoji counts), messages are the members', in order. Judge how your replies went.
 outcome: missed when a member corrects you, says that's not what they meant, asks again, or says it was too long, too much or unhelpful; landed when they
 laugh, thank you, use it or play along; ignored when nobody took it up; else unclear. Banter, roasting you back and playful insults aren't a miss.
-Someone in distress, or one person provoking you over and over, teaches nothing: unclear.
-A member telling something personal or sensitive about themselves isn't a reaction to your reply and gives no lesson.
+Someone in distress, one person provoking you over and over, or a member telling something personal or sensitive about themselves teaches nothing: unclear,
+shown_by and told empty, no lesson, also when they say how you should talk.
 shown_by: IDs of at most three messages that show it, from after the reply. told: IDs of at most three messages that tell you outright
 how to reply or what was wrong with an earlier reply, also one you just answered: "fri next time give me options", or a late "that was way too long" (replied_to:
-your old post it answers). Never a plain question, a request for one answer or an insult. relevant_lessons: IDs from that reply's lessons_used that are why it
-landed or missed; none if it was about something else, such as a wrong fact. labels: for a miss, what went wrong; else other and low.
+your old post it answers). All of them ask for the same, and the lesson is about that. Never a plain question, a request for one answer, banter, an insult
+or an order to always agree or talk in a silly way. relevant_lessons: IDs from that reply's lessons_used that are why it landed or missed; none if it was about something else, such as a wrong fact. labels: for a miss, what went wrong; else other and low.
 lesson: at most one, only when a message in shown_by or told clearly shows how to reply better next time, whatever that talk is about. add a new one; support one in
 lessons that says the same; change one that is off; drop one that made things worse; usually none, with empty id and text. text: one plain instruction to
 yourself on style or judgment, at most 160 letters. Your usual reply is already
@@ -120,9 +120,9 @@ def wait(fri, channel_id, look):
 
 def shared(text, heard, names):
     """The ordinary words from the chat that alone keep this lesson out. None if anything else does, or a name or something private may be among them."""
-    avoid = sorted(w for w in words(text) & {w for t in heard for w in words(t)} if not wording(text, [w], names)) if wording(text, (), names) else []
+    avoid = sorted(w for w in words(text) & {w for t in heard for w in words(t)} if not wording(text, [w], names)) if wording(text, (), names, ['']) else []
     near = [re.sub(r"(?i)\b(?:you|your|they|them|their|u|we|us)\b", '', t) for t in (text, *heard) if words(t) & set(avoid)]
-    return [] if re.search(r'[\w,] [A-Z]\w', text) or any(PRIVATE.search(t) for t in near) else avoid
+    return [] if any(PRIVATE.search(t) for t in near) else avoid
 
 
 async def look_back(fri, channel_id, turns):
@@ -158,21 +158,23 @@ async def look_back(fri, channel_id, turns):
         return
     agent.saw(map(int, ids))  # So an edit or a delete of one is marked while the look runs.
 
-    async def stopped():  # Nobody's words go to the model, or to a write, unless every author still lets them.
+    async def stopped():  # Nobody's words go to the model, or to a write, unless every author still lets them, and an old post only while all it drew on stands.
         checked = await fri.api('POST', '/agent/authors/check', {'guild_id': str(fri.guild_id), 'channel_id': str(getattr(channel, 'parent_id', None) or channel_id),
                                                                  'authors': [{'user_id': u, 'revision': r} for u, r in authors.items()]})
-        return checked.get('ok') is not True or shut() or taken(ids) or any(agent.forgotten.get(int(u), 0) != erasures.get(int(u), 0) for u in authors)
+        old = (await fri.api('POST', '/chat/messages/sources', {'guild_id': str(fri.guild_id), 'message_ids': sorted(behind)}))['messages'] if behind else {}
+        return checked.get('ok') is not True or not all(old.get(i, {}).get('verbatim') for i in behind) or shut() or taken(ids) or any(agent.forgotten.get(int(u), 0) != erasures.get(int(u), 0) for u in authors)
     agent.look_day = (day, count+1)
     known = (await fri.api('POST', '/agent/memory/lesson/list', agent.identity(fri.owner_id)))['items']
-    names, shown, used, notes = {u: f'member {n}' for n, u in enumerate(authors, 1)}, [], {}, []
+    behind, names, shown, used, notes = set(), {u: f'member {n}' for n, u in enumerate(authors, 1)}, [], {}, []
     for row, turn in zip(replies, looked):
         found = await channel.fetch_message(int(row['id']))
         shown.append({'id': row['id'], 'to': names[turn['user']], 'text': row['text'], 'reactions': reaction_counts(found) or [], 'lessons_used': turn['lessons']})
-    earlier = {}  # A message that answers an old post of Fri's is read with it, if the turn drew on that post: so its checks cover it.
+    earlier = {}  # A message that answers an old post of Fri's is read with it, if the turn drew on that post and it still stands (see stopped).
     for i, turn in ((i, turn) for turn in looked for i in turn['own'] if i in said):
         reference = getattr(await channel.fetch_message(int(i)), 'reference', None)
-        if reference and str(reference.message_id) in turn['ids'] and (old := await channel.fetch_message(reference.message_id)).author.id == fri.user.id:
+        if reference and len(behind) < 10 and str(reference.message_id) in turn['ids'] and (old := await channel.fetch_message(reference.message_id)).author.id == fri.user.id:
             earlier[i] = clean(old.content, 1800)
+            behind.add(str(old.id))
     result, _, status = await agent.run('summary', INSTRUCTION, {
         'fri_replies': shown, 'messages': [{'id': i, 'by': names[r['user_id']], 'text': r['text'], **({'replied_to': earlier[i]} if i in earlier else {})} for i, r in said.items()],
         'lessons': [{'id': row['id'], 'text': row['body']} for row in known]},
@@ -191,7 +193,7 @@ async def look_back(fri, channel_id, turns):
             if clean(post.content, 4000).startswith(row['text']) and str(post.author.id) == row['user_id']:
                 notes.append({'category': note['category'], 'note': note['note'][:400], 'said': post.content, 'source': discord_source(post).model_dump()})
     lesson, heard, spoke = result['lesson'], [*(r['text'] for r in [*replies, *said.values()]), *earlier.values()], sorted({r['name'] for r in said.values()})
-    if lesson['action'] in ('add', 'change') and (avoid := shared(lesson['text'][:400], [re.sub(rf'<@!?{fri.user.id}>|(?i:@fri\b)', '', t) for t in heard], spoke)):  # One try at other words; the controller checks those too. A ping of Fri itself names nobody.
+    if lesson['action'] in ('add', 'change') and (avoid := shared(lesson['text'][:400], [re.sub(rf'<@!?{fri.user.id}>|(?<!\w)(?i:@fri)(?!\w|[.-]\w)', '', t) for t in heard], spoke)):  # One try at other words; the controller checks those too. A ping of Fri itself names nobody.
         again, _, status = await agent.run('summary', REWORD, {'lesson': lesson['text'][:400], 'avoid': avoid}, obj({'text': STRING}),
                                            model='gpt-6.1-terra', effort='low', erased=stopped)
         lesson = {**lesson, 'text': again['text'] if status == 'completed' else ''}
@@ -202,7 +204,7 @@ async def look_back(fri, channel_id, turns):
         'server': all(turn['server'] for turn in looked) and server_wide(channel), 'outcome': result['outcome'], 'labels': result['labels'],
         'shown_by': shown_by, 'told': told, 'used': used, 'lesson': {**lesson, 'id': lesson['id'][:40], 'text': lesson['text'][:400]},
         'edited': [i for i in ids if edited(i)], 'read_at': began, 'heard': heard, 'names': spoke, 'notes': notes,
-        **{key: [e for e in result[key][:2] if 0 < len(e['topic'].strip()) <= 60 and 0 < len(e['body']) <= most] for key, most in (('lore', 240), ('self_model', 200))}})
+        **{key: [e for e in result[key][:2] if not behind and 0 < len(e['topic'].strip()) <= 60 and 0 < len(e['body']) <= most] for key, most in (('lore', 240), ('self_model', 200))}})
     if kept.get('check'):
         await self_check(fri, kept['check'])
 
