@@ -37,7 +37,7 @@ class Runner(runtime.Fri):
             self.jpcall_calls = self.jpcall_engine = None
         self.agent = SimpleNamespace(close=lambda: record('chat'))
         self.health = self.owner_reviews = SimpleNamespace(cancel=lambda: None)
-        self.watching = self.sign_in_notice = None
+        self.watching = self.sign_in_notice = self.deciding = None
     async def hang_up(self):
         await self.in_flight
         record('calls')

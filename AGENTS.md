@@ -50,8 +50,9 @@ Fri serves a private server of friends. The code is public only so others can ho
   commits, pushes and deployment without a second approval. Record exact SHAs, backups,
   health checks and rollback. A feature asked for in Discord is coded only
   after the owner approves the stored request. A fault in Gene that Fri notices or a member reports may
-  start a repair attempt by itself while the owner's coding switch is on (owner, 2026-12-28). Neither
-  merges or goes live without the owner's yes to the exact commit.
+  start a repair attempt by itself while the owner's coding switch is on (owner, 2026-12-28).
+  Since 2026-12-31 a proven repair of an existing feature may go live after Fri's own yes to the exact
+  commit, through the installer. Features, and everything Fri is unsure of, need the owner's yes.
 - Production changes go live when they are ready and agreed, at any hour, but not close to the daily
   backup (since 2026-12-31). Releases may follow one another once the one before is resumed or rolled
   back and healthy. If nothing switched, `resume-old` closes the batch. If a switch began and the evals

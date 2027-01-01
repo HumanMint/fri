@@ -23,7 +23,15 @@ def pending_review(job):
     return None
 
 
-def pending_notice(job):
+def pending_notice(job, fix=None):
+    """fix: Fri's own decision about a repair, if there is one (see repair_decisions)."""
+    state = fix and fix['state']
+    if state in ('deciding', 'yes') and job['state'] == 'review':
+        return None
+    if (state == 'taken_back' and job['state'] == 'rejected' or
+            state == 'live' and job['state'] in ('approved', 'deployed')):  # Merged and released later is no news.
+        fields = {key: fix[key] for key in ('job_id', 'state', 'sha', 'wrong', 'works', 'restart_s')}
+        return state, hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
     if review := pending_review(job):
         return review
     if job['state'] not in ('queued', 'building', 'approved', 'deploying', 'deployed',

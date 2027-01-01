@@ -797,8 +797,19 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
   goes to the owner instead.
 - **Starts after the owner's tap (Build it):** everything else, and a "fault" that turns out to be a new
   feature.
-- **Goes live after the owner's tap (Yes, ship it):** the exact commit in the question, whatever the worker
-  sent. The worker then marks its pull request, a maintainer's release takes it along, and the job counts as
+- **Goes live after Fri's own yes (since 2026-12-31):** a proven repair of the live version, while coding is on
+  and an installer runs on the host (its mark, `fix-installer.seen` beside the controller's database, is at most
+  15 minutes old). The owner's question waits up to an hour. Fri reads the exact commit from public GitHub, its
+  change and the changed code files whole (100,000 characters together at most), never the worker's summary, and
+  makes one model call: `claude-opus-5-6` at high, or `gpt-6.3-astra` at high when that gives no answer. A yes is stored for that commit in `repair_decisions`, and the empty file `fix-request` tells
+  the installer to look. The controller checks everything again before it stores the yes, and the installer before
+  it switches; the owner's No, a withdrawal or an erasure stop it until then, and coding turned off holds it. A no, an unsure
+  answer, silence, or a yes that couldn't go live within a day becomes the owner's question, with the reason.
+  Once the installer reports the fix live, the job is approved and its pull request goes to `main` as today;
+  `/fri` and Fri's answers already call it deployed. If the fix was taken back, the pull request is closed and
+  coding is off.
+- **Goes live after the owner's tap (Yes, ship it):** everything else, and every repair without an installer: the
+  exact commit in the question, whatever the worker sent. The worker then marks its pull request, a maintainer's release takes it along, and the job counts as
   live once the running release contains it.
 - **The owner's switch** (`/fri` → **Settings** → **Turn coding off/on**; the `paused` setting) stops new
   work; a running try finishes. Reports and requests still reach the owner.
@@ -813,7 +824,8 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
   `gene-fixes.json` in the data directory. It holds only the job, channel and message ids. Each
   error is watched once, for 3 days from when Gene posted it: filing the same error again through
   the other path opens a second job, and that one isn't watched. The `fixes` heartbeat stage reads
-  each watched job. Once the job is deployed and its commit is still the live release, Fri replies
+  each watched job. Once the job is deployed (or live by Fri's own yes)
+  and its commit is still the live release, Fri replies
   to Gene's message with one dry line, but only while proactive posts are on, the channel is still
   configured and sendable (an archived thread isn't reopened), nobody spoke there in the last
   60 s, and Gene's message still exists. The release and these gates are checked again after
@@ -827,8 +839,14 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
   through the same non-retrying send as one-off posts. A heartbeat waits up to 10 s on a pass and
   never cancels one stuck in a Discord rate limit: the stage reports `TimeoutError`, and the next
   heartbeat waits on that same pass.
-- **Tell reporter.** The owner's deployed DM for a repair a member reported (including one the owner
-  finished after its checks handed it over) gets a **Tell reporter** button while the report is
+- **Fixes Fri put live itself.** The owner gets one DM, "Fixed and live" or "Didn't work out", and none again when
+  the fix is merged and released. The line under the fault then says what works again, in Fri's own words, unless
+  those are over 60 characters or point at a person or a message: then it's the usual line.
+  A member who reported the fault gets that line as a reply to the report, by itself and once: with every check of
+  **Tell reporter** below, in a quiet moment, tried hourly for up to 3 days after the report.
+  Its entry in `gene-fixes.json` goes once the reply was sent or the report was erased.
+- **Tell reporter.** The owner's deployed DM for a repair a member reported
+  (including one the owner finished after its checks handed it over) gets a **Tell reporter** button while the report is
   still on record. A tap first reads Discord: Fri must
   be on with proactive posts on, the member still in the server, and the report still there and
   still theirs, in a configured channel Fri can post in and not an archived thread, or in their DM
