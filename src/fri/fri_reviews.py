@@ -19,6 +19,18 @@ HELD = {'none': 'saved. a maintainer has to look at this one.',
         'off': "coding is off, so i'll check this one when you turn it on.",
         'waiting': "an update is going out, so i'll check this one right after. nothing for you to do yet."}
 GAVE_UP = "couldn't fix this one. "
+# What became of a repair Fri said yes to itself (since 2026-12-31).
+OUTCOMES = {
+    'live': "**Fixed and live.** {wrong}i put it live myself, gene was away {away}. if something's off, turn coding off in "
+            '/fri, Settings, and tell your maintainer.',
+    'taken_back': "**Didn't work out.** i put a fix live and gene didn't take it well, so the old version is back. coding "
+                  'is off now: nothing starts by itself until you turn it on in /fri, Settings.'}
+
+
+def outcome_text(fix):
+    seconds, wrong = fix['restart_s'], discord.utils.escape_markdown((fix['wrong'] or '').rstrip('.'))
+    away = 'for a bit' if seconds is None else f'{seconds} seconds' if seconds < 120 else f'about {round(seconds/60)} minutes'
+    return OUTCOMES[fix['state']].format(wrong=wrong and wrong+'. ', away=away)
 
 
 def allowed_text(coding):
@@ -88,6 +100,13 @@ def review_message(notice, tell=False):
             from .fri_fixes import TellReporter
             view.add_item(TellReporter(job['id']))
         return embed, attachment, view
+    url = (job.get('proposal') or {}).get('url', '')
+    code = discord.ui.Button(label='See the code', url=url) if url.startswith('https://github.com/HumanMint/gene/') else None
+    if phase in OUTCOMES:
+        view = discord.ui.View(timeout=None)
+        if code and phase == 'live':
+            view.add_item(code)
+        return discord.Embed(description=outcome_text(notice['fix']), colour=0x5865F2), None, view
     intake, result = phase == 'intake', job.get('result') or ''
     if intake:
         title = 'Build this?'
@@ -96,6 +115,8 @@ def review_message(notice, tell=False):
         title = 'Ready to go live?'
         explanation = ('found the bug, fixed it' if job.get('kind') == 'repair' else 'built it') + (
             ', and a second agent checked it. all tests pass. ok to go live with the next update?')
+        if why := (notice.get('fix') or {}).get('reason'):
+            explanation += " i didn't do it by myself: "+discord.utils.escape_markdown(why)
     preview = discord.utils.escape_markdown(discord.utils.escape_mentions(job['body']))[:2200]
     embed = discord.Embed(title=title, description=explanation.strip()[:1200] + '\n\n**What was asked (untrusted)**\n' + preview,
                           colour=0x5865F2)
@@ -113,9 +134,8 @@ def review_message(notice, tell=False):
     view = discord.ui.View(timeout=None)
     for decision in ('a', 'x'):
         view.add_item(ReviewButton('i' if intake else 'r', decision, job['id'], reference))
-    url = (job.get('proposal') or {}).get('url', '')
-    if not intake and url.startswith('https://github.com/HumanMint/gene/'):
-        view.add_item(discord.ui.Button(label='See the code', url=url))
+    if not intake and code:
+        view.add_item(code)
     return embed, attachment, view
 
 
@@ -132,24 +152,31 @@ async def deliver_review(cog, notice):
             previous = await channel.fetch_message(int(notice['message_id']))
         except discord.NotFound:
             pass
-    from .fri_fixes import offers_tell
-    job = notice['job']
-    news = notice['phase'] != 'status' or (job['state'] in ('deployed', 'closed', 'failed', 'needs_attention') and
-                                           not job['source_id'].startswith('erased:'))
-    embed, attachment, view = review_message(notice, tell=offers_tell(cog, notice))
+    from .fri_fixes import SOURCE, offers_tell, save
+    job, tell = notice['job'], offers_tell(cog, notice)
+    outcome = notice['phase'] in OUTCOMES
+    if outcome and (tell or job['source_id'].startswith('erased:')):  # Fri tells the reporter itself (see fri_fixes).
+        source = SOURCE.fullmatch(job['source_url'])  # None once erased, which ends the watch.
+        save(cog, job['id'], source and {'channel_id': source['channel'], 'message_id': source['message'], 'marked': True, 'tell': True})
+    news = not notice['told'] if outcome else notice['phase'] != 'status' or (
+        job['state'] in ('deployed', 'closed', 'failed', 'needs_attention') and not job['source_id'].startswith('erased:'))
+    embed, attachment, view = review_message(notice, tell=tell)
     try:
         if previous and previous.author.id != cog.user.id:
             raise ValueError('Review message is not authored by Fri')
         if previous and not news:
-            return await previous.edit(content=None, embed=embed, attachments=[attachment], view=view,
+            return await previous.edit(content=None, embed=embed, attachments=[attachment] if attachment else [], view=view,
                                        allowed_mentions=NO_MENTIONS)
-        message = await channel.send(embed=embed, file=attachment, view=view, allowed_mentions=NO_MENTIONS)
+        message = await channel.send(embed=embed, file=attachment, view=view, allowed_mentions=NO_MENTIONS,
+                                     # Discord drops a second one when Fri stopped before the first was noted.
+                                     **({'nonce': notice['reference'][:25]} if outcome else {}))
         if previous:
             with contextlib.suppress(discord.HTTPException):
                 await previous.delete()
         return message
     finally:
-        attachment.close()
+        if attachment:
+            attachment.close()
 
 
 async def notify_owner(cog):

@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from weakref import WeakSet, finalize
 
+from . import repair_decisions as decisions
 from .fri_agent_store import initialize
 from .fri_context import ChatSource
 from .fri_memory import CONVERSATION_ONLY, TTL, personal_note
@@ -233,6 +234,7 @@ class Store:
             ''')
             from .repair_store import initialize as initialize_repairs
             initialize_repairs(db)
+            decisions.initialize(db)
             from .requester_notices import initialize as initialize_requester_notices
             initialize_requester_notices(db)
             from .runtime_state import initialize as initialize_runtime_state
@@ -501,6 +503,7 @@ class Store:
         """Lease one current review notification, retaining message IDs across phases/restarts."""
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
+            decisions.settle(self, db)
             now = time.time()
             # A repair its checks handed to the owner is a feature job by then, with no intake approval;
             # repair intake recorded it, so the owner still hears how the release they approved went.
@@ -510,7 +513,7 @@ class Store:
                               (now - 7 * 86400,)).fetchall()
             for row in rows:
                 job = self._job(row)
-                current = pending_notice(job)
+                current = pending_notice(job, fix := decisions.found(db, job['id']))
                 if not current:
                     continue
                 phase, reference = current
@@ -525,7 +528,9 @@ class Store:
                            'ON CONFLICT(job_id) DO UPDATE SET phase=excluded.phase,reference=excluded.reference,'
                            'lease=excluded.lease,lease_until=excluded.lease_until,delivered=0,retry_at=0',
                            (job['id'], phase, reference, lease, now + 120))
-                return {'job': job, 'phase': phase, 'reference': reference, 'lease': lease, 'coding': self.coding(db),
+                # told: this outcome reached the owner before, so an erasure since only edits that message.
+                extra = {'fix': fix, 'told': bool(notice and notice['phase'] == phase and notice['delivered'])} if fix else {}
+                return {**extra, 'job': job, 'phase': phase, 'reference': reference, 'lease': lease, 'coding': self.coding(db),
                         'channel_id': notice['channel_id'] if notice else None,
                         'message_id': notice['message_id'] if notice else None}
             return None
@@ -619,7 +624,7 @@ class Store:
                 # What earlier checks found, in the checking agent's words, so a second report of one fault ends early.
                 # One that points at a person or a message stays here.
                 found = [(other['state'], (other['proposal'] or {}).get('summary') or other['result'])
-                    for other in map(self._job, db.execute(
+                    for other in (decisions.shown(db, self._job(row)) for row in db.execute(
                         'SELECT j.* FROM jobs j JOIN repair_jobs r ON r.job_id=j.id WHERE j.id!=? AND j.created>? AND '
                         'j.source_id NOT LIKE "erased:%" AND j.state NOT IN ("queued","building") ORDER BY j.created DESC '
                         'LIMIT 10', (job['id'], time.time() - 14 * 86400)))]
@@ -650,7 +655,8 @@ class Store:
     WHY = {'feature': 'new feature, not a bug. ', 'works_as_designed': 'not a bug: ', 'duplicate': 'reported before: '}
 
     def finish_build(self, job_id, lease, proposal: dict | None, error: str = '', outcome='failed'):
-        """A finished change always waits for the owner's yes to its exact commit, whatever the worker sent."""
+        """A finished change always waits for a yes to its exact commit, whatever the worker sent: the owner's, or since
+        2026-12-31 Fri's own to a repair of the live version, where an installer runs."""
         from .repair_policy import checked
         from .repair_store import escalate, record
         with self.connection() as db:
@@ -680,6 +686,8 @@ class Store:
             db.execute('UPDATE jobs SET state=?,proposal=?,result=?,progress=NULL,updated=? WHERE id=?',
                        (state, json.dumps(proposal) if proposal else None, clean(error), time.time(), job_id))
             self._audit(db, 'worker', 'review' if proposal else outcome, job_id)
+            if proposal:
+                decisions.start(self, db, self._job(db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()))
             if not proposal and outcome == 'feature':
                 escalate(self, db, job_id, error)
 
@@ -704,6 +712,8 @@ class Store:
             db.execute('UPDATE jobs SET state=?,proposal=?,approved_sha=?,result=?,updated=? WHERE id=?',
                        (state, json.dumps(proposal), self._setting(db, 'active_sha') if outcome == 'live' else job['approved_sha'],
                         job['result'] if outcome != 'changed' else
+                        "this fix is live, but gene's next version changed the same spot. a maintainer has to add it there "
+                        'before the next update.' if not refused and decisions.live(db, job) else
                         'gene changed in the meantime, so this fix no longer fits.' if not refused else
                         'the request was withdrawn, but its change is already in gene. it stays unless you want it out.'
                         if job['source_id'].startswith('erased:') else
@@ -1062,7 +1072,7 @@ class Store:
                 item['withdrawn'] = True
             elif conversation.startswith('private:') and row['attributed'] and row['provenance'] == '[]':
                 item['title'] = clean((row['body'] or '').strip().split('\n')[0], 100)
-            requests.append(item)
+            requests.append(decisions.shown(db, item))
         return requests
 
     @staticmethod
@@ -1243,8 +1253,9 @@ class Store:
                        'source_url="",source_id=?,result="",proposal=?,'
                        'lease=CASE WHEN state="building" THEN NULL ELSE lease END,'
                        'progress=CASE WHEN state="building" THEN NULL ELSE progress END,'
-                       'state=CASE WHEN state IN ("awaiting_owner","queued","building","review","approved") '
-                       'THEN "rejected" ELSE state END WHERE id=?',
+                       # A fix Fri put live stays approved, so it still reaches main.
+                       'state=CASE WHEN state IN ("awaiting_owner","queued","building","review","approved") AND NOT EXISTS '
+                       '(SELECT 1 FROM repair_decisions d WHERE d.job_id=jobs.id AND d.state="live") THEN "rejected" ELSE state END WHERE id=?',
                        (user, text, time.time(), 'erased:' + row['id'], json.dumps(proposal) if proposal else None, row['id']))
             # Its reply to the reporter keeps only that it was told, so it's never told twice (gene #139). A reply
             # still on its way keeps its lease: recording it then finds the report gone and never keeps its link.

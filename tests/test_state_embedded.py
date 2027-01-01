@@ -273,7 +273,7 @@ class Runner(runtime.Fri):
         self.tree.sync = lambda **k: asyncio.sleep(0)  # No Discord here.
         self.watcher = SimpleNamespace(due=lambda: False)
         self.health = self.owner_reviews = SimpleNamespace(cancel=lambda: None, start=lambda: None)
-        self.watching = self.sign_in_notice = self.agent = None
+        self.watching = self.sign_in_notice = self.deciding = self.agent = None
         self.jpcall_calls = self.jpcall_engine = self.jpcall_config = None
     def add_view(self, *a, **k): pass
     def add_dynamic_items(self, *a, **k): pass

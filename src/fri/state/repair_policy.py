@@ -1,4 +1,4 @@
-"""What the coding worker must prove before the owner is asked about its change."""
+"""What the coding worker must prove before the owner, or Fri itself for a repair, decides on its change."""
 
 import re
 
