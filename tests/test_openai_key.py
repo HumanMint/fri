@@ -548,6 +548,8 @@ def test_the_backup_follows_the_claude_model(key, monkeypatch, stored, effort, c
     assert route({**config, **CLAUDE}, stored, effort) == [('claude', claude_model, effort), ('chatgpt', *backup)]
     guard = {**config, 'provider': 'chatgpt', 'claude_spend_guard': True}
     assert route(guard, stored, effort) == route({**guard, 'model_provider': 'claude'}, stored, effort) == [('chatgpt', *backup)]
+    kept = route({**config, **CLAUDE, 'keep_effort': True}, stored, effort)
+    assert kept == [('claude', claude_model, effort), ('chatgpt', backup[0], effort)]
     plan = ('chatgpt', stored, effort)
     assert route({**guard, 'model_provider': 'chatgpt'}, stored, effort) == [plan]  # The owner chose OpenAI.
     assert route({**config, **OPENAI}, stored, effort) == route(config, stored, effort) == [plan, ('claude', claude_model, effort)]
@@ -604,6 +606,39 @@ def test_run_tells_which_model_answered(claude, key, down, label):  # noqa: F811
     agent, answered = an_agent(openai(answer('background'))[0], state, state), []
     assert asyncio.run(agent.run('summary', 'Check.', {}, SCHEMA, model=SOL, effort='high', answered=answered))[2] == 'completed'
     assert answered == label
+
+
+async def error_diagnosis(agent):
+    channel = SimpleNamespace(id=1, guild=SimpleNamespace(id=123))
+    agent.fri.get_channel, agent.fri.guild_id, agent.allowed = lambda _: channel, 123, lambda _: True
+    await agent.investigate(1, {'id': '5', 'text': 'Track stuck'})
+
+
+async def report_diagnosis(agent):
+    report = SimpleNamespace(id=5, author=SimpleNamespace(id=20), webhook_id=None, content='gene is down')
+    report.channel = SimpleNamespace(fetch_message=AsyncMock(return_value=report))
+    agent.fri.api.side_effect = None
+    agent.fri.api.return_value = {'revision': 0, 'receipts': [], **CLAUDE, **agent.state}
+    actions, run = Actions(agent, 20, 0, True), agent.run
+    actions.event, actions.message, actions.scope = report, report.content, {}
+    actions.channels, actions.fenced = AsyncMock(return_value=['1']), AsyncMock()
+
+    async def triaged(role, *args, **options):
+        return ({'action': 'investigate', 'source_id': '5'}, {}, 'completed') if role == 'attention' else await run(role, *args, **options)
+    agent.run = triaged
+    result = await actions.diagnose()
+    assert (result['diagnosis_model'], result['diagnosis_effort']) == (ASTRA, 'high')
+
+
+@pytest.mark.parametrize('guarded', [False, True])
+@pytest.mark.parametrize('diagnosis', [error_diagnosis, report_diagnosis])
+def test_both_diagnoses_of_gene_ask_the_backup_at_high(claude, key, diagnosis, guarded):  # noqa: F811
+    FakeClaude.outcome = limited()
+    chat, sent = openai(answer('background'))
+    state = {'provider': 'chatgpt' if guarded else 'claude', 'model_provider': 'claude', 'claude_spend_guard': guarded}
+    asyncio.run(diagnosis(an_agent(chat, state, state)))
+    assert [(body(request)['model'], body(request)['reasoning']['effort']) for request in sent] == [(ASTRA, 'high')]
+    assert len(FakeClaude.requests) == (0 if guarded else 1)
 
 
 @pytest.mark.parametrize('with_key', [True, False])
