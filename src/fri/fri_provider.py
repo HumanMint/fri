@@ -7,8 +7,8 @@ from .private_files import private_json
 # The plan's tiers on Claude; the effort name carries over unchanged.
 TIERS = {'gpt-6.2-sol': 'claude-opus-5-6', 'gpt-6.1-sol': 'claude-opus-5-6',
          'gpt-6.1-terra': 'claude-sonnet-5-6', 'gpt-6-luna': 'claude-haiku-5-5'}
-# With an OpenAI API key, the backup for each Claude family and the effort it always runs at (None: the call's own).
-BACKUPS = {'opus': ('gpt-6.3-astra', None), 'sonnet': ('gpt-6.2-sol', 'medium'), 'haiku': ('gpt-6.1-terra', 'medium')}
+# With an OpenAI API key, the backup for each Claude family and the effort it always runs at.
+BACKUPS = {'opus': ('gpt-6.3-astra', 'low'), 'sonnet': ('gpt-6.2-sol', 'medium'), 'haiku': ('gpt-6.1-terra', 'medium')}
 # Dollars per million tokens: input, output, cache read, cache write (5 minutes). Web search is $10 per 1,000.
 # OpenAI's are for up to 272K input tokens; Fri never sends more.
 PRICES = {'claude-opus-5-6': (4.0, 20.0, 0.20, 5.0), 'claude-sonnet-5-6': (2.0, 10.0, 0.10, 2.5),
@@ -54,8 +54,7 @@ def route(config, plan_model, effort):
     plan, guarded = ('chatgpt', plan_model, effort), config.get('claude_spend_guard') is True
     claude = ('claude', config.get('claude_chat_model') or TIERS.get(plan_model, 'claude-opus-5-6'), effort)
     if keyed() and (config.get('provider') == 'claude' or guarded and config.get('model_provider') != 'chatgpt'):
-        model, fixed = next((BACKUPS[family] for family in BACKUPS if family in claude[1]), BACKUPS['opus'])
-        plan = ('chatgpt', model, fixed or effort)
+        plan = ('chatgpt', *next((BACKUPS[family] for family in BACKUPS if family in claude[1]), BACKUPS['opus']))
     if guarded:
         return [plan]
     return [claude, plan] if config.get('provider') == 'claude' else [plan, claude]
