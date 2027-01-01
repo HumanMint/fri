@@ -989,7 +989,7 @@ due reminder or task back. `tasks` is the delivery of scheduled tasks (`remind`,
 replies thrown away as unreadable, by stage or reason, error type, file and function, never by text or values; trouble
 outside Fri (the controller, Discord, the network, timeouts) doesn't count. The same fault counts at most once in ten
 minutes and is told at 3 within 24 hours, or at 6 for replies lost to the model's ordinary slips, such as unreadable JSON. Each fault
-goes out once per live version, in at most one DM a day with up to five faults; the rest wait for the next. `own-trouble.json` in
+goes out once per live version, in at most one DM a day; what doesn't fit one message waits for the next. `own-trouble.json` in
 Fri's data folder keeps what was told and when; if it's missing or unreadable, Fri starts afresh and may repeat one.
 A DM that can't be sent is logged by type, retried after ten minutes and leaves the heartbeat healthy. It doesn't
 notice failing commands, buttons or web lookups, a reply that hangs, or an unreadable answer when attention decides

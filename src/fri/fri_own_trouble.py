@@ -23,11 +23,6 @@ ENOUGH, ENOUGH_SLIPS = 3, 6  # Told at this count; the second is for replies los
 OUTSIDE = (UserFeedbackCheckFailure, discord.DiscordException, httpx.HTTPError, aiohttp.ClientError, ConnectionError, TimeoutError)
 ACTIONS = ('Invalid or unavailable action', 'More than one tool call', 'Exactly one tool call at a time',
            'A tool call without its stop')
-WHY = {  # Why a reply was thrown away, by ChatResult.detail; any other: it came in a form Fri can't send.
-    **dict.fromkeys(ACTIONS, 'the model asked for an action in a way i couldn\'t use.'),
-    'JSONDecodeError': 'the model\'s answer wasn\'t readable.',
-    'This turn needs a text response or action': 'it had no words where words were needed.',
-    'Invalid draft once its links are checked': 'the request in it didn\'t fit anymore once i had checked its links.'}
 SEEN, TOLD = {}, {}  # When each fault was counted; what the owner was told, as in the file, and the last try.
 
 
@@ -50,13 +45,13 @@ def note(kind, reason, exc):
 def message(faults, version):
     told, small = [], []
     for (kind, reason, file, function), count in faults.items():
-        what, why = f'one of my background checks broke at least {count} times today.', 'i can\'t tell from here.'
         if kind == 'reply':
-            what = f'i had to throw away at least {count} replies today.'
-            why = WHY.get(reason, 'the answer came in a form i can\'t send.')
-        told.append(f'{what}\nwhy: {why}')
-        name = reason if reason.isidentifier() else 'Refused'  # A fixed text is always a Refused.
-        small.append('-# '+discord.utils.escape_markdown(' · '.join((name, kind, file, function, version[:7]))))
+            told.append(f'i had to throw away at least {count} replies today.')
+            where = (reason, file, function, version[:7])
+        else:
+            told.append(f'one of my background checks broke at least {count} times today.')
+            where = (reason, kind, file, function, version[:7])
+        small.append('-# '+discord.utils.escape_markdown(' · '.join(where)))
     return '\n'.join(['something in me keeps failing: '+'\nalso: '.join(told), *small])
 
 
@@ -80,9 +75,10 @@ async def check(fri):
     for fault, times in SEEN.items():
         count = sum(at > now-DAY for at in times)
         slip = fault[0] == 'reply' and (fault[1] in ACTIONS or fault[1].isidentifier())  # Or only a type's name.
-        if count >= (ENOUGH_SLIPS if slip else ENOUGH) and ' '.join((version, *fault)) not in TOLD['faults']:
+        if count < (ENOUGH_SLIPS if slip else ENOUGH) or ' '.join((version, *fault)) in TOLD['faults']:
+            continue
+        if len(message({**new, fault: count}, version)) <= 2000:  # One that doesn't fit waits for the next DM.
             new[fault] = count
-    new = dict(list(new.items())[:5])  # What fits one message; the rest goes the next day.
     if not new:
         return
     TOLD['tried'] = now

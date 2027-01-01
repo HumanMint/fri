@@ -15,7 +15,7 @@ from compat_tests.test_fri_heartbeat import heartbeat  # noqa: F401
 from fri import fri_chat, fri_own_trouble
 from fri.fri_chat import ChatResult, Refused, invalid, parse_reply, parse_tool_call
 from fri.fri_errors import ControllerRejected, ControllerUnavailable
-from fri.fri_own_trouble import ACTIONS, DAY, ENOUGH, ENOUGH_SLIPS, GAP, WHY, check, message, note
+from fri.fri_own_trouble import ACTIONS, DAY, ENOUGH, ENOUGH_SLIPS, GAP, check, note
 from fri.fri_times import render_tree
 
 SECRET = 'ada said the party is on friday'
@@ -66,8 +66,7 @@ def test_three_thrown_away_replies_are_told(fri, clock):
         assert parse_reply(ChatResult(), json.dumps(answer), {}).detail == REFUSED
     asyncio.run(check(fri))
     assert sent(fri) == ['something in me keeps failing: i had to throw away at least 3 replies today.\n'
-                         'why: it had no words where words were needed.\n'
-                         '-# Refused · reply · fri_chat.py · parse_reply · 16a935e']
+                         '-# '+REFUSED+' · fri_chat.py · parse_reply · 16a935e']
     assert fri.owner.send.await_args.kwargs['suppress_embeds'] is True
     assert fri.owner.send.await_args.kwargs['allowed_mentions'].to_dict() == {'parse': []}
 
@@ -84,7 +83,7 @@ def test_a_failed_stage_is_told_with_where_it_broke(heartbeat, fri, clock):  # n
     (_, _, file, function), = fri_own_trouble.SEEN
     assert (file, function) == ('state/privacy.py', 'clean')
     assert sent(fri) == ['something in me keeps failing: one of my background checks broke at least 3 times today.\n'
-                         "why: i can't tell from here.\n-# KeyError · memes · state/privacy.py · clean · 16a935e"]
+                         '-# KeyError · memes · state/privacy.py · clean · 16a935e']
 
 
 def test_several_faults_share_one_message(fri, clock):
@@ -94,25 +93,21 @@ def test_several_faults_share_one_message(fri, clock):
     asyncio.run(check(fri))
     assert sent(fri) == [
         'something in me keeps failing: one of my background checks broke at least 3 times today.\n'
-        "why: i can't tell from here.\n"
         'also: i had to throw away at least 3 replies today.\n'
-        'why: the answer came in a form i can\'t send.\n'
-        '-# KeyError · memes · fri_chat.py · invalid · 16a935e\n-# Refused · reply · fri_chat.py · invalid · 16a935e']
+        '-# KeyError · memes · fri_chat.py · invalid · 16a935e\n-# Invalid notes · fri_chat.py · invalid · 16a935e']
 
 
-def test_five_of_the_longest_fit_one_message_and_the_rest_waits_a_day(fri, clock):
-    longest = max((('reply', reason, 'f'*50, '_'*60) for reason in WHY), key=lambda f: len(message({f: 144}, 'a'*7)))
-    assert len(message({(*longest[:3], longest[3]+str(n)): 144 for n in range(5)}, 'a'*40)) <= 2000
-    kinds = ['presence', 'posts', 'reminders', 'tasks', 'reports', 'memes']
-    for kind in kinds:
-        fri_own_trouble.SEEN[kind, 'KeyError', 'x.py', 'y'] = [clock.at]*3
-    asyncio.run(check(fri))
-    clock.at += DAY
-    for kind in kinds:
-        fri_own_trouble.SEEN[kind, 'KeyError', 'x.py', 'y'] = [clock.at]*3
-    asyncio.run(check(fri))
+def test_what_does_not_fit_one_message_waits_for_the_next(fri, clock):
+    faults = [('memes', 'KeyError', 'x.py', f'{n:_>150}') for n in range(12)]
+    for day in (1, 2):
+        fri_own_trouble.SEEN.update({fault: [clock.at]*3 for fault in faults})
+        asyncio.run(check(fri))
+        assert len(sent(fri)) == day and len(fri.owner.send.await_args.args[0]) <= 2000
+        assert len(json.loads((fri.data/'own-trouble.json').read_text())['faults']) == sum(t.count('-# ') for t in sent(fri))
+        clock.at += DAY
     first, second = sent(fri)
-    assert first.count('why: ') == 5 and second.count('why: ') == 1 and ' · memes · ' in second
+    told = [line for text in (first, second) for line in text.splitlines() if line.startswith('-# ')]
+    assert 1 < first.count('-# ') < len(faults) and len(told) == len(set(told))
 
 
 def test_a_fault_counts_once_in_ten_minutes(clock):
@@ -275,11 +270,11 @@ def test_nothing_private_reaches_the_message_the_log_or_the_file(heartbeat, fri,
     assert len(counts()) == 5
     asyncio.run(check(fri))
     text, = sent(fri)
-    assert text.count('why: ') == 5
+    assert text.count('-# ') == 5
     for place in (text, caplog.text, (fri.data/'own-trouble.json').read_text(), repr(fri_own_trouble.SEEN)):
         assert SECRET not in place
 
 
-def test_the_reasons_with_words_are_still_the_ones_replies_are_refused_with():
+def test_the_models_slips_are_still_reasons_replies_are_refused_with():
     source = Path(fri_chat.__file__).read_text()
-    assert all(f"Refused('{reason}')" in source for reason in WHY if reason != 'JSONDecodeError')
+    assert all(f"Refused('{reason}')" in source for reason in ACTIONS)
