@@ -144,9 +144,10 @@ def test_no_third_model_is_asked(agent, monkeypatch, answers):
     assert {row[:3] for row in asked} == {OPUS, ASTRA}
 
 
-def test_a_yes_from_a_weaker_model_does_not_count(agent, monkeypatch):
+@pytest.mark.parametrize('weaker', [('claude', 'claude-sonnet-5-6', 'high'), ('chatgpt', 'gpt-6.3-astra', 'low')])
+def test_a_yes_from_a_weaker_model_or_effort_does_not_count(agent, monkeypatch, weaker):
     model(monkeypatch, YES, YES)
-    monkeypatch.setattr(fri_agent_model, 'route', lambda *_: [('claude', 'claude-sonnet-5-6', 'high')])
+    monkeypatch.setattr(fri_agent_model, 'analysis_order', lambda *_: [weaker])
     assert not asyncio.run(judge(agent, JOB, READ))['yes']
 
 

@@ -68,17 +68,15 @@ async def change(job, transport=None):
 async def judge(agent, job, diff):
     """One answer from the strongest model, or its backup when it gives none. No other model may say yes."""
     data = {'assessment': job['assessment'], **diff, 'checkers': job['checkers']}
-    for spent in (False, True):  # True: only the backup.
+    for provider in ('claude', 'chatgpt'):  # One at a time: the backup is asked at this effort, not at its usual low one.
         answered = []
         options = await agent.analysis_options('investigation', answered=answered)
-        options['provider_config'] = {'provider': 'claude', 'claude_chat_model': REVIEW_MODEL, 'claude_spend_guard': spent}
+        options.update(provider=provider, provider_config={'provider': 'claude', 'claude_chat_model': REVIEW_MODEL})
         value, _, status = await analyze(agent.fri.chat, INSTRUCTION, data, BACKUP, REVIEW_EFFORT, SCHEMA, **options)
         if status == 'completed' and answered in ([REVIEW_MODEL, REVIEW_EFFORT], [BACKUP, REVIEW_EFFORT]):
             yes = [value[key] for key in ('fixes_report', 'small', 'anything_worse', 'decision')] == ['yes', 'yes', 'no', 'yes']
             told = {key: value[key] for key in ('reason', 'wrong', 'works')}
             return {'yes': yes, **told} if yes or value['decision'] != 'yes' else {'yes': False}  # Its reason is for a yes.
-        if answered[:1] == [BACKUP]:
-            break
     return {'yes': False, 'reason': "i couldn't get a clear answer about it."}
 
 

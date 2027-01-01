@@ -130,10 +130,10 @@ def test_a_backup_call_signs_in_with_the_key_and_never_the_plan(claude, key, cli
     result, seen = ask(client, chat)
     [request] = sent
     assert request.headers['authorization'] == 'Bearer ' + KEY
-    assert (body(request)['model'], body(request)['reasoning']) == (ASTRA, {'effort': 'high'})
+    assert (body(request)['model'], body(request)['reasoning']) == (ASTRA, {'effort': 'low'})
     assert (result.status if client == 'reply' else result[2]) == 'completed'
     assert [(a[0], a[1], a[2], a[4]) for a in seen] == [
-        ('claude', 'claude-opus-5-6', 'high', 'rate_limited'), ('chatgpt', ASTRA, 'high', None)]
+        ('claude', 'claude-opus-5-6', 'high', 'rate_limited'), ('chatgpt', ASTRA, 'low', None)]
     assert seen[1][3].model == ASTRA
 
 
@@ -537,11 +537,11 @@ def test_a_receipt_carries_a_cost_whenever_there_is_one(tmp_path):
 
 # Which model backs up which.
 @pytest.mark.parametrize('stored,effort,chosen,backup', [
-    (SOL, 'high', '', (ASTRA, 'high')), ('gpt-6.1-sol', 'medium', '', (ASTRA, 'medium')),
-    ('gpt-synthetic', 'high', '', (ASTRA, 'high')), (TERRA, 'medium', '', (SOL, 'medium')),
+    (SOL, 'high', '', (ASTRA, 'low')), ('gpt-6.1-sol', 'medium', '', (ASTRA, 'low')),
+    ('gpt-synthetic', 'high', '', (ASTRA, 'low')), (TERRA, 'medium', '', (SOL, 'medium')),
     ('gpt-6-luna', 'low', '', (TERRA, 'medium')), ('gpt-6-luna', 'medium', '', (TERRA, 'medium')),
-    (SOL, 'high', 'claude-opus-5-5', (ASTRA, 'high')), (SOL, 'high', 'claude-sonnet-5-5', (SOL, 'medium')),
-    (SOL, 'high', 'claude-sonnet-5-6', (SOL, 'medium')), (SOL, 'high', 'claude-future-9', (ASTRA, 'high'))])
+    (SOL, 'high', 'claude-opus-5-5', (ASTRA, 'low')), (SOL, 'high', 'claude-sonnet-5-5', (SOL, 'medium')),
+    (SOL, 'high', 'claude-sonnet-5-6', (SOL, 'medium')), (SOL, 'high', 'claude-future-9', (ASTRA, 'low'))])
 def test_the_backup_follows_the_claude_model(key, monkeypatch, stored, effort, chosen, backup):
     config = {'claude_chat_model': chosen}
     claude_model = chosen or TIERS.get(stored, 'claude-opus-5-6')
@@ -596,7 +596,7 @@ def test_when_the_state_cannot_be_read_the_backup_alone_answers(claude, key, sta
     assert [body(request)['model'] for request in sent] == [model] and FakeClaude.requests == []
 
 
-@pytest.mark.parametrize('down,label', [(False, ['claude-opus-5-6', 'high']), (True, [ASTRA, 'high'])])
+@pytest.mark.parametrize('down,label', [(False, ['claude-opus-5-6', 'high']), (True, [ASTRA, 'low'])])
 def test_run_tells_which_model_answered(claude, key, down, label):  # noqa: F811
     FakeClaude.outcome = limited() if down else message('{"answer": "ok"}')
     state = {'provider': 'claude', 'model_provider': 'claude'}
@@ -677,9 +677,9 @@ CHOSE_OPENAI = {'provider': 'chatgpt', 'model_provider': 'chatgpt'}
 
 
 @pytest.mark.parametrize('with_key,state,lines', [
-    (True, {}, ['Chat: **claude-opus-5-6** · high · Claude API', 'Backup: **gpt-6.3-astra** · high · OpenAI API']),
+    (True, {}, ['Chat: **claude-opus-5-6** · high · Claude API', 'Backup: **gpt-6.3-astra** · low · OpenAI API']),
     (False, {}, ['Chat: **claude-opus-5-6** · high · Claude API', 'Backup: **gpt-6.2-sol** · high · ChatGPT plan']),
-    (True, GUARDED, ['Chat: **gpt-6.3-astra** · high · OpenAI API']),
+    (True, GUARDED, ['Chat: **gpt-6.3-astra** · low · OpenAI API']),
     (False, GUARDED, ['Chat: **gpt-6.2-sol** · high · ChatGPT plan']),
     (True, CHOSE_OPENAI, ['Chat: **gpt-6.2-sol** · high · OpenAI API', 'Backup: **claude-opus-5-6** · high · Claude API'])])
 def test_status_and_the_chat_model_card_name_what_answers(monkeypatch, request, with_key, state, lines):
@@ -693,7 +693,7 @@ def test_status_and_the_chat_model_card_name_what_answers(monkeypatch, request, 
 
 
 @pytest.mark.parametrize('with_key,state,line', [
-    (True, {}, 'Chat: **gpt-6.3-astra** · high · OpenAI API'), (False, {}, 'Chat: **gpt-6.2-sol** · high · ChatGPT plan'),
+    (True, {}, 'Chat: **gpt-6.3-astra** · low · OpenAI API'), (False, {}, 'Chat: **gpt-6.2-sol** · high · ChatGPT plan'),
     (True, CHOSE_OPENAI, 'Chat: **gpt-6.2-sol** · high · OpenAI API'),
     (False, CHOSE_OPENAI, 'Chat: **gpt-6.2-sol** · high · ChatGPT plan')])
 def test_neither_card_names_claude_as_answering_while_it_is_skipped(monkeypatch, request, with_key, state, line):

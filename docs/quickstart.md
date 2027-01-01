@@ -26,7 +26,7 @@ production setup aren't part of it; see [What's left out](#whats-left-out).
 
 - **OpenAI API key (optional).** With `FRI_OPENAI_KEY_FILE` set, Fri's OpenAI calls use that key, billed per
   call, instead of the plan. While Claude is the chosen provider, the backup follows the Claude model: Opus →
-  `gpt-6.3-astra` at the same effort, Sonnet → `gpt-6.2-sol` at medium, Haiku → `gpt-6.1-terra` at medium.
+  `gpt-6.3-astra` at low, Sonnet → `gpt-6.2-sol` at medium, Haiku → `gpt-6.1-terra` at medium.
   Without the setting, the plan is used.
 
 Configure Claude and OpenAI, and a billing or auth failure on Claude falls over to OpenAI on its own. Without either,
