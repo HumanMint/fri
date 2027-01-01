@@ -20,6 +20,7 @@ from .fri_links import EMPTY as LINK_EMPTY
 from .fri_links import link_posts
 from .fri_memory import CATEGORIES, units
 from .fri_outcomes import shorten
+from .fri_own_trouble import note
 from .fri_provider import BACKUPS, TIERS, Failover, call, cost_micros, keyed, route
 from .fri_times import ASK as TIME_ASK
 from .fri_times import prose, render_tree, said_at
@@ -270,6 +271,7 @@ def invalid(result, exc):
     # Only the parsers' own fixed reasons; any other error (JSON, pydantic, a URL's port) may quote the output.
     result.detail = str(exc) if type(exc) is Refused else type(exc).__name__
     LOG.info('Model output refused: %s', result.detail)
+    note('reply', result.detail, exc)
     return result
 
 
