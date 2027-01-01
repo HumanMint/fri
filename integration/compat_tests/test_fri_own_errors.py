@@ -246,7 +246,7 @@ def own_fix(**extra):
 @pytest.mark.parametrize('owner_only', [True, False])
 def test_the_owner_is_asked_about_fris_own_fix_in_these_words(owner_only):
     async def scenario():
-        embed, labels = said(own_fix(owner_only=owner_only, small=True))
+        embed, labels = said(own_fix(owner_only=owner_only))
         assert embed.to_dict() == {'type': 'rich', 'flags': 0, 'title': 'A fix for me, your call', 'color': 0x5865F2,
             'description': 'a reminder said the wrong hour. now it says the right one.\n'
                            '**tested:** a new test failed before the fix and passes now, all other tests pass, and a second '

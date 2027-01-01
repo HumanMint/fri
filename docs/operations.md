@@ -826,8 +826,9 @@ Since 2027-01-01 the same worker can be given jobs about Fri's own code. They sh
 with Gene's (Fri's own errors take one of them at most), and carry their own policy, `existing-features-fri-v1`, so an older Fri doesn't take one for a repair of Gene.
 
 - **Who decides:** Fri only files the job. The worker proves a fix, the owner says yes or no to the exact commit, and a
-  maintainer's release takes it along. Fri never decides, whatever the worker marks or the database says: `small` is only
-  recorded. A fix that changes Fri's words shows them in the question, before and after.
+  maintainer's release takes it along. Fri never decides, whatever the worker marks or the database says.
+- **Fri's words:** wording inside functions can be repaired, and the question shows it old and new side by side. Wording at
+  the top of a file, outside functions, can't be repaired this way: that is most of `persona/`.
 - **A member says Fri is broken:** `gene_diagnose` with `bot: fri` reads Fri's own stages and errors instead of Gene's
   health. The job gets the neutral assessment alone. If none is accepted, Fri says nothing started and a maintainer has to look.
 - **Fri's own errors:** a failed heartbeat stage and a reply thrown away as unreadable count by error type, file and function,

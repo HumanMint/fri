@@ -68,9 +68,9 @@ def eligible(db, job):
 
 
 def marked(change):
-    """Whether the worker's notes on a fix of Fri have their shape: small (only recorded), and Fri's words it changes."""
+    """Whether Fri's words a fix of Fri changes, if it names any, have their shape."""
     texts = change.get('texts', [])
-    return type(change.get('small', False)) is bool and isinstance(texts, list) and len(texts) <= 5 and all(
+    return isinstance(texts, list) and len(texts) <= 5 and all(
         isinstance(text, dict) and set(text) == {'old', 'new'} and
         all(isinstance(words, str) and len(words) <= 400 for words in text.values()) for text in texts)
 

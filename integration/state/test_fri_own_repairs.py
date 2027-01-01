@@ -103,7 +103,7 @@ def test_an_older_worker_sees_and_gets_no_fri_job(served):
     assert post('worker', '/worker/claim', {'active_sha': MINE, 'bot': 'both'}).status_code == 422
     job = post('worker', '/worker/claim', {'active_sha': MINE, 'bot': 'fri'}).json()
     assert (job['id'], job['bot']) == (mine, 'fri') and set(job['repair']) == {'request_ref'}
-    sent = {'lease': job['lease'], 'proposal': change(job, small=True, texts=[{'old': 'a', 'new': 'b'}])}
+    sent = {'lease': job['lease'], 'proposal': change(job, texts=[{'old': 'a', 'new': 'b'}])}
     assert post('worker', f'/worker/{mine}/finish', sent).status_code == 200
     seen = post('worker', '/worker/open').json()
     assert seen['jobs'] == [] and seen['fri']['jobs'] == [{'id': mine, 'state': 'review', 'sha': 'b'*40, 'pr': 7}]
@@ -139,7 +139,7 @@ def test_without_a_live_version_of_fri_nothing_starts(store):
 
 @pytest.mark.parametrize('bad', [
     {'url': 'https://github.com/HumanMint/gene/pull/7'}, {'url': 'https://github.com/HumanMint/fri/pull/8'},
-    {'small': 'yes'}, {'small': 1}, {'small': None}, {'texts': 'x'}, {'texts': None}, {'texts': [{'old': 'a'}]},
+    {'texts': 'x'}, {'texts': None}, {'texts': [{'old': 'a'}]},
     {'texts': [{'old': 'a', 'new': 3}]}, {'texts': [{'old': 'a', 'new': 'b', 'more': 'c'}]},
     {'texts': [{'old': 'a'*401, 'new': 'b'}]}, {'texts': [{'old': 'a', 'new': 'b'}]*6}])
 def test_a_fri_change_needs_its_own_repository_and_well_shaped_notes(fri, bad):
@@ -165,7 +165,7 @@ def test_evidence_must_name_the_jobs_own_policy(fri):
             fri.finish_build(genes['id'], genes['lease'], forged)
 
 
-@pytest.mark.parametrize('notes', [{}, {'small': True}, {'small': True, 'owner_only': False}])
+@pytest.mark.parametrize('notes', [{}, {'owner_only': False}])
 def test_fri_never_decides_on_its_own_fix(fri, notes):
     job = offered(fri, **notes)
     assert job['state'] == 'review' and rows(fri) == [] and undecided(fri) is None
@@ -175,12 +175,11 @@ def test_fri_never_decides_on_its_own_fix(fri, notes):
         decide(fri, job['id'], 'b'*40, True, '', '', '')
     notice = fri.claim_review_notice()
     assert (notice['phase'], notice['bot']) == ('release', 'fri') and 'fix' not in notice
-    assert notice['job']['proposal'].get('small') is notes.get('small')  # Recorded, and nothing more.
 
 
 @pytest.mark.parametrize('state', ['deciding', 'yes', 'live', 'taken_back', 'refused', 'no'])
 def test_a_forged_decision_gets_nowhere(fri, state):
-    job = offered(fri, small=True)
+    job = offered(fri)
     with fri.connection() as db:
         db.execute('INSERT INTO repair_decisions(job_id,sha,base_sha,state,at,reason,wrong,works) VALUES (?,?,?,?,?,"","","")',
                    (job['id'], 'b'*40, MINE, state, time.time()))
