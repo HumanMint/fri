@@ -22,9 +22,9 @@ GAVE_UP = "couldn't fix this one. "
 # What became of a repair Fri said yes to itself (since 2026-12-31).
 OUTCOMES = {
     'live': "**Fixed and live.** {wrong}i put it live myself, gene was away {away}. if something's off, turn coding off in "
-            '/fri, Settings, and tell your maintainer.',
+            '/fri, Owner settings, and tell your maintainer.',
     'taken_back': "**Didn't work out.** i put a fix live and gene didn't take it well, so the old version is back. coding "
-                  'is off now: nothing starts by itself until you turn it on in /fri, Settings.'}
+                  'is off now: nothing starts by itself until you turn it on in /fri, Owner settings.'}
 
 
 def outcome_text(fix):

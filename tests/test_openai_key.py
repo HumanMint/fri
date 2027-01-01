@@ -675,7 +675,7 @@ def test_the_spend_guard_keeps_a_forced_claude_eval_and_a_claude_grader_from_cla
 
 
 # Names on screen.
-STATE = {'coding': 'on', 'chat_model': SOL, 'chat_effort': 'high',
+STATE = {'coding': 'on', 'paused': False, 'chat_model': SOL, 'chat_effort': 'high',
          'active_sha': 'abc', 'jobs': {}, 'provider': 'claude', 'model_provider': 'claude', 'claude_chat_model': '',
          'claude_spend_guard': False, 'version': 1, 'selected': SOL, 'models': [SOL]}
 
@@ -699,13 +699,8 @@ def screen(monkeypatch, show, state=None, rows=(), skipped=None):
     return cards[0]
 
 
-async def status(cog, interaction):
-    view = fri_panel.HomeView(cog, 10)
-    await next(item for item in view.children if getattr(item, 'label', None) == 'Status').callback(interaction)
-
-
 async def usage_card(cog, interaction):
-    view = fri_panel.SettingsView(cog, 10)
+    view = fri_panel.SettingsView(cog, 10, False)
     await next(item for item in view.children if getattr(item, 'label', None) == 'Usage').callback(interaction)
 
 
@@ -713,52 +708,57 @@ GUARDED = {'provider': 'chatgpt', 'claude_spend_guard': True}
 CHOSE_OPENAI = {'provider': 'chatgpt', 'model_provider': 'chatgpt'}
 
 
-@pytest.mark.parametrize('with_key,state,lines', [
-    (True, {}, ['Chat: **claude-opus-5-6** · high · Claude API', 'Backup: **gpt-6.3-astra** · low · OpenAI API']),
-    (False, {}, ['Chat: **claude-opus-5-6** · high · Claude API', 'Backup: **gpt-6.2-sol** · high · ChatGPT plan']),
-    (True, GUARDED, ['Chat: **gpt-6.3-astra** · low · OpenAI API']),
-    (False, GUARDED, ['Chat: **gpt-6.2-sol** · high · ChatGPT plan']),
-    (True, CHOSE_OPENAI, ['Chat: **gpt-6.2-sol** · high · OpenAI API', 'Backup: **claude-opus-5-6** · high · Claude API'])])
-def test_status_and_the_chat_model_card_name_what_answers(monkeypatch, request, with_key, state, lines):
+OPUS, LIMIT = '**Claude Opus 5.6** answers, thinking: high.', 'Claude reached this month’s spending limit. it’s back next month.'
+SKIPPED = 'Claude isn’t working right now, so i skip it and try again in a while.'
+
+
+@pytest.mark.parametrize('with_key,state,first,second,backup', [
+    (True, {}, OPUS, 'if Claude can’t, the backup does: **GPT-6.3 Astra**, thinking: low.', 'GPT-6.3 Astra'),
+    (False, {}, OPUS, 'if Claude can’t, the backup does: **GPT-6.2 Sol**, thinking: high.', 'GPT-6.2 Sol'),
+    (True, GUARDED, '**GPT-6.3 Astra** answers, thinking: low.', LIMIT, 'GPT-6.3 Astra'),
+    (False, GUARDED, '**GPT-6.2 Sol** answers, thinking: high.', LIMIT, 'GPT-6.2 Sol'),
+    (True, CHOSE_OPENAI, '**GPT-6.2 Sol** answers, thinking: high.', 'if OpenAI can’t, the backup does: **Claude Opus 5.6**, thinking: high.',
+     'Claude Opus 5.6')])
+def test_the_settings_name_what_answers_and_its_backup(monkeypatch, request, with_key, state, first, second, backup):
     if with_key:
         request.getfixturevalue('key')
-    assert screen(monkeypatch, status, state).description.split('\n') == [
-        'Coding: on', *lines, 'Release: `abc`', '', 'No requests yet.']
-    shown = screen(monkeypatch, fri_panel.show_chat_models, {**state, 'effort': 'high'}).description.split('\n')
-    assert shown == [*lines, 'OpenAI model setting: **gpt-6.2-sol** · **high**', 'Claude reply model: **Automatic**.',
-                     *(['Claude is paused by the monthly spend guard.'] if state is GUARDED else [])]
+    assert f'\n\n{first}\n\n' in screen(monkeypatch, fri_panel.show_settings, state).description
+    assert screen(monkeypatch, fri_panel.show_chat_models, {**state, 'effort': 'high'}).description == f'{first}\n\n{second}'
+
+    async def show_backup(cog, interaction):
+        await fri_panel.show_chat_models(cog, interaction, backup=True)
+    shown = screen(monkeypatch, show_backup, {**state, 'effort': 'high'})
+    assert shown.title == 'Backup' and shown.description.startswith(f'**{backup}** steps in when ')
 
 
-@pytest.mark.parametrize('with_key,state,line', [
-    (True, {}, 'Chat: **gpt-6.3-astra** · low · OpenAI API'), (False, {}, 'Chat: **gpt-6.2-sol** · high · ChatGPT plan'),
-    (True, CHOSE_OPENAI, 'Chat: **gpt-6.2-sol** · high · OpenAI API'),
-    (False, CHOSE_OPENAI, 'Chat: **gpt-6.2-sol** · high · ChatGPT plan')])
-def test_neither_card_names_claude_as_answering_while_it_is_skipped(monkeypatch, request, with_key, state, line):
+@pytest.mark.parametrize('with_key,state,first', [
+    (True, {}, '**GPT-6.3 Astra** answers, thinking: low.'), (False, {}, '**GPT-6.2 Sol** answers, thinking: high.'),
+    (True, CHOSE_OPENAI, '**GPT-6.2 Sol** answers, thinking: high.'), (False, CHOSE_OPENAI, '**GPT-6.2 Sol** answers, thinking: high.')])
+def test_neither_card_names_claude_as_answering_while_it_is_skipped(monkeypatch, request, with_key, state, first):
     if with_key:
         request.getfixturevalue('key')
     skipped = {'reason': 'billing', 'since': 1.0, 'until': 2.0}
-    assert screen(monkeypatch, status, state, skipped=skipped).description.split('\n')[1:3] == [line, 'Release: `abc`']
+    assert f'\n\n{first}\n\n' in screen(monkeypatch, fri_panel.show_settings, state, skipped=skipped).description
     shown = screen(monkeypatch, fri_panel.show_chat_models, {**state, 'effort': 'high'}, skipped=skipped).description
-    assert shown.split('\n')[:2] == [line, 'OpenAI model setting: **gpt-6.2-sol** · **high**']
+    assert shown == f'{first}\n\n{SKIPPED}'
 
 
-def test_the_provider_menu_names_the_key(key):
-    [menu] = [item for item in panel().children if getattr(item, 'placeholder', None) == 'Reply provider and Claude model']
-    assert (menu.options[0].label, menu.options[0].value) == ('OpenAI API', 'chatgpt')
+def test_the_menus_name_openai_only_with_a_key(key, monkeypatch):
+    def offered():
+        [menu] = [item for item in panel().children if (getattr(item, 'placeholder', None) or '').startswith('Who answers')]
+        return [(option.label, option.value) for option in menu.options]
+    assert offered() == [('Claude', 'claude'), ('OpenAI', 'chatgpt')]
+    monkeypatch.delenv('FRI_OPENAI_KEY_FILE')
+    assert offered() == [('Claude', 'claude'), ('ChatGPT', 'chatgpt')]
 
 
 def test_the_usage_card_names_the_plan_only_without_a_key(claude, key, monkeypatch):  # noqa: F811
     card = screen(monkeypatch, usage_card)
-    assert card.title == 'Usage' and card.description.startswith('OpenAI calls are billed to your API key.')
-    assert card.description.endswith('[OpenAI usage](https://platform.openai.com/usage)')
-    chat = card.description.replace('**Development (Claude plan)**', '').lower()  # Gene's worker has its own plan.
-    assert not [word for word in ('plan', 'subscription', 'chatgpt', 'quota') if word in chat]
+    assert card.title == 'Usage' and card.description.endswith('not your bill. [OpenAI’s own page](https://platform.openai.com/usage)')
+    assert not [word for word in ('plan', 'subscription', 'chatgpt', 'quota') if word in card.description.lower()]
     monkeypatch.delenv('FRI_OPENAI_KEY_FILE')
-    card = screen(monkeypatch, usage_card)
-    assert card.title == 'Subscription usage'
-    assert card.description.startswith('Uses your ChatGPT plan. No app token budget. Counts are recorded usage, not '
-                                       'remaining quota.\nWhen the plan is rate limited, replies fall back to Claude')
-    assert card.description.endswith('[Account limits and resets](https://chatgpt.com/settings/usage)')
+    assert screen(monkeypatch, usage_card).description.endswith(
+        'not what’s left of your plan. [your plan’s limits](https://chatgpt.com/settings/usage)')
 
 
 def test_the_month_adds_openais_spend_only_when_some_was_recorded():

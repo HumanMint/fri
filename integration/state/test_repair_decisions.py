@@ -129,7 +129,7 @@ def test_a_live_fix_is_told_once_and_not_again_when_it_is_merged_and_released(st
     assert (job['state'], job['approved_by'], job['approved_sha']) == ('approved', ACTOR, SHA)
     assert text(notice) == (
         "**Fixed and live.** highlights stopped. i put it live myself, gene was away 41 seconds. if something's off, turn "
-        'coding off in /fri, Settings, and tell your maintainer.')
+        'coding off in /fri, Owner settings, and tell your maintainer.')
     _, attachment, view = review_message(notice)
     assert attachment is None and [(item.label, item.url) for item in view.children] == [('See the code', job['proposal']['url'])]
     with store.connection() as db:
@@ -148,7 +148,7 @@ def test_a_fix_taken_back_is_told_once_and_its_change_is_closed(store):
     notice = told(store, 'taken_back')
     assert text(notice) == (
         "**Didn't work out.** i put a fix live and gene didn't take it well, so the old version is back. coding is off "
-        'now: nothing starts by itself until you turn it on in /fri, Settings.')
+        'now: nothing starts by itself until you turn it on in /fri, Owner settings.')
     assert store.open_work()['jobs'][0]['state'] == 'rejected'
     store.settle_change(job_id, SHA, 'closed')
     assert store.claim_review_notice() is None

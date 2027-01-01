@@ -98,19 +98,24 @@ def test_fri_command_opens_in_its_channels_and_says_where_elsewhere(monkeypatch,
 
 
 def test_persistent_home_controls_act_only_in_fri_channels(monkeypatch, tmp_path):
-    """'Forget my chats' clears the member's saved chats: a click from elsewhere never reaches the controller."""
+    """A click from elsewhere never reaches the controller. A button that has moved since deletes nothing."""
     async def run():
-        forget = {'custom_id': 'fri:home:forget', 'component_type': 2}
         async with started(monkeypatch, tmp_path) as bot:
+            async def press(name, guild, channel, user=MEMBER):
+                with recorded() as sent:
+                    await deliver(bot, interaction(COMPONENT, {'custom_id': 'fri:home:' + name, 'component_type': 2}, user_id=user,
+                                                   channel_id=channel, guild_id=guild, message_id=600))
+                return sent.responses()
             for guild, channel in ((OTHER_GUILD, ELSEWHERE), (GUILD, ELSEWHERE)):
-                with recorded():
-                    await deliver(bot, interaction(COMPONENT, forget, user_id=MEMBER, channel_id=channel,
-                                                   guild_id=guild, message_id=600))
-                assert '/chat/clear' not in paths(bot)
-            with recorded():
-                await deliver(bot, interaction(COMPONENT, forget, user_id=MEMBER, channel_id=WORKSHOP,
-                                               guild_id=GUILD, message_id=600))
-            assert paths(bot) == ['/chat/clear']
+                await press('requests', guild, channel, OWNER)
+                assert '/requests' not in paths(bot)
+            await press('requests', GUILD, WORKSHOP, OWNER)
+            assert paths(bot) == ['/requests']
+            for moved in ('forget', 'request', 'status'):
+                answers = await press(moved, GUILD, WORKSHOP)
+                assert 'that button moved' in str(answers) and paths(bot) == ['/requests']
+            answers = await press('settings', GUILD, WORKSHOP)  # An old menu still has it for everyone.
+            assert 'only fri’s owner' in str(answers) and paths(bot) == ['/requests']
     asyncio.run(run())
 
 

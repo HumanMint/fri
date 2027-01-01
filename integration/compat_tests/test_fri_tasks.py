@@ -250,15 +250,17 @@ def test_my_memory_lists_tasks_and_cancels_one_from_the_select(api):
         with __import__('unittest.mock').mock.patch('fri.fri_panel.reply', new=AsyncMock()) as reply:
             await panel.show(cog, click, scope)
             embed, view = reply.await_args.kwargs['embed'], reply.await_args.kwargs['view']
-            assert '**Scheduled tasks & check-ins**' in embed.description and 'update the mods' in embed.description
-            select = next(item for item in view.children if getattr(item, 'placeholder', '') == 'Cancel a scheduled task or check-in')
+            assert '**Coming up**' in embed.description and 'update the mods' in embed.description
+            select = next(item for item in view.children if getattr(item, 'placeholder', '') == 'Cancel something coming up')
             assert [o.value for o in select.options] == [row['id']] and select.custom_id.startswith('fri:memory:cancel_task:')
             select._values = [row['id']]
             click.data = {}
             interaction = SimpleNamespace(**{**vars(click), 'id': int(source(9, interaction=True).id)})
             with __import__('unittest.mock').mock.patch.object(panel, 'discord_source', return_value=source(9, interaction=True)):
                 await select.callback(interaction)
-            assert 'Cancelled it.' in reply.await_args.kwargs['embed'].description
+                assert Social(client.app.state.store).task_list(DM)['items']  # Only asked so far.
+                await reply.await_args.kwargs['view'].children[0].callback(interaction)
+            assert 'cancelled it.' in reply.await_args.kwargs['embed'].description
         assert Social(client.app.state.store).task_list(DM)['items'] == []
     asyncio.run(scenario())
 

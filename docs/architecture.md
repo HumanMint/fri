@@ -136,7 +136,7 @@ through `state/embed.py`, and it is the authority for everything Fri may remembe
 - conversations (a short window of recent turns), notes, member profiles and summaries, each tied to
   a member's privacy revision, so "forget me" and memory opt-outs erase what depends on them;
 - behavior settings, versioned, changed only by the owner through a preview and Apply; the `model_provider`
-  setting is changed by the owner through `/fri` → **Chat model** (also a versioned settings update);
+  setting is changed by the owner through `/fri` → **Owner settings** → **Model settings** (also a versioned settings update);
 - the configured server, owner and channels, which scope every Fri call;
 - member requests, owner approvals, Gene's command queue, usage receipts and scheduled tasks.
 

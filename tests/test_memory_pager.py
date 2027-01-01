@@ -58,10 +58,12 @@ def test_remove_on_page_two_clamps_only_when_empty(remaining, expected):
     async def scenario():
         cog, scope, state, click = fixture(remaining+1)
         view = panel.MemoryView(cog, scope, state, selected=26, page=1)
-        cog.api.return_value = {**state, 'entries': [r for r in state['entries'] if r['id'] != 26]}
         with patch('fri.fri_panel.reply', new=AsyncMock()) as reply, \
                 patch.object(panel, 'discord_source', return_value=NS(model_dump=dict)):
-            await button(view, 'Remove selected').callback(click)
+            await button(view, 'Remove note').callback(click)
+            assert all(call.args[0] != 'POST' or '/notes/' not in call.args[1] for call in cog.api.await_args_list)
+            cog.api.return_value = {**state, 'entries': [r for r in state['entries'] if r['id'] != 26]}
+            await button(reply.await_args.kwargs['view'], 'Yes, remove it').callback(click)
             removal = next(call for call in cog.api.await_args_list if call.args[1] == '/chat/memory/notes/26')
             assert removal.args[2]['action'] == 'remove'
             updated = reply.await_args.kwargs['view']
@@ -84,6 +86,22 @@ def test_stale_page_is_reread_and_clamped():
     asyncio.run(scenario())
 
 
+def test_a_chosen_note_is_shown_whenever_the_list_leaves_it_out():
+    async def scenario():
+        cog, scope, state, click = fixture(25)
+        for entry in state['entries']:
+            entry['evidence'] += ' made-up' * 20
+        with patch('fri.fri_panel.reply', new=AsyncMock()) as reply:
+            async def text(selected=None):
+                await panel.show(cog, click, scope, selected=selected)
+                return reply.await_args.kwargs['embed'].description
+            shown = (await text()).count('• ')
+            assert 1 < shown < 25
+            assert 'chosen: ' not in await text(shown)  # The last one listed.
+            assert f'chosen: I like synthetic game {shown+1} ' in await text(shown+1)  # The first one left out.
+    asyncio.run(scenario())
+
+
 def test_other_member_cannot_turn_pages():
     async def scenario():
         cog, scope, state, click = fixture()
@@ -101,10 +119,13 @@ def test_pager_components_fit_discord_rows():
         state['summary'] = {'text': 'synthetic summary'}
         state['entries'][25]['scope'] = 'public:1'
         cog.get_channel = lambda cid: NS(name='synthetic')
-        view = panel.MemoryView(cog, scope, state, selected=26, page=1, confirm=True)
+        tasks = [{'id': 'a', 'kind': 'remind', 'body': 'synthetic', 'state': 'scheduled'}]
+        view = panel.MemoryView(cog, scope, state, selected=26, page=1, tasks=tasks, panel=True)
         view.to_components()  # discord.py validates the 5-row component budget.
         assert len(view.children[0].options) == 25
-        assert button(view, 'Yes, share server-wide')
+        assert button(view, 'Share server-wide') and button(view, 'Forget my chats') and button(view, 'Home')
+        asked = panel.MemoryView(cog, scope, state, selected=26, page=1, confirm=('share', None), panel=True)
+        assert [item.label for item in asked.children] == ['Yes, share server-wide', 'Keep it']
     asyncio.run(scenario())
 
 
@@ -113,12 +134,13 @@ def test_all_actions_keep_page_two(action):
     async def scenario():
         cog, scope, state, click = fixture()
         state['summary'] = {'text': 'synthetic summary'}
+        state['entries'][25]['scope'] = 'public:1' if action == 'share' else 'server'
         view = panel.MemoryView(cog, scope, state, selected=26, page=1)
         with patch.object(panel, 'show', new=AsyncMock()) as show, \
                 patch.object(panel, 'discord_source', return_value=NS(model_dump=dict)):
             if action == 'share':
-                await view.ask_share(click)
-                assert show.await_args.kwargs['confirm'] is True
+                await button(view, 'Share server-wide').callback(click)
+                assert show.await_args.kwargs['confirm'] == ('share', None)
                 assert show.await_args.kwargs['selected'] == 26
                 cog.api.assert_not_awaited()
                 await view.share(click)

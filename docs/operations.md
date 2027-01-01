@@ -811,7 +811,7 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
 - **Goes live after the owner's tap (Yes, ship it):** everything else, and every repair without an installer: the
   exact commit in the question, whatever the worker sent. The worker then marks its pull request, a maintainer's release takes it along, and the job counts as
   live once the running release contains it.
-- **The owner's switch** (`/fri` → **Settings** → **Turn coding off/on**; the `paused` setting) stops new
+- **The owner's switch** (`/fri` → **Owner settings** → **Turn coding off/on**; the `paused` setting) stops new
   work; a running try finishes. Reports and requests still reach the owner.
 - **A release** never touches that switch. It names itself in the `release_hold` setting, which holds new work
   back until the release is finished or taken back. No fix counts as live before that either.

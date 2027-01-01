@@ -392,9 +392,9 @@ def fresh(source, guild, conversation, user):
 def edit(store, guild, conversation, user, identifier, revision, source, action, evidence=''):
     source = fresh(source, guild, conversation, user)
     if action not in ('remove', 'replace', 'share', 'keep') or (action != 'replace' and evidence):
-        raise ValueError('Choose Remove or Replace for one saved preference')
+        raise ValueError('Choose Remove or Replace for one saved note')
     if action in ('share', 'keep') and not conversation.startswith('private:'):
-        raise ValueError('Move a preference from My memory in your DMs')
+        raise ValueError('Move a note from My memory in your DMs')
     with store.connection() as db:
         db.execute('BEGIN IMMEDIATE')
         current = db.execute('SELECT revision FROM chat_revisions WHERE user_id=?', (user,)).fetchone()
@@ -415,7 +415,7 @@ def edit(store, guild, conversation, user, identifier, revision, source, action,
             return share(store, db, guild, conversation, user, row)
         if action == 'keep':
             if scope != SERVER:
-                raise ValueError('That preference already stays where you said it')
+                raise ValueError('That note already stays where you said it')
             moved(db, guild, conversation, user, row, 'Your list here')
         explicit = row['category'] in ('preferences', 'avoid')  # The member's own words, not a first-person disclosure.
         note = (fri_memory.explicit_note(row['category'], evidence) if explicit else
@@ -423,7 +423,7 @@ def edit(store, guild, conversation, user, identifier, revision, source, action,
         if action == 'replace' and not note:
             raise ValueError('Use a short plain note, such as no spoilers.' if explicit else
                              'Say what you’re doing, such as I’m working on a mod.' if row['category'] == 'projects' else
-                             'Use a short first-person preference, such as I like chess.')
+                             'Use a short first-person note, such as I like chess.')
         before, stamp = removal_on_discord(db, guild, scope, user), time.time()
         for fence in fences():  # See removed(). Never earlier than it was, even with Gene's clock stepped back.
             db.execute('INSERT INTO personal_note_removals VALUES (?,?,?,?,?) ON CONFLICT(guild_id,channel_id,'
@@ -445,12 +445,12 @@ def edit(store, guild, conversation, user, identifier, revision, source, action,
         # words now, so no removal fence refuses it; any other refusal undoes the edit, the note it replaces included,
         # never a success with neither kept.
         if note and not save(db, guild, scope, user, note, time.time(), row['origin'], (), (), fenced=False):
-            raise ValueError('That preference can’t be replaced now. Open My memory again.')
+            raise ValueError('That note can’t be replaced now. Open My memory again.')
         if action == 'keep':  # Out of the profile the way a removal goes, then saved only in this private chat.
             if not save(db, guild, conversation, user, (row['category'], row['evidence']), time.time(), None,
                         None if row['provenance'] is None else json.loads(row['provenance']), learned(row),
                         fenced=False):
-                raise ValueError('That preference can’t be moved now. Open My memory again.')
+                raise ValueError('That note can’t be moved now. Open My memory again.')
         cleared(store, db, guild, user, scope, revision)
     return entries(store, guild, conversation, user)
 
@@ -504,15 +504,15 @@ def share(store, db, guild, conversation, user, row):
     stays where it was said. Nothing narrows, so nothing derived is cleared and the revision stays.
     """
     if row['channel_id'] == SERVER:
-        raise ValueError('That preference already shows across the server')
+        raise ValueError('That note already shows across the server')
     if row['provenance'] is None or json.loads(row['provenance']):
-        raise ValueError('That preference may repeat someone else’s words, so it stays where you said it')
+        raise ValueError('That note may repeat someone else’s words, so it stays where you said it')
     moved(db, guild, SERVER, user, row, 'Your server-wide list')
     db.execute('DELETE FROM personal_notes WHERE id=?', (row['id'],))
     # Its origin is the private chat where they pressed Share: their consent, so a Fri that drops profile notes
     # said where not everyone can read (fri #98) still shows this one wherever the profile does.
     if not save(db, guild, SERVER, user, (row['category'], row['evidence']), time.time(), conversation, (), learned(row)):
-        raise ValueError('That preference can’t be shared now. Open My memory again.')
+        raise ValueError('That note can’t be shared now. Open My memory again.')
     db.commit()
     return entries(store, guild, conversation, user)
 

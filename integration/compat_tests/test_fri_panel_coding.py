@@ -38,7 +38,7 @@ def play(tmp_path, monkeypatch):
             response = client.request(method, path, json=body, headers=headers('fri'))
             assert response.status_code == 200, response.text
             return response.json()
-        cog = SimpleNamespace(api=api, is_owner=AsyncMock(return_value=True), chat=SimpleNamespace(latched=lambda: None))
+        cog = SimpleNamespace(api=api, owner_id=10, is_owner=AsyncMock(return_value=True), chat=SimpleNamespace(latched=lambda: None))
         event = SimpleNamespace(guild_id='guild', channel_id=456, id=1, user=SimpleNamespace(id=10), message=None,
                                 channel=SimpleNamespace(parent_id=None))
         asyncio.run(scenario(store, cog, event, said))
@@ -59,27 +59,19 @@ async def choose(view, value, event):
     await select.callback(event)
 
 
-@pytest.mark.parametrize('coding,text', [('none', 'off'), ('off', 'off'), ('on', 'on'),
-                                         ('waiting', 'on, waiting for an update to finish')])
-def test_the_status_says_whether_coding_can_start(play, coding, text):
+@pytest.mark.parametrize('coding,on', [
+    ('none', '**Coding can’t start yet.**'), ('waiting', '**Coding is on**, as soon as the update that’s running is done.'),
+    ('on', '**Coding is on.** i fix bugs by myself')])
+def test_one_switch_says_what_is_true_and_does_what_it_says(play, coding, on):
     async def scenario(store, cog, event, said):
-        await button(fri_panel.HomeView(cog, 10), 'Status').callback(event)
-    [shown] = play(coding, scenario)
-    assert shown.splitlines()[0] == 'Coding: '+text and 'Worker' not in shown
-
-
-@pytest.mark.parametrize('coding,on,off', [
-    ('none', 'nothing here can build code yet', 'nothing here can build code yet'),
-    ('waiting', "on, as soon as the update that's running is done.", "off. i won't start anything new"),
-    ('on', "on. i'll try to fix bugs by myself, and build the features you tap.", "off. i won't start anything new")])
-def test_the_switch_answers_with_what_is_true_now(play, coding, on, off):
-    async def scenario(store, cog, event, said):
-        view = fri_panel.SettingsView(cog, 10)
+        await fri_panel.show_settings(cog, event)
         for label, paused in (('Turn coding off', True), ('Turn coding on', False)):
-            await button(view, label).callback(event)
+            assert [item.label for item in said[-1].view.children if 'coding' in item.label] == [label]
+            await button(said[-1].view, label).callback(event)
             assert store.status()['paused'] is paused
-    first, second = play(coding, scenario)
-    assert off in first and on in second
+    first, off, again = play(coding, scenario)
+    assert first == again and first.startswith(on)
+    assert off.startswith('**Coding can’t start yet.**' if coding == 'none' else '**Coding is off.** i won’t start anything new')
 
 
 @pytest.mark.parametrize('coding,text', [
@@ -98,23 +90,32 @@ def test_a_request_is_built_only_after_the_owners_tap(play, coding, text):
     assert 'nothing gets built until you say yes.' in opened and answer == text
 
 
-def test_a_finished_change_names_the_model_that_made_it(play):
+def test_approving_a_change_asks_once_and_names_exactly_that_change(play):
     async def scenario(store, cog, event, said):
         request(store)
         job = store.claim(LIVE)
-        store.finish_build(job['id'], job['lease'], proposal(job))
+        change = proposal(job)
+        store.finish_build(job['id'], job['lease'], change)
         await fri_panel.show_requests(cog, event)
         await choose(said[-1].view, job['id'], event)
-        assert button(said[-1].view, 'Review release approval')
-    assert 'Worker: `claude-opus-5-6` · high' in play('on', scenario)[1]
+        assert change['sha'] not in said[-1].text
+        await button(said[-1].view, 'Approve').callback(event)
+        assert store.get(job['id'])['state'] == 'review' and change['sha'] in said[-1].text
+        await button(said[-1].view, 'Yes, approve it').callback(event)
+        assert store.get(job['id'])['approved_sha'] == change['sha']
+    _, _, question, answer = play('on', scenario)
+    assert 'built by Claude Opus 5.6, thinking: high' in question and answer == 'approved. a maintainer will release it.'
 
 
-def test_a_saved_fact_is_for_conversations(play):
+def test_a_saved_fact_goes_only_after_the_yes_and_the_list_is_fresh(play):
     async def scenario(store, cog, event, said):
         modal = fri_panel.InputModal(cog, event, 'memory')
         modal.value = SimpleNamespace(value='Music is welcome in the lounge.')
         await modal.on_submit(event)
         [row] = store.memories('guild')
-        await choose(fri_panel.ContextView(cog, 10, [row]), row['id'], event)
-        assert store.memories('guild') == []
-    assert play('on', scenario) == ['Saved. Fri can use this fact in conversations.', 'Forgot that fact.']
+        await choose(said[-1].view, row['id'], event)
+        assert store.memories('guild') == [row] and said[-1].text == row['body']
+        await button(said[-1].view, 'Yes, forget it').callback(event)
+        assert store.memories('guild') == [] and not [item for item in said[-1].view.children if hasattr(item, 'options')]
+    first, _, last = play('on', scenario)
+    assert (first, last) == ('saved.', 'forgot it.')

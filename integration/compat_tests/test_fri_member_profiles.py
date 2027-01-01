@@ -28,7 +28,7 @@ from fri.fri_context import discord_source
 from fri.fri_errors import ControllerRejected
 from fri.fri_memory import describe_profile, profiled, server_wide, units
 from fri.fri_memory_panel import SHOWN, EditMemory, MemoryView, show
-from fri.fri_panel import HomeView
+from fri.fri_panel import forget_chats
 from fri.state import fri_explore_store, fri_social_store, fri_workspace_store
 from fri.state.api import create_app
 from fri.state.config import Settings
@@ -390,7 +390,7 @@ def test_forget_me_names_what_goes_even_with_a_full_memory_list(monkeypatch, tmp
             reminder, scheduled = confirmed(social, 10), task(social, 12, kind='agent_task')
             interaction = panel(w.fri)
             interaction.user.id = 10
-            await HomeView(w.fri).forget_chats.callback(interaction)
+            await forget_chats(w.fri, interaction)
             cleared, extra = shown(interaction).split('“fri forget me”')
             assert 'cleared our saved chats and my summary, and cancelled your reminders and scheduled tasks' in cleared
             assert 'your notes stay' in cleared and 'discord posts and backups stay' in extra
@@ -494,7 +494,7 @@ def test_panel_labels_notes_and_stays_inside_discords_limits(monkeypatch, tmp_pa
             monkeypatch.setattr('fri.fri_memory_panel.allowed', AsyncMock(return_value=True))
             await show(w.fri, interaction, scope, state=state)
             body = shown.await_args.kwargs['embed'].description
-            assert len(body) <= 4096 and 'games · across the server' in body and 'page 1 of 2' in body
+            assert len(body) <= 4096 and '· everywhere here · until' in body and 'page 1 of 2' in body
         finally:
             await w.fri.close()
     run(scenario)
@@ -520,7 +520,7 @@ def test_an_edited_profile_note_keeps_following_the_member(monkeypatch, tmp_path
                                        guild_id=None if where == DM else 123, channel_id=where,
                                        user=SimpleNamespace(id=20, display_name='friend')))
             body = shown.await_args.kwargs['embed'].description
-            assert 'Updated that preference.' in body and 'across the server' in body
+            assert 'updated that note.' in body and 'everywhere here' in body
             await w.say(GAMING, 'fri recommend me something')
             assert model_context(w)['personal_memory']['notes'] == [
                 {'category': 'games', 'evidence': 'I prefer quiet conversations', 'scope': 'server', 'provenance': []}]
@@ -589,15 +589,15 @@ def test_a_dm_note_is_shared_and_pulled_back_only_on_the_members_press(monkeypat
                                      'conversation_id': 'private:900'})
             state = await w.fri.api('POST', '/chat/memory/notes', scope)
             view = MemoryView(w.fri, scope, state, selected=state['entries'][0]['id'])
-            assert [item.label for item in view.children[1:]] == ['Remove selected', 'Edit selected', 'Share server-wide']
+            assert [item.label for item in view.children[1:]] == ['Remove note', 'Edit note', 'Share server-wide']
             await view.children[3].callback(press())  # The first press only asks.
-            assert 'Share it server-wide?' in shown.await_args.kwargs['embed'].description
+            assert shown.await_args.kwargs['embed'].title == 'Share it server-wide?'
             confirm = shown.await_args.kwargs['view']
-            assert confirm.children[3].label == 'Yes, share server-wide'
+            assert confirm.children[0].label == 'Yes, share server-wide'
             await w.say(GAMING, 'fri recommend me something')
             assert model_context(w)['personal_memory']['notes'] == []
-            await confirm.children[3].callback(press())
-            assert 'Shared that preference across the server.' in shown.await_args.kwargs['embed'].description
+            await confirm.children[0].callback(press())
+            assert 'shared that note across the server.' in shown.await_args.kwargs['embed'].description
             await w.say(GAMING, 'fri recommend me something')
             assert [row['evidence'] for row in model_context(w)['personal_memory']['notes']] == ['I like jazz']
 
@@ -626,7 +626,7 @@ def test_no_move_buttons_in_public(monkeypatch, tmp_path):
             scope = profiled(w.fri, {'guild_id': '123', 'user_id': '20', 'channel_id': '1', 'conversation_id': 'public:1'})
             state = await w.fri.api('POST', '/chat/memory/notes', scope)
             view = MemoryView(w.fri, scope, state, selected=state['entries'][0]['id'])
-            assert [item.label for item in view.children[1:]] == ['Remove selected', 'Edit selected']
+            assert [item.label for item in view.children[1:]] == ['Remove note', 'Edit note']
         finally:
             await w.fri.close()
     run(scenario)
