@@ -97,17 +97,18 @@ def test_several_faults_share_one_message(fri, clock):
         '-# KeyError · memes · fri_chat.py · invalid · 16a935e\n-# Invalid notes · fri_chat.py · invalid · 16a935e']
 
 
-def test_what_does_not_fit_one_message_waits_for_the_next(fri, clock):
-    faults = [('memes', 'KeyError', 'x.py', f'{n:_>150}') for n in range(12)]
+def test_what_does_not_fit_one_message_is_told_later_if_it_keeps_failing(fri, clock):
+    faults = [('memes', 'KeyError', 'x.py', f'{n:x>150}') for n in range(12)]
     for day in (1, 2):
-        fri_own_trouble.SEEN.update({fault: [clock.at]*3 for fault in faults})
+        fri_own_trouble.SEEN.update({fault: [clock.at]*3 for fault in faults})  # Each still fails on the second day.
         asyncio.run(check(fri))
         assert len(sent(fri)) == day and len(fri.owner.send.await_args.args[0]) <= 2000
         assert len(json.loads((fri.data/'own-trouble.json').read_text())['faults']) == sum(t.count('-# ') for t in sent(fri))
         clock.at += DAY
     first, second = sent(fri)
     told = [line for text in (first, second) for line in text.splitlines() if line.startswith('-# ')]
-    assert 1 < first.count('-# ') < len(faults) and len(told) == len(set(told))
+    assert 1 < first.count('-# ') < len(faults)
+    assert sorted(told) == sorted(f'-# KeyError · memes · x.py · {function} · 16a935e' for *_, function in faults)
 
 
 def test_a_fault_counts_once_in_ten_minutes(clock):
@@ -177,7 +178,8 @@ def test_one_message_a_day_and_each_fault_once_per_version_also_after_a_restart(
     assert len(sent(fri)) == 3 and 'bbbbbbb' in sent(fri)[2]
 
 
-@pytest.mark.parametrize('kept', [None, '', '{', '[]', 'null', '{"at": "x", "faults": []}', '{"at": 1}', '{"at": 1, "faults": 2}'])
+@pytest.mark.parametrize('kept', [None, '', '{', '[]', 'null', '{"at": "x", "faults": []}', '{"at": 1}', '{"at": 1, "faults": 2}',
+                                  '{"at": 1'+'0'*400+', "faults": []}', '['*5000, '{"at": 9999999999, "faults": []}'])
 def test_a_missing_or_unreadable_file_starts_afresh(fri, clock, kept):
     if kept is not None:
         (fri.data/'own-trouble.json').write_text(kept)
@@ -226,6 +228,24 @@ def test_a_failed_message_is_tried_again_and_the_heartbeat_stays_healthy(heartbe
     clock.at += GAP
     asyncio.run(agent.heartbeat.coro(agent))
     owner.send.assert_awaited_once()
+
+
+@pytest.mark.parametrize('failure', [None, DOWN])
+def test_a_clock_two_seconds_back_sends_nothing_more(fri, clock, failure):
+    fri.owner.send.side_effect = failure
+    fail(clock, 3)
+    asyncio.run(check(fri))
+    fri_own_trouble.SEEN['posts', 'KeyError', 'x.py', 'y'] = [clock.at-DAY/2]*3  # Another one is ready at once.
+    clock.at -= 2
+    asyncio.run(check(fri))
+    assert len(sent(fri)) == 1
+
+
+def test_a_fault_counts_again_after_the_clock_went_two_hours_back(clock):
+    fail(clock, 1)
+    clock.at -= 7200
+    fail(clock, 2)
+    assert counts() == [3]
 
 
 @pytest.mark.parametrize('error', [

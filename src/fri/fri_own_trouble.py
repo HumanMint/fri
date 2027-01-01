@@ -37,7 +37,7 @@ def note(kind, reason, exc):
             file, function = path.relative_to(ROOT).as_posix(), frame.f_code.co_name
     now = time.time()
     times = [at for at in SEEN.get((kind, reason, file, function), []) if at > now-DAY]
-    if not times or now-times[-1] >= GAP:
+    if not times or abs(now-times[-1]) >= GAP:
         times.append(now)
     SEEN[kind, reason, file, function] = times
 
@@ -60,7 +60,7 @@ def load(path):
     try:
         saved = json.loads(path.read_text())
         return {'at': float(saved['at']), 'faults': [str(fault) for fault in saved['faults']]}
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
         return {'at': 0, 'faults': []}
 
 
@@ -69,7 +69,7 @@ async def check(fri):
     path, now, version = fri.data/'own-trouble.json', time.time(), os.getenv('FRI_RELEASE_SHA', 'development')
     if not TOLD:
         TOLD.update(load(path), tried=0)
-    if 0 <= now-TOLD['at'] < DAY or 0 <= now-TOLD['tried'] < GAP:
+    if abs(now-TOLD['at']) < DAY or abs(now-TOLD['tried']) < GAP:  # Either way: the clock may step back.
         return
     new = {}
     for fault, times in SEEN.items():
@@ -77,7 +77,7 @@ async def check(fri):
         slip = fault[0] == 'reply' and (fault[1] in ACTIONS or fault[1].isidentifier())  # Or only a type's name.
         if count < (ENOUGH_SLIPS if slip else ENOUGH) or ' '.join((version, *fault)) in TOLD['faults']:
             continue
-        if len(message({**new, fault: count}, version)) <= 2000:  # One that doesn't fit waits for the next DM.
+        if len(message({**new, fault: count}, version)) <= 2000:  # Else a later DM, if it keeps failing.
             new[fault] = count
     if not new:
         return
