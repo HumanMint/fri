@@ -597,7 +597,8 @@ model and judges how its replies landed. [limits.md](limits.md#looking-back) has
 - **Server jokes and Fri's own tastes**. Those from a channel not everyone can read are used in that channel alone.
 - **Four labels** for a reply that missed (category, severity, topic, suggested fix), never chat text.
 
-Code, not the model, says who reacted and to which reply, and which lessons that reply had used. Before the model reads
+Code, not the model, says who reacted and to which reply, and which lessons that reply had used; the model says which of those the
+reaction was about, and which messages tell Fri outright how to reply. Before the model reads
 anything, and again before anything is kept, every author's privacy revision, the channel and each message are checked. A lesson
 rests on the messages and members that showed it, and goes with them like server lore does. An edit from before the look
 [doesn't count](limits.md#looking-back). While an older release runs on the

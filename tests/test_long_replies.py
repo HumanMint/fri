@@ -227,3 +227,8 @@ def test_shorten_always_fits():
     text = 'a b. `c d` <@1> **e**\n- f: ```\ng h\ni\n``` ||j k|| 😀。l\n\n'*40
     for limit in range(1, 700):
         assert units(shorten(text, limit)) <= limit
+
+
+@pytest.mark.parametrize('end', '。！？，、')
+def test_a_reply_one_over_the_limit_that_ends_in_a_full_width_mark_is_shortened(end):
+    assert shorten('one two three four fiv'+end, 22) == 'one two three four'

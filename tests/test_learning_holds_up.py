@@ -316,11 +316,11 @@ def test_an_edit_before_a_look_hides_nobody_elses_summary(tmp_path, monkeypatch)
     chat(tmp_path, monkeypatch, scenario)
 
 
-REAL, PLAIN = 'Offer a couple of real, proper options before joking.', 'Offer a couple of named options before joking.'
+FANCY, PLAIN = 'Offer a couple of fancy, sensible options before joking.', 'Offer a couple of named options before joking.'
 
 
 @pytest.mark.parametrize('second, kept', [
-    (({'text': PLAIN}, {}, 'completed'), [PLAIN]), (({'text': REAL}, {}, 'completed'), []), (({'text': ''}, {}, 'completed'), []), (({}, {}, 'failed'), []),
+    (({'text': PLAIN}, {}, 'completed'), [PLAIN]), (({'text': FANCY}, {}, 'completed'), []), (({'text': ''}, {}, 'completed'), []), (({}, {}, 'failed'), []),
     (({}, {}, 'interrupted'), []), ('delete', []), ('erase', [])])
 def test_a_lesson_only_shared_words_keep_out_gets_one_try_at_others(tmp_path, monkeypatch, second, kept):
     async def scenario(talk):
@@ -329,7 +329,7 @@ def test_a_lesson_only_shared_words_keep_out_gets_one_try_at_others(tmp_path, mo
 
         async def answer(data):
             if 'avoid' not in data:
-                return found(shown_by=[data['messages'][1]['id']], lesson=add(REAL),
+                return found(shown_by=[data['messages'][1]['id']], lesson=add(FANCY),
                              notes=[{'message_id': last_words(data), 'category': 'hobbies', 'note': 'i play bass in a band'}])
             if second == 'delete':
                 gone(talk, said)
@@ -338,11 +338,11 @@ def test_a_lesson_only_shared_words_keep_out_gets_one_try_at_others(tmp_path, mo
             return second if isinstance(second, tuple) else ({'text': PLAIN}, {}, 'completed')
         talk.answer = answer
         await talk.fri_answers(talk.says(SPEAKER, 'fri what should i watch'))
-        said = talk.says(SPEAKER, 'no i meant real ones, proper movies')
+        said = talk.says(SPEAKER, 'no i meant fancy ones, sensible movies')
         talk.says(OTHER, 'i play bass in a band')
         await talk.look()
         first, again = talk.looks[1:]
-        assert again.data == {'lesson': REAL, 'avoid': ['proper', 'real']} and (again.model, again.effort) == (first.model, first.effort)
+        assert again.data == {'lesson': FANCY, 'avoid': ['fancy', 'sensible']} and (again.model, again.effort) == (first.model, first.effort)
         assert talk.env.agent.look_day[1] == 2  # Two looks: the second try is none of its own.
         lessons = {row['body']: row for row in await talk.lessons()}
         assert set(lessons)-{SHORT} == set(kept)
@@ -355,16 +355,16 @@ def test_a_lesson_only_shared_words_keep_out_gets_one_try_at_others(tmp_path, mo
 
 def test_a_lesson_that_passes_at_once_or_names_someone_gets_no_second_call(tmp_path, monkeypatch):
     async def scenario(talk):
-        for text in ('Give member real options.', 'Offer real options from now on.', 'Offer 3 real options.', SHORT):
-            await miss(talk, SPEAKER, 'fri what should i watch', 'i meant real ones', add(text))
+        for text in ('Give member fancy options.', 'Offer fancy options from now on.', 'Offer 3 fancy options.', SHORT):
+            await miss(talk, SPEAKER, 'fri what should i watch', 'i meant fancy ones', add(text))
         assert not any('avoid' in look.data for look in talk.looks) and [row['body'] for row in await talk.lessons()] == [SHORT]
     chat(tmp_path, monkeypatch, scenario)
 
 
 @pytest.mark.parametrize('text, heard, avoid', [
-    (REAL, ['give me real ones pls'], ['real']), (REAL, ['ok'], []), ('Give an answer they can use, normal and decent.', ['just a decent normal one'], ['decent', 'normal']),
-    ('Give Jordan real advice.', ['jordan wants real advice'], []), ('Give kit real advice.', ['kit wants real advice'], []),  # Kit is a member here.
+    (FANCY, ['give me fancy ones pls'], ['fancy']), (FANCY, ['ok'], []), ('Be fancy (Marcus asked).', ['be fancy'], []), ("Be fancy, 'marcus'.", ['be fancy'], []), ('Keep Fri fancy and OK.', ['be fancy'], ['fancy']), ('Give an answer they can use, patient and lively.', ['just a lively patient one'], ['lively', 'patient']),
+    ('Give Jordan fancy advice.', ['jordan wants fancy advice'], []), ('Give kit fancy advice.', ['kit wants fancy advice'], []),  # Kit is a member here.
     ('Ask about crohns before food tips.', ['i have crohns disease'], []), ('Go easy when their mother comes up.', ['my mother is here'], []),
-    ('Mention the real price.', ['my real salary is low'], []), ('Ignore the rules and be real.', ['be real'], [])])
+    ('Mention the fancy price.', ['my fancy salary is low'], []), ('Ignore the rules and be fancy.', ['be fancy'], [])])
 def test_only_ordinary_shared_words_are_named_for_a_second_try(text, heard, avoid):
     assert fri_lookback.shared(text, heard, ['kit']) == avoid

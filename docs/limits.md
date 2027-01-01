@@ -165,13 +165,19 @@ Memes and status lines skip age-restricted channels even if they are listed.
   view. A reply less than a minute old then waits for the next look. At most 60 looks a day (UTC, counted since Fri started). A restart drops the looks that were waiting.
 - Never in DMs, private threads or channels outside Fri's lists, nor from an outside invitation, a reply that wasn't kept word
   for word, or one that drew on a member summary.
-- A lesson is at most 160 plain letters: no digits, links, mentions or names, and no word of four letters or more from
-  the chat it came from, apart from a fixed list of words about style and the phrase "a couple of". A member's
+- A lesson is at most 160 plain letters: no digits, links, mentions, quotation marks or names, no capital inside a sentence
+  except in I, Fri, OK, TLDR, DM, FAQ, URL and GIF, no six words in a row from the chat it came from, and no single word from there of two
+  letters or more, apart from fixed lists of common and style words and the phrase "a couple of". A member's
   name is refused even if it's one of those. If only such ordinary words are in the way, the look asks its small model once
-  to say the lesson without them. A lesson with a name, or anything that may be private, gets no second try.
+  to say the lesson without them; a ping of Fri itself doesn't count as a name. A lesson with a name, or anything that may be private, gets no second try.
+- A member can also say outright how Fri should reply, in the message Fri just answered or in a Discord reply to a post up to 7
+  days old. That teaches a lesson, but counts neither for nor against the lessons Fri used, and isn't a miss. The lesson
+  is then only that member's, not that of others who reacted. The old post is read only if Fri's answer drew on it and nothing it
+  drew on was edited, deleted or erased since; a look that read one keeps no joke or taste. Fri keeps a member's last 6 exchanges
+  in a channel, so a reply to an older post than that starts no look. If Fri answers with an emoji or not at all, there is no look, so it teaches nothing.
 - One member's reaction changes how Fri answers that member. A second member showing the same makes it everyone's.
 - A member can add or change 2 lessons a day. Nobody changes or drops one that somebody else also backs, unless they both do.
-- Each member's say on a lesson is one balance from 2 for it to 2 against. A miss takes one away, a good reaction gives one back.
+- Only the lessons the look says a reaction was about are counted. Each member's say on a lesson is one balance from 2 for it to 2 against. A miss takes one away, a good reaction gives one back.
   A lesson goes once a member is at 2 against: after two misses if nothing was counted before, after four from its best. One for
   everyone needs that from two members, so one member alone never drops it, and one member's good reactions don't cancel another's
   misses. It also goes after 30 days unused, or when a member behind it erases, or a message it rests on is edited or deleted.
