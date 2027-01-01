@@ -166,9 +166,8 @@ class InputModal(discord.ui.Modal):
 
 async def show_requests(cog, interaction):
     await defer_panel(interaction)
-    jobs = await cog.api('GET', '/requests')
-    if not await cog.is_owner(interaction.user):
-        jobs = [job for job in jobs if job['user_id'] == str(interaction.user.id)]
+    # A member's own 20 newest, asked for as such: the server's 20 newest may hold none of theirs.
+    jobs = await cog.api('GET', '/requests' if await cog.is_owner(interaction.user) else f'/requests?user_id={interaction.user.id}')
     if not jobs:
         await reply(cog, interaction, 'No requests yet. Choose **Request a feature or fix** to start one.')
         return

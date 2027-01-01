@@ -554,11 +554,11 @@ class Store:
         with self.connection() as db:
             return self._job(db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone())
 
-    def recent(self, guild_id=None):
+    def recent(self, guild_id=None, user_id=None):
         with self.connection() as db:
             return [self._job(r) for r in db.execute(
-                'SELECT * FROM jobs WHERE (? IS NULL OR guild_id=?) ORDER BY created DESC LIMIT 20',
-                (guild_id, guild_id))]
+                'SELECT * FROM jobs WHERE (? IS NULL OR guild_id=?) AND (? IS NULL OR user_id=?) ORDER BY created DESC LIMIT 20',
+                (guild_id, guild_id, user_id, user_id))]
 
     def _expire_jobs(self, db, now):
         """A stopped worker's try ends here, and a report nobody got to goes to the owner."""
