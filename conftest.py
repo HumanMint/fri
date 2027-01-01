@@ -2,6 +2,7 @@ import shutil
 
 import pytest
 
+from fri import fri_own_trouble
 from fri.state import embed
 from fri.state.store import Store
 
@@ -20,6 +21,13 @@ class NoController:
 @pytest.fixture(autouse=True)
 def no_embedded_controller(monkeypatch):
     monkeypatch.setattr(embed, 'Controller', NoController)
+
+
+@pytest.fixture(autouse=True)
+def no_earlier_trouble(monkeypatch):
+    """Fri counts its own failures per process; one test's must not reach the next."""
+    monkeypatch.setattr(fri_own_trouble, 'SEEN', {})
+    monkeypatch.setattr(fri_own_trouble, 'TOLD', {})
 
 
 def copying(create, new_directory):

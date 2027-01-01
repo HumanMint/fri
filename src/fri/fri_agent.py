@@ -48,6 +48,8 @@ from .fri_memory import before_erasure, before_removal, memory_intent, valid_tim
 from .fri_mentions import Invitation, Receipts, force_text, notice_for
 from .fri_notices import ReplyInProgress, notice_text
 from .fri_outcomes import fallback
+from .fri_own_trouble import check as check_own_trouble
+from .fri_own_trouble import note
 from .fri_provider import Failover, keyed, save_receipt
 from .fri_reports import report_message
 from .fri_requests import DraftView
@@ -2757,6 +2759,8 @@ class Agent:
             LOG.warning('Fri heartbeat stage %s deferred: %s', name, type(exc).__name__)
             self.stages[name] = {'at': now, 'last_ok': self.stages.get(name, {}).get('last_ok'),
                                  'error': type(exc).__name__}
+            if name != 'own_trouble':
+                note(name, type(exc).__name__, exc)
             return False
         self.stages[name] = {'at': now, 'last_ok': now, 'error': None}
         return True
@@ -2836,6 +2840,7 @@ class Agent:
                 results.append(await self.stage(name, step, *switches))
             # Also drain after the last stage, rather than waiting for the next tick.
             await checkpoint()
+            results.append(await self.stage('own_trouble', lambda: check_own_trouble(self.fri)))
             self.heartbeat_status = 'ok' if all(results) else 'deferred'
         finally:
             PROGRESS.reset(marking)
