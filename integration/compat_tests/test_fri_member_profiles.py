@@ -21,7 +21,7 @@ from compat_tests.shared_helpers import CONTEXT, headers
 from compat_tests.test_fri_chat import response_event
 from compat_tests.test_fri_runtime import configured
 from compat_tests.test_fri_social import PUBLIC, confirmed, due, published, source
-from fri.fri import FIRST_HERE_ALONE, FIRST_PROFILE_ALONE, Fri
+from fri.fri import Fri
 from fri.fri_agent import Agent
 from fri.fri_chat import Chat, ChatResult
 from fri.fri_context import discord_source
@@ -34,7 +34,7 @@ from fri.state.api import create_app
 from fri.state.config import Settings
 from fri.state.fri_agent_store import AgentStore
 from fri.state.fri_member_summary import LENGTH
-from fri.state.fri_memory_store import edit, entries, save
+from fri.state.fri_memory_store import edit, entries, keep_noticed, save
 
 GENERAL, GAMING, STAFF, SPICY, DM, THREAD, SECRET = 1, 2, 5, 6, 900, 70, 71
 
@@ -168,10 +168,8 @@ def test_a_preference_said_in_general_follows_the_member_to_gaming_and_dms(monke
     async def scenario():
         w = world(monkeypatch, tmp_path)
         try:
-            _, saved, sent = await w.say(GENERAL, 'fri I like Minecraft', 'cubes, groundbreaking', note('I like Minecraft'))
-            assert turns(w)[-1]['audience'] == 'server'
-            assert saved == {'ok': True, 'first_memory': True, 'memory_scope': 'server'}
-            sent.edit.assert_awaited_once_with(content='cubes, groundbreaking\n\n'+FIRST_PROFILE_ALONE)
+            _, saved, _ = await w.say(GENERAL, 'fri I like Minecraft', 'cubes, groundbreaking', note('I like Minecraft'))
+            assert turns(w)[-1]['audience'] == 'server' and saved == {'ok': True}
             for where in (GAMING, THREAD, DM):
                 await w.say(where, 'fri what should i play tonight')
                 notes = model_context(w)['personal_memory']['notes']
@@ -191,15 +189,35 @@ def test_a_preference_said_in_general_follows_the_member_to_gaming_and_dms(monke
     run(scenario)
 
 
+@pytest.mark.parametrize('noticed', [False, True])
+def test_a_first_note_is_kept_and_the_sent_reply_is_left_alone(monkeypatch, tmp_path, noticed):
+    async def scenario():
+        w = world(monkeypatch, tmp_path)
+        text = 'I like Minecraft'
+        try:
+            if noticed:  # Kept by background learning, before an unrelated reply.
+                said = discord_source(w.message(GENERAL, text, age=60))
+                with w.store.connection() as db:
+                    assert keep_noticed(db, '123', 'public:1', '20', 'games', text, text, said, audience='server') == 'saved'
+                _, saved, sent = await w.say(GENERAL, 'fri hi')
+            else:
+                _, saved, sent = await w.say(GENERAL, text, notes=note(text))
+            assert saved == {'ok': True}
+            sent.edit.assert_not_awaited()
+            sent.reply.assert_not_awaited()
+            assert [row['evidence'] for row in entries(w.store, '123', 'private:900', '20')['entries']] == [text]
+        finally:
+            await w.fri.close()
+    run(scenario)
+
+
 @pytest.mark.parametrize('where', [DM, STAFF, SECRET, SPICY])
 def test_what_is_said_privately_or_in_restricted_places_stays_there(monkeypatch, tmp_path, where):
     async def scenario():
         w = world(monkeypatch, tmp_path)
         try:
-            _, saved, sent = await w.say(where, 'fri I like private jazz', 'noted, sicko', note('I like private jazz', 'music'))
+            await w.say(where, 'fri I like private jazz', 'noted, sicko', note('I like private jazz', 'music'))
             assert turns(w)[-1]['audience'] == 'conversation'
-            assert saved['memory_scope'] == 'conversation'
-            sent.edit.assert_awaited_once_with(content='noted, sicko\n\n'+FIRST_HERE_ALONE)
             await w.say(GENERAL, 'fri recommend me something')
             context = model_context(w)
             assert context['personal_memory']['notes'] == []
@@ -217,11 +235,8 @@ def test_what_a_member_is_working_on_stays_in_the_channel_they_said_it(monkeypat
         w = world(monkeypatch, tmp_path)
         try:
             project = "I'm building a Factorio mod"
-            _, saved, sent = await w.say(GENERAL, 'fri '+project, 'another belt person', note(project, 'projects'))
+            await w.say(GENERAL, 'fri '+project, 'another belt person', note(project, 'projects'))
             assert turns(w)[-1]['audience'] == 'server'  # Everyone can read #general, and still it stays.
-            assert saved == {'ok': True, 'first_memory': True, 'memory_scope': 'conversation'}
-            sent.edit.assert_awaited_once_with(content='another belt person\n\n'+FIRST_HERE_ALONE)
-            assert 'working on' in FIRST_HERE_ALONE
             await w.say(GENERAL, 'fri what should i do tonight')
             assert model_context(w)['personal_memory']['notes'] == [
                 {'category': 'projects', 'evidence': project, 'scope': 'here', 'provenance': []}]
@@ -230,10 +245,7 @@ def test_what_a_member_is_working_on_stays_in_the_channel_they_said_it(monkeypat
                 assert model_context(w)['personal_memory']['notes'] == []
             # A preference in the same message follows them; the project beside it doesn't.
             text = 'fri I like Minecraft and I main Mercy'
-            _, saved, sent = await w.say(GAMING, text, 'sure', note('I like Minecraft')+note('I main Mercy', 'projects'))
-            assert saved == {'ok': True, 'first_memory': True, 'memory_scope': 'server'}
-            sent.edit.assert_awaited_once_with(content='sure\n\n'+FIRST_PROFILE_ALONE)
-            assert 'working on stays where you said it' in FIRST_PROFILE_ALONE
+            await w.say(GAMING, text, 'sure', note('I like Minecraft')+note('I main Mercy', 'projects'))
             await w.say(GENERAL, 'fri hi')
             assert [(n['scope'], n['evidence']) for n in model_context(w)['personal_memory']['notes']] == [
                 ('server', 'I like Minecraft'), ('here', project)]
@@ -300,7 +312,7 @@ def test_a_removed_preference_stays_gone_from_queued_messages_and_other_excerpts
             # Sent before the removal, answered after it: Fri replies but keeps nothing.
             result, saved, _ = await w.say(GENERAL, 'fri I like Minecraft modpacks', 'ok',
                                            note('I like Minecraft modpacks', 'hobbies'), age=3)
-            assert result.reply == 'ok' and saved == {'ok': True, 'first_memory': False, 'kept': False}
+            assert result.reply == 'ok' and saved == {'ok': True, 'kept': False}
             await w.say(GAMING, 'fri what should i play')
             assert 'Minecraft' not in json.dumps(model_context(w), default=str)
             assert entries(w.store, '123', 'private:900', '20')['entries'] == []
@@ -351,8 +363,8 @@ def test_a_channel_closed_while_fri_replies_keeps_the_note_there(monkeypatch, tm
                 w.readable[GENERAL] = False  # Closed while the model writes.
                 return ChatResult(status='completed', reply='noted', notes=note('I like jazz', 'music'))
             model(w, respond)
-            _, saved, _ = await w.say(GENERAL, 'fri I like jazz')
-            assert saved['memory_scope'] == 'conversation' and turns(w)[-1]['audience'] == 'conversation'
+            await w.say(GENERAL, 'fri I like jazz')
+            assert turns(w)[-1]['audience'] == 'conversation'
             await w.say(GAMING, 'fri recommend me something')
             assert 'jazz' not in json.dumps(model_context(w), default=str)
         finally:
@@ -404,8 +416,6 @@ def test_forget_me_names_what_goes_even_with_a_full_memory_list(monkeypatch, tmp
         assert ('🎮' in text) == private
         warning = text.split('“forget me”')[1]
         assert all(kind in warning for kind in kinds | {'saved chats', 'summary', 'memory off'})
-    for notice in (FIRST_HERE_ALONE, FIRST_PROFILE_ALONE):
-        assert 'remove it' in notice and 'forget me' not in notice
 
 
 def test_memory_overview_lists_everything_in_dms_and_only_whats_visible_in_public(monkeypatch, tmp_path):

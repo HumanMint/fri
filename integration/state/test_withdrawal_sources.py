@@ -52,8 +52,8 @@ def listed(store, user='20'):
                                                     ('private:52', 'conversation')])
 def test_a_note_learned_from_a_withdrawn_exchange_goes_with_it(world, conversation, audience):
     client, store = world
-    taken, result = learn(store, LIKE, conversation=conversation, audience=audience, age=30)
-    assert result['first_memory'] and LIKE in notes(store, conversation=conversation) and LIKE in listed(store)
+    taken, _ = learn(store, LIKE, conversation=conversation, audience=audience, age=30)
+    assert LIKE in notes(store, conversation=conversation) and LIKE in listed(store)
     kept, _ = learn(store, 'i play chess on weekends', conversation=conversation, audience=audience, age=20)
     channel = conversation.split(':')[1]
     assert withdraw(client, taken, conversation_id=conversation, channel_id=channel).json()['removed'] == 1

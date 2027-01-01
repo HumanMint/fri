@@ -63,7 +63,7 @@ def test_a_queued_message_from_before_memory_was_turned_off_keeps_nothing_once_i
     queued = source(age=30)
     store.personal_control('20', 'disable')
     store.personal_control('20', 'enable')
-    assert say(store, 'i love trance', queued) == {'ok': True, 'first_memory': False, 'kept': False}
+    assert say(store, 'i love trance', queued) == {'ok': True, 'kept': False}
     assert kept(store) == ([], [])
 
 

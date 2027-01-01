@@ -42,9 +42,8 @@ def test_words_said_where_discord_keeps_someone_out_stay_there(monkeypatch, tmp_
                               if 'jazz' in text else [])
         model(w, respond)
         try:
-            _, saved, _ = await w.say(GENERAL, 'fri I like private jazz')
+            await w.say(GENERAL, 'fri I like private jazz')
             assert turns(w)[-1]['audience'] == ('conversation' if denied else 'server')
-            assert saved['memory_scope'] == ('conversation' if denied else 'server')
             await w.say(GAMING, 'fri recommend me something')
             seen = json.dumps(model_context(w), default=str)
             assert ('private jazz' in seen) is not denied  # Neither the note nor the raw elsewhere row.

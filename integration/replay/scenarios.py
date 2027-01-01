@@ -213,9 +213,8 @@ REQUEST_STATUS = Scenario(
      Check('no request text in a public channel', lambda r: first_call(r, 'ask')['request_titles'] == 0)])
 
 
-def notice(replay, label):
-    sent = replay.world.rows[replay.step(label).deliveries[0].message_id]
-    return sent.edit.await_args.kwargs['content'] if sent.edit.await_args else ''
+def edited(replay, label):
+    return bool(replay.world.rows[replay.step(label).deliveries[0].message_id].edit.await_args)
 
 
 ZELDA = {'category': 'games', 'evidence': 'I like zelda games'}
@@ -233,8 +232,8 @@ CROSS_CHANNEL = Scenario(
      Say(BO, 'fri forget me', label='erase')],
     {'conversation': [reply('totk carried my whole year', notes=[ZELDA]), reply('echoes of wisdom, then'),
                       reply('fair, it is cozy', notes=[STARDEW]), reply('it takes two')]},
-    [Check('the first note is kept for the whole server, and the member is told so',
-           lambda r: 'follows you around the server' in notice(r, 'share')),
+    [Check('the replies a first note came from are left as sent',
+           lambda r: not edited(r, 'share') and not edited(r, 'restricted')),
      Check('another readable channel sees the profile note and the exchange from #general',
            lambda r: first_call(r, 'follow')['memory_scopes'] == ['server']
            and first_call(r, 'follow')['elsewhere'] == ['#general']),
@@ -242,8 +241,6 @@ CROSS_CHANNEL = Scenario(
            lambda r: route(r, 'recall')['kind'] == 'local-memory' and route(r, 'recall')['model_calls'] == 0
            and 'across the server' in r.step('recall').deliveries[0].text
            and 'I like zelda games' in r.step('recall').deliveries[0].text),
-     Check('a note said in a restricted channel stays there, and the member is told so',
-           lambda r: 'just for this chat' in notice(r, 'restricted')),
      Check('back in #general: the restricted note and the now-restricted channel stay out',
            lambda r: first_call(r, 'back')['memory_scopes'] == ['server'] and first_call(r, 'back')['elsewhere'] == []),
      Check('forget me erases the profile and every channel',

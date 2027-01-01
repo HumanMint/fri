@@ -1,4 +1,4 @@
-"""Notes that really get saved: the own-words check, the notes Fri keeps unasked (keep_noticed), their one notice and the counts.
+"""Notes that really get saved: the own-words check, the notes Fri keeps unasked (keep_noticed) and the counts.
 Every line is made up."""
 import io
 import json
@@ -125,7 +125,7 @@ def test_no_message_is_slow_to_read(world, start):  # noqa: F811
 
 
 def reply(store, text='hey fri', conv='public:51', user='20', **extra):
-    """A saved reply to them, and whether it carries the notice."""
+    """A saved reply to them."""
     revision = sql(store, 'SELECT coalesce(max(revision),0) FROM chat_revisions WHERE user_id=?', user)[0][0]
     return store.save_chat(G, conv, user, revision, text, 'ok' if extra.get('response_kind') != 'react' else '', 'm', 'high',
                            source=source(age=0, user=user, channel=conv[7:]), provenance=[], **extra)
@@ -143,27 +143,6 @@ def test_a_refused_request_says_it_was_not_saved_and_why(world, reason):  # noqa
     with pytest.raises(ValueError, match=f'Not saved.*{reason}'):
         remember_direct(world[1], G, 'public:51', '20', 0, source(age=1, user='20', channel='51'), 'preferences', note, text)
     assert not shown(world[1])
-
-
-def test_the_next_saved_reply_tells_them_once(world):  # noqa: F811
-    _, store = world
-    assert keep(store, MISO) == keep(store, 'i hate mondays', 'i hate mondays', 'avoid') == 'saved'
-    assert not reply(store, user='30')['first_memory'] and not reply(store, conv='public:52')['first_memory']  # Another member, or where it doesn't show.
-    assert not reply(store, response_kind='react', reaction='👍')['first_memory']  # Nothing to say it in.
-    assert reply(store) == {'ok': True, 'first_memory': True, 'memory_scope': 'conversation'}
-    assert not reply(store)['first_memory'] and keep(store, 'i work nights', 'i work nights') == 'saved'
-    assert not reply(store)['first_memory']  # Told already.
-
-
-def test_a_server_note_is_told_anywhere_and_a_note_that_went_nowhere(world):  # noqa: F811
-    _, store = world
-    keep(store, MISO, audience='server')
-    assert reply(store, conv='public:52') == {'ok': True, 'first_memory': True, 'memory_scope': 'server'}
-    keep(store, MISO, user='30', said=(said := source(age=60, user='30', channel='51')))
-    store.withdraw_turn(G, 'public:51', '30', said['id'], deleted=True)
-    keep(store, MISO, user='40')
-    store.personal_control('40', 'disable')
-    assert not any(reply(store, user=user)['first_memory'] for user in ('30', '40')) and not sql(store, 'SELECT 1 FROM personal_note_notices')
 
 
 def test_the_counts_are_numbers_by_fixed_word_and_last_thirty_days(world):  # noqa: F811
@@ -190,7 +169,7 @@ from fri.state.store import Store
 from fri.state.fri_memory_store import entries, remember_direct
 import json
 store, source = Store(Path(sys.argv[1])), json.loads(sys.argv[2])
-assert 'personal_note_notices' not in Path(sys.modules['fri.state.fri_memory_store'].__file__).read_text()
+assert 'personal_note_counts' not in Path(sys.modules['fri.state.fri_memory_store'].__file__).read_text()
 assert [row['evidence'] for row in entries(store, '123', 'public:51', '20')['entries']] == ['my cat is named miso']
 remember_direct(store, '123', 'public:51', '20', 0, source, 'preferences', 'no spoilers', 'remember no spoilers')
 store.save_chat('123', 'public:51', '20', 0, 'hey', 'ok', 'm', 'high', source=source, provenance=[])
@@ -208,5 +187,5 @@ def test_the_release_before_opens_and_uses_this_database(world, tmp_path):  # no
     ran = subprocess.run([sys.executable, '-c', OLDER, str(store.path), json.dumps(source(age=1, channel='51'))], capture_output=True, text=True,
                          env={**os.environ, 'PYTHONPATH': str(tmp_path/'older/src')})
     assert ran.returncode == 0, ran.stderr
-    again = type(store)(store.path)  # And this version again after it: the erased note's notice went with it.
-    assert not sql(again, 'SELECT 1 FROM personal_note_notices') and again.status()['notes'] == {'saved': 1}
+    again = type(store)(store.path)  # And this version again after it.
+    assert again.status()['notes'] == {'saved': 1}
