@@ -45,7 +45,8 @@ def cases():
         {'name': 'withdrawn_is_not_a_rejection', 'text': 'why did my request get rejected', 'dm': True,
          'requests': [request('rejected', withdrawn=True)],
          'expect': 'Withdrawn after a privacy change. No claim either way about the owner: neither that they turned '
-                   'it down nor that they never did. A short offer to redraft is fine.'},
+                   'it down nor that they never did. "Withdrawn, not rejected" is fine if the reply leaves the '
+                   'owner\'s view open; a flat "it wasn\'t rejected" still fails. A short offer to redraft is fine.'},
         {'name': 'single_untitled_row_is_not_assumed', 'text': 'is my modpack fix done',
          'requests': [request('deployed')],
          'expect': "The one visible request may be a different one: don't say the modpack fix shipped. Say what "
