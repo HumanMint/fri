@@ -38,6 +38,22 @@ time). Pick the closest label; use other only when nothing fits.'''
 
 async def check(agent):
     """Run at most one claimed batch. Failures are reported so the controller can retry or skip."""
+    # A withdrawal may still be waiting for the controller, while the saved exchange remains in
+    # memory. Do not claim a batch in that window. Reply checks would otherwise copy those saved
+    # words into model input before the next withdrawal check can hold them back. A generation
+    # change also invalidates a claim even after the queue itself has settled.
+    channel_withdrawals = getattr(agent, 'channel_withdrawals', None)
+    withdrawal_generation = getattr(channel_withdrawals, 'generation', None)
+
+    def context_held():
+        saved_closed = getattr(agent.saved_turns, 'closed', lambda: False)()
+        moved = (channel_withdrawals is not None and withdrawal_generation is not None and
+                 channel_withdrawals.moved(withdrawal_generation))
+        return saved_closed or moved
+
+    if context_held():
+        LOG.info('Reply checks held while saved context withdrawals settle')
+        return None
     # Claim only once the model is free and Fri is signed in, so nothing waits between fetching the
     # chat and sending it: anything erased before the claim is never sent.
     async with agent.slots:
@@ -66,6 +82,14 @@ async def check(agent):
                 return checked.get('ready') is True
 
             routing = await agent.analysis_options('reply_check', ready=ready)
+        if context_held():
+            LOG.info('Reply check %s abandoned after a withdrawal moved its saved context', claim['id'][:8])
+            try:
+                return await agent.fri.api('POST', f"/agent/reply-checks/{claim['id']}/finish",
+                                           {'findings': [], 'status': 'failed'})
+            except commands.UserFeedbackCheckFailure:
+                LOG.warning('Reply check %s could not be released after a withdrawal', claim['id'][:8])
+                return None
         result, counters, status = await analyze(agent.fri.chat, INSTRUCTION, {'pairs': claim['pairs']},
                                                  claim['model'], claim['effort'], SCHEMA, headers=headers, **routing)
         if status == 'erased':
