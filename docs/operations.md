@@ -808,6 +808,9 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
   Once the installer reports the fix live, the job is approved and its pull request goes to `main` as today;
   `/fri` and Fri's answers already call it deployed. If the fix was taken back, the pull request is closed and
   coding is off.
+- **A bigger fix is the owner's alone (since 2026-12-31):** a repair the worker marks `owner_only` passes only a
+  wider rule than an ordinary one. Fri never decides it: the owner is asked at once, whether an installer runs or
+  not, in a short message with the agent's summary in place of the request, which stays attached.
 - **Goes live after the owner's tap (Yes, ship it):** everything else, and every repair without an installer: the
   exact commit in the question, whatever the worker sent. The worker then marks its pull request, a maintainer's release takes it along, and the job counts as
   live once the running release contains it.

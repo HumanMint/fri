@@ -55,9 +55,11 @@ def shown(db, item):
 
 
 def fits(store, db, job, sha):
-    """Everything a yes to exactly this commit rests on, as it is now."""
+    """Everything a yes to exactly this commit rests on, as it is now. `owner_only` marks a repair that only passes a
+    wider rule than an ordinary one (since 2026-12-31): never Fri's to decide."""
     change = job['proposal'] or {}
     return (job['kind'] == 'repair' and job['state'] == 'review' and change.get('sha') == sha and
+            not change.get('owner_only') and
             change.get('base_sha') == store._setting(db, 'active_sha') and store.coding(db) == 'on' and
             checked(job, record(db, job['id']), change))
 

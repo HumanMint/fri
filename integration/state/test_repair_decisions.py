@@ -29,9 +29,9 @@ def seen(store, age=0):
     os.utime(mark, (time.time()-age,)*2)
 
 
-def finished(store, base=LIVE):
+def finished(store, base=LIVE, **extra):
     job = queued(store)
-    store.finish_build(job['id'], job['lease'], proposal(job, base=base))
+    store.finish_build(job['id'], job['lease'], {**proposal(job, base=base), **extra})
     return job['id']
 
 
@@ -193,6 +193,37 @@ def test_silence_ends_in_the_question(store, answered, age, reason):
         db.execute('UPDATE repair_decisions SET at=at-60')
     assert reason in text(told(Store(store.path), 'release'))
     assert yes(store, job_id) == 'no' and undecided(store) is None  # Too late now.
+
+
+@pytest.mark.parametrize('answer,state', [('approve', 'approved'), ('reject', 'rejected')])
+def test_a_bigger_fix_is_never_fris_to_decide(store, answer, state):
+    """The worker's `owner_only`, with everything else in place that would start a decision (see `deciding`)."""
+    seen(store)
+    job_id = finished(store, owner_only=True)
+    assert row(store, job_id) is None and undecided(store) is None
+    with pytest.raises(ValueError):
+        yes(store, job_id)
+    assert not knocked(store)
+    assert text(told(store, 'release')).startswith('A tested change\n**tested:** ')
+    with pytest.raises(Conflict):
+        store.review_decision(job_id, 'release', 'd'*40, answer, 'owner')
+    store.review_decision(job_id, 'release', SHA, answer, 'owner')
+    job = store.get(job_id)
+    assert (job['state'], job['approved_sha']) == (state, SHA if answer == 'approve' else None) and not knocked(store)
+
+
+@pytest.mark.parametrize('looked', [False, True])
+def test_a_decision_already_open_for_a_bigger_fix_ends_as_the_owners_question(store, looked):
+    job_id = deciding(store)
+    assert row(store, job_id)['state'] == 'deciding'
+    with store.connection() as db:
+        db.execute("UPDATE jobs SET proposal=json_set(proposal,'$.owner_only',json('true'))")
+    if looked:
+        assert undecided(store) is None
+    assert yes(store, job_id) == 'no' and not knocked(store)
+    notice = told(store, 'release')
+    assert notice['fix']['reason'] == 'something changed while i was checking it.'
+    assert text(notice).startswith('A tested change\n**tested:** ') and notice['fix']['reason'] not in text(notice)
 
 
 @pytest.mark.parametrize('change', ['off', 'release', 'other_live', 'no', 'erased', 'feature', 'evidence', 'other_sha'])

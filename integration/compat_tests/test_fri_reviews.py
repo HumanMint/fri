@@ -129,6 +129,80 @@ def test_a_finished_change_shows_the_summary_the_exact_version_and_the_code():
     asyncio.run(scenario())
 
 
+TESTED = ('**tested:** a new test failed before the fix and passes now, all other tests pass, and a second agent checked '
+          "exactly this version.\nit's bigger than what i may put live alone. if you say yes, it goes out with the next "
+          'gene update, which a maintainer runs.')
+
+
+def finished(summary='Self votes no longer count.', kind='repair', **extra):
+    """The release question of a change the worker marked as bigger than an ordinary repair."""
+    item = {**notice(), 'phase': 'release', 'reference': 'b' * 40, 'coding': 'on'}
+    item['job'].update(kind=kind, source_id='message-1', proposal={'sha': 'b' * 40, 'summary': summary, 'owner_only': True,
+                                                                  'url': 'https://github.com/HumanMint/gene/pull/7', **extra})
+    return item
+
+
+def test_a_bigger_fix_is_asked_in_these_words_and_no_others():
+    async def scenario():
+        item = finished('when two songs in a row failed to load, repeat put the second one back in the queue. '
+                        'now a failed song stays out.')
+        item['fix'] = {'reason': 'something changed while i was checking it.'}  # Never shown for a bigger fix.
+        embed, attachment, view = review_message(item)
+        assert embed.to_dict() == {'type': 'rich', 'flags': 0, 'title': 'Bigger fix, your call', 'color': 0x5865F2,
+                                   'description': (
+            'when two songs in a row failed to load, repeat put the second one back in the queue. now a failed song '
+            'stays out.\n' + TESTED)}
+        assert item['job']['body'] in attachment.fp.read().decode() and view.is_persistent()
+        assert [child.item.label if hasattr(child, 'item') else child.label for child in view.children] == [
+            'Yes, ship it', 'No', 'See the code']
+        assert [child.item.custom_id for child in view.children[:2]] == [
+            f"fri:review:r:{answer}:012345abcdef:{'b' * 40}" for answer in 'ax']
+        attachment.close()
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('summary,shown', [
+    ('@everyone <@111111111111111111> **bold** `code` [here](https://example.org)',
+     '@\u200beveryone <@\u200b111111111111111111> \\*\\*bold\\*\\* \\`code\\` \\[here](https://example.org)'),
+    ('', 'no summary, the code says more.'), (' \n ', 'no summary, the code says more.')])
+def test_the_summary_of_a_bigger_fix_cannot_ping_or_format_and_may_be_missing(summary, shown):
+    async def scenario():
+        assert said(finished(summary))[0].description == shown + '\n' + TESTED
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('word', ['self-voting', '**@everyone**'])
+def test_a_long_summary_of_a_bigger_fix_is_cut_between_words(word):
+    async def scenario():
+        embed, _ = said(finished(' '.join([word] * 500)))
+        shown = embed.description.removesuffix('\n' + TESTED).split(' ')
+        whole = said(finished(word))[0].description.removesuffix('\n' + TESTED)
+        assert shown[-1] == '…' and set(shown[:-1]) == {whole} and len(' '.join(shown)) <= 900
+        assert len(embed) < 6000 and len(embed.description) < 4096
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('change', [{'kind': 'feature'}, {'owner_only': False}])
+def test_only_a_repair_marked_as_bigger_gets_the_short_question(change):
+    async def scenario():
+        embed, _ = said(finished(**change))
+        assert embed.title == 'Ready to go live?' and '**What was asked (untrusted)**' in embed.description
+        assert [field.name for field in embed.fields] == ['Request', 'Submitted by', 'What changed', 'Exact version']
+        assert embed.footer.text.startswith('Read the complete request')
+    asyncio.run(scenario())
+
+
+def test_a_bigger_fix_reads_as_any_repair_outside_its_release_question():
+    async def scenario():
+        item = finished()
+        item['phase'] = 'intake'
+        assert said(item)[0].title == 'Build this?'
+        item['phase'] = 'status'
+        item['job'].update(state='deployed')
+        assert said(item)[0].description == "it's live."
+    asyncio.run(scenario())
+
+
 CHECKING = "checking if it's real, then trying a fix. nothing for you to do yet."
 LATER = "saved. coding is off, so i'll start when you turn it on."
 AFTER = "ok. an update is going out, so i'll start right after. i'll dm you when it's ready to check."
