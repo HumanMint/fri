@@ -169,6 +169,7 @@ def words(text):  # Read twice, as it is and without symbols: "Ⓓⓐⓝ" and "D
     return set(re.findall(r'[^\W\d_]+', ''.join(c for c in plain if not unicodedata.combining(c))))
 
 
+TWO = re.compile(r'(?i)(?<!one to )\b(?:one or two|two|a few) (?:short|brief) sentences\b')  # Asks for less, but Fri writes about two anyway.
 def wording(text, heard, names=(), posts=()):
     """A lesson's text if it can be kept, else None. Blunt on purpose: plain letters only, no quotation marks, no member's name, and no
     word from what the look read but a style word. `heard`: those words. `posts`: the messages themselves, so nothing is quoted and nobody named."""
@@ -184,7 +185,7 @@ def wording(text, heard, names=(), posts=()):
     inside = [m[0] for m in re.finditer(r'[A-Z]\w*', text) if text[:m.start()].rstrip(' (-')[-1:] not in ('', '.', '!', '?')]
     if posts and (copied or set(inside) - {'I', 'Fri', 'OK', 'TLDR', 'DM', 'FAQ', 'URL', 'GIF'}):
         return None  # A capital inside a sentence may be anyone's name; six of their words in a row are a quote.
-    return text
+    return TWO.sub('one short sentence', text)
 
 
 def fenced(db, guild, ids, at=0):

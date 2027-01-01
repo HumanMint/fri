@@ -184,6 +184,26 @@ def test_plain_words_of_feedback_pass_though_the_chat_said_them_and_a_name_still
     assert not fms.wording(text, said, [sorted(said-fms.STOP)[0]])
 
 
+@pytest.mark.parametrize('text, stored', [
+    ('Keep explanations to one or two short sentences unless they ask for more', 'Keep explanations to one short sentence unless they ask for more'),
+    ('Answer in two short sentences.', 'Answer in one short sentence.'), ('Keep it to a few brief sentences.', 'Keep it to one short sentence.')])
+def test_a_lesson_for_two_short_sentences_is_kept_as_one(world, text, stored):
+    client, store = world
+    assert look(client, store, '20', lesson=add(text))['lesson'] == 'add' and list(kept(client)) == [stored]
+    assert look(client, store, '21', lesson=add(stored))['lesson'] == 'support' and kept(client)[stored]['backers'] == 2  # The same lesson from now on.
+    look(client, store, '20', '21', lesson={'action': 'change', 'id': kept(client)[stored]['id'], 'text': 'Be brief.'})
+    revise = {**OWNER, 'id': kept(client)['Be brief.']['id'], 'action': 'reword', 'text': text}
+    assert client.post('/agent/memory/lesson/revise', headers=FRI, json=revise).json() == {'changed': 1} and list(kept(client)) == [stored]
+
+
+@pytest.mark.parametrize('text', [
+    'Keep it short but offer two options.', 'Ask two short questions at most.', 'Keep answers to a few sentences.', 'Write at least a few sentences.', 'Keep it to one to two short sentences.',
+    'Answer in one short sentence unless they ask for more', SHORT])
+def test_any_other_lesson_keeps_its_words(world, text):
+    client, store = world
+    assert look(client, store, '20', lesson=add(text))['lesson'] == 'add' and list(kept(client)) == [text]
+
+
 @pytest.mark.parametrize('text, posts, keeps', [
     ('Offer a couple of real options to pick from.', ['give me a couple of real options'], True), ('Give a proper, honest answer first.', ['i want a proper honest answer'], True),
     ('Skip the banter and spoilers.', ['skip the banter and spoilers'], True), ("I'd rather be brief, and Fri stays OK.", ['be brief fri'], True),
