@@ -378,9 +378,9 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         return {k: v for k, v in job.items() if k not in ('lease', 'heartbeat')}
 
     @app.get('/requests', dependencies=[auth('fri')])
-    def recent():
+    def recent(user_id: str | None = None):
         with store.connection() as db:
-            return [shown(db, public_job(j)) for j in store.recent(settings.guild_id)]
+            return [shown(db, public_job(j)) for j in store.recent(settings.guild_id, user_id)]
 
     @app.get('/requests/{job_id}', dependencies=[auth('fri')])
     def get_job(job_id: str):

@@ -209,9 +209,8 @@ async def show_requests(cog, interaction, notice=None):
     new.callback = lambda event: event.response.send_modal(InputModal(cog, event, 'request'))
     view.add_item(new)
     await defer_panel(interaction)
-    jobs = await cog.api('GET', '/requests')
-    if not await cog.is_owner(interaction.user):
-        jobs = [job for job in jobs if job['user_id'] == str(interaction.user.id)]
+    # A member's own 20 newest, asked for as such: the server's 20 newest may hold none of theirs.
+    jobs = await cog.api('GET', '/requests' if await cog.is_owner(interaction.user) else f'/requests?user_id={interaction.user.id}')
     if not jobs:
         await reply(cog, interaction, notice, view=view, embed=card(
             'Requests', 'nothing here yet. ask for a feature or a fix and it goes to the owner first.'))
