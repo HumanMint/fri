@@ -2124,9 +2124,8 @@ class Agent:
 
         async def standing():
             """The whole turn, then what was taken back here, with nothing awaited after: right before an image goes
-            out, after its own check reads (round 1, B3), or goes again after a refused upload, and before the
-            first-memory notice sends the reply's words again in an edit (B2). A DM's, while DMs are still on (fri
-            #379 item 1). A settings preview's later pages and Apply are held to it too (item 4)."""
+            out, after its own check reads (round 1, B3), or goes again after a refused upload. A DM's, while
+            DMs are still on (fri #379 item 1). A settings preview's later pages and Apply are held to it too (item 4)."""
             return (since is None or await fenced()) and taken_back() is None and not dms_off()
 
         async def delivered():  # A preview is answered once posted, even if binding it fails next.
@@ -2223,7 +2222,7 @@ class Agent:
             # Gene's check of the rest, which refuses what that would, so Gene isn't asked again first (fri #379's
             # round 1, S3).
             saved = (None if taken_back() or (whole and not fenced.unmoved())
-                     else await self.fri.record_turn(result, sent, still=standing))
+                     else await self.fri.record_turn(result, sent))
             # Nothing kept means nothing echoed: e.g. a message sent before the member edited their memory,
             # or a save that failed, whose reply may carry exactly what the controller would have refused.
             if (echo and saved is not None and saved.get('kept', True) and message.guild and

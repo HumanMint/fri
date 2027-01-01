@@ -86,7 +86,7 @@ def test_gene_behind_discord_a_message_sent_just_before_the_erasure_keeps_nothin
     now = REAL()
     control(gene, 'disable', now, -2)
     control(gene, 'enable', now + 0.2, -2)
-    assert saved(gene, now - 0.5) == {'ok': True, 'first_memory': False, 'kept': False}
+    assert saved(gene, now - 0.5) == {'ok': True, 'kept': False}
 
 
 def test_gene_ahead_of_discord_a_message_sent_just_after_the_reenable_is_kept(gene):
@@ -129,8 +129,8 @@ def test_an_erasure_with_no_discord_event_holds_a_few_seconds_past_gene_s_stamp(
     answer = profile(gene)
     assert within(stamped(gene), erasing, -2)
     assert answer['erased_at_discord'] == pytest.approx(stamped(gene) + MARGIN, abs=0.001)
-    assert saved(gene, now - 0.5) == {'ok': True, 'first_memory': False, 'kept': False}
-    assert saved(gene, now - 3, text='i love jazz') == {'ok': True, 'first_memory': False, 'kept': False}
+    assert saved(gene, now - 0.5) == {'ok': True, 'kept': False}
+    assert saved(gene, now - 3, text='i love jazz') == {'ok': True, 'kept': False}
 
 
 def test_gene_forgetme_is_dated_by_its_command_message(gene):
@@ -141,7 +141,7 @@ def test_gene_forgetme_is_dated_by_its_command_message(gene):
                          json={'guild_id': '123', 'user_id': '20', 'source_id': source(now)['id']}).status_code == 200
     control(gene, 'enable', now + 0.2, -2)
     assert profile(gene)['erased_at_discord'] == pytest.approx(now, abs=0.01)
-    assert saved(gene, now - 0.5) == {'ok': True, 'first_memory': False, 'kept': False}
+    assert saved(gene, now - 0.5) == {'ok': True, 'kept': False}
 
 
 @pytest.mark.parametrize('offset', [-2, 0, 2])
@@ -156,7 +156,7 @@ def test_a_delayed_erasure_never_moves_the_cutoff_earlier(gene, offset, delayed)
     control(gene, 'enable', now + 0.2, offset)
     asked = discord.utils.snowflake_time(int(source(now - 10)['id'])).timestamp()
     assert profile(gene)['erased_at_discord'] == pytest.approx(asked, abs=0.002)
-    assert saved(gene, now - 10.5, revision=3) == {'ok': True, 'first_memory': False, 'kept': False}
+    assert saved(gene, now - 10.5, revision=3) == {'ok': True, 'kept': False}
 
 
 def remove_a_note(gene, offset, at=None):

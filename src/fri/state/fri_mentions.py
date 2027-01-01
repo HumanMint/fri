@@ -149,7 +149,7 @@ def save_turn(store, body):
             # A retry answers as the first save did. A breadcrumb gone since (pruned or erased) reads as not kept.
             kept = db.execute('SELECT 1 FROM chat_turns WHERE guild_id=? AND channel_id=? AND user_id=? AND source=?',
                               (body.guild_id, body.conversation_id, body.user_id, row['source'])).fetchone()
-            return {'ok': True, 'first_memory': False, **({} if kept else {'kept': False})}
+            return {'ok': True, **({} if kept else {'kept': False})}
         if body.web_receipt:
             from .web_policy import public_query
             receipt = body.web_receipt.model_dump()
@@ -172,7 +172,7 @@ def save_turn(store, body):
                 before_erasure(db, body.user_id, body.source) or
                 store.taken_back(db, body.guild_id, body.user_id, said) or store.deleted_anywhere(db, body.guild_id, said)
                 or turn_withdrawn(db, body.guild_id, body.conversation_id, body.source.model_dump())):
-            return {'ok': True, 'first_memory': False, 'kept': False}  # The grant is used; nothing stays.
+            return {'ok': True, 'kept': False}  # The grant is used; nothing stays.
         if body.web_receipt:
             db.execute('INSERT INTO web_research(guild_id,user_id,channel_id,created,receipt,sources) '
                        'VALUES (?,?,?,?,?,?)', (body.guild_id, body.user_id, body.conversation_id, time.time(),
@@ -193,7 +193,7 @@ def save_turn(store, body):
                    'AND user_id=? ORDER BY id DESC LIMIT 6)',
                    (body.guild_id, body.conversation_id, body.user_id,
                     body.guild_id, body.conversation_id, body.user_id))
-        return {'ok': True, 'first_memory': False}
+        return {'ok': True}
 
 
 def register(app, store, settings, auth):

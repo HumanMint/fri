@@ -121,11 +121,11 @@ def test_what_was_still_on_its_way_from_a_deleted_channel_keeps_nothing(world):
                 notes=[{'category': 'games', 'evidence': 'i like minecraft'}])
     assert taken(withdraw(client, '51')) == {'ok': True, 'channels': ['51'], 'removed': 0}
     assert client.post('/chat/turn/check', headers=headers('fri'), json=late).status_code == 409
-    assert post_turn(client, late).json() == {'ok': True, 'first_memory': False, 'kept': False}
+    assert post_turn(client, late).json() == {'ok': True, 'kept': False}
     assert notes(store) == [] and turns(store, 'public:51') == []
     thread = turn(source(channel=THREAD), 'i like chess', conversation_id='public:' + THREAD)
     assert withdraw(client, THREAD).status_code == 200
-    assert post_turn(client, thread).json() == {'ok': True, 'first_memory': False, 'kept': False}
+    assert post_turn(client, thread).json() == {'ok': True, 'kept': False}
 
 
 def test_a_reply_elsewhere_that_carried_a_deleted_channels_message_keeps_only_a_breadcrumb(world):

@@ -47,7 +47,6 @@ def initialize(db):
     # controller never reads or drops.
     db.execute('CREATE TABLE IF NOT EXISTS personal_cutoff_floors (guild_id TEXT,channel_id TEXT,user_id TEXT,'
                'digest TEXT,at REAL NOT NULL,PRIMARY KEY(guild_id,channel_id,user_id,digest))')
-    db.execute('CREATE TABLE IF NOT EXISTS personal_note_notices (note_id INTEGER PRIMARY KEY REFERENCES personal_notes(id) ON DELETE CASCADE)')
     db.execute('CREATE TABLE IF NOT EXISTS personal_note_counts (day TEXT,word TEXT,n INTEGER NOT NULL,PRIMARY KEY(day,word))')
     floor_triggers(db)
     reconcile(db)
@@ -575,11 +574,8 @@ def keep_noticed(db, guild, conversation, user, category, note, said, source, *,
         elif (conversation.startswith('public:') and source.kind == 'discord_message' and not Store.someone_elses_in(db, source.id, user)
                 and not predates(db, guild, conversation, user, source) and not before_erasure(db, user, source)):
             moved(db, guild, target, user, {'category': category, 'evidence': valid[1]}, 'Their list')
-            first = not db.execute('SELECT 1 FROM personal_notes WHERE guild_id=? AND channel_id=? AND user_id=?', (guild, target, user)).fetchone()
             if save(db, guild, target, user, valid, time.time(), conversation if target == SERVER else None, (), [source.id]):
-                result = 'saved'  # Their first here: Fri's next saved reply to them says so (see Store.save_chat).
-                db.execute('INSERT INTO personal_note_notices SELECT id FROM personal_notes WHERE ? AND guild_id=? AND channel_id=? AND user_id=?',
-                           (first, guild, target, user))
+                result = 'saved'
     count(db, result)
     return result
 

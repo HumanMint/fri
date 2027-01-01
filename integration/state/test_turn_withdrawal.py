@@ -239,7 +239,7 @@ def test_a_save_landing_after_its_message_was_withdrawn_keeps_nothing(world, cap
                 clarification={'goal': 'play', 'topic': '', 'question': 'which song?'})
     assert withdraw(client, first['id']).json() == {'ok': True, 'removed': 0}
     for _ in range(2):  # A retry of the save is as harmless.
-        assert post_turn(client, body).json() == {'ok': True, 'first_memory': False, 'kept': False}
+        assert post_turn(client, body).json() == {'ok': True, 'kept': False}
     context = store.chat_context('123', 'public:51', '20', True)
     assert context['turns'] == [] and context['pending'] is None and context['personal_memory']['notes'] == []
     assert MARKER not in str(context) and MARKER not in caplog.text

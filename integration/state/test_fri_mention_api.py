@@ -281,7 +281,7 @@ def test_a_mention_withdrawn_before_its_save_keeps_nothing(h):
     receipt = {'query': 'weather in Seoul', 'answer': 'Clear today.',
                'sources': ['https://example.org/weather'], 'checked_at': '2026-10-23T00:00:00+00:00'}
     saved = post(h, '/chat/turn', turn(scope, input='weather in Seoul', web_receipt=receipt))
-    assert saved.json() == {'ok': True, 'first_memory': False, 'kept': False}
+    assert saved.json() == {'ok': True, 'kept': False}
     with h.store.connection() as db:
         assert db.execute('SELECT count(*) FROM web_research').fetchone()[0] == 0
         assert db.execute('SELECT count(*) FROM chat_turns').fetchone()[0] == 0

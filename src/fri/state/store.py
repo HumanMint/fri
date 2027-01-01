@@ -1465,7 +1465,7 @@ class Store:
                              None if stale or back_on or ancestry_unknown else clarification, provenance if attributed else None)
             profile = self._personal_context(db, guild_id, channel_id, user_id)
             if not profile['enabled'] or stale or erased:
-                return {'ok': True, 'first_memory': False, 'kept': False}
+                return {'ok': True, 'kept': False}
             if web_receipt:
                 # Every message of theirs it came from, so it goes when one is withdrawn: this turn's and its burst's,
                 # and those its permit was taken from (an earlier one it looked again at, or whose question it answered).
@@ -1478,7 +1478,6 @@ class Store:
             from .fri_memory_store import SERVER
             from .fri_memory_store import save as save_note
             scope = SERVER if audience == 'server' else channel_id
-            first, fresh = {}, set()  # Whether each scope had no notes before this turn; those it gave a first.
             def learned(evidence):
                 """The message whose words hold the note's, the newest that does: in a burst, not the others,
                 which say something else (gene #141). [] when no message of Discord's said it; None, unknown."""
@@ -1493,13 +1492,9 @@ class Store:
                     continue
                 # What a member is working on stays where they said it, even in a turn that reaches the profile.
                 where = channel_id if note[0] in CONVERSATION_ONLY else scope
-                if where not in first:
-                    first[where] = not db.execute('SELECT 1 FROM personal_notes WHERE guild_id=? AND channel_id=? '
-                                                  'AND user_id=? AND at>=?', (guild_id, where, user_id, time.time() - TTL)).fetchone()  # Not an expired one
                 # With the messages it came from, so it goes when one is withdrawn (gene #141).
-                if save_note(db, guild_id, where, user_id, note, time.time(), channel_id if where == SERVER else None,
-                             provenance if attributed else None, learned(note[1])) and first[where]:
-                    fresh.add(where)
+                save_note(db, guild_id, where, user_id, note, time.time(), channel_id if where == SERVER else None,
+                          provenance if attributed else None, learned(note[1]))
             # With the summary generation it drew on: once that moves, the reply keeps only a breadcrumb (fri #172).
             from .fri_member_summary import keep as keep_generation
             if summary_generation is not None:
@@ -1529,13 +1524,7 @@ class Store:
                        'AND id NOT IN (SELECT id FROM chat_turns WHERE guild_id=? AND channel_id=? '
                        'AND user_id=? ORDER BY id DESC LIMIT 6)',
                        (guild_id, channel_id, user_id, guild_id, channel_id, user_id))
-            if response_kind == 'reply':  # And the one Fri noticed since, told once, where it shows.
-                fresh.update(row[0] for row in db.execute(
-                    'DELETE FROM personal_note_notices WHERE note_id IN (SELECT id FROM personal_notes WHERE guild_id=? AND user_id=? AND channel_id IN (?,?)) '
-                    'RETURNING (SELECT channel_id FROM personal_notes WHERE id=note_id)', (guild_id, user_id, SERVER, channel_id)).fetchall())
-            shown = SERVER if SERVER in fresh else channel_id if fresh else scope  # The notice names the wider.
-            return {'ok': True, 'first_memory': bool(fresh),
-                    'memory_scope': 'server' if shown == SERVER else 'conversation'}
+            return {'ok': True}
 
     @staticmethod
     def _provenance_current(db, provenance):

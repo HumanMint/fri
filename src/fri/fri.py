@@ -80,10 +80,6 @@ OPENAI_NOTICES = {  # By Chat.openai_refused's reason.
              'check the api key and its permissions in openai’s console.'),
     'limit': ('heads up: openai’s api says my key is out of credit or over its limit, so i’ve got no openai backup '
               'until that changes. check the credit and the spending limits in openai’s console.')}
-FIRST_PROFILE_ALONE = ('-# i kept a small note from this, and it follows you around the server. what you’re working '
-                            'on stays where you said it. ask “what do you remember about me?” to edit or remove it.')
-FIRST_HERE_ALONE = ('-# i kept a small note from this, something you like or are working on, just for this chat. '
-                         'ask “what do you remember about me?” to edit or remove it.')
 MAX_PROVENANCE = 200
 MAX_DRAWN = 1000  # As many messages as the controller keeps for a turn (gene #141).
 REFUSED = 'Controller rejected this request'
@@ -311,13 +307,6 @@ class Fri(discord.Client):
             age = time.time()-discord.utils.snowflake_time(message.id).timestamp()
             self.heard[message.id] = (now, age < HEARD_SECONDS and server_wide(message.channel))
         return self.heard[message.id][1]
-
-    def first_alone(self, saved):
-        """Where the first kept note will show."""
-        return {'server': FIRST_PROFILE_ALONE, 'conversation': FIRST_HERE_ALONE}[saved['memory_scope']]
-
-    def first_memory(self, saved):
-        return '\n\n'+self.first_alone(saved)
 
     async def setup_hook(self):
         from .state.embed import Controller
@@ -1450,14 +1439,11 @@ class Fri(discord.Client):
                                                             'revision': context['revision']}],
                 **({'summarized': True} if summarized else {}), 'drew_on': sorted(drew_on)}
 
-    async def record_turn(self, result, sent=None, still=None):
-        """Save a staged turn once delivered. Delivery is the evidence Fri actually said it. `still()`, awaited: whether
-        the turn still stands, for the first-memory notice's edit, which sends the reply's words again (fri
-        #375). Without one, Gene's check of the turn."""
+    async def record_turn(self, result, sent=None):
+        """Save a staged turn once delivered. Delivery is the evidence Fri actually said it."""
         payload, result.turn = result.turn, None
         if not payload:
             return None
-        staged = payload
         if isinstance(getattr(sent, 'id', None), int) and payload.get('response_kind', 'reply') == 'reply':
             payload = {**payload, 'reply_message_id': str(sent.id)}  # Later references resolve to its sources.
             delivered = getattr(sent, 'content', None)
@@ -1492,29 +1478,7 @@ class Fri(discord.Client):
         if self.agent:  # So its messages taken back later take it with them (fri #129).
             self.agent.saved_turns.kept(payload, saved, began, erasure, unknown)
             schedule_look(self, payload, saved, getattr(result, 'lessons', ()))
-        if saved.get('first_memory') and sent is not None and payload.get('response_kind', 'reply') == 'reply':
-            notice = self.first_memory(saved)
-            content = (sent.content or '')+notice
-            # As the panel's redisplay (see chat_interaction): only while the turn stands, nothing awaited after.
-            if not await (still or (lambda: self.stands(staged)))():
-                LOG.info('First-memory notice left out: the turn moved')
-                return saved
-            try:
-                if len(content.encode('utf-16-le'))//2 <= 2000:
-                    await sent.edit(content=content)
-                else:  # No room left in a long reply: say it on its own rather than lose it.
-                    await sent.reply(self.first_alone(saved), allowed_mentions=NO_MENTIONS)
-            except discord.HTTPException:
-                LOG.info('First-memory notice was not added')
         return saved
-
-    async def stands(self, turn):
-        """Gene's check of a whole turn, for a caller with nothing of its own to hold it to: True while it stands."""
-        try:
-            await self.api('POST', '/chat/turn/check', turn)
-        except commands.UserFeedbackCheckFailure:
-            return False
-        return True
 
     @staticmethod
     def mention_cooldown(admission):
@@ -1664,9 +1628,8 @@ class Fri(discord.Client):
             async def standing(quiet=False):
                 """Once the panel's lock is taken, right before an edit that carries this turn's words: their erasures
                 here, then Gene's check of the whole turn again, everyone it drew on and their own revision, then their
-                erasures here once more, with nothing awaited after that before the edit (fri #293). The first-memory
-                edit after the save is held to the same turn. Moved, nothing is shown: the turn stops, or with `quiet`,
-                that edit is just left out."""
+                erasures here once more, with nothing awaited after that before the edit (fri #293). Moved, nothing
+                is shown: the turn stops, or with `quiet`, that edit is just left out."""
                 try:
                     unmoved()
                     if held and fence:
@@ -1688,11 +1651,8 @@ class Fri(discord.Client):
             else:
                 await reply(self, interaction, embed=card('Fri', result.reply), view=view, still=standing)
             # A newer panel interaction can supersede this one; record only what was displayed.
-            saved = (await self.record_turn(result) if sessions(self).displayed(interaction) and not (
-                held and self.agent.channel_withdrawals.moved(result.channels)) else None)
-            if saved and saved.get('first_memory') and not result.settings_preview:
-                await reply(self, interaction, embed=card('Fri', result.reply+self.first_memory(saved)), view=view,
-                            still=lambda: standing(quiet=True))
+            if sessions(self).displayed(interaction) and not (held and self.agent.channel_withdrawals.moved(result.channels)):
+                await self.record_turn(result)
         except (AuthorErased, GateClosed):  # Nothing of it shown or saved, and nothing said why.
             await reply(self, interaction, PANEL_SKIPPED, view=HomeView(self, user))
         except commands.UserFeedbackCheckFailure as exc:
