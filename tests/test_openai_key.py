@@ -584,19 +584,20 @@ def an_agent(chat, state, fresh=ControllerUnavailable('down')):
     return agent
 
 
+@pytest.mark.parametrize('role', ['summary', 'investigation'])
 @pytest.mark.parametrize('state,model', [
     ({'provider': 'claude', 'model_provider': 'claude'}, ASTRA),
     ({'provider': 'chatgpt', 'model_provider': 'claude', 'claude_spend_guard': True}, ASTRA),
     ({'provider': 'chatgpt', 'model_provider': 'chatgpt'}, SOL), ({}, SOL)])
-def test_when_the_state_cannot_be_read_the_backup_alone_answers(claude, key, state, model):  # noqa: F811
+def test_when_the_state_cannot_be_read_the_backup_alone_answers(claude, key, state, model, role):  # noqa: F811
     chat, sent = openai(answer('background'))
 
     async def run():
-        options = await an_agent(chat, state).analysis_options('summary')
+        options = await an_agent(chat, state).analysis_options(role)
         return await analyze(chat, 'Check.', {}, SOL, 'high', SCHEMA, **options)
     assert asyncio.run(run())[2] == 'completed'
     assert [(body(request)['model'], body(request)['reasoning']['effort']) for request in sent] == [
-        (model, 'low' if model == ASTRA else 'high')] and FakeClaude.requests == []
+        (model, 'low' if model == ASTRA and role == 'summary' else 'high')] and FakeClaude.requests == []
 
 
 @pytest.mark.parametrize('down,label', [(False, ['claude-opus-5-6', 'high']), (True, [ASTRA, 'low'])])
