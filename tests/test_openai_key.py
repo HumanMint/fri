@@ -593,7 +593,8 @@ def test_when_the_state_cannot_be_read_the_backup_alone_answers(claude, key, sta
         options = await an_agent(chat, state).analysis_options('summary')
         return await analyze(chat, 'Check.', {}, SOL, 'high', SCHEMA, **options)
     assert asyncio.run(run())[2] == 'completed'
-    assert [body(request)['model'] for request in sent] == [model] and FakeClaude.requests == []
+    assert [(body(request)['model'], body(request)['reasoning']['effort']) for request in sent] == [
+        (model, 'low' if model == ASTRA else 'high')] and FakeClaude.requests == []
 
 
 @pytest.mark.parametrize('down,label', [(False, ['claude-opus-5-6', 'high']), (True, [ASTRA, 'low'])])

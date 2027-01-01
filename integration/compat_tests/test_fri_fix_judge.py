@@ -139,9 +139,9 @@ def test_the_backup_answers_when_the_first_gives_none(agent, monkeypatch, tmp_pa
 @pytest.mark.parametrize('answers', [('failed', 'failed'), (Failover('billing'), Failover('usage_limit')),
                                      (Failover('billing'), 'incomplete')])
 def test_no_third_model_is_asked(agent, monkeypatch, answers):
-    asked = model(monkeypatch, *answers, *answers)
+    asked = model(monkeypatch, *answers)
     assert asyncio.run(judge(agent, JOB, READ)) == {'yes': False, 'reason': "i couldn't get a clear answer about it."}
-    assert {row[:3] for row in asked} == {OPUS, ASTRA}
+    assert [row[:3] for row in asked] == [OPUS, ASTRA]
 
 
 @pytest.mark.parametrize('weaker', [('claude', 'claude-sonnet-5-6', 'high'), ('chatgpt', 'gpt-6.3-astra', 'low')])
@@ -151,7 +151,10 @@ def test_a_yes_from_a_weaker_model_or_effort_does_not_count(agent, monkeypatch, 
     assert not asyncio.run(judge(agent, JOB, READ))['yes']
 
 
-def test_a_spent_month_leaves_it_to_the_backup(world, agent, monkeypatch):
+@pytest.mark.parametrize('keyed', [False, True])
+def test_a_spent_month_leaves_it_to_the_backup(world, agent, monkeypatch, tmp_path, keyed):
+    if keyed:
+        monkeypatch.setenv('FRI_OPENAI_KEY_FILE', str(tmp_path/'openai-key'))
     with world.store.connection() as db:
         db.execute('INSERT INTO chat_usage(attempt_id,model,effort,status,at) VALUES ("a","m","high","completed",unixepoch())')
         db.execute('INSERT INTO chat_usage_cost(attempt_id,provider,cost_micros) VALUES ("a","claude",?)', (CLAUDE_SOFT_LIMIT,))
