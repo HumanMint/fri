@@ -7,7 +7,7 @@ from .private_files import private_json
 # The plan's tiers on Claude; the effort name carries over unchanged.
 TIERS = {'gpt-6.2-sol': 'claude-opus-5-6', 'gpt-6.1-sol': 'claude-opus-5-6',
          'gpt-6.1-terra': 'claude-sonnet-5-6', 'gpt-6-luna': 'claude-haiku-5-5'}
-# With an OpenAI API key, the backup for each Claude family and the effort it always runs at.
+# With an OpenAI API key, the backup for each Claude family and the effort it runs at, unless the call keeps its own.
 BACKUPS = {'opus': ('gpt-6.3-astra', 'low'), 'sonnet': ('gpt-6.2-sol', 'medium'), 'haiku': ('gpt-6.1-terra', 'medium')}
 # Dollars per million tokens: input, output, cache read, cache write (5 minutes). Web search is $10 per 1,000.
 # OpenAI's are for up to 272K input tokens; Fri never sends more.
@@ -50,11 +50,13 @@ def route(config, plan_model, effort):
     """[(provider, model, effort), ...]: the primary, then the fallback. `config` is what the controller returned
     (/chat/context): its `provider` and `claude_chat_model` ('' = the tier map); an older controller sends neither, so
     the plan stays primary. Plan model ids only: the controller never stores a Claude id in them. With an API key and
-    Claude the owner's choice (the spend guard reports 'chatgpt' meanwhile), OpenAI's entry is that Claude's backup."""
+    Claude the owner's choice (the spend guard reports 'chatgpt' meanwhile), OpenAI's entry is that Claude's backup,
+    at the call's own effort with `keep_effort`."""
     plan, guarded = ('chatgpt', plan_model, effort), config.get('claude_spend_guard') is True
     claude = ('claude', config.get('claude_chat_model') or TIERS.get(plan_model, 'claude-opus-5-6'), effort)
     if keyed() and (config.get('provider') == 'claude' or guarded and config.get('model_provider') != 'chatgpt'):
-        plan = ('chatgpt', *next((BACKUPS[family] for family in BACKUPS if family in claude[1]), BACKUPS['opus']))
+        model, usual = next((BACKUPS[family] for family in BACKUPS if family in claude[1]), BACKUPS['opus'])
+        plan = ('chatgpt', model, effort if config.get('keep_effort') else usual)
     if guarded:
         return [plan]
     return [claude, plan] if config.get('provider') == 'claude' else [plan, claude]

@@ -112,7 +112,7 @@ A Python 3.11 package with one process per installation (`fri`, or `python -m fr
 - **OpenAI API key (optional).** With `FRI_OPENAI_KEY_FILE` set, every OpenAI call, the evals' graders
   included, uses the key in that file and never the plan, even when the key is missing or refused. While Claude
   is the chosen provider, the backup follows the Claude model chosen for the call: an Opus model is backed up
-  by `gpt-6.3-astra` at low (at high for Fri's check of its own Gene fixes), a Sonnet model by `gpt-6.2-sol` at medium, a Haiku model by
+  by `gpt-6.3-astra` at low (at high when Fri works out why Gene failed or checks its own fix for Gene), a Sonnet model by `gpt-6.2-sol` at medium, a Haiku model by
   `gpt-6.1-terra` at medium. When OpenAI is the chosen provider, the stored OpenAI model and effort are used.
   Each call's cost is recorded, and a refused key, or one out of credit or over its limit, is told to the owner
   once a day. The graders keep their own model and effort. Without the setting the plan is used, by the graders too, with
