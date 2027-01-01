@@ -375,6 +375,8 @@ class Agent:
         if role == 'web_search':  # Research follows the reply model; other roles use their respective tiers.
             keys += ('claude_chat_model',)
         routing = {key: state[key] for key in keys if key in state}
+        if role == 'investigation':  # It can start a repair of Gene, so the backup works as hard.
+            routing['keep_effort'] = True
         if state.get('model_provider', state.get('provider')) != 'claude':
             routing = {}
 
