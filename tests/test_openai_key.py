@@ -617,7 +617,7 @@ async def error_diagnosis(agent):
 async def report_diagnosis(agent):
     report = SimpleNamespace(id=5, author=SimpleNamespace(id=20), webhook_id=None, content='gene is down')
     report.channel = SimpleNamespace(fetch_message=AsyncMock(return_value=report))
-    agent.fri.api.side_effect = None
+    agent.fri.guild_id, agent.fri.owner_id, agent.fri.api.side_effect = 123, 10, None
     agent.fri.api.return_value = {'revision': 0, 'receipts': [], **CLAUDE, **agent.state}
     actions, run = Actions(agent, 20, 0, True), agent.run
     actions.event, actions.message, actions.scope = report, report.content, {}
