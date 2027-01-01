@@ -144,6 +144,29 @@ def test_the_heartbeat_files_what_its_stages_ran_into(heartbeat):  # noqa: F811
     assert filed == [{'user_id': '77', 'type': 'RuntimeError', 'file': 'fri_agent.py', 'function': 'stage', 'count': 3}]
 
 
+@pytest.mark.parametrize('where', ['itself', 'helper'])
+def test_its_own_failures_are_logged_but_never_counted_or_filed(heartbeat, monkeypatch, caplog, where):  # noqa: F811
+    agent, asked = heartbeat.agent, []
+    usual = heartbeat.fri.api.side_effect
+
+    async def api(method, path, body=None):
+        if path == '/repairs/own':
+            asked.append(body)
+            return {} if where == 'itself' else {'accepted': False, 'closed': True, 'live': 'e'*40}  # No 'accepted': KeyError.
+        return await usual(method, path, body)
+    heartbeat.fri.api.side_effect, heartbeat.fri.user = api, SimpleNamespace(id=77)
+    if where == 'helper':
+        monkeypatch.setattr('fri.private_files.os.replace', Mock(side_effect=PermissionError(SECRET)))
+    noted(3)
+    for _ in range(5):
+        asyncio.run(agent.heartbeat.coro(agent))
+    error = 'KeyError' if where == 'itself' else 'PermissionError'
+    assert agent.stages['own_errors']['error'] == error and agent.heartbeat_status == 'deferred'
+    assert f'stage own_errors deferred: {error}' in caplog.text
+    assert counted() == [{'type': 'KeyError', 'file': 'fri_times.py', 'function': 'render', 'count': 3}]
+    assert len(asked) == 5 and {body['file'] for body in asked} == {'fri_times.py'}
+
+
 def test_the_tool_asks_which_bot_and_stays_strict():
     [tool] = openai_tools(['gene_diagnose'])
     assert tool['strict'] and tool['parameters']['properties']['bot']['enum'] == ['gene', 'fri']
@@ -224,7 +247,7 @@ def own_fix(**extra):
 def test_the_owner_is_asked_about_fris_own_fix_in_these_words(owner_only):
     async def scenario():
         embed, labels = said(own_fix(owner_only=owner_only, small=True))
-        assert embed.to_dict() == {'type': 'rich', 'flags': 0, 'title': 'Bigger fix for me, your call', 'color': 0x5865F2,
+        assert embed.to_dict() == {'type': 'rich', 'flags': 0, 'title': 'A fix for me, your call', 'color': 0x5865F2,
             'description': 'a reminder said the wrong hour. now it says the right one.\n'
                            '**tested:** a new test failed before the fix and passes now, all other tests pass, and a second '
                            'agent checked exactly this version.\nif you say yes, it goes out with my next update, which a '

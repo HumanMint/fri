@@ -274,7 +274,38 @@ def test_an_own_error_makes_one_job_per_live_version_also_after_a_restart(fri):
     text = words(fri.claim_review_notice())
     assert 'Fri · noticed it myself' in text and 'Reported by: Fri (noticed it myself)' in text and '<@' not in text
     live(fri, NEWER)
+    assert not own(fri, FAULT)['accepted']  # One a day.
+    aged(fri)
     assert own(fri, FAULT)['id'] != first['id']
+
+
+def aged(store):
+    with store.connection() as db:
+        db.execute('UPDATE jobs SET created=created-86401')
+
+
+OTHER = {**FAULT, 'function': 'said_at'}
+
+
+@pytest.mark.parametrize('since', ['queued', 'finished', 'erased'])
+def test_own_errors_take_one_try_a_day_and_leave_a_member_the_other(fri, since):
+    first = own(fri, FAULT)['id']
+    if since == 'finished':
+        fri.finish_build(first, fri.claim(MINE, 'fri')['lease'], None, 'could not show it.', 'needs_attention')
+    if since == 'erased':
+        fri.erase_user(FAULT['user_id'])
+        assert fri.get(first)['source_id'].startswith('erased:')
+    assert not own(fri, OTHER)['accepted'] and len(rows(fri, 'jobs')) == 1
+    assert request(fri, payload())['accepted'] and not request(fri, payload(user='21'))['accepted']
+    aged(fri)
+    assert own(fri, OTHER)['accepted']  # Asked again later.
+
+
+def test_an_own_error_gets_in_after_one_member_report_and_not_after_two(fri):
+    assert request(fri, payload())['accepted'] and own(fri, FAULT)['accepted']
+    aged(fri)
+    assert request(fri, payload(user='21'))['accepted'] and request(fri, payload(user='22'))['accepted']
+    assert not own(fri, OTHER)['accepted']
 
 
 @pytest.mark.parametrize('name', ['render', '<lambda>', '<listcomp>', '__init__'])

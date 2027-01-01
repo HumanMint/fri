@@ -823,7 +823,7 @@ worker: its routes don't exist outside, reports and requests wait for a maintain
 ## Fixing Fri
 
 Since 2027-01-01 the same worker can be given jobs about Fri's own code. They share the switch and the two tries a day
-with Gene's, and carry their own policy, `existing-features-fri-v1`, so an older Fri doesn't take one for a repair of Gene.
+with Gene's (Fri's own errors take one of them at most), and carry their own policy, `existing-features-fri-v1`, so an older Fri doesn't take one for a repair of Gene.
 
 - **Who decides:** Fri only files the job. The worker proves a fix, the owner says yes or no to the exact commit, and a
   maintainer's release takes it along. Fri never decides, whatever the worker marks or the database says: `small` is only
@@ -832,15 +832,17 @@ with Gene's, and carry their own policy, `existing-features-fri-v1`, so an older
   health. The job gets the neutral assessment alone. If none is accepted, Fri says nothing started and a maintainer has to look.
 - **Fri's own errors:** a failed heartbeat stage and a reply thrown away as unreadable count by error type, file and function,
   never by message or value, in memory only. An unreachable or refusing controller, Discord, the network and timeouts don't
-  count. At three in a day Fri files one job per fault and live version (`POST /repairs/own`, inside Fri only).
+  count, nor does a failure of the `own_errors` stage itself. At three in a day Fri files one job per fault and live version (`POST /repairs/own`, inside Fri only).
 - **Closed to this path:** the repair, decision, review, spending, provider, sign-in, call and privacy files (`CLOSED` in
-  `state/repair_store.py`). The owner gets one message per fault and live version instead, noted in `own-faults.json`.
+  `state/repair_store.py`). The owner gets one message per fault and live version instead, noted in `own-faults.json`. This only
+  stops early: the worker's rules are the real gate.
 - **Never on Gene:** a job about Fri that can't go on (six hours without a worker, a new feature, a changed report) ends as
   `needs_attention` with its reason. It never becomes a request or its preview.
 - **The worker's interface:** `/worker/open` lists Fri's jobs under `fri`, and `/worker/claim` takes `bot`. Without it a worker
   sees and gets Gene's jobs only. Fri's live version is the setting `fri_active_sha`, which a release writes.
-- **Going back to a Fri from before this:** it refuses such a job as a repair and asks the owner whether to build it. Say no:
-  that Fri would have it built on Gene.
+- **Going back to a Fri from before this:** it refuses such a job as a repair and asks the owner "Build this?". A yes there
+  would have it built on Gene. So check first that no job about Fri is queued. If one is, drop it before going back, or
+  answer no to "Build this?".
 - `tests/features/` is where the worker writes its regression tests. The `tests` stage of `ops/Dockerfile` holds the tests and
   development packages; a plain build still gives `runtime`.
 

@@ -2757,7 +2757,8 @@ class Agent:
             await step()
         except Exception as exc:  # CancelledError is a BaseException, so stopping the loop still works.
             LOG.warning('Fri heartbeat stage %s deferred: %s', name, type(exc).__name__)
-            note(exc)
+            if name != 'own_errors':  # Counting its own failures would feed it.
+                note(exc)
             self.stages[name] = {'at': now, 'last_ok': self.stages.get(name, {}).get('last_ok'),
                                  'error': type(exc).__name__}
             return False

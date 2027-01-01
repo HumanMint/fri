@@ -11,7 +11,7 @@ from .reviews import request_reference
 
 WAIT = 6 * 3600  # A report nobody got to by then goes to the owner.
 DAILY = 2
-# Under src/fri, never changed by this path: fixing, deciding, spending, sign-in, calls and privacy.
+# Only stops early, the worker's rules are the real gate. Under src/fri, never changed by this path: fixing, deciding, spending, sign-in, calls and privacy.
 CLOSED = ('state/repair_', 'state/privacy', 'fri_fix_judge', 'fri_fixes', 'fri_reviews', 'fri_usage', 'fri_provider',
           'subscription', 'jpcall/')
 
@@ -40,10 +40,11 @@ def live_sha(db, bot):
     return row[0] if row else ''
 
 
-def used_up(db):
+def used_up(db, source_id=''):  # Fri's own errors (own:) get one of them at most.
     """Whether today's automatic checks have all been started."""
     return db.execute('SELECT count(*) FROM repair_jobs r JOIN jobs j ON r.job_id=j.id WHERE j.created>?',
-                      (time.time()-86400,)).fetchone()[0] >= DAILY
+                      (time.time()-86400,)).fetchone()[0] >= DAILY or source_id.startswith('own:') and bool(db.execute(
+        'SELECT 1 FROM audit a JOIN jobs j ON j.id=a.target WHERE a.action="own_verification_queued" AND j.created>?', (time.time()-86400,)).fetchone())
 
 
 def names_nobody(text):
@@ -124,12 +125,12 @@ def queue(store, bot, text, guild_id, user_id, source_id, url, revision=None):
             (source_id, guild_id, user_id, url)).fetchone()
         if existing:
             return {'accepted': True, 'id': existing['id'], 'state': existing['state'], 'duplicate': True}
-        if used_up(db):
+        if used_up(db, source_id):
             return {'accepted': False, 'reason': 'two checks already ran today, so this goes to the owner.'}
         job_id, now = uuid.uuid4().hex[:12], time.time()
         db.execute('INSERT INTO jobs(id,guild_id,user_id,source_id,source_url,body,created,updated,state,kind) '
             'VALUES (?,?,?,?,?,?,?,?,"queued","repair")', (job_id, guild_id, user_id, source_id, url, text, now, now))
         job = dict(db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone())
         db.execute('INSERT INTO repair_jobs VALUES (?,?,?,?)', (job_id, base, FRI_POLICY if bot == 'fri' else POLICY, request_reference(job)))
-        store._audit(db, ACTOR, 'repair_verification_queued', job_id, 'Verify an existing fault before editing feature code.')
+        store._audit(db, ACTOR, source_id.split(':')[0]+'_verification_queued', job_id, 'Verify an existing fault before editing feature code.')
         return {'accepted': True, 'id': job_id, 'state': 'queued', 'duplicate': False}

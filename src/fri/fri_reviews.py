@@ -146,7 +146,7 @@ def review_message(notice, tell=False):
     if not intake and job.get('kind') == 'repair' and (change.get('owner_only') or bot == 'fri'):  # A bigger fix is asked in a few words.
         summary = discord.utils.escape_markdown(discord.utils.escape_mentions(change.get('summary') or ''))
         summary = textwrap.shorten(summary, 900, placeholder=' …', break_on_hyphens=False)
-        embed = discord.Embed(title='Bigger fix for me, your call' if bot == 'fri' else 'Bigger fix, your call', colour=0x5865F2,
+        embed = discord.Embed(title='A fix for me, your call' if bot == 'fri' else 'Bigger fix, your call', colour=0x5865F2,
                               description=f"{summary or 'no summary, the code says more.'}\n{MINE if bot == 'fri' else BIGGER}")
         if bot == 'fri' and change.get('texts'):
             embed.add_field(name='my words, before and after', value=own_words(change['texts']), inline=False)
