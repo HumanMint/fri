@@ -171,6 +171,24 @@ def test_each_model_menu_sets_only_its_own_thing_also_from_an_old_menu(play):
     play(OWNER, scenario)
 
 
+def test_the_yes_forgets_the_fact_its_question_showed(play):
+    async def scenario(menu):
+        for body in ('made-up dice night', 'made-up card night'):
+            await menu.cog.api('POST', '/memory', {**fri_panel.actor(menu.click()), 'body': body, 'source_url': ''})
+        await menu.press('Owner settings')
+        await menu.press('Server facts')
+        facts = menu.view
+        ids = {option.label: option.value for option in next(i for i in facts.children if hasattr(i, 'options')).options}
+        await menu.press('Forget a fact', ids['made-up dice night'])
+        question = menu.view
+        assert menu.card.description == 'made-up dice night'
+        await menu.press('Forget a fact', ids['made-up card night'], view=facts)  # Another pick on the list, still open.
+        await menu.press('Yes, forget it', view=question)
+        assert f"/memory/{ids['made-up dice night']}/forget" in menu.asked
+        assert f"/memory/{ids['made-up card night']}/forget" not in menu.asked
+    play(OWNER, scenario)
+
+
 def test_a_failed_press_keeps_the_card_it_was_made_on():
     async def run():
         shown, click = AsyncMock(), NS(message=NS(flags=NS(ephemeral=True), embeds=[discord.Embed(title='Server facts')]))

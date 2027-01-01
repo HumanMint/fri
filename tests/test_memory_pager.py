@@ -86,6 +86,22 @@ def test_stale_page_is_reread_and_clamped():
     asyncio.run(scenario())
 
 
+def test_a_chosen_note_is_shown_whenever_the_list_leaves_it_out():
+    async def scenario():
+        cog, scope, state, click = fixture(25)
+        for entry in state['entries']:
+            entry['evidence'] += ' made-up' * 20
+        with patch('fri.fri_panel.reply', new=AsyncMock()) as reply:
+            async def text(selected=None):
+                await panel.show(cog, click, scope, selected=selected)
+                return reply.await_args.kwargs['embed'].description
+            shown = (await text()).count('• ')
+            assert 1 < shown < 25
+            assert 'chosen: ' not in await text(shown)  # The last one listed.
+            assert f'chosen: I like synthetic game {shown+1} ' in await text(shown+1)  # The first one left out.
+    asyncio.run(scenario())
+
+
 def test_other_member_cannot_turn_pages():
     async def scenario():
         cog, scope, state, click = fixture()

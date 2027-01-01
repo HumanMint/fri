@@ -128,10 +128,11 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         if units('\n\n'.join([*lines, about])+'\n'.join([*listed, line])) > 3000:
             break
         listed.append(line)
-    if len(listed) <= len(page_entries):
+    shown = page_entries[:len(listed)-1]
+    if len(shown) < len(page_entries):
         listed.append('choose a note below to see or change it.')
     if view.selected:
-        if view.selected not in page_entries[:len(listed)-1]:
+        if view.selected not in shown:
             listed.append('chosen: '+discord.utils.escape_markdown(view.selected['evidence']))
         listed.append('changing or removing it also clears our recent saved chats where it showed.')
     lines += ['\n'.join(listed)] * bool(state['entries']) + [about] * bool(summary)

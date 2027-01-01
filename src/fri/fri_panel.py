@@ -355,11 +355,13 @@ class FactsView(ScopedView):
                 discord.SelectOption(label=row['body'][:100], value=row['id']) for row in rows[:25]])
 
             async def forget(event):
+                chosen = select.values[0]  # Kept with its question: another pick on the list changes the menu's own.
+
                 async def forgotten(press):
                     await defer_panel(press)
-                    await cog.api('POST', '/memory/' + select.values[0] + '/forget', actor(press))
+                    await cog.api('POST', '/memory/' + chosen + '/forget', actor(press))
                     await show_facts(cog, press, 'forgot it.')
-                fact = next(row['body'] for row in rows if row['id'] == select.values[0])
+                fact = next(row['body'] for row in rows if row['id'] == chosen)
                 await ask(cog, event, 'Forget this fact?', fact, 'Yes, forget it', forgotten,
                           lambda press: show_facts(cog, press), owner=True)
             select.callback = forget
