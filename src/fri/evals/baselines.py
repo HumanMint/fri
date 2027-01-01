@@ -39,7 +39,7 @@ def outcomes(entries, responder):
     """{name: {"outcome", "reason"?}} from the (case, result) pairs an evaluation yielded.
 
     A grader entry (`x:grade`, `x_judge`) whose status isn't completed is unresolved, and so is the case it
-    judged. A reply from a model other than the responder is unresolved too. Neither is ever a miss."""
+    judged. So is a reply from a model other than the responder, unless a denial case got another Claude. Never a miss."""
     cases = {}
     for case, result in entries:
         name, status = case['name'], getattr(result, 'status', 'completed')
@@ -52,7 +52,8 @@ def outcomes(entries, responder):
             if name.endswith('_judge') and cases.get(judging, {}).get('outcome') == 'fail':
                 cases[judging] |= {'outcome': 'unresolved', 'reason': entry['reason']}
         elif judging is None and (provider not in (None, responder['provider'])
-                                  or not same_model(model, responder['model'])):
+                                  or not (same_model(model, responder['model'])
+                                          or case.get('denial') and provider == 'claude')):  # A refusal is handed on.
             entry |= {'outcome': 'unresolved', 'reason': 'responder_mismatch'}
         cases[name] = entry
     return cases
