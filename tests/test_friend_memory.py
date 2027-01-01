@@ -518,9 +518,9 @@ def test_my_memory_lists_avoid_and_preference_notes_and_names_a_server_channels_
         with patch('fri.fri_panel.reply', new=AsyncMock()) as reply:
             await panel.show(env.fri, click, dm)
             text = reply.await_args.kwargs['embed'].description
-        assert 'avoid' in text and 'no spoilers' in text and 'preferences' in text and 'call me Dan' in text
-        assert 'remind · this DM: in the dm' in text and 'remind · a server channel: in the server' in text
-        for category, label in (('avoid', 'What not to bring up'), ('preferences', 'A preference, e.g. call me Dan')):
+        assert 'no spoilers' in text and 'call me Dan' in text
+        assert 'remind · in the dm · this DM' in text and 'remind · in the server · a server channel' in text
+        for category, label in (('avoid', 'What not to bring up'), ('preferences', 'A note, e.g. call me Dan')):
             assert panel.EditMemory(SimpleNamespace(selected={'category': category, 'evidence': 'x'*6})).preference.label.startswith(label)
     run(tmp_path, monkeypatch, scenario)
 

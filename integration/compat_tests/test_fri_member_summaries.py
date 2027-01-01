@@ -221,20 +221,20 @@ def test_my_memory_shows_edits_and_clears_it(monkeypatch, tmp_path):
                                user=SimpleNamespace(id=20, display_name='friend'))
             await show(w.fri, interaction, scope)
             body = shown.await_args.kwargs['embed'].description
-            assert '**My summary of what we’ve talked about lately**' in body and SUMMARY in body
+            assert '**What we’ve talked about lately**' in body and SUMMARY in body
             view = shown.await_args.kwargs['view']
             assert [item.label for item in view.children] == ['Edit summary', 'Clear summary']
             modal = EditSummary(view)
             modal.summary._value = 'mostly raids'
             await modal.on_submit(interaction)
-            assert 'Updated my summary.' in shown.await_args.kwargs['embed'].description
+            assert 'updated my summary.' in shown.await_args.kwargs['embed'].description
             assert summarized(w)['text'] == 'mostly raids' and summarized(w)['origins'] == []
             await w.say(GAMING, 'fri what were we on about')
             assert model_context(w)['member_summary']['text'] == 'mostly raids'
             interaction.id = int(dm_control()['id'])
             await show(w.fri, interaction, scope)
             await shown.await_args.kwargs['view'].clear_summary(interaction)
-            assert 'Cleared my summary.' in shown.await_args.kwargs['embed'].description
+            assert 'cleared my summary.' in shown.await_args.kwargs['embed'].description
             assert summarized(w) is None and shown.await_args.kwargs['view'].children == []
         finally:
             await w.fri.close()

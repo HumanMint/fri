@@ -13,6 +13,12 @@ from .previews import erasures
 
 NO_MENTIONS = discord.AllowedMentions.none()
 SHOWN = 25  # Discord's limit for one select menu.
+# What asks once before it happens: the question, what follows from a yes, and the yes.
+ASKS = {'share': ('Share it server-wide?', 'i could then bring it up in any channel of the server, where others can read it.',
+                  'Yes, share server-wide'),
+        'remove': ('Remove this note?', 'our recent saved chats where it showed go too.', 'Yes, remove it'),
+        'clear': ('Clear my summary?', 'our saved chats across the server go too.', 'Yes, clear it'),
+        'cancel': ('Cancel this?', '', 'Yes, cancel it')}
 OPEN = r'fri:memory:open:(?P<member>[0-9]{1,20})'
 
 
@@ -80,7 +86,7 @@ def withdrawals(cog):
     return turns.generation, next(reversed(turns.marked.values()), None), turns.closed()
 
 
-async def show(cog, interaction, scope=None, *, state=None, selected=None, notice='', confirm=False, erased=None,
+async def show(cog, interaction, scope=None, *, state=None, selected=None, notice='', confirm=None, erased=None,
                channels=None, page=0):
     """My memory, as Gene lists it. `state`: the listing as an earlier answer read it, with `erased`, every member's
     "forget me"s here (see forgets), and `channels`, where channel withdrawals stood (see channel_generation), from
@@ -97,15 +103,13 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         state = {**state, 'summary': None}
     screening = withdrawals(cog)  # As the screen just left them, with nothing awaited between (fri #322).
     lines = [notice] if notice else []
-    lines += ['Memory is '+('on.' if state['enabled'] else 'off.'),
-              'Server-wide preferences follow you around the server; the rest stay where you said them, and what '
-              'you’re working on always starts there. '
-              'At most three per category. Each expires after 90 days.']
+    lines.append('memory is off, so i keep nothing. “fri remember me again” turns it on.' if not state['enabled'] else
+                 'memory is on. a note lasts 90 days.' if state['entries'] else
+                 'memory is on, but there are no notes yet. tell me something to remember, like “call me Sam”.')
     summary = state.get('summary')
-    if summary:  # Fri's own words, kept apart from the member's: it's the one thing here a model wrote.
-        lines.append(f"**My summary of what we’ve talked about lately** (from channels everyone in the server can "
-                     f"read; updated <t:{int(summary['refreshed'])}:d>, expires <t:{int(summary['expires_at'])}:d>)\n"
-                     + discord.utils.escape_markdown(summary['text']))
+    # Fri's own words, kept apart from the member's: it's the one thing here a model wrote.
+    about = (f"**What we’ve talked about lately**\n{discord.utils.escape_markdown(summary['text'])}\n(my words, from channels "
+             f"everyone here can read · until <t:{int(summary['expires_at'])}:d>)") if summary else ''
     turns = cog.agent.saved_turns
 
     async def listed_tasks():
@@ -114,35 +118,37 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
     tasks = [] if not state['enabled'] or turns.closed() else [
         task for task in await listed_tasks() if not (task.get('summary_derived') and (not summaries_usable(cog) or turns.withholding())) and
         not (turns.withholding() and task.get('source_id') in turns.marked)]
-    view = MemoryView(cog, scope, state, selected, confirm=confirm, page=page, tasks=tasks)
+    view = MemoryView(cog, scope, state, selected, confirm=confirm, page=page, tasks=tasks,
+                      panel=bool(interaction.guild_id) and scope['conversation_id'].startswith('private:'))
     page_entries = state['entries'][view.page*SHOWN:(view.page+1)*SHOWN]
-    lines.append(f"page {view.page+1} of {max(1, (len(state['entries'])+SHOWN-1)//SHOWN)}")
-    listed = []
+    listed = ['**Your notes**' + (f" · page {view.page+1} of {(len(state['entries'])+SHOWN-1)//SHOWN}" if len(state['entries']) > SHOWN else '')]
     for entry in page_entries:
-        line = (f"• {entry['category']} · {place(cog, scope, entry)}: {discord.utils.escape_markdown(entry['evidence'])} "
-                f"(expires <t:{int(entry['expires_at'])}:d>)")
-        if units('\n\n'.join(lines+listed+[line])) > 3000:  # Room for the selected note and footer inside an embed's 4096.
+        line = f"• {discord.utils.escape_markdown(entry['evidence'])} · {place(cog, scope, entry)} · until <t:{int(entry['expires_at'])}:d>"
+        # Room for the chosen note and what's coming up inside an embed's 4096.
+        if units('\n\n'.join([*lines, about])+'\n'.join([*listed, line])) > 3000:
             break
         listed.append(line)
-    lines += listed
-    if len(listed) < len(page_entries):
-        lines.append('choose a note below to see or edit it.')
-    if view.selected and view.selected not in page_entries[:len(listed)]:
-        lines.append('selected: '+discord.utils.escape_markdown(view.selected['evidence']))
-    if not state['entries']:
-        lines.append('No saved preferences.')
+    if len(listed) <= len(page_entries):
+        listed.append('choose a note below to see or change it.')
+    if view.selected:
+        if view.selected not in page_entries[:len(listed)-1]:
+            listed.append('chosen: '+discord.utils.escape_markdown(view.selected['evidence']))
+        listed.append('changing or removing it also clears our recent saved chats where it showed.')
+    lines += ['\n'.join(listed)] * bool(state['entries']) + [about] * bool(summary)
     if tasks:  # Scheduled tasks and check-ins: Fri's, for this member, with a way to cancel each.
-        lines.append('**Scheduled tasks & check-ins**')
+        coming = ['**Coming up**']
         for task in tasks:
             where = task.get('conversation_id', scope['conversation_id'])
             site = 'this DM' if where.startswith('private:') else 'a server channel' if scope['conversation_id'].startswith('private:') else 'this channel'
-            line = (f"• {task['kind'].replace('_', ' ')} · {site}: "
-                    f"{discord.utils.escape_markdown(discord.utils.escape_mentions(clip(task['body'], 100)))} (<t:{int(task['due'])}:f>)")
-            if units('\n\n'.join(lines+[line])) > 3700:
+            line = (f"• {task['kind'].replace('_', ' ')} · {discord.utils.escape_markdown(discord.utils.escape_mentions(clip(task['body'], 100)))}"
+                    f" · {site} · <t:{int(task['due'])}:f>")
+            if units('\n\n'.join(lines)+'\n'.join([*coming, line])) > 3700:
                 break
-            lines.append(line)
-    lines.append('Editing or removing one clears recent saved chats where it showed, everywhere in the server for a '
-                 'server-wide one'+(' or the summary' if summary else '')+'. Discord posts and backups are separate.')
+            coming.append(line)
+        lines.append('\n'.join(coming))
+    title = 'My memory'
+    if view.asking:  # Only the question, and what it's about.
+        title, lines = ASKS[view.asking][0], [discord.utils.escape_markdown(discord.utils.escape_mentions(view.about)), ASKS[view.asking][1]]
     from .fri_panel import HomeView, card, reply
     # Whose words the summary drew on, and which summary it is, as the chat context a request reads them (fri #315).
     drawn = (await cog.api('POST', '/chat/context', scope)).get('member_summary') or {} if summary else None
@@ -191,7 +197,7 @@ async def show(cog, interaction, scope=None, *, state=None, selected=None, notic
         if not stood:
             moved.append(True)
         return stood
-    await reply(cog, interaction, embed=card('My memory', '\n\n'.join(lines)), view=view, still=still)
+    await reply(cog, interaction, embed=card(title, '\n\n'.join(filter(None, lines))), view=view, still=still)
     if moved:  # Nothing of it shown: they ask again, and it's read as it is now.
         from .fri import PANEL_SKIPPED
         view.stop()
@@ -216,8 +222,8 @@ async def screened(cog, scope, state):
 
 
 def place(cog, scope, entry):
-    return note_place(cog.get_channel, entry['scope'], scope['conversation_id'],
-                      public=scope['conversation_id'].startswith('public:'))
+    return 'everywhere here' if entry['scope'] == 'server' else note_place(cog.get_channel, entry['scope'], scope['conversation_id'],
+                                                                          public=scope['conversation_id'].startswith('public:'))
 
 
 class MemoryOpen(discord.ui.DynamicItem[discord.ui.Button], template=OPEN):
@@ -254,14 +260,26 @@ class MemoryLauncher(discord.ui.View):
 
 
 class MemoryView(discord.ui.View):
-    def __init__(self, cog, scope, state, selected=None, *, confirm=False, page=0, tasks=()):
+    def __init__(self, cog, scope, state, selected=None, *, confirm=None, page=0, tasks=(), panel=False):
         super().__init__(timeout=600)
         self.cog, self.scope = cog, scope
         self.state = state
         self.page = max(0, min(page, (len(state['entries'])-1)//SHOWN))
         self.selected = next((row for row in state['entries'] if row['id'] == selected), None)
+        # confirm: (one of ASKS, the task's ID if it's one). Gone meanwhile, there's nothing to ask and the list shows.
+        self.asking, self.task = confirm or (None, None)
+        note = (self.selected or {}).get('evidence')
+        self.about = {'share': note, 'remove': note, 'clear': (state.get('summary') or {}).get('text'), 'cancel': next(
+            (clip(task['body'] or task['kind'], 100) for task in tasks if task['id'] == self.task), None)}.get(self.asking)
+        if self.about is None:
+            self.asking = None
+        else:
+            self.press(ASKS[self.asking][2], {'share': self.share, 'remove': self.remove, 'clear': self.clear_summary,
+                                              'cancel': self.cancel_task}[self.asking], discord.ButtonStyle.danger)
+            self.press('Keep it', self.keep_it)
+            return
         if state['entries']:
-            choose = discord.ui.Select(placeholder='Choose a saved preference',
+            choose = discord.ui.Select(placeholder='Change a note',
                 custom_id='fri:memory:choose:'+uuid.uuid4().hex, options=[discord.SelectOption(
                     label=clip(row['evidence'], 100), value=str(row['id']),
                     description=clip(row['category']+' · '+place(cog, scope, row), 100),
@@ -272,53 +290,37 @@ class MemoryView(discord.ui.View):
             choose.callback = choose_entry
             self.add_item(choose)
         if tasks:
-            cancel = discord.ui.Select(placeholder='Cancel a scheduled task or check-in', custom_id='fri:memory:cancel_task:'+uuid.uuid4().hex,
+            cancel = discord.ui.Select(placeholder='Cancel something coming up', custom_id='fri:memory:cancel_task:'+uuid.uuid4().hex,
                 options=[discord.SelectOption(label=clip(task['body'] or task['kind'], 100), value=task['id'],
                                               description=clip(task['kind'].replace('_', ' ')+' · '+task['state'], 100)) for task in tasks[:SHOWN]])
 
-            async def cancel_task(interaction):
-                if not await self.interaction_check(interaction):
-                    return
-                try:
-                    with privacy_change(cog.agent):  # Owner reports wait for it (fri #390).
-                        row = await cog.api('POST', '/social/tasks/'+cancel.values[0]+'/cancel', {
-                            **ours(scope), 'source': discord_source(interaction).model_dump(), 'revision': state['revision'], 'interaction': True})
-                    notice = ('Cancelled it.' if row['state'] == 'cancelled' else
-                              'That one is already going out, so it can’t be cancelled.' if row['state'] == 'sending' else
-                              f"That one is already {row['state']}.")
-                    await show(cog, interaction, scope, notice=notice, page=self.page)
-                except commands.UserFeedbackCheckFailure as exc:
-                    await show(cog, interaction, scope, notice=str(exc), page=self.page)
-            cancel.callback = cancel_task
+            async def pick_task(interaction):
+                await self.ask(interaction, 'cancel', cancel.values[0])
+            cancel.callback = pick_task
             self.add_item(cancel)
-        if state.get('summary') and scope['conversation_id'].startswith('private:'):
-            rewrite = discord.ui.Button(label='Edit summary', custom_id='fri:memory:summary:'+uuid.uuid4().hex)
-            rewrite.callback = self.rewrite_summary
-            self.add_item(rewrite)
-            clear = discord.ui.Button(label='Clear summary', style=discord.ButtonStyle.danger,
-                                      custom_id='fri:memory:clear:'+uuid.uuid4().hex)
-            clear.callback = self.clear_summary
-            self.add_item(clear)
+        private = scope['conversation_id'].startswith('private:')
+        if state.get('summary') and private:
+            self.press('Edit summary', self.rewrite_summary)
+            self.press('Clear summary', lambda interaction: self.ask(interaction, 'clear'))
         if self.selected:
-            remove = discord.ui.Button(label='Remove selected', style=discord.ButtonStyle.danger,
-                custom_id='fri:memory:remove:'+uuid.uuid4().hex)
-            remove.callback = self.remove
-            self.add_item(remove)
-            replace = discord.ui.Button(label='Edit selected', custom_id='fri:memory:replace:'+uuid.uuid4().hex)
-            replace.callback = self.replace
-            self.add_item(replace)
-            if scope['conversation_id'].startswith('private:'):
+            self.press('Remove note', lambda interaction: self.ask(interaction, 'remove'))
+            self.press('Edit note', self.replace)
+            if private:
                 # Only the member's press moves a note between their profile and this private chat.
                 # Sharing widens who sees a note, so it takes a second press; keeping it here narrows, so it doesn't.
-                server = self.selected.get('scope') == 'server'
-                action = 'keep' if server else 'confirm' if confirm else 'share'
-                move = discord.ui.Button(label={'keep': 'Keep here only', 'share': 'Share server-wide',
-                                                'confirm': 'Yes, share server-wide'}[action],
-                                         style=discord.ButtonStyle.danger if action == 'confirm' else
-                                         discord.ButtonStyle.secondary,
-                                         custom_id=f'fri:memory:{action}:'+uuid.uuid4().hex)
-                move.callback = {'keep': self.keep, 'share': self.ask_share, 'confirm': self.share}[action]
-                self.add_item(move)
+                if self.selected.get('scope') == 'server':
+                    self.press('Keep here only', self.keep)
+                else:
+                    self.press('Share server-wide', lambda interaction: self.ask(interaction, 'share'))
+        if panel:  # Opened from /fri, not from a DM or a reply's button.
+            from .fri_panel import add_exits, ask, forget_chats, show_home
+
+            async def forget(interaction):
+                await ask(cog, interaction, 'Forget our chats?', 'this clears our saved chats and my summary, and cancels your '
+                          'reminders and scheduled tasks.\n\nyour notes stay. discord posts and backups stay too.',
+                          'Yes, forget them', lambda press: forget_chats(cog, press), lambda press: show(cog, press), no='Keep them')
+            self.press('Forget my chats', forget, discord.ButtonStyle.danger, row=3)
+            add_exits(self, cog, show_home)
 
         if len(state['entries']) > SHOWN:
             for label, offset in (('previous', -1), ('next', 1)):
@@ -331,25 +333,46 @@ class MemoryView(discord.ui.View):
                 turn.callback = turn_page
                 self.add_item(turn)
 
+    def press(self, label, callback, style=discord.ButtonStyle.secondary, row=None):
+        button = discord.ui.Button(label=label, style=style, row=row)
+        button.callback = callback
+        self.add_item(button)
+
     async def interaction_check(self, interaction):
         return await allowed(self.cog, interaction, self.scope, tell=True)
 
     async def remove(self, interaction):
         if await self.interaction_check(interaction):
             await change(self, interaction, '/chat/memory/notes/'+str(self.selected['id']), {'action': 'remove'},
-                         'Removed that preference.')
+                         'removed that note.')
 
-    async def ask_share(self, interaction):
+    async def ask(self, interaction, what, task=None):
         if await self.interaction_check(interaction):
-            await show(self.cog, interaction, self.scope, selected=self.selected['id'], confirm=True, page=self.page,
-                       notice='Share it server-wide? Fri could then bring it up in any channel of the server, '
-                              'where others can read it. Press Yes, share server-wide to go ahead.')
+            await show(self.cog, interaction, self.scope, selected=self.selected and self.selected['id'], confirm=(what, task), page=self.page)
+
+    async def keep_it(self, interaction):
+        if await self.interaction_check(interaction):
+            await show(self.cog, interaction, self.scope, page=self.page)
+
+    async def cancel_task(self, interaction):
+        if not await self.interaction_check(interaction):
+            return
+        try:
+            with privacy_change(self.cog.agent):  # Owner reports wait for it (fri #390).
+                row = await self.cog.api('POST', '/social/tasks/'+self.task+'/cancel', {
+                    **ours(self.scope), 'source': discord_source(interaction).model_dump(), 'revision': self.state['revision'], 'interaction': True})
+            notice = ('cancelled it.' if row['state'] == 'cancelled' else
+                      'that one is already going out, so it can’t be cancelled.' if row['state'] == 'sending' else
+                      f"that one is already {row['state']}.")
+        except commands.UserFeedbackCheckFailure as exc:
+            notice = str(exc)
+        await show(self.cog, interaction, self.scope, notice=notice, page=self.page)
 
     async def share(self, interaction):
-        await self.move(interaction, 'share', 'Shared that preference across the server.')
+        await self.move(interaction, 'share', 'shared that note across the server.')
 
     async def keep(self, interaction):
-        await self.move(interaction, 'keep', 'That preference stays here now, out of the server.')
+        await self.move(interaction, 'keep', 'that note stays here now, out of the server.')
 
     async def move(self, interaction, action, notice):
         if await self.interaction_check(interaction):
@@ -367,7 +390,7 @@ class MemoryView(discord.ui.View):
 
     async def clear_summary(self, interaction):
         if await self.interaction_check(interaction):
-            await change(self, interaction, '/chat/memory/summary', {'action': 'remove', 'text': ''}, 'Cleared my summary.')
+            await change(self, interaction, '/chat/memory/summary', {'action': 'remove', 'text': ''}, 'cleared my summary.')
 
 
 async def change(view, interaction, path, payload, notice, forget=True):
@@ -398,17 +421,17 @@ class EditSummary(discord.ui.Modal):
     async def on_submit(self, interaction):
         if await self.interaction_check(interaction):
             await change(self.view, interaction, '/chat/memory/summary',
-                         {'action': 'replace', 'text': self.summary.value}, 'Updated my summary.')
+                         {'action': 'replace', 'text': self.summary.value}, 'updated my summary.')
 
 
 class EditMemory(discord.ui.Modal):
     def __init__(self, view):
-        super().__init__(title='Edit saved preference', custom_id='fri:memory:edit:'+uuid.uuid4().hex, timeout=600)
+        super().__init__(title='Edit note', custom_id='fri:memory:edit:'+uuid.uuid4().hex, timeout=600)
         self.view = view
         self.preference = discord.ui.TextInput(label={
             'projects': 'What you’re doing, e.g. I’m working on a mod', 'avoid': 'What not to bring up, e.g. no spoilers',
-            'preferences': 'A preference, e.g. call me Dan or I’m EST'}.get(view.selected['category'],
-                                                                             'A first-person preference, e.g. I like chess'),
+            'preferences': 'A note, e.g. call me Dan or I’m EST'}.get(view.selected['category'],
+                                                                             'A note in your own words, e.g. I like chess'),
             default=view.selected['evidence'], min_length=3 if view.selected['category'] in ('preferences', 'avoid') else 5, max_length=180)
         self.add_item(self.preference)
 
@@ -418,4 +441,4 @@ class EditMemory(discord.ui.Modal):
     async def on_submit(self, interaction):
         if await self.interaction_check(interaction):
             await change(self.view, interaction, '/chat/memory/notes/'+str(self.view.selected['id']),
-                         {'action': 'replace', 'evidence': self.preference.value}, 'Updated that preference.')
+                         {'action': 'replace', 'evidence': self.preference.value}, 'updated that note.')

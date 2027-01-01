@@ -48,7 +48,7 @@ from .fri_memory import (
 )
 from .fri_notices import Busy, ReplyInProgress, WaitingNotices
 from .fri_outcomes import fallback
-from .fri_panel import HomeView, authorized, card, reply, sessions
+from .fri_panel import HomeView, authorized, card, reply, sessions, show_home
 from .fri_provider import keyed, save_receipt
 from .fri_reports import ReportButton
 from .fri_requests import DraftView
@@ -321,10 +321,7 @@ class Fri(discord.Client):
         @self.tree.command(name='fri', description='Chat, request a feature or fix, and follow development.',
                            guild=discord.Object(id=self.guild_id))
         async def menu(interaction: discord.Interaction):
-            await reply(self, interaction, embed=card('Fri', 'Say “fri”, @mention me, or reply to one of my messages '
-                'in this workshop. This panel is here for private chat and settings. '
-                'I can keep small preferences you share; ask what I remember or tell me to forget you.'),
-                view=HomeView(self, interaction.user.id))
+            await show_home(self, interaction)
 
         if self.jpcall_config is not None and self.jpcall_config.enabled:
             try:
