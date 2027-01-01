@@ -53,6 +53,9 @@ Fri serves a private server of friends. The code is public only so others can ho
   start a repair attempt by itself while the owner's coding switch is on (owner, 2026-12-28).
   Since 2026-12-31 a proven repair of an existing feature may go live after Fri's own yes to the exact
   commit, through the installer. Features, and everything Fri is unsure of, need the owner's yes.
+  Since 2027-01-01 Fri may also start a repair of its own code, for a fault it noticed or a member reported.
+  Fri never decides on such a fix: the owner answers the finished change, and a maintainer's release takes
+  it along.
 - Production changes go live when they are ready and agreed, at any hour, but not close to the daily
   backup (since 2026-12-31). Releases may follow one another once the one before is resumed or rolled
   back and healthy. If nothing switched, `resume-old` closes the batch. If a switch began and the evals
@@ -63,7 +66,8 @@ Fri serves a private server of friends. The code is public only so others can ho
   secrets or member content. Fri ships only through Gene's maintainer batch release (gene
   `ops/maintainer/batch-release.md`).
 - New Fri source releases are maintainer-only. Do not use an approval for Gene work for a change in
-  this repo, or widen what Gene's coding worker may change. Runtime preferences cannot change authority.
+  this repo, or widen what Gene's coding worker may change. A repair of Fri's own code is a job of its own, never
+  Gene's (see `docs/operations.md`, Fixing Fri). Runtime preferences cannot change authority.
 - Preserve owner-only versioned preview/apply settings and member/channel/DM/privacy gates.
 - Before merge, obtain an independent adversarial fresh-context review of the exact candidate
   SHA, by any capable model or person, not tied to one model. Review and candidate tests run offline

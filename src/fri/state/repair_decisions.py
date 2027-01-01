@@ -10,8 +10,8 @@ import time
 
 from .fri_reply_checks import neutral
 from .privacy import clean
-from .repair_policy import ACTOR, checked
-from .repair_store import record
+from .repair_policy import ACTOR, FRI_JOBS, checked
+from .repair_store import about, record
 
 HOLD = 3600  # The owner's question waits this long for Fri's answer,
 DAY = 86400  # and this long for the installer. It starts no switch on a yes older than 23 hours.
@@ -34,7 +34,8 @@ def initialize(db):
 
 
 def found(db, job_id):
-    row = db.execute('SELECT * FROM repair_decisions WHERE job_id=?', (job_id,)).fetchone()
+    """None for a fix of Fri's own code: whatever a row says, that is the owner's alone."""
+    row = db.execute(f'SELECT * FROM repair_decisions WHERE job_id=? AND job_id NOT IN {FRI_JOBS}', (job_id,)).fetchone()
     return dict(row) if row else None
 
 
@@ -59,7 +60,7 @@ def fits(store, db, job, sha):
     wider rule than an ordinary one (since 2026-12-31): never Fri's to decide."""
     change = job['proposal'] or {}
     return (job['kind'] == 'repair' and job['state'] == 'review' and change.get('sha') == sha and
-            not change.get('owner_only') and
+            not change.get('owner_only') and about(db, job['id']) == 'gene' and
             change.get('base_sha') == store._setting(db, 'active_sha') and store.coding(db) == 'on' and
             checked(job, record(db, job['id']), change))
 
@@ -87,7 +88,8 @@ def settle(store, db):
                               ('yes', DAY, "it couldn't go live within a day.")):
         db.execute('UPDATE repair_decisions SET state="no",reason=? WHERE state=? AND at<?', (why, state, now-limit))
     rows = db.execute('SELECT d.job_id,d.sha,d.state,j.state AS job,j.approved_by FROM repair_decisions d '
-                      'JOIN jobs j ON j.id=d.job_id WHERE j.state IN ("review","approved","rejected")').fetchall()
+                      'JOIN jobs j ON j.id=d.job_id WHERE j.state IN ("review","approved","rejected") '
+                      f'AND j.id NOT IN {FRI_JOBS}').fetchall()
     for row in rows:
         if row['state'] == 'yes' and row['job'] == 'review':
             knock(store)

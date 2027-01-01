@@ -2,6 +2,7 @@ import shutil
 
 import pytest
 
+from fri import fri_fixes_own
 from fri.state import embed
 from fri.state.store import Store
 
@@ -20,6 +21,12 @@ class NoController:
 @pytest.fixture(autouse=True)
 def no_embedded_controller(monkeypatch):
     monkeypatch.setattr(embed, 'Controller', NoController)
+
+
+@pytest.fixture(autouse=True)
+def no_errors_from_other_tests(monkeypatch):
+    monkeypatch.setattr(fri_fixes_own, 'SEEN', {})
+    monkeypatch.setattr(fri_fixes_own, 'SETTLED', set())
 
 
 def copying(create, new_directory):

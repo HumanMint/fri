@@ -3,5 +3,7 @@
 !uv.lock
 !src/
 !src/**
+!tests/
+!tests/**
 !ops/
 !ops/Dockerfile

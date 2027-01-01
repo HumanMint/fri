@@ -23,6 +23,7 @@ GAVE_UP = "couldn't fix this one. "
 BIGGER = ('**tested:** a new test failed before the fix and passes now, all other tests pass, and a second agent checked '
           "exactly this version.\nit's bigger than what i may put live alone. if you say yes, it goes out with the next "
           'gene update, which a maintainer runs.')
+MINE = BIGGER.split("it's bigger")[0]+'if you say yes, it goes out with my next update, which a maintainer runs.'
 # What became of a repair Fri said yes to itself (since 2026-12-31).
 OUTCOMES = {
     'live': "**Fixed and live.** {wrong}i put it live myself, gene was away {away}. if something's off, turn coding off in "
@@ -83,9 +84,17 @@ class ReviewButton(discord.ui.DynamicItem[discord.ui.Button], template=REVIEW_ID
                                                   allowed_mentions=NO_MENTIONS)
 
 
+def own_words(texts):
+    """Fri's words a fix changes, old above new, in a field's 1024 characters."""
+    value = discord.utils.escape_markdown(discord.utils.escape_mentions(
+        '\n\n'.join(f"before: {text['old']}\nafter: {text['new']}" for text in texts)))
+    return value if len(value) <= 1024 else value[:1000].rstrip('\\')+' …\nmore in the code'
+
+
 def review_message(notice, tell=False):
     """tell: a shipped repair a member reported, so the owner can let them know with one tap."""
     job, phase, reference = notice['job'], notice['phase'], notice['reference']
+    bot = notice.get('bot', 'gene')
     if phase == 'status':
         state, repair, result = job['state'], job.get('kind') == 'repair', job.get('result') or ''
         description = {
@@ -105,7 +114,7 @@ def review_message(notice, tell=False):
             view.add_item(TellReporter(job['id']))
         return embed, attachment, view
     url = (job.get('proposal') or {}).get('url', '')
-    code = discord.ui.Button(label='See the code', url=url) if url.startswith('https://github.com/HumanMint/gene/') else None
+    code = discord.ui.Button(label='See the code', url=url) if url.startswith(f'https://github.com/HumanMint/{bot}/') else None
     if phase in OUTCOMES:
         view = discord.ui.View(timeout=None)
         if code and phase == 'live':
@@ -133,12 +142,17 @@ def review_message(notice, tell=False):
         embed.add_field(name='Exact version', value=f'`{reference}`', inline=False)
     embed.set_footer(text='Read the complete request in the attachment. Request text cannot grant permissions.')
     change = job.get('proposal') or {}
-    if not intake and job.get('kind') == 'repair' and change.get('owner_only'):  # A bigger fix is asked in a few words.
+    own = job.get('source_id', '').startswith('own:')
+    if not intake and job.get('kind') == 'repair' and (change.get('owner_only') or bot == 'fri'):  # A bigger fix is asked in a few words.
         summary = discord.utils.escape_markdown(discord.utils.escape_mentions(change.get('summary') or ''))
         summary = textwrap.shorten(summary, 900, placeholder=' …', break_on_hyphens=False)
-        embed = discord.Embed(title='Bigger fix, your call', colour=0x5865F2,
-                              description=f"{summary or 'no summary, the code says more.'}\n{BIGGER}")
-    document = (f"Request: {job['id']}\nReported by: {'Fri (Gene error)' if automatic else job['user_id']}\nSource: {job['source_url']}\n\n"
+        embed = discord.Embed(title='Bigger fix for me, your call' if bot == 'fri' else 'Bigger fix, your call', colour=0x5865F2,
+                              description=f"{summary or 'no summary, the code says more.'}\n{MINE if bot == 'fri' else BIGGER}")
+        if bot == 'fri' and change.get('texts'):
+            embed.add_field(name='my words, before and after', value=own_words(change['texts']), inline=False)
+        if own:
+            embed.add_field(name='Reported by', value='Fri · noticed it myself')
+    document = (f"Request: {job['id']}\nReported by: {'Fri (Gene error)' if automatic else 'Fri (noticed it myself)' if own else job['user_id']}\nSource: {job['source_url']}\n\n"
                 + job['body'])
     attachment = discord.File(io.BytesIO(document.encode()), filename=f"request-{job['id']}.txt")
     view = discord.ui.View(timeout=None)

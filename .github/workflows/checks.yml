@@ -4,7 +4,7 @@ name: checks
 # push to the same pull request cancels its older run; runs on main always finish.
 on:
   push:
-    branches: [main]
+    branches: [main, 'codex/request-**']  # Also the coding worker's branches.
     paths-ignore: ['**.md']
   pull_request:
     paths-ignore: ['**.md']
@@ -28,6 +28,8 @@ jobs:
       - run: chmod -R go-rwx src
       - run: docker build -f ops/Dockerfile --build-arg FRI_RELEASE_SHA=${{ github.sha }} -t fri-runtime:check .
       - run: docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges:true fri-runtime:check python -c "import importlib,os,pkgutil,fri; assert os.getuid() == 10001; [importlib.import_module(m.name) for m in pkgutil.walk_packages(fri.__path__, 'fri.')]; assert importlib.util.find_spec('gene') is None; assert importlib.util.find_spec('redbot') is None"
+      - run: docker build -f ops/Dockerfile --target tests -t fri-tests:check .
+      - run: docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true fri-tests:check python -m pytest -q -p no:cacheprovider tests/features
   tests:
     # The unit, state, integration and replay suites against the in-repo controller (fri.state), plus the red leg, as
     # scripts/offline-checks.sh runs them locally, over six runners: `alone` (the timed tests, then red and ruff) and

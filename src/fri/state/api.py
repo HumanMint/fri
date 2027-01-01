@@ -15,6 +15,7 @@ from .fri_conversation import SourceText
 from .fri_pending import Clarification
 from .fri_research import ResearchReceipt
 from .repair_decisions import live, shown
+from .repair_store import about
 from .store import Conflict, Held, Store
 
 
@@ -99,6 +100,7 @@ class BuildResult(Lease):
 
 class Claim(BaseModel):
     active_sha: str = Field(pattern=r'^[a-f0-9]{40}$')
+    bot: Literal['gene', 'fri'] = 'gene'
 
 
 class Settled(BaseModel):
@@ -388,7 +390,7 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
         if job['guild_id'] != settings.guild_id:
             raise HTTPException(403, 'Request belongs to a different server')
         with store.connection() as db:
-            return {**shown(db, public_job(job)), 'works': (live(db, job) or {}).get('works')}  # Nowhere else: it may be from a DM.
+            return {**shown(db, public_job(job)), 'bot': about(db, job_id), 'works': (live(db, job) or {}).get('works')}  # Nowhere else: it may be from a DM.
 
     @app.post('/requests', dependencies=[auth('fri')])
     def request(body: Request):
@@ -502,11 +504,11 @@ def create_app(settings: Settings, *, poll_wait: float = 0.0):
 
     @app.post('/worker/claim', dependencies=[auth('worker')])
     def claim(body: Claim):
-        job = store.claim(body.active_sha)
+        job = store.claim(body.active_sha, body.bot)
         if job is None:
             return None
         # Only what the build needs: never who asked, where, or anything saved about them.
-        return {**{key: job[key] for key in ('id', 'lease', 'kind', 'body', 'cost_micros')}, 'recent': job.get('recent', []),
+        return {**{key: job[key] for key in ('id', 'lease', 'kind', 'body', 'cost_micros', 'bot')}, 'recent': job.get('recent', []),
                 **({'repair': {'request_ref': job['repair']['request_ref']}} if job['kind'] == 'repair' else {})}
 
     @app.post('/chat/context', dependencies=[auth('fri')])

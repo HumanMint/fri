@@ -43,6 +43,7 @@ from .fri_errors import (
     log_failure,
     message_gone,
 )
+from .fri_fixes_own import note
 from .fri_images import forwarded, media, started_a_thread
 from .fri_memory import before_erasure, before_removal, memory_intent, valid_time
 from .fri_mentions import Invitation, Receipts, force_text, notice_for
@@ -2756,6 +2757,7 @@ class Agent:
             await step()
         except Exception as exc:  # CancelledError is a BaseException, so stopping the loop still works.
             LOG.warning('Fri heartbeat stage %s deferred: %s', name, type(exc).__name__)
+            note(exc)
             self.stages[name] = {'at': now, 'last_ok': self.stages.get(name, {}).get('last_ok'),
                                  'error': type(exc).__name__}
             return False
@@ -2799,6 +2801,7 @@ class Agent:
                 except Exception as exc:  # Housekeeping never costs the tick; the next one retries.
                     LOG.warning('Controller expiry deferred: %s', type(exc).__name__)
             from .fri_fixes import check as check_fixes
+            from .fri_fixes_own import check as check_own
             from .fri_member_summary import recheck as recheck_summaries
             # An undeliverable owner report or a broken meme check must not silence attention.
             self.running('meme_notes')
@@ -2837,6 +2840,7 @@ class Agent:
                 results.append(await self.stage(name, step, *switches))
             # Also drain after the last stage, rather than waiting for the next tick.
             await checkpoint()
+            results.append(await self.stage('own_errors', lambda: check_own(self)))
             self.heartbeat_status = 'ok' if all(results) else 'deferred'
         finally:
             PROGRESS.reset(marking)

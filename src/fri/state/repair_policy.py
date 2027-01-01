@@ -5,6 +5,8 @@ import re
 from .reviews import request_reference
 
 POLICY = 'existing-features-v1'
+FRI_POLICY = 'existing-features-fri-v1'  # A job about Fri's own code: an older Fri refuses it instead of taking it for Gene's.
+FRI_JOBS = f"(SELECT job_id FROM repair_jobs WHERE policy='{FRI_POLICY}')"
 ACTOR = 'policy:' + POLICY
 REVIEW_MODEL, REVIEW_EFFORT = 'claude-opus-5-6', 'high'  # Gene's worker uses the same, for the coding too.
 
@@ -27,9 +29,9 @@ def checked(job, record, proposal):
     if job['kind'] != 'repair':
         return allowed(proposal.get('review'))
     evidence = proposal.get('repair_verification')
-    return bool(isinstance(evidence, dict) and record and record['policy'] == POLICY and
+    return bool(isinstance(evidence, dict) and record and record['policy'] in (POLICY, FRI_POLICY) and
         record['request_ref'] == request_reference(job) and
-        evidence.get('policy') == POLICY and evidence.get('sha') == proposal.get('sha') and
+        evidence.get('policy') == record['policy'] and evidence.get('sha') == proposal.get('sha') and
         evidence.get('base_sha') == proposal.get('base_sha') and
         evidence.get('request_ref') == record['request_ref'] and
         evidence.get('regression_path') == regression_path(job['id']) and

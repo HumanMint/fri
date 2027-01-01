@@ -272,6 +272,24 @@ def test_the_owner_tells_the_reporter_once(world):
         assert db.execute('SELECT state FROM requester_notices WHERE job_id=?', (job_id,)).fetchone()[0] == 'sent'
 
 
+def test_a_member_hears_when_their_report_of_fri_itself_is_fixed(world):
+    report, store = message(MEMBER, bot=False), world.store
+    world.found[report.id] = report
+    with store.connection() as db:
+        db.execute("INSERT INTO settings VALUES ('fri_active_sha', ?)", ('e'*40,))
+    job_id = world.client.post('/repairs', headers=headers('fri'), json={
+        'guild_id': '123', 'user_id': str(MEMBER), 'channel_id': '456', 'conversation_id': 'public:456', 'revision': 0,
+        'source': {'kind': 'discord_message', 'id': str(report.id), 'user_id': str(MEMBER), 'display_name': 'Member',
+                   'channel_id': '456', 'guild_id': '123'}, 'bot': 'fri', 'body': 'Assessment: reminders lose an hour.'}).json()['id']
+    job = store.claim('e'*40, 'fri')
+    store.finish_build(job_id, job['lease'], proposal(job, base='e'*40, bot='fri'))
+    store.approve(job_id, 'b'*40, 'owner')
+    store.open_work()
+    store.settle_change(job_id, 'b'*40, 'live')
+    text, sent = asyncio.run(tell(world.fri, job_id, OWNER))
+    assert sent and [line['body'] for line in world.sent] == ["that's fixed now. thanks for telling me."], text
+
+
 @pytest.mark.parametrize('status,again', [(403, True), (500, False)])
 def test_a_refused_reply_can_be_tapped_again_but_an_unconfirmed_one_cannot(world, monkeypatch, status, again):
     report, job_id, _ = reported(world)

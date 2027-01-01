@@ -34,6 +34,7 @@ PASS = 10  # How long a heartbeat waits on a pass over the watch list before mov
 MARK = 5  # How long filing an error waits on its 🔧 before the attention stage moves on. It never cancels it.
 RUNNING = weakref.WeakKeyDictionary()  # Each agent's pass, so a slow one is waited on again instead of doubled.
 MARKING = set()  # 🔧 still on their way after attention moved on, kept so none is dropped unfinished.
+TOLD_MINE = "that's fixed now. thanks for telling me."  # A reported fault in Fri itself.
 SETTLED = frozenset({'deployed', 'rejected', 'closed', 'failed', 'needs_attention'})
 JOB = re.compile(r'[a-f0-9]{12}')
 TELL_ID = re.compile(r'^fri:tell:(?P<job_id>[a-f0-9]{12})$')
@@ -364,7 +365,7 @@ async def tell(fri, job_id, actor):
         postable(fri, channel)
         sending = True
         result = await send_once(fri, {'id': job_id+lease[:8], 'target_id': str(channel.id),
-                                       'body': line(job, told_line)}, reply_to=message.id)
+                                       'body': TOLD_MINE if job.get('bot') == 'fri' else line(job, told_line)}, reply_to=message.id)
         message_id, state = str(int(result['id'])), 'sent'
         text = f'told them: {message.jump_url}'
     except Unreachable as exc:

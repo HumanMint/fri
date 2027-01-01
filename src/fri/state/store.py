@@ -18,6 +18,8 @@ from .fri_agent_store import initialize
 from .fri_context import ChatSource
 from .fri_memory import CONVERSATION_ONLY, TTL, personal_note
 from .privacy import clean
+from .repair_policy import FRI_JOBS
+from .repair_store import about, live_sha
 from .reviews import pending_notice, pending_review, request_reference
 
 SHA = re.compile(r'^[a-f0-9]{40}$')
@@ -529,7 +531,7 @@ class Store:
                            'lease=excluded.lease,lease_until=excluded.lease_until,delivered=0,retry_at=0',
                            (job['id'], phase, reference, lease, now + 120))
                 # told: this outcome reached the owner before, so an erasure since only edits that message.
-                extra = {'fix': fix, 'told': bool(notice and notice['phase'] == phase and notice['delivered'])} if fix else {}
+                extra = {'fix': fix, 'told': bool(notice and notice['phase'] == phase and notice['delivered'])} if fix else {'bot': 'fri'} if about(db, job['id']) == 'fri' else {}
                 return {**extra, 'job': job, 'phase': phase, 'reference': reference, 'lease': lease, 'coding': self.coding(db),
                         'channel_id': notice['channel_id'] if notice else None,
                         'message_id': notice['message_id'] if notice else None}
@@ -572,36 +574,39 @@ class Store:
                               (now - WAIT,)).fetchall():
             escalate(self, db, row[0], "i didn't get to it within six hours.")
 
-    def _next(self, db):
-        """The queued job a worker may take now: one at a time, none while coding is off or a release runs."""
-        if (self.coding(db) != 'on' or not self._setting(db, 'active_sha') or
+    def _next(self, db, bot):
+        """The queued job about that bot a worker may take now: one at a time, none while coding is off or a release runs."""
+        if (self.coding(db) != 'on' or not live_sha(db, bot) or
                 db.execute('SELECT 1 FROM jobs WHERE state IN ("building","deploying")').fetchone()):
             return None
-        return db.execute('SELECT * FROM jobs WHERE state="queued" ORDER BY created LIMIT 1').fetchone()
+        return db.execute(f'SELECT * FROM jobs WHERE state="queued" AND (id IN {FRI_JOBS})=? ORDER BY created LIMIT 1',
+                          (bot == 'fri',)).fetchone()
 
     def open_work(self):
         """What the coding worker looks at between jobs: whether one waits, and every change still open on GitHub.
-        It closes those of its own that are missing here."""
+        It closes those of its own that are missing here. An older worker reads only Gene's part."""
         with self.connection() as db:
-            self.compared = self._setting(db, 'active_sha')
+            self.compared = {bot: live_sha(db, bot) for bot in ('gene', 'fri')}
             offered = [self._job(row) for row in db.execute('SELECT * FROM jobs WHERE state IN '
                 '("review","approved","rejected") AND proposal IS NOT NULL ORDER BY updated')]
-            return {'active_sha': self.compared, 'claimable': self._next(db) is not None,
-                    'jobs': [{'id': job['id'], 'state': job['state'], 'sha': job['proposal']['sha'],
-                              'pr': job['proposal']['pr']} for job in offered
-                             if job['proposal'].get('pr') and not job['proposal'].get('closed')]}
+            work = {bot: {'active_sha': sha, 'claimable': self._next(db, bot) is not None,
+                          'jobs': [{'id': job['id'], 'state': job['state'], 'sha': job['proposal']['sha'],
+                                    'pr': job['proposal']['pr']} for job in offered if job['proposal'].get('pr') and
+                                   not job['proposal'].get('closed') and about(db, job['id']) == bot]}
+                    for bot, sha in self.compared.items()}
+            return {**work['gene'], 'fri': work['fri']}
 
-    def claim(self, active_sha):
+    def claim(self, active_sha, bot='gene'):
         from .fri_reply_checks import neutral
         from .repair_policy import REVIEW_EFFORT, REVIEW_MODEL
         from .repair_store import eligible, escalate, names_nobody, record
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             self._expire_jobs(db, time.time())
-            row = self._next(db)
-            if row is None or active_sha != self._setting(db, 'active_sha'):  # The worker compared packages with that one.
+            row = self._next(db, bot)
+            if row is None or active_sha != live_sha(db, bot):  # The worker compared packages with that one.
                 return None
-            if row['kind'] == 'repair' and not eligible(db, dict(row)):
+            if (row['kind'] == 'repair' or bot == 'fri') and not eligible(db, dict(row)):
                 escalate(self, db, row['id'], 'the report changed since it came in.')
                 return None
             if row['kind'] == 'repair' and not names_nobody(row['body']):
@@ -618,7 +623,7 @@ class Store:
             job = self._job(db.execute('SELECT * FROM jobs WHERE id=?', (row['id'],)).fetchone())
             job['cost_micros'] = db.execute('SELECT coalesce(sum(c.cost_micros),0) FROM usage u JOIN usage_cost c '
                                             'ON c.attempt_id=u.attempt_id WHERE u.job_id=?', (job['id'],)).fetchone()[0]
-            job['body'] = neutral(job['body'], None)
+            job['body'], job['bot'] = neutral(job['body'], None), bot
             if job['kind'] == 'repair':
                 job['repair'] = record(db, job['id'])
                 # What earlier checks found, in the checking agent's words, so a second report of one fault ends early.
@@ -626,8 +631,9 @@ class Store:
                 found = [(other['state'], (other['proposal'] or {}).get('summary') or other['result'])
                     for other in (decisions.shown(db, self._job(row)) for row in db.execute(
                         'SELECT j.* FROM jobs j JOIN repair_jobs r ON r.job_id=j.id WHERE j.id!=? AND j.created>? AND '
-                        'j.source_id NOT LIKE "erased:%" AND j.state NOT IN ("queued","building") ORDER BY j.created DESC '
-                        'LIMIT 10', (job['id'], time.time() - 14 * 86400)))]
+                        'j.source_id NOT LIKE "erased:%" AND j.state NOT IN ("queued","building") '
+                        f'AND (j.id IN {FRI_JOBS})=? ORDER BY j.created DESC LIMIT 10',
+                        (job['id'], time.time() - 14 * 86400, bot == 'fri')))]
                 job['recent'] = [{'state': state, 'summary': text} for state, text in found
                                  if text and neutral(text, None) == text]
             return job
@@ -656,9 +662,9 @@ class Store:
 
     def finish_build(self, job_id, lease, proposal: dict | None, error: str = '', outcome='failed'):
         """A finished change always waits for a yes to its exact commit, whatever the worker sent: the owner's, or since
-        2026-12-31 Fri's own to a repair of the live version, where an installer runs."""
+        2026-12-31 Fri's own to a repair of Gene's live version, where an installer runs."""
         from .repair_policy import checked
-        from .repair_store import escalate, record
+        from .repair_store import escalate, marked, record
         with self.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
@@ -675,8 +681,10 @@ class Store:
                     raise ValueError('The proposal contains no change')
                 if (not proposal.get('tests_passed') or proposal.get('branch') != 'codex/request-' + job_id or
                         type(proposal.get('pr')) is not int or
-                        proposal.get('url') != f'https://github.com/HumanMint/gene/pull/{proposal["pr"]}'):
+                        proposal.get('url') != f'https://github.com/HumanMint/{(bot := about(db, job_id))}/pull/{proposal["pr"]}'):
                     raise ValueError('A tested change with its own pull request is required')
+                if bot == 'fri' and not marked(proposal):
+                    raise ValueError('The notes on this change have the wrong shape')
                 if not checked(dict(row), record(db, job_id), proposal):
                     raise ValueError('The evidence for this change is incomplete')
                 proposal = {key: value for key, value in proposal.items() if key != 'closed'}  # Only settle_change says so.
@@ -698,26 +706,27 @@ class Store:
             db.execute('BEGIN IMMEDIATE')
             job = self._job(db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone())
             proposal = job['proposal'] or {}
-            refused = job['state'] == 'rejected'
+            refused, bot = job['state'] == 'rejected', about(db, job_id)
+            live, (who, where) = live_sha(db, bot), ('i', 'me') if bot == 'fri' else ('gene', 'gene')
             if (proposal.get('sha') != sha or outcome == ('live' if refused else 'closed') or
                     not refused and (job['state'] != 'approved' or job['approved_sha'] != sha)):
                 raise Conflict('This change is not waiting for that')
             # A release can still go back while it runs, and the worker may have compared with the one before a rollback.
-            if outcome == 'live' and (self._setting(db, 'release_hold') or self.compared != self._setting(db, 'active_sha')):
+            if outcome == 'live' and (self._setting(db, 'release_hold') or (self.compared or {}).get(bot) != live):
                 raise Conflict('The live release may have changed; compare again')
             state = {'live': 'deployed', 'changed': 'needs_attention', 'closed': 'rejected'}[outcome]
             if outcome == 'closed':
                 proposal['closed'] = True
-            # Live inside a release with other changes: that release is what Fri compares with Gene's own.
+            # Live inside a release with other changes: that release is what Fri compares with its own.
             db.execute('UPDATE jobs SET state=?,proposal=?,approved_sha=?,result=?,updated=? WHERE id=?',
-                       (state, json.dumps(proposal), self._setting(db, 'active_sha') if outcome == 'live' else job['approved_sha'],
+                       (state, json.dumps(proposal), live if outcome == 'live' else job['approved_sha'],
                         job['result'] if outcome != 'changed' else
                         "this fix is live, but gene's next version changed the same spot. a maintainer has to add it there "
                         'before the next update.' if not refused and decisions.live(db, job) else
-                        'gene changed in the meantime, so this fix no longer fits.' if not refused else
-                        'the request was withdrawn, but its change is already in gene. it stays unless you want it out.'
+                        f'{who} changed in the meantime, so this fix no longer fits.' if not refused else
+                        f'the request was withdrawn, but its change is already in {where}. it stays unless you want it out.'
                         if job['source_id'].startswith('erased:') else
-                        'it was already in gene when you said no, so a maintainer has to take it out again.',
+                        f'it was already in {where} when you said no, so a maintainer has to take it out again.',
                         time.time() if outcome != 'closed' else job['updated'], job_id))
             self._audit(db, 'worker', outcome, job_id, sha)
 
@@ -1249,13 +1258,14 @@ class Store:
                 proposal['summary'] = text
                 proposal.pop('repair_verification', None)
                 proposal.pop('review', None)
+                proposal.pop('texts', None)
             db.execute('UPDATE jobs SET user_id=COALESCE(?,user_id),body=?,provenance="[]",updated=?,'
                        'source_url="",source_id=?,result="",proposal=?,'
                        'lease=CASE WHEN state="building" THEN NULL ELSE lease END,'
                        'progress=CASE WHEN state="building" THEN NULL ELSE progress END,'
                        # A fix Fri put live stays approved, so it still reaches main.
                        'state=CASE WHEN state IN ("awaiting_owner","queued","building","review","approved") AND NOT EXISTS '
-                       '(SELECT 1 FROM repair_decisions d WHERE d.job_id=jobs.id AND d.state="live") THEN "rejected" ELSE state END WHERE id=?',
+                       f'(SELECT 1 FROM repair_decisions d WHERE d.job_id=jobs.id AND d.state="live" AND d.job_id NOT IN {FRI_JOBS}) THEN "rejected" ELSE state END WHERE id=?',
                        (user, text, time.time(), 'erased:' + row['id'], json.dumps(proposal) if proposal else None, row['id']))
             # Its reply to the reporter keeps only that it was told, so it's never told twice (gene #139). A reply
             # still on its way keeps its lease: recording it then finds the report gone and never keeps its link.

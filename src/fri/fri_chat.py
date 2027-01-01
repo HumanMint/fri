@@ -16,6 +16,7 @@ import httpx
 
 from .agent.tools import TOOLS
 from .agent.tools.schema import claude_clean, claude_tools, openai_tools, validate_args
+from .fri_fixes_own import note
 from .fri_links import EMPTY as LINK_EMPTY
 from .fri_links import link_posts
 from .fri_memory import CATEGORIES, units
@@ -265,6 +266,7 @@ class Refused(ValueError):
 
 def invalid(result, exc):
     """The output was unreadable: nothing is kept, and the detail is a fixed reason that never quotes it."""
+    note(exc, 'garbled')
     result.status = 'invalid_output'
     result.error = UNREADABLE
     # Only the parsers' own fixed reasons; any other error (JSON, pydantic, a URL's port) may quote the output.

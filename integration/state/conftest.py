@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from fri.state.api import create_app
 from fri.state.config import Settings
-from fri.state.repair_policy import POLICY, REVIEW_EFFORT, REVIEW_MODEL, regression_path
+from fri.state.repair_policy import FRI_POLICY, POLICY, REVIEW_EFFORT, REVIEW_MODEL, regression_path
 from fri.state.reviews import request_reference
 
 
@@ -59,16 +59,16 @@ def older(monkeypatch):
 LIVE = 'a' * 40
 
 
-def proposal(job, sha='b' * 40, pr=7, base=LIVE):
+def proposal(job, sha='b' * 40, pr=7, base=LIVE, bot='gene'):
     """A finished change as Gene's coding worker sends it, for a claimed job."""
     verdict = {'decision': 'allow', 'reason': 'The existing contract excludes this; the change restores it.',
                'model': REVIEW_MODEL, 'effort': REVIEW_EFFORT}
     result = {'sha': sha, 'base_sha': base, 'branch': 'codex/request-' + job['id'], 'pr': pr, 'tests_passed': True,
-              'url': f'https://github.com/HumanMint/gene/pull/{pr}', 'summary': 'A tested change'}
+              'url': f'https://github.com/HumanMint/{bot}/pull/{pr}', 'summary': 'A tested change'}
     if job['kind'] != 'repair':
         return {**result, 'review': verdict}
     return {**result, 'repair_verification': {
-        'policy': POLICY, 'sha': sha, 'base_sha': base, 'request_ref': job['repair']['request_ref'],
+        'policy': FRI_POLICY if bot == 'fri' else POLICY, 'sha': sha, 'base_sha': base, 'request_ref': job['repair']['request_ref'],
         'baseline_passed': True, 'base_failed': True, 'candidate_passed': True, 'regression_hash': 'c' * 64,
         'regression_path': regression_path(job['id']), 'verification': verdict, 'review': dict(verdict)}}
 

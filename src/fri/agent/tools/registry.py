@@ -95,7 +95,7 @@ async def control(actions, action):
 
 
 async def diagnose(actions, action):
-    return await actions.diagnose()
+    return await actions.diagnose(action.get('bot', 'gene'))
 
 
 STRING, INTEGER = {'type': 'string'}, {'type': 'integer'}
@@ -118,7 +118,8 @@ for _spec in (
              validate=within(query=MAX_REQUEST), terminal=True, revoked_after_private_read=True),
     ToolSpec('web_sources', text.WEB_SOURCES, QUERY, agent.web_sources, method('web_sources'),
              validate=within(query=240), read_only_after_history=True, outside_allowed=True),
-    ToolSpec('gene_diagnose', surface_text.GENE_DIAGNOSE, CHANNEL, surface.gene_diagnose, diagnose,
+    ToolSpec('gene_diagnose', surface_text.GENE_DIAGNOSE,
+             {**CHANNEL, 'bot': {'type': 'string', 'enum': ['gene', 'fri']}}, surface.gene_diagnose, diagnose,
              validate=within(channel_id=25), terminal=True),
     ToolSpec('gene_command', surface_text.GENE_COMMAND, {'action': STRING, 'argument': STRING}, surface.gene_command, control,
              validate=surface.valid_command),

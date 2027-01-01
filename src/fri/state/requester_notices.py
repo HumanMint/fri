@@ -19,6 +19,7 @@ import uuid
 
 from .repair_decisions import live
 from .repair_policy import ACTOR
+from .repair_store import about, live_sha
 from .store import Conflict
 
 FINISHED = ('sent', 'failed', 'uncertain')  # failed: nothing posted, so it may be tried again.
@@ -36,7 +37,8 @@ def unqualified(store, db, job, claiming=True):
 
     claiming=False words it for a reply already on its way, which is never tried again."""
     from .runtime_state import current as runtime_unknown
-    if runtime_unknown(db):  # A restore that never proved healthy: active_sha may not be what's running.
+    mine = about(db, job['id']) == 'fri'  # Gene's releases and rollbacks say nothing about that one.
+    if runtime_unknown(db) and not mine:  # A restore that never proved healthy: active_sha may not be what's running.
         return "Gene's runtime is unknown after a failed restore, so the fix may not be live"
     # Started by repair intake, not merely labelled like it; the worker saw it live, which dates it.
     shipped = db.execute('SELECT max(a.at) AS at FROM audit a JOIN repair_jobs r ON r.job_id=a.target '
@@ -48,13 +50,13 @@ def unqualified(store, db, job, claiming=True):
         return ('Only a shipped repair whose report is still on record can reply to its reporter' if claiming
                 else 'The report is no longer on record')  # It was on record at the claim: an erasure since.
     # Recorded times, not jobs.updated: an erasure touches a job's updated time long after it ran.
-    if db.execute('SELECT 1 FROM deployments d JOIN jobs j ON j.id=d.job_id WHERE j.kind="rollback" '
+    if not mine and db.execute('SELECT 1 FROM deployments d JOIN jobs j ON j.id=d.job_id WHERE j.kind="rollback" '
                   'AND d.state="deployed" AND d.at>?', (shipped['at'],)).fetchone():
         return 'A rollback ran after this repair shipped, so the fix may not be live'
-    if store._setting(db, 'active_sha') != job['approved_sha']:
+    if live_sha(db, 'fri' if mine else 'gene') != job['approved_sha']:
         return 'A newer release is live now, so this repair is not what the reporter is running'
     # active_sha moves only once a deployment is recorded; the runtime may switch well before that.
-    if db.execute('SELECT 1 FROM jobs WHERE state="deploying"').fetchone():
+    if not mine and db.execute('SELECT 1 FROM jobs WHERE state="deploying"').fetchone():
         return ('Another release is going out right now, so tap again once it lands' if claiming
                 else 'Another release started going out, so the fix may not stay live')
     # An approved rollback of this release goes out on the deployer's next pass: the reply would race it.

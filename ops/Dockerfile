@@ -7,6 +7,14 @@ COPY pyproject.toml uv.lock ./
 # Keep the frozen dependency environment shared across source-only releases.
 RUN uv sync --frozen --no-dev --no-install-project --no-cache
 
+FROM dependencies AS tests
+# For checks, with the development packages: only `--target tests` builds it.
+COPY src ./src
+COPY tests ./tests
+RUN chmod -R a+rX src tests && uv sync --frozen --no-cache && useradd --uid 10001 --create-home fri
+ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1
+USER 10001:10001
+
 FROM dependencies AS runtime
 COPY src ./src
 RUN chmod -R a+rX /app/src

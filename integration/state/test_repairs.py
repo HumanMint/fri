@@ -340,7 +340,8 @@ def test_an_erased_feature_keeps_none_of_its_review(store):
 
 
 def test_the_worker_hears_of_every_change_until_it_is_settled(store):
-    assert store.open_work() == {'active_sha': LIVE, 'claimable': False, 'jobs': []}
+    assert store.open_work() == {'active_sha': LIVE, 'claimable': False, 'jobs': [],
+                                 'fri': {'active_sha': '', 'claimable': False, 'jobs': []}}
     job = queued(store)
     assert store.open_work()['jobs'] == []
     store.finish_build(job['id'], job['lease'], proposal(job))
@@ -448,7 +449,7 @@ def test_the_worker_gets_the_neutral_text_and_nothing_about_who_or_where(served)
     assert post('worker', '/worker/claim', {'active_sha': NEXT}).json() is None
     answer = post('worker', '/worker/claim', {'active_sha': LIVE})
     job = answer.json()
-    assert set(job) == {'id', 'lease', 'kind', 'body', 'cost_micros', 'recent', 'repair'} and set(job['repair']) == {'request_ref'}
+    assert set(job) == {'id', 'lease', 'kind', 'body', 'cost_micros', 'recent', 'repair', 'bot'} and job['bot'] == 'gene' and set(job['repair']) == {'request_ref'}
     assert job['body'] == sent['body']
     for private in ('111122223333444455', sent['source']['id'], 'discord.com', 'Member', 'saved fact'):
         assert private not in answer.text

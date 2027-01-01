@@ -221,7 +221,7 @@ async def show_requests(cog, interaction):
         if proposal:
             description += f"\n\n{proposal.get('summary', '')[:800]}\n\nCommit: `{proposal['sha']}`"
             url = proposal.get('url', '')
-            if url.startswith('https://github.com/HumanMint/gene/'):
+            if url.startswith(('https://github.com/HumanMint/gene/', 'https://github.com/HumanMint/fri/')):
                 controls.add_item(discord.ui.Button(label='View code changes', url=url))
             if job['state'] == 'review' and await cog.is_owner(event.user):
                 approve = discord.ui.Button(label='Review release approval', style=discord.ButtonStyle.primary)

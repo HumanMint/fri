@@ -22,6 +22,7 @@ from .fri_errors import (
     GateClosed,
     TurnUnreachable,
 )
+from .fri_fixes_own import counted
 from .fri_history_search import HistorySearch, valid_action
 from .fri_images import details, image_context, look, lookable, media, started_a_thread
 from .fri_memes import carried, reacted
@@ -51,6 +52,8 @@ CATCH_UP = ('Only when the speaker asks what they missed: other members\' text i
 def posts_in(channel):
     """A channel with posts of its own to read: a forum or a category only holds threads or channels."""
     return callable(getattr(channel, 'history', None))
+
+NOT_STARTED = {'accepted': False, 'reason': 'Nothing started. A maintainer has to look at this.'}  # A fault in Fri itself.
 
 
 class Actions:
@@ -692,7 +695,8 @@ class Actions:
             self.heard = re.findall(r'^Volume: (\d{1,3}) \(', result.get('output', ''), re.M)
         return {'kind': 'gene_command', 'action': verb, **result}
 
-    async def diagnose(self):
+    async def diagnose(self, bot='gene'):
+        mine = bot == 'fri'
         channels = await self.channels(fresh=True)
         if not channels:
             return {'blocked': 'No approved channels are currently readable.'}
@@ -703,17 +707,17 @@ class Actions:
         if current['revision'] != self.revision:
             return {'blocked': 'The conversation was cleared before diagnosis.'}
         try:
-            health = await self.fri.api('POST', '/controls/health', self.scope)
-            recent = await self.fri.api('POST', '/controls/recent', self.scope)
+            health = {'stages': self.agent.stages, 'own_errors_today': counted()} if mine else await self.fri.api('POST', '/controls/health', self.scope)
+            recent = {} if mine else await self.fri.api('POST', '/controls/recent', self.scope)
         except commands.UserFeedbackCheckFailure:
             return {'uncertain': 'The independent health check is unavailable; no repair has started.'}
         receipts = [r for r in recent.get('receipts', []) if r['channel_id'] in channels]
         self.sources.update(r['channel_id'] for r in receipts)
-        repairs = []
+        repairs, about = [], {'bot': 'fri'} if mine else {}
         auto_available = self.agent.state.get('auto_repairs_enabled', False)
         if auto_available:
             try:
-                repairs = (await self.fri.api('POST', '/repairs/recent', self.scope))['repairs']
+                repairs = (await self.fri.api('POST', '/repairs/recent', {**self.scope, **about}))['repairs']
             except commands.UserFeedbackCheckFailure:
                 auto_available = False  # Preserve read-only diagnosis and its normal review preview.
         evidence = {'source_id': str(self.event.id), 'report': self.message, 'health': health, 'receipts': receipts,
@@ -723,22 +727,28 @@ class Actions:
             await self.fenced(web=False)
             return False
         gate, _, state = await self.agent.run('attention',
-            'Triage a current member report about Gene. Choose investigate for a reported failure, no reply, '
+            f"Triage a current member report about {'Fri, this bot itself' if mine else 'Gene'}. "
+            'Choose investigate for a reported failure, no reply, '
             'unconfirmed command, or unhealthy runtime that warrants diagnosis. Choose quiet for unrelated chat '
             'or a normal status question with healthy evidence. Do not diagnose or approve repairs. '
             'Use the supplied source_id.', evidence, ATTENTION, erased=moved)
-        result = {'kind': 'gene_diagnose', 'health': health, 'receipts': receipts, 'triage_status': state,
-                  'previous_repairs': repairs}
+        result = {'kind': 'gene_diagnose', **about, 'health': health, 'receipts': receipts, 'triage_status': state,
+                  'previous_repairs': repairs, **({'repair': NOT_STARTED} if mine else {})}
         if state != 'completed' or gate.get('action') != 'investigate' or gate.get('source_id') != str(self.event.id):
             return result
         answered = []
-        diagnosis, _, state = await self.agent.run('investigation',
+        evidence_rules, scope_rules = (
+            'Read-only diagnosis of a reported failure in Fri, this bot itself. Its stages and own errors name types and places '
+            'only, and a restart clears them: none proves nothing. Never invent a root cause. ',
+            "The fix is in Fri's own code. ") if mine else (
             'Read-only diagnosis of a reported Gene failure. Separate current heartbeat/poll evidence from dated '
             'receipts and the member report. A fresh heartbeat is not proof of audible playback or command success. '
-            'A restart does not identify its cause; no process logs or shell are available. Never invent a root cause. '
+            'A restart does not identify its cause; no process logs or shell are available. Never invent a root cause. ',
+            'Feature jobs can edit only cogs/, '
+            "tests/features/, docs/features/ and existing code for Gene's music controls and playback. ")
+        diagnosis, _, state = await self.agent.run('investigation', evidence_rules +
             'Give a brief evidence-based assessment and, when useful, a self-contained proposed repair request; '
-            'otherwise proposed_request="". No coding or repair has started. Feature jobs can edit only cogs/, '
-            "tests/features/, docs/features/ and existing code for Gene's music controls and playback. "
+            'otherwise proposed_request="". No coding or repair has started. ' + scope_rules +
             'Flag infrastructure, dependencies and controller issues as maintainer '
             'work. An eligible existing-feature fault can be sent to independent verification; do not promise '
             'a fix or grant approval yourself. New features and protected changes need the owner. '
@@ -756,7 +766,7 @@ class Actions:
                         latest.content != self.event.content):
                     return {'blocked': 'Access or the report changed before repair verification.'}
                 try:
-                    result['repair'] = await self.fri.api('POST', '/repairs', {**self.scope,
+                    result['repair'] = await self.fri.api('POST', '/repairs', {**self.scope, **about,
                         'source': discord_source(latest).model_dump(), 'revision': self.revision,
                         # Never the report itself: the coding worker reads this, and its work is public.
                         'body': clean(f"Assessment: {result['assessment']}\n\nProposed repair: {result['proposed_request']}", 5500)})
@@ -766,6 +776,10 @@ class Actions:
                     result['repair'] = {'accepted': False, 'uncertain': 'The controller did not confirm whether verification was queued. Check current requests before resubmitting.'}
                 if result['repair'].get('accepted') or result['repair'].get('uncertain'):
                     result['proposed_request'] = ''
+        if mine:  # Never a request or its preview: those are built on Gene.
+            result['proposed_request'] = ''
+            if not (result['repair'].get('accepted') or result['repair'].get('uncertain')):
+                result['repair'] = NOT_STARTED
         return result
 
     async def valid(self, *, outage=False, sending=False):
